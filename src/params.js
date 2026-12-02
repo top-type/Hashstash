@@ -9,11 +9,13 @@ import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
 
 export const PARAMS = Object.freeze({
   hrp: 'hash', // address prefix
-  // The first block of all is fixed by these two. The message names the newest Bitcoin
-  // block at the time it was written, which shows the chain cannot have been started before
+  // The first block of all is fixed by these two. The message names a Bitcoin block mined
+  // minutes before it was written, which shows the chain cannot have been started before
   // then; the time is that Bitcoin block's own. Block timing is anchored at block 1, not here.
-  genesisTime: 1795927751, // 2026-11-29 04:49:11 UTC
-  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 978026, 000000000000000000006a633f2aba5fe5656c95985e991cc11e8d7193be41d8',
+  // The chain was started again from its first block on 2026-12-02, and these changed with
+  // it, so that nothing signed for the chain before is good on this one.
+  genesisTime: 1796204339, // 2026-12-02 09:38:59 UTC
+  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 978451, 000000000000000000007fa249cef71a1cb423e6248432e6274950fdc3ab4880',
 
   // Mining
   easiestBits: 0x1d00ffff, // Bitcoin difficulty 1: the easiest a block can ever be

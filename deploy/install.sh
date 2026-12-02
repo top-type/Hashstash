@@ -62,7 +62,11 @@ PermitRootLogin prohibit-password
 EOF
 sshd -t
 systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
-if ! sshd -T | grep -q '^passwordauthentication no$'; then
+# What sshd will really use is read whole before it is searched. A search that stops at
+# its first match would cut sshd off mid-answer, and with pipefail that reads as a failure
+# even when the setting is right.
+effective=$(sshd -T)
+if ! grep -q '^passwordauthentication no$' <<<"$effective"; then
   echo "logging in by password is still possible: another file in /etc/ssh/sshd_config.d/ switches it on. Fix that and run this again." >&2
   exit 1
 fi
@@ -87,8 +91,18 @@ systemctl restart hashstash
 systemctl enable nginx >/dev/null 2>&1
 systemctl reload nginx 2>/dev/null || systemctl restart nginx
 
-sleep 2
-systemctl --no-pager --lines=0 status hashstash | head -5
-curl -fsS -m 5 http://127.0.0.1:8442/status | head -c 300 || { echo "the node is not answering yet; see: journalctl -u hashstash -n 50" >&2; exit 1; }
+# Give the node a moment to start, then ask it. Nothing here cuts a command's output short
+# (see the note at the sshd check): the answers are taken whole and shortened afterwards.
+answer=""
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  sleep 2
+  if answer=$(curl -fsS -m 5 http://127.0.0.1:8442/status 2>/dev/null); then break; fi
+done
+systemctl --no-pager --lines=0 status hashstash 2>&1 | sed -n '1,5p' || true
+if [ -z "$answer" ]; then
+  echo "the node is not answering; see: journalctl -u hashstash -n 50" >&2
+  exit 1
+fi
+echo "${answer:0:300}"
 echo
 echo "hashstash is up."

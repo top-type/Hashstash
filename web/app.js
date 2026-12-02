@@ -19,6 +19,18 @@ const PARAMETERS = {
   blocktime: 'block time',
   blocksize: 'block size',
 };
+/** What each of them means, for the question mark beside it. */
+const MEANINGS = {
+  rent: 'What every account pays each block for being kept in the ledger. It goes into the pot. An account that cannot pay is deleted, unless it holds stash: then it owes the rent.',
+  fee: 'The least a transaction has to pay. Every fee is shared between the miner of the block and the pot.',
+  backing: 'The fewest hashes a new proposal has to be backed with. The backing of the proposal that is taken up is not returned: with the pot, it buys stash and burns it.',
+  lead: 'How many blocks a proposal has to stay the best-backed one before it is taken up.',
+  window: "How many blocks one outcome has to keep leading a proposal's two markets before it is final.",
+  miners: 'How every transaction fee is shared: this much to the miner of the block, against this much to the pot.',
+  stash: 'The stash a block credits its miner, next to the hashes it mints. This is how stash is first handed out.',
+  blocktime: 'The seconds between blocks that the difficulty aims for.',
+  blocksize: 'The most bytes a block may hold.',
+};
 const stepText = (step) => (step.direction === 'up' ? `raise the ${PARAMETERS[step.param]} by half` : `halve the ${PARAMETERS[step.param]}`);
 
 const app = { status: null, online: null, view: null, mounted: 0, key: null, watch: null };
@@ -116,10 +128,20 @@ const UNIT_NAME = { hashes: 'exahashes', stash: 'stash' };
 const amount = (value, kind) => h('span', { title: `${exa(value)} ${UNIT_NAME[kind]}` }, `${exaShort(value)} ${UNIT[kind]}`);
 
 /** An amount standing by itself: the coin's mark, four digits and the unit, with every digit on hover. */
-function coin(value, kind) {
-  const text = exaShort(value);
+function coin(value, kind, text = exaShort(value)) {
   // A small amount takes many digits in exahashes. The style sets a long one smaller where it stands large.
   return h('span', { class: `coin ${kind}${text.length > 9 ? ' long' : ''}`, title: `${exa(value)} ${UNIT_NAME[kind]}` }, glyph(kind), text, h('span', { class: 'unit' }, UNIT[kind]));
+}
+
+/**
+ * Numbers that stand under one another in a column, each written with as many decimal
+ * places as the longest of them: their digits and points then line up down the column.
+ * A letter after a number (1.47M) stays where it is.
+ */
+function lineUp(texts) {
+  const parts = texts.map((text) => /^([\d,]+)(?:\.(\d+))?([A-Za-z]*)$/.exec(text));
+  const places = Math.max(0, ...parts.map((m) => (m?.[2] ?? '').length));
+  return texts.map((text, i) => (parts[i] && places ? `${parts[i][1]}.${(parts[i][2] ?? '').padEnd(places, '0')}${parts[i][3]}` : text));
 }
 
 /** Every digit under a shortened amount, where the two differ. A touch screen has no hover to show it. */
@@ -161,6 +183,63 @@ const blockLink = (height) => h('a', { href: `#/block/${height}` }, `block ${ful
 const proposalLink = (id) => h('a', { href: `#/proposal/${id}` }, `proposal ${id}`);
 const stat = (label, value, note) => h('div', { class: 'stat' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), note ? h('div', { class: 'note' }, note) : null);
 const facts = (pairs) => h('dl', { class: 'facts' }, pairs.filter(Boolean).map(([name, value]) => [h('dt', null, name), h('dd', null, value)]));
+
+// A question mark that says what something means: when the pointer is on it, when the
+// keyboard reaches it, when a finger taps it. One explanation is up at a time. It is put on
+// the page itself, not inside the thing it explains, so that no box can cut it off.
+let tip = null;
+function hideTip() {
+  tip?.remove();
+  tip = null;
+}
+function help(text) {
+  const mark = h('span', { class: 'help', tabindex: '0', role: 'note', 'aria-label': text }, '?');
+  const show = () => {
+    hideTip();
+    tip = h('div', { class: 'explain', role: 'tooltip' }, text);
+    document.body.append(tip);
+    const at = mark.getBoundingClientRect();
+    const box = tip.getBoundingClientRect();
+    // Above the mark and centred on it, kept inside the window; below it where there is no room above.
+    tip.style.left = `${Math.min(Math.max(8, at.left + at.width / 2 - box.width / 2), innerWidth - box.width - 8)}px`;
+    tip.style.top = `${at.top - box.height - 8 >= 8 ? at.top - box.height - 8 : at.bottom + 8}px`;
+    addEventListener('scroll', hideTip, { once: true, passive: true });
+  };
+  for (const name of ['mouseenter', 'focus']) mark.addEventListener(name, show);
+  for (const name of ['mouseleave', 'blur']) mark.addEventListener(name, hideTip);
+  return mark;
+}
+
+/**
+ * The nine numbers a proposal can change, as they stand now. A proposal halves one or raises
+ * it by half; where proposals have moved one, its cell says by how much.
+ */
+function parameters(s) {
+  hideTip(); // the cells are made anew, and an explanation would be left behind without its mark
+  const lasts = (blocks) => `about ${ago(blocks * s.nextBlock.blockTime)}`;
+  const cards = {
+    rent: [hashes(s.rent.perBlock), 'each account, each block'],
+    fee: [hashes(s.minimums.fee), 'each transaction'],
+    backing: [hashes(s.minimums.backing), 'to enter a proposal'],
+    lead: [plural(s.governance.leadPeriod, 'block'), `${lasts(s.governance.leadPeriod)} in the lead`],
+    window: [plural(s.governance.stabilityWindow, 'block'), `${lasts(s.governance.stabilityWindow)} of one outcome leading`],
+    miners: [`${s.feeSplit.miners} : ${s.feeSplit.buyback}`, 'miners to buyback'],
+    stash: [stash(s.nextBlock.stash), `with ${exaShort(s.nextBlock.reward)} EH mined`],
+    blocktime: [`${full(s.nextBlock.blockTime)} s`, 'between blocks'],
+    blocksize: [`${full(s.nextBlock.maxBytes)} bytes`, 'a block at most'],
+  };
+  // One panel of nine cells, three to a row: what accounts pay, how a proposal is timed and
+  // fees are shared, and what a block is.
+  return h(
+    'div',
+    { class: 'params' },
+    Object.entries(cards).map(([name, [value, note]]) => {
+      const { up, halve } = s.steps[name];
+      const moved = up || halve ? ` · ×${Number((1.5 ** up / 2 ** halve).toPrecision(4))} by proposals` : '';
+      return h('div', { class: 'param' }, h('div', { class: 'label' }, h('span', null, PARAMETERS[name]), help(MEANINGS[name])), h('div', { class: 'now' }, value), h('div', { class: 'note' }, note + moved));
+    }),
+  );
+}
 const message = (kind, ...content) => h('div', { class: `message ${kind}` }, ...content);
 const banner = (kind, title, ...extra) => h('section', { class: `banner ${kind}` }, h('div', { class: 'inner' }, h('h1', null, title), extra));
 const label = (text) => h('div', { class: 'label' }, text);
@@ -448,12 +527,17 @@ function explorerView(root) {
   };
   const older = h('button', { type: 'button', class: 'small', onclick: () => page(-1) }, 'Older');
   const newest = h('button', { type: 'button', class: 'small', onclick: () => page(0) }, 'Newest');
+  // What the chain is set to now. Open where there is room for it, one line on a small screen.
+  const numbers = h('div');
+  let numbersFor = null; // what the cells were last made from: they are made anew only when a number has changed
+  const set = h('details', { class: 'section', open: innerWidth >= 700 }, h('summary', null, 'Parameters'), numbers, h('p', { class: 'muted small' }, 'A proposal can halve any of these, or raise it by half.'));
   root.append(
     h(
       'div',
       { class: 'stack' },
       banner('explorer', 'Explorer', form),
       searchNote,
+      set,
       h(
         'div',
         { class: 'card flat' },
@@ -467,12 +551,22 @@ function explorerView(root) {
   async function refresh(alive) {
     const [blocks, mempool] = await Promise.all([api(`blocks?limit=25${before === null ? '' : `&before=${before}`}`), api('mempool')]);
     if (!alive()) return;
+    const s = app.status;
+    const made = JSON.stringify([s.rent.perBlock, s.minimums, s.governance.leadPeriod, s.governance.stabilityWindow, s.feeSplit, s.nextBlock.stash, s.nextBlock.reward, s.nextBlock.blockTime, s.nextBlock.maxBytes, s.steps]);
+    if (made !== numbersFor) {
+      numbersFor = made;
+      fill(numbers, parameters(s));
+    }
     lowest = blocks.length ? blocks.at(-1).height : 0;
     older.disabled = lowest <= 0;
     newest.disabled = before === null;
+    // The numbers of a column are written to the same number of places, so that they line up.
+    const rewards = lineUp(blocks.map((b) => exaShort(b.reward)));
+    const stashes = lineUp(blocks.map((b) => exaShort(b.stash)));
+    const difficulties = lineUp(blocks.map((b) => difficultyText(b.difficulty)));
     fill(
       body,
-      blocks.map((b) =>
+      blocks.map((b, i) =>
         h(
           'tr',
           null,
@@ -480,9 +574,9 @@ function explorerView(root) {
           h('td', { title: when(b.time) }, b.height === 0 ? 'start' : since(b.time)),
           h('td', null, b.miner ? addressLink(b.miner) : '—'),
           h('td', { class: 'num' }, full(b.transactions)),
-          h('td', { class: 'num' }, hashes(b.reward)),
-          h('td', { class: 'num' }, stash(b.stash)),
-          h('td', { class: 'num' }, difficultyText(b.difficulty)),
+          h('td', { class: 'num' }, coin(b.reward, 'hashes', rewards[i])),
+          h('td', { class: 'num' }, coin(b.stash, 'stash', stashes[i])),
+          h('td', { class: 'num' }, difficulties[i]),
         ),
       ),
     );
@@ -835,6 +929,7 @@ function governanceView(root) {
         proposeFor = mode;
         fill(propose, mode === 'none' ? needWallet() : proposeForm(s));
       }
+      const raises = lineUp(closed.map((p) => exaShort(p.raise)));
       fill(
         decided,
         closed.length
@@ -848,7 +943,7 @@ function governanceView(root) {
                   'table',
                   null,
                   h('thead', null, h('tr', null, h('th', null, 'Proposal'), h('th', null, 'Outcome'), h('th', { class: 'num' }, 'Raise'), h('th', { class: 'num' }, 'Price'), h('th', null, 'Decided'))),
-                  h('tbody', null, closed.map((p) => h('tr', null, h('td', null, proposalLink(p.id)), h('td', null, statusPill(p)), h('td', { class: 'num' }, hashes(p.raise)), h('td', { class: 'num' }, p.price), h('td', null, blockLink(p.resolved))))),
+                  h('tbody', null, closed.map((p, i) => h('tr', null, h('td', null, proposalLink(p.id)), h('td', null, statusPill(p)), h('td', { class: 'num' }, coin(p.raise, 'hashes', raises[i])), h('td', { class: 'num' }, p.price), h('td', null, blockLink(p.resolved))))),
                 ),
               ),
             )
@@ -1139,6 +1234,7 @@ function route() {
   const path = location.hash.replace(/^#\/?/, '');
   const root = document.getElementById('view');
   root.replaceChildren();
+  hideTip(); // an explanation left up would belong to nothing on the new page
   app.mounted += 1;
   let section = null;
   app.view = null;

@@ -931,6 +931,29 @@ th.num {
   font-variant-numeric: tabular-nums;
 }
 
+/* A table of many columns in a narrower window: closer cells and smaller type, so that it
+   fits, or at least less of it has to be reached by scrolling sideways. */
+@media (max-width: 900px) {
+  table {
+    font-size: 13.5px;
+  }
+
+  th,
+  td {
+    padding: 10px 9px;
+  }
+
+  th:first-child,
+  td:first-child {
+    padding-left: 16px;
+  }
+
+  th:last-child,
+  td:last-child {
+    padding-right: 16px;
+  }
+}
+
 dl.facts {
   display: grid;
   grid-template-columns: minmax(120px, max-content) 1fr;
@@ -1037,6 +1060,122 @@ details.how {
 
 details.how:not([open]) summary {
   margin-bottom: 0;
+}
+
+/* A part of a page that can be folded away: its heading looks like the page's other headings. */
+details.section > summary {
+  color: var(--text);
+  font: 700 19px/1.1 var(--display);
+  letter-spacing: 0.08em;
+  margin-bottom: 14px;
+}
+
+details.section:not([open]) > summary {
+  margin-bottom: 0;
+}
+
+details.section > .small {
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+/* The nine numbers a proposal can change: one panel of nine cells, three to a row, with
+   hairlines between them. Each cell is a name, what it stands at, and what it applies to. */
+.params {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.param {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  min-width: 0;
+  padding: 16px 20px 15px;
+  background: #0c0e12;
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+/* What it stands at is one line, set as large as the cell lets a long amount be. */
+.param .now {
+  font: 600 19px/1.25 var(--display);
+  font-size: clamp(13px, 7.2cqw, 19px);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* The name and its question mark side by side, also where the name takes two lines. */
+.param .label {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.param .note {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Nine cells are three rows of three or one column of nine: in twos the last would stand
+   alone and the line between the columns would stop short. So a narrower window gets smaller
+   cells, and below the width where three no longer fit, one column. */
+@media (max-width: 900px) {
+  .param {
+    padding: 14px 14px 13px;
+  }
+}
+
+@media (max-width: 699px) {
+  .params {
+    grid-template-columns: 1fr;
+  }
+
+  .param {
+    padding: 16px 20px 15px;
+  }
+}
+
+/* The question mark beside a name, and the explanation it puts up. */
+.help {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  color: var(--muted);
+  font: 700 10px/1 var(--display);
+  letter-spacing: 0;
+  cursor: help;
+}
+
+.help:hover,
+.help:focus {
+  color: var(--text);
+  border-color: var(--text);
+  outline: none;
+}
+
+.explain {
+  position: fixed;
+  z-index: 60;
+  max-width: min(300px, 100vw - 16px);
+  padding: 10px 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: #14171c;
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.45;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
 }
 
 /* ---- the sheet that asks for a signature made elsewhere ---- */

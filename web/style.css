@@ -339,7 +339,7 @@ main {
 
 .banner {
   position: relative;
-  min-height: 170px;
+  min-height: 250px;
   border-radius: 24px;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -353,7 +353,11 @@ main {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(7, 9, 12, 0.1) 0%, rgba(7, 9, 12, 0.55) 55%, rgba(7, 9, 12, 0.95) 100%);
+  /* Dark in the corner under the title and a little along the bottom edge, so that the rest of
+     the picture stays as it was painted. */
+  background:
+    radial-gradient(75% 130% at 0% 100%, rgba(7, 9, 12, 0.9) 0%, rgba(7, 9, 12, 0.55) 40%, rgba(7, 9, 12, 0) 78%),
+    linear-gradient(180deg, rgba(7, 9, 12, 0) 55%, rgba(7, 9, 12, 0.5) 100%);
 }
 
 .banner .inner {
@@ -373,32 +377,33 @@ main {
 }
 
 /* The pictures share one idea. Hashes are a glowing liquid, always moving; stash is the same
-   stuff gone cold, a few still spheres of blue crystal; an account is a plain stone bowl. Each
-   banner is placed so that both show. */
+   stuff gone cold, still spheres of blue crystal; an account is a plain stone bowl. The liquid
+   goes cold in water, and that is the only way a sphere comes to be. Each banner is placed so
+   that what its page is about shows above the title. */
 .banner.wallet {
-  background-image: url('art/wallet.webp?v=4');
-  /* The bowl with its three spheres, the stream coming in and the stream going out. */
-  background-position: center 52%;
-  min-height: 210px;
+  background-image: url('art/wallet.webp?v=7');
+  /* One hand pours the liquid away, the other keeps a sphere. */
+  background-position: center 27%;
 }
 
 .banner.governance {
-  background-image: url('art/governance.webp?v=4');
-  /* The two pools, across the curves where the liquid sets into spheres. */
-  background-position: center 48%;
-  min-height: 230px;
+  background-image: url('art/governance.webp?v=7');
+  /* The row of bowls, the fullest one running over into the pool, and the spheres in the water:
+     taller than the other banners, because this picture is the page's subject. */
+  background-position: center 68%;
+  min-height: 350px;
 }
 
 .banner.explorer {
-  background-image: url('art/explorer.webp?v=4');
+  background-image: url('art/explorer.webp?v=7');
   /* High enough to show the newest layer, still liquid, on top of the cold ones. */
-  background-position: center 22%;
+  background-position: center 25%;
 }
 
 .banner.mine {
-  background-image: url('art/mining.webp?v=4');
-  /* Low enough to show the first sphere setting where the liquid gathers. */
-  background-position: center 80%;
+  background-image: url('art/mining.webp?v=7');
+  /* The row of machines, and the streams falling from under them. */
+  background-position: center 55%;
 }
 
 .hero {
@@ -406,24 +411,35 @@ main {
   border: 1px solid var(--line);
   border-radius: 28px;
   overflow: hidden;
-  min-height: 480px;
+  min-height: 540px;
   display: flex;
   align-items: center;
-  /* Where the picture is wider than the frame, 56% across keeps the shore in it, with the river
-     on one side and the stash on the other. */
-  background: #0b0d11 url('art/hero.webp?v=4') 56% 62% / cover no-repeat;
+  /* The picture is taken half above and half below the water of a pool. Above, the stream of
+     hashes falls in; below, its drops sink, go cold and lie on the bottom as stash. It is set
+     a little larger than the frame and far to the left in it, which keeps the fall and the
+     drops clear of the words. Narrower frames move it across, so that the fall stays in. */
+  background: #0b0d11 url('art/hero.webp?v=7') 8% center / auto 107% no-repeat;
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
+}
+
+@media (max-width: 1000px) {
+  .hero {
+    background-position: 32% center;
+  }
+}
+
+@media (max-width: 800px) {
+  .hero {
+    background-position: 46% center;
+  }
 }
 
 .hero::before {
   content: '';
   position: absolute;
   inset: 0;
-  /* Dark behind the words, but not so dark that the river of hashes on the left disappears:
-     the picture is that river, the shore where it sets, and the stash at rest beyond it. */
-  background:
-    linear-gradient(90deg, rgba(7, 9, 12, 0.82) 0%, rgba(7, 9, 12, 0.5) 30%, rgba(7, 9, 12, 0.12) 55%, rgba(7, 9, 12, 0) 75%),
-    linear-gradient(180deg, rgba(7, 9, 12, 0.5) 0%, rgba(7, 9, 12, 0) 45%);
+  /* Dark behind the words on the left; the fall and what lies under it are left as painted. */
+  background: linear-gradient(90deg, rgba(7, 9, 12, 0.78) 0%, rgba(7, 9, 12, 0.5) 28%, rgba(7, 9, 12, 0.1) 50%, rgba(7, 9, 12, 0) 62%);
 }
 
 .hero .inner {
@@ -598,6 +614,37 @@ main {
   height: 0.78em;
   align-self: center;
   flex: none;
+}
+
+/* What an amount is counted in: EH after hashes, ES after stash. */
+.coin .unit {
+  font-size: 0.82em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  opacity: 0.72;
+}
+
+/* Where an amount stands large, its unit stands back. A small amount takes many digits in
+   exahashes: there a long one is set smaller, and it may break rather than run out of its box. */
+.stat .value .coin,
+.big .coin {
+  white-space: normal;
+  flex-wrap: wrap;
+}
+
+.stat .value .coin .unit,
+.big .coin .unit {
+  font-size: 0.58em;
+}
+
+.stat .value .coin.long,
+.big .coin.long {
+  font-size: 0.62em;
+}
+
+.stat .value .coin.long .unit,
+.big .coin.long .unit {
+  font-size: 0.8em;
 }
 
 .coin.hashes svg {
@@ -1062,13 +1109,15 @@ footer a:hover {
     font-size: 12.5px;
   }
 
+  /* On a narrow screen the words stand over the fall, and the frame goes on below them far
+     enough to show the drops sinking and the spheres on the bottom of the pool. */
   .hero {
     min-height: 0;
-    background-position: 58% center;
+    background-position: 62% center;
   }
 
   .hero .inner {
-    padding: 24px 20px 26px;
+    padding: 24px 20px 190px;
     gap: 14px;
   }
 
@@ -1087,15 +1136,28 @@ footer a:hover {
   }
 
   .hero::before {
-    background: linear-gradient(180deg, rgba(7, 9, 12, 0.86) 0%, rgba(7, 9, 12, 0.62) 100%);
+    background: linear-gradient(180deg, rgba(7, 9, 12, 0.84) 0%, rgba(7, 9, 12, 0.74) 52%, rgba(7, 9, 12, 0.08) 76%, rgba(7, 9, 12, 0) 100%);
   }
 
-  .banner {
-    min-height: 130px;
-  }
-
+  /* On a narrow screen a banner shows its whole picture, as wide as the banner, and the title
+     stands at the picture's foot instead of over it. The pictures are 21 wide to 9 high. */
+  .banner,
   .banner.governance {
-    min-height: 150px;
+    --picture: calc((100vw - 32px) * 9 / 21);
+    min-height: 0;
+    padding-top: calc(var(--picture) - 34px);
+    background-size: 100% auto;
+  }
+
+  .banner.wallet,
+  .banner.governance,
+  .banner.explorer,
+  .banner.mine {
+    background-position: center top;
+  }
+
+  .banner::before {
+    background: linear-gradient(180deg, rgba(11, 13, 17, 0) 0, rgba(11, 13, 17, 0) calc(var(--picture) - 56px), #0b0d11 var(--picture));
   }
 
   .banner .inner {

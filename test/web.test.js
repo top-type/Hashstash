@@ -14,7 +14,7 @@ import { displayHash } from '../src/pow.js';
 import { keyFromSeed, signMessage, verifyMessage, encodeAddress, decodeAddress } from '../src/keys.js';
 import { bech32Encode, convertBits } from '../src/bech32.js';
 import { signTx, decodeTx, verifyTx } from '../src/tx.js';
-import { sha256d, toHex, fromHex, parseAmount, human, toJson, MAX_U128 } from '../src/util.js';
+import { sha256d, toHex, fromHex, parseAmount, exa, exaShort, human, toJson, MAX_U128 } from '../src/util.js';
 
 const SOURCE = fs.readFileSync(new URL('../web/lib/hashstash.js', import.meta.url), 'utf8');
 
@@ -90,7 +90,7 @@ const HEADERS = [
 test('the library offers exactly what a page needs', () => {
   assert.deepEqual(
     Object.keys(web).sort(),
-    ['decodeAddress', 'encodeAddress', 'fromHex', 'generateSeed', 'human', 'keyFromSeed', 'parseAmount', 'sha256', 'sha256d', 'sha512', 'sign', 'signTx', 'toHex', 'txId', 'verify'],
+    ['decodeAddress', 'encodeAddress', 'exa', 'exaShort', 'fromHex', 'generateSeed', 'human', 'keyFromSeed', 'parseAmount', 'sha256', 'sha256d', 'sha512', 'sign', 'signTx', 'toHex', 'txId', 'verify'],
   );
 });
 
@@ -134,7 +134,9 @@ test('it runs on the language alone: no Node, no Buffer, no crypto.subtle', () =
     assert.equal(signed, toHex(signTx(fields, theirs, chainIdOfNode)), name);
     assert.equal(lib.txId(signed), toHex(sha256d(fromHex(signed))), name);
   }
-  assert.equal(lib.parseAmount('1.5M'), 1500000n);
+  assert.equal(lib.parseAmount('1.5'), 1500000000000000000n);
+  assert.equal(lib.exa(1500000000000000000n), '1.5');
+  assert.equal(lib.exaShort(6046130473192248n), '0.006046');
   assert.equal(lib.human(4295032833n), '4.295G');
 
   // With no source of random numbers there is no new seed, and everything else still works.
@@ -607,14 +609,15 @@ test("what the node's code refuses to sign, the library refuses in the same word
   }
 });
 
-test('amounts parse and print as in the node', () => {
-  assert.equal(web.parseAmount('1.5M'), 1500000n);
+test('amounts are read and written as in the node: in exahashes', () => {
+  assert.equal(web.parseAmount('1.5'), 1500000000000000000n);
+  assert.equal(web.exa(6046130473192248n), '0.006046130473192248');
+  assert.equal(web.exaShort(6046130473192248n), '0.006046');
   assert.equal(web.human(4295032833n), '4.295G');
 
   const taken = [
-    '0', '1', '007', '1500000', '1.5M', '1.50M', '20G', '3T', '1E', '2E', '1k', '1.234k', '0.001k', '0k', '1P', '1Z', '1Y', '0.000000000000000000000001Y',
-    '1,000', '1_000_000', '12,345,678', '1,000.5k', '999,999', ' 42 ', '\t7\n', '340282366920938463463374607431768211455', '340282366920938.463463374607431768211455Y', '340282366920938463463.374607431768211455E',
-    12, 5n, 1e20, [3], '0.5k',
+    '0', '1', '007', '1500000', '1.5', '1.50', '0.006', '.5', '2.', '0.000000000000000001', '0.000000000000000000', '00.10', ' 42 ', '\t7\n', '8.64',
+    '340282366920938463463', '340282366920938463463.374607431768211455', 12, 5n, 1.5, 0.25, 1e20, [3], [1.5],
   ];
   for (const text of taken) {
     const expected = parseAmount(text);
@@ -622,17 +625,31 @@ test('amounts parse and print as in the node', () => {
     assert.equal(typeof expected, 'bigint');
   }
   const refused = [
-    '', ' ', 'abc', '-3', '+3', '1.5', '1.2345k', '0.0001k', '1e3', '1.M', '.5M', '1.', '1 M', '1m', '1K', '1MM', 'M', '0x10', '１２', '1 000', '1.5.5M', '1,5M', '1,5', '1,50', '1,5000', ',500', '1,,000', '1,000,', '1000,000', '1_0', [1, 2],
-    '340282366920938463463374607431768211456', '340282366920938463463374607431768211.456k', '1000000000000000Y', null, undefined, {}, [], 1.5, NaN, Infinity, true, 1e21,
+    '', ' ', '.', 'abc', '-3', '+3', '1.5M', '1E', '2k', '1e3', '1 5', '1.5.5', '0x10', '１２', '1 000', '1,5', '0,006', '1,500', '1,000.5', '1_000', ',5', '1.5 EH', 'EH', [1, 2],
+    '0.0000000000000000001', '1.0000000000000000000', '340282366920938463463.374607431768211456', '340282366920938463464', null, undefined, {}, [], NaN, Infinity, true, 1e21, 1e-7,
   ];
   for (const text of refused) sameRefusal(() => web.parseAmount(text), () => parseAmount(text), `the amount ${String(text)}`);
 
-  const values = [0n, 1n, 9n, 999n, 9999n, 10000n, 12345n, 65537n, 99994n, 99995n, 999999n, 1000000n, 4295032833n, 10n ** 12n, 999999999999999n, 123456789012345678901234567890n, MAX_U128, 10n ** 27n - 1n, 10n ** 27n, 10n ** 30n, -5n, -12345n, '4295032833', 4295032833, 0, '0x10', true];
+  const values = [0n, 1n, 9n, 999n, 9999n, 10000n, 12345n, 65537n, 99994n, 99995n, 999999n, 1000000n, 4295032833n, 10n ** 12n, 999999999999999n, 10n ** 18n - 1n, 10n ** 18n, 999950000000000000n, 123456789012345678901234567890n, MAX_U128, 10n ** 27n - 1n, 10n ** 27n, 10n ** 30n, -5n, -12345n, '4295032833', 4295032833, 0, '0x10', true];
   for (let i = 0; i < 200; i++) values.push(BigInt(`0x${hex(crypto.randomBytes(crypto.randomInt(1, 17)))}`) >> BigInt(crypto.randomInt(8)));
-  for (const value of values) assert.equal(web.human(value), human(value), `human(${String(value)})`);
-  for (const value of ['abc', '1.5', 1.5, NaN, null, undefined, {}]) sameRefusal(() => web.human(value), () => human(value), `human(${String(value)})`);
-  // What is typed in and what is shown go together.
-  for (const text of ['1.5M', '20G', '3T', '1E', '65.54k', '4.295G']) assert.equal(web.human(web.parseAmount(text)), text);
+  for (const value of values) {
+    assert.equal(web.exa(value), exa(value), `exa(${String(value)})`);
+    assert.equal(web.exaShort(value), exaShort(value), `exaShort(${String(value)})`);
+    assert.equal(web.exaShort(value, true), exaShort(value, true), `exaShort(${String(value)}, up)`);
+    assert.equal(web.human(value), human(value), `human(${String(value)})`);
+  }
+  for (const value of ['abc', '1.5', 1.5, NaN, null, undefined, {}]) {
+    sameRefusal(() => web.exa(value), () => exa(value), `exa(${String(value)})`);
+    sameRefusal(() => web.exaShort(value), () => exaShort(value), `exaShort(${String(value)})`);
+    sameRefusal(() => web.human(value), () => human(value), `human(${String(value)})`);
+  }
+  // What is written reads back as the same amount, and the short form never says more than there is.
+  for (const value of values.filter((v) => typeof v === 'bigint' && v >= 0n && v <= MAX_U128)) {
+    assert.equal(web.parseAmount(web.exa(value)), value, `exa(${value}) read back`);
+    assert.ok(web.parseAmount(web.exaShort(value).replaceAll(',', '')) <= value, `the short form of ${value}`);
+    // Rounded up, the largest amounts there can be would read back as more than a transaction can state.
+    if (value <= MAX_U128 - 10n ** 18n) assert.ok(web.parseAmount(web.exaShort(value, true).replaceAll(',', '')) >= value, `the short form of ${value}, rounded up`);
+  }
 });
 
 test('a running node takes what a page signs, fetched and posted the way a page would', async () => {
@@ -667,7 +684,7 @@ test('a running node takes what a page signs, fetched and posted the way a page 
     assert.equal(status.minimums.fee, '4');
     const fee = BigInt(status.minimums.fee) * 2n; // what the CLI pays unless told otherwise
 
-    const transfer = web.signTx({ type: 'transfer', to: web.decodeAddress(friend), amount: web.parseAmount('100'), fee, nonce: account.nextNonce, born: account.born }, key, status.chainId);
+    const transfer = web.signTx({ type: 'transfer', to: web.decodeAddress(friend), amount: web.parseAmount('0.0000000000000001'), fee, nonce: account.nextNonce, born: account.born }, key, status.chainId); // 100 hashes, as a page would type them: in exahashes
     assert.deepEqual(await post(transfer), { status: 200, id: web.txId(transfer) });
 
     // A second one while the first still waits: nextNonce has counted it, nonce has not.

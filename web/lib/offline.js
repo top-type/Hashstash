@@ -9,7 +9,7 @@
 // builds the bytes itself from the same fields it shows the person, so what gets signed
 // is what was read. It also puts in its own public key, which is why an address is all a
 // watching wallet needs to know.
-import { sha256, keyFromSeed, encodeAddress, decodeAddress, signTx } from './hashstash.js';
+import { sha256, keyFromSeed, encodeAddress, decodeAddress, signTx, exa } from './hashstash.js';
 
 const REQUEST = 'hashstash:tx:';
 const SIGNED = 'hashstash:signed:';
@@ -153,22 +153,22 @@ export function describeRequest(request) {
   const { tx } = request;
   const does = [];
   const market = (auction) => (auction === 'mint' ? 'mint' : 'non-mint');
-  if (tx.type === 'transfer') does.push(`Send ${full(tx.amount)} hashes to ${tx.to}`);
-  else if (tx.type === 'pot') does.push(`Pay ${full(tx.amount)} hashes into the pot${tx.memo ? `, with the memo ${tx.memo}` : ''}`);
+  if (tx.type === 'transfer') does.push(`Send ${exa(tx.amount)} EH to ${tx.to}`);
+  else if (tx.type === 'pot') does.push(`Pay ${exa(tx.amount)} EH into the pot${tx.memo ? `, with the memo ${tx.memo}` : ''}`);
   else if (tx.type === 'propose') {
-    does.push(`Enter a proposal: raise ${full(tx.raise)} hashes by minting ${full(tx.mint)} stash, ${price(tx.raise, tx.mint)} hashes per stash`);
-    for (const p of tx.payments) does.push(`If the mint wins, pay ${full(p.amount)} hashes to ${p.to}`);
-    if (tx.burn > 0n) does.push(`If the mint wins, burn ${full(tx.burn)} hashes`);
+    does.push(`Enter a proposal: raise ${exa(tx.raise)} EH by minting ${exa(tx.mint)} ES, ${price(tx.raise, tx.mint)} hashes per stash`);
+    for (const p of tx.payments) does.push(`If the mint wins, pay ${exa(p.amount)} EH to ${p.to}`);
+    if (tx.burn > 0n) does.push(`If the mint wins, burn ${exa(tx.burn)} EH`);
     for (const s of tx.steps) does.push(s.direction === 'up' ? `If the mint wins, raise the ${PARAMETER[s.param]} by half` : `If the mint wins, halve the ${PARAMETER[s.param]}`);
     if (tx.memo) does.push(`Attach the memo ${tx.memo}`);
-    does.push(`Back it with ${full(tx.backing)} hashes`);
-  } else if (tx.type === 'back') does.push(`Back proposal ${tx.proposal} with ${full(tx.amount)} hashes`);
-  else if (tx.type === 'bid') does.push(`Bid for ${full(tx.stash)} stash in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
-  else does.push(`Offer ${full(tx.stash)} stash for sale in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
+    does.push(`Back it with ${exa(tx.backing)} EH`);
+  } else if (tx.type === 'back') does.push(`Back proposal ${tx.proposal} with ${exa(tx.amount)} EH`);
+  else if (tx.type === 'bid') does.push(`Bid for ${exa(tx.stash)} ES in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
+  else does.push(`Offer ${exa(tx.stash)} ES for sale in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
   return {
     does,
     facts: [
-      ['Fee', `${full(tx.fee)} hashes`],
+      ['Fee', `${exa(tx.fee)} EH`],
       ['From', request.from],
       ['Transaction number', String(tx.nonce)],
       ['Chain', request.chain],

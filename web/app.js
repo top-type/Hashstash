@@ -1,7 +1,7 @@
 // The hashstash site. It reads the chain from this server's node (under api/) and signs
 // transactions here in the browser: the key never leaves this page. A wallet that only
 // watches an address signs nothing: it writes a request for the cold signer instead.
-import { generateSeed, keyFromSeed, encodeAddress, decodeAddress, signTx, parseAmount, human, toHex, fromHex } from './lib/hashstash.js';
+import { generateSeed, keyFromSeed, encodeAddress, decodeAddress, signTx, parseAmount, exa, exaShort, human, toHex, fromHex } from './lib/hashstash.js';
 import { makeRequest, readSigned } from './lib/offline.js';
 
 const POLL_MS = 5000;
@@ -72,14 +72,24 @@ const sentence = (text) => {
 const full = (value) => BigInt(value).toLocaleString('en-US');
 const plural = (n, one, many = `${one}s`) => `${full(n)} ${BigInt(n) === 1n ? one : many}`;
 const short = (address) => (address.length > 22 ? `${address.slice(0, 12)}…${address.slice(-6)}` : address);
-const compact = (value) => (BigInt(value) < 100000n ? full(value) : human(BigInt(value)));
 
 /**
- * Where a picture is. The pictures show what each coin is for: hashes are small orange
- * hexagons that are always on the move, stash is heavy blue stone that stays where it is.
- * Browsers keep a picture for a day, so the number goes up when pictures are replaced.
+ * The pictures on the cards of the first page, and what each shows, in words for whoever
+ * cannot see it. Each shows what its thing is for. The glowing liquid is hashes, a blue
+ * sphere is stash and a stone bowl is an account, in every one of them. A sphere is the
+ * liquid gone cold in water: that is the only way one comes to be, in any picture.
+ * (The pictures at the top of each page are set in style.css.)
  */
-const picture = (name) => `art/${name}.webp?v=4`;
+const PICTURES = {
+  hashes: 'One person tips a stone bowl and pours glowing liquid into the bowl another person holds out.',
+  stash: 'Two hands held together around one glowing blue sphere.',
+  rig: 'A mining machine with two glowing fans. Glowing liquid pours from under it into a stone bowl.',
+  pool: 'Hands pour glowing liquid from a stone bowl into a pool of clear water, and steam rises. In the water lies a row of balls: the first still glowing orange, the next going blue around a glowing heart, the last ones blue. Other hands lift a blue sphere out of the water.',
+  rent: 'Five stone bowls in a row, full of glowing liquid. A drop falls from each into a channel, and the channel pours into one big bowl.',
+  pot: 'A big stone bowl full of glowing liquid. A hand has let go of a blue sphere above it. Two that fell before are cracked and burning with blue flame.',
+};
+/** One of them. Browsers keep a picture for a day, so the number goes up when pictures are replaced. */
+const picture = (name, wide = false) => h('img', { class: wide ? 'art wide' : 'art', src: `art/${name}.webp?v=7`, alt: PICTURES[name], loading: 'lazy' });
 
 /** The mark of a coin: a hexagon for hashes, a sphere for stash. */
 function glyph(kind) {
@@ -96,16 +106,26 @@ function glyph(kind) {
   return svg;
 }
 
-/** An amount of hashes or stash: its mark and a short number, with the exact number on hover. */
+// Amounts are written in exahashes (EH), and stash in exastash (ES): 10^18 of what the
+// chain and its API count in. The lib's exa() writes one to the last hash, exaShort() cuts
+// it to four digits, and parseAmount() reads what is typed, in the same unit.
+const UNIT = { hashes: 'EH', stash: 'ES' };
+const UNIT_NAME = { hashes: 'exahashes', stash: 'exastash' };
+
+/** An amount in a line of text: four digits and its unit, with every digit on hover. */
+const amount = (value, kind) => h('span', { title: `${exa(value)} ${UNIT_NAME[kind]}` }, `${exaShort(value)} ${UNIT[kind]}`);
+
+/** An amount standing by itself: the coin's mark, four digits and the unit, with every digit on hover. */
 function coin(value, kind) {
-  return h('span', { class: `coin ${kind}`, title: `${full(value)} ${kind}` }, glyph(kind), compact(value));
+  const text = exaShort(value);
+  // A small amount takes many digits in exahashes. The style sets a long one smaller where it stands large.
+  return h('span', { class: `coin ${kind}${text.length > 9 ? ' long' : ''}`, title: `${exa(value)} ${UNIT_NAME[kind]}` }, glyph(kind), text, h('span', { class: 'unit' }, UNIT[kind]));
 }
 
-/** The whole number under a shortened one, where the two differ. A touch screen has no hover to show it. */
-const exact = (value) => (compact(value) === full(value) ? null : h('div', { class: 'muted mono exact' }, full(value)));
+/** Every digit under a shortened amount, where the two differ. A touch screen has no hover to show it. */
+const exact = (value, kind) => (exaShort(value).replace(/,/g, '') === exa(value) ? null : h('div', { class: 'muted mono exact' }, `${exa(value)} ${UNIT[kind]}`));
 const hashes = (value) => coin(value, 'hashes');
 const stash = (value) => coin(value, 'stash');
-const count = (value) => h('span', { title: full(value) }, compact(value));
 
 function ago(seconds) {
   const s = Math.max(0, Math.round(seconds));
@@ -303,7 +323,7 @@ function actionForm({ fields, label: text, kind = '', run }) {
   return form;
 }
 
-const sent = ({ id, fee }) => `Sent. Fee ${full(fee)}. In the next block. ${id.slice(0, 16)}…`;
+const sent = ({ id, fee }) => `Sent. Fee ${exaShort(fee)} EH. In the next block. ${id.slice(0, 16)}…`;
 const field = (name, input, hint) => h('label', null, name, input, hint ? h('span', { class: 'hint' }, hint) : null);
 const amountInput = (name, placeholder = '') => h('input', { name, required: true, autocomplete: 'off', inputmode: 'decimal', placeholder });
 const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash', href: '#/wallet' }, 'Open a wallet'));
@@ -315,7 +335,7 @@ const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash
 // are used: mining numbers on Mine, how a proposal is decided on Governance.
 function homeView(root) {
   const stats = h('div', { class: 'grid stats' });
-  const artCard = (name, title, tone, text) => h('div', { class: 'card flat' }, h('img', { class: 'art', src: picture(name), alt: '', loading: 'lazy' }), h('div', { class: 'body' }, h('h2', { class: tone }, title), h('p', { class: 'muted' }, text)));
+  const artCard = (name, title, tone, text) => h('div', { class: 'card flat' }, picture(name), h('div', { class: 'body' }, h('h2', { class: tone }, title), h('p', { class: 'muted' }, text)));
   root.append(
     h(
       'div',
@@ -326,7 +346,7 @@ function homeView(root) {
         h(
           'div',
           { class: 'inner' },
-          h('img', { class: 'emblem', src: 'logo-512.png', alt: '' }),
+          h('img', { class: 'emblem', src: 'logo-512.png?v=2', alt: '' }),
           h('h1', null, h('span', null, h('span', { class: 'grad-hash' }, 'Hashes'), ' to spend.'), h('br'), h('span', null, h('span', { class: 'grad-stash' }, 'Stash'), ' to hold.')),
           h('p', null, 'Mined like Bitcoin. Governed by futarchy.'),
           h('div', { class: 'row' }, h('a', { class: 'button hash', href: '#/wallet' }, 'Open a wallet'), h('a', { class: 'button stash', href: '#/mine' }, 'Mine it')),
@@ -337,13 +357,13 @@ function homeView(root) {
         'div',
         { class: 'grid three' },
         artCard('hashes', 'Hashes', 'grad-hash', 'One for every hash of work.'),
-        artCard('stash', 'Stash', 'grad-stash', 'Bought when a proposal is decided. It cannot be sent. Miners get the first of it.'),
-        artCard('mining', 'Mining', '', 'Point a Bitcoin ASIC at it.'),
+        artCard('stash', 'Stash', 'grad-stash', 'Bought when a proposal is decided. It cannot be sent.'),
+        artCard('rig', 'Mining', '', 'Point a Bitcoin ASIC at it.'),
       ),
       h(
         'section',
         { class: 'card flat' },
-        h('img', { class: 'art wide', src: picture('governance'), alt: '', loading: 'lazy' }),
+        picture('pool', true),
         h(
           'div',
           { class: 'body stack' },
@@ -355,8 +375,8 @@ function homeView(root) {
       h(
         'div',
         { class: 'grid two' },
-        h('div', { class: 'card flat' }, h('img', { class: 'art wide', src: picture('rent'), alt: '', loading: 'lazy' }), h('div', { class: 'body' }, h('h2', null, 'Rent'), h('p', { class: 'muted' }, 'Every account pays a little every block.'))),
-        h('div', { class: 'card flat' }, h('img', { class: 'art wide', src: picture('pot'), alt: '', loading: 'lazy' }), h('div', { class: 'body' }, h('h2', null, 'The pot'), h('p', { class: 'muted' }, 'Rent and part of every fee. It buys stash and burns it.'))),
+        h('div', { class: 'card flat' }, picture('rent', true), h('div', { class: 'body' }, h('h2', null, 'Rent'), h('p', { class: 'muted' }, 'Every account pays a little every block.'))),
+        h('div', { class: 'card flat' }, picture('pot', true), h('div', { class: 'body' }, h('h2', null, 'The pot'), h('p', { class: 'muted' }, 'Rent and part of every fee. It buys stash and burns it.'))),
       ),
     ),
   );
@@ -398,7 +418,7 @@ function txLine(tx) {
   else if (tx.type === 'back') what = [from, ' backed ', proposalLink(tx.proposal), ' with ', hashes(tx.amount)];
   else if (tx.type === 'bid') what = [from, ' bid for ', stash(tx.stash), ` in ${marketName(tx.auction)}, `, proposalLink(tx.proposal)];
   else what = [from, ' offered ', stash(tx.stash), ` in ${marketName(tx.auction)}, `, proposalLink(tx.proposal)];
-  return h('div', { class: 'txline' }, h('div', null, what), h('div', { class: 'muted mono' }, `fee ${full(tx.fee)} · ${tx.id.slice(0, 24)}…`));
+  return h('div', { class: 'txline' }, h('div', null, what), h('div', { class: 'muted mono' }, `fee ${exaShort(tx.fee)} EH · ${tx.id.slice(0, 24)}…`));
 }
 
 function explorerView(root) {
@@ -516,8 +536,8 @@ function balanceCards(a, whole) {
   return h(
     'div',
     { class: 'grid two' },
-    h('div', { class: 'card hash stack tight' }, label('Hashes'), h('div', { class: 'big' }, hashes(a.hashes)), whole ? exact(a.hashes) : null),
-    h('div', { class: 'card stash stack tight' }, label('Stash'), h('div', { class: 'big' }, stash(a.stash)), whole ? exact(a.stash) : null),
+    h('div', { class: 'card hash stack tight' }, label('Hashes'), h('div', { class: 'big' }, hashes(a.hashes)), whole ? exact(a.hashes, 'hashes') : null),
+    h('div', { class: 'card stash stack tight' }, label('Stash'), h('div', { class: 'big' }, stash(a.stash)), whole ? exact(a.stash, 'stash') : null),
   );
 }
 
@@ -555,7 +575,7 @@ function tiedUp(a) {
           ' and ',
           stash(l.stash),
           ' locked',
-          h('div', { class: 'hint' }, ['mint', 'nonmint'].flatMap((side) => [BigInt(l.bids[side]) > 0n ? `bid ${full(l.bids[side])} in ${marketName(side)}. ` : '', BigInt(l.offers[side]) > 0n ? `offer ${full(l.offers[side])} in ${marketName(side)}. ` : ''])),
+          h('div', { class: 'hint' }, ['mint', 'nonmint'].flatMap((side) => [BigInt(l.bids[side]) > 0n ? `bid for ${exaShort(l.bids[side])} ES in ${marketName(side)}. ` : '', BigInt(l.offers[side]) > 0n ? `offer of ${exaShort(l.offers[side])} ES in ${marketName(side)}. ` : ''])),
         ),
       ),
     ],
@@ -581,7 +601,7 @@ function walletBody(a, status) {
 /** And what it keeps behind "More": the whole numbers, the rent in full, and the account's history. */
 function walletMore(a, status) {
   const rent = rentInFull(a, status);
-  return facts([['Hashes', full(a.hashes)], ['Stash', full(a.stash)], rent && ['Rent', rent], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')]]);
+  return facts([['Hashes', `${exa(a.hashes)} EH`], ['Stash', `${exa(a.stash)} ES`], rent && ['Rent', rent], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')]]);
 }
 
 function accountView(root, address) {
@@ -647,8 +667,8 @@ function marketCard(side, p) {
     h('div', { class: 'row spread' }, h('h2', { class: side }, side === 'mint' ? 'Mint' : 'Non-mint'), h('div', { class: 'row' }, leads ? h('span', { class: `pill ${side}` }, 'leading') : null, h('span', { class: `pill ${a.filled ? side : ''}` }, a.filled ? 'filled' : 'not filled'))),
     h('div', { class: `bar ${side}`, title: 'bids against what is for sale' }, h('span', { style: `width:${share}%` })),
     facts([
-      ['For sale', side === 'mint' ? [stash(a.forSale), ' · ', count(a.freshStash), ' fresh, ', count(a.offeredByHolders), ' offered'] : [stash(a.offeredByHolders), ' offered']],
-      ['Bids', [stash(a.bids), ' · ', count(p.feeBidsFor), ' from the buyback']],
+      ['For sale', side === 'mint' ? [stash(a.forSale), ' · ', amount(a.freshStash, 'stash'), ' fresh, ', amount(a.offeredByHolders, 'stash'), ' offered'] : [stash(a.offeredByHolders), ' offered']],
+      ['Bids', [stash(a.bids), ' · ', amount(p.feeBidsFor, 'stash'), ' from the buyback']],
     ]),
   );
 }
@@ -659,7 +679,7 @@ function openProposal(p, status) {
   const held = Math.min(100, Math.max(0, ((window_ - left) / window_) * 100));
   const leader = p.leader === 'none' ? 'Neither market is filled' : p.leader === 'mint' ? [h('span', { class: 'mint' }, 'Mint'), ' leads'] : [h('span', { class: 'nonmint' }, 'Non-mint'), ' leads'];
   return [
-    h('div', { class: 'card stack' }, h('div', { class: 'row spread' }, h('h2', null, proposalLink(p.id), ' · under consideration'), h('span', { class: 'pill', title: 'its backing and the pot: they bid for stash in both markets, and what they buy is burned' }, `buyback ${compact(p.fee)}`)), proposalTerms(p)),
+    h('div', { class: 'card stack' }, h('div', { class: 'row spread' }, h('h2', null, proposalLink(p.id), ' · under consideration'), h('span', { class: 'pill', title: 'its backing and the pot: they bid for stash in both markets, and what they buy is burned' }, `buyback ${exaShort(p.fee)} EH`)), proposalTerms(p)),
     h('div', { class: 'grid two' }, marketCard('mint', p), marketCard('nonmint', p)),
     h('div', { class: 'card stack tight' }, h('div', { class: 'row spread' }, h('div', null, leader, ` · locks in at block ${full(p.locksInAt)}`), h('span', { class: 'muted' }, `${plural(left, 'block')} to go`)), h('div', { class: `bar ${p.leader === 'mint' ? 'mint' : p.leader === 'nonmint' ? 'nonmint' : 'hash'}` }, h('span', { style: `width:${held}%` }))),
   ];
@@ -678,7 +698,7 @@ function orderForms(p) {
       actionForm({
         label: 'Buy stash',
         kind: 'hash',
-        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash', `at ${p.price} hashes each`))),
+        fields: h('div', { class: 'fields' }, field('Market', market()), field('Exastash', amountInput('stash', `at ${p.price} hashes per stash`))),
         run: async (form) => sent(await send({ type: 'bid', proposal: p.id, key: p.key, auction: form.auction.value, stash: parseAmount(form.stash.value) })),
       }),
     ),
@@ -689,7 +709,7 @@ function orderForms(p) {
       actionForm({
         label: 'Sell stash',
         kind: 'stash',
-        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash', `at ${p.price} hashes each`))),
+        fields: h('div', { class: 'fields' }, field('Market', market()), field('Exastash', amountInput('stash', `at ${p.price} hashes per stash`))),
         run: async (form) => sent(await send({ type: 'offer', proposal: p.id, key: p.key, auction: form.auction.value, stash: parseAmount(form.stash.value) })),
       }),
     ),
@@ -698,7 +718,7 @@ function orderForms(p) {
 
 function proposeForm(status) {
   const payments = h('div', { class: 'stack tight' });
-  const addPayment = () => payments.append(h('div', { class: 'fields' }, h('input', { name: 'payTo', class: 'mono', placeholder: 'pay to hash1…', autocomplete: 'off', spellcheck: 'false' }), h('input', { name: 'payAmount', placeholder: 'hashes', autocomplete: 'off', inputmode: 'decimal' })));
+  const addPayment = () => payments.append(h('div', { class: 'fields' }, h('input', { name: 'payTo', class: 'mono', placeholder: 'pay to hash1…', autocomplete: 'off', spellcheck: 'false' }), h('input', { name: 'payAmount', placeholder: 'EH', autocomplete: 'off', inputmode: 'decimal' })));
   addPayment();
   const steps = h(
     'div',
@@ -709,10 +729,10 @@ function proposeForm(status) {
     label: 'Enter proposal',
     kind: 'hash',
     fields: [
-      h('div', { class: 'fields' }, field('Raise', amountInput('raise', 'hashes')), field('Price', h('input', { name: 'price', required: true, placeholder: 'hashes per stash', autocomplete: 'off', inputmode: 'decimal' })), field('Backing', amountInput('backing', `at least ${full(status.minimums.backing)}`))),
+      h('div', { class: 'fields' }, field('Raise', amountInput('raise', 'EH')), field('Price', h('input', { name: 'price', required: true, placeholder: 'hashes per stash', autocomplete: 'off', inputmode: 'decimal' })), field('Backing', amountInput('backing', `EH, at least ${exaShort(status.minimums.backing, true)}`))),
       label('If the mint wins'),
       payments,
-      h('div', { class: 'fields' }, h('input', { name: 'burn', placeholder: 'burn (hashes)', autocomplete: 'off', inputmode: 'decimal' }), h('div', null, h('button', { type: 'button', class: 'small', onclick: addPayment }, 'Another payment'))),
+      h('div', { class: 'fields' }, h('input', { name: 'burn', placeholder: 'burn (EH)', autocomplete: 'off', inputmode: 'decimal' }), h('div', null, h('button', { type: 'button', class: 'small', onclick: addPayment }, 'Another payment'))),
       // Most proposals only raise and pay. What else one can carry is closed until asked for.
       h('details', null, h('summary', null, 'Parameters and memo'), h('div', { class: 'stack tight' }, steps, h('div', { class: 'fields' }, field('Memo', h('input', { name: 'memo', autocomplete: 'off', maxlength: 64, placeholder: 'up to 32 characters' }))))),
     ],
@@ -723,7 +743,7 @@ function proposeForm(status) {
       const scaled = BigInt(m[1] + (m[2] ?? ''));
       if (scaled === 0n) throw new Error('The price must be greater than zero');
       const mint = (raise * 10n ** BigInt((m[2] ?? '').length)) / scaled;
-      if (mint < 1n) throw new Error('At that price the raise does not buy even 1 stash');
+      if (mint < 1n) throw new Error('At that price the raise mints no stash at all');
       const list = [];
       const to = form.querySelectorAll('[name=payTo]');
       const amounts = form.querySelectorAll('[name=payAmount]');
@@ -733,7 +753,7 @@ function proposeForm(status) {
       });
       const paid = list.reduce((sum, p) => sum + p.amount, 0n);
       const burn = form.burn.value.trim() ? parseAmount(form.burn.value) : 0n;
-      if (paid + burn !== raise) throw new Error(`Payments and burn must add up to the raise: they come to ${full(paid + burn)}, the raise is ${full(raise)}`);
+      if (paid + burn !== raise) throw new Error(`Payments and burn must add up to the raise: they come to ${exa(paid + burn)} EH, the raise is ${exa(raise)} EH`);
       const chosen = Object.keys(PARAMETERS).flatMap((param) => (form[`step-${param}`].value ? [{ param, direction: form[`step-${param}`].value }] : []));
       return sent(await send({ type: 'propose', raise, mint, burn, payments: list, steps: chosen, backing: parseAmount(form.backing.value), memo: memoHex(form.memo.value) }));
     },
@@ -792,7 +812,7 @@ function governanceView(root) {
                 'div',
                 { class: 'card stack tight' },
                 h('div', { class: 'row spread' }, h('div', { class: 'row' }, h('h2', null, proposalLink(p.id)), p.leading ? h('span', { class: 'pill hash' }, `leading since ${full(p.leadingSince)}`) : null), h('div', { class: 'big', style: 'font-size:26px' }, hashes(p.backing))),
-                h('div', null, 'raise ', hashes(p.raise), ' for ', stash(p.mint), ` · ${p.price} each`),
+                h('div', null, 'raise ', hashes(p.raise), ' for ', stash(p.mint), ` · ${p.price} hashes per stash`),
                 h('div', { class: 'muted' }, instructionText(p)),
                 mode !== 'none'
                   ? h(
@@ -802,7 +822,7 @@ function governanceView(root) {
                       actionForm({
                         label: 'Back',
                         kind: 'hash',
-                        fields: field('Hashes', amountInput('hashes')),
+                        fields: field('Exahashes', amountInput('hashes')),
                         run: async (form) => sent(await send({ type: 'back', proposal: p.id, key: p.key, amount: parseAmount(form.hashes.value) })),
                       }),
                     )
@@ -871,7 +891,7 @@ function proposalView(root, id) {
                 ['Bought and burned', stash(r.stashBurned)],
                 ['Paid out', hashes(r.paidByInstruction)],
                 ['Burned', hashes(r.burnedByInstruction)],
-                ['Buyback', [hashes(p.fee), ' · ', count(r.feeSpent), ' bought stash, ', count(r.feeBurned), ' burned']],
+                ['Buyback', [hashes(p.fee), ' · ', amount(r.feeSpent, 'hashes'), ' bought stash, ', amount(r.feeBurned, 'hashes'), ' burned']],
                 r.allocations && r.allocations.length > 0 && ['Buyers', people(r.allocations, stash, 'stash')],
               ]),
             ),
@@ -979,7 +999,7 @@ function walletView(root) {
           actionForm({
             label: 'Send',
             kind: 'hash',
-            fields: [field('To', h('input', { name: 'to', class: 'mono', required: true, placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' })), field('Hashes', amountInput('amount'))],
+            fields: [field('To', h('input', { name: 'to', class: 'mono', required: true, placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' })), field('Exahashes', amountInput('amount'))],
             run: async (form) => sent(await send({ type: 'transfer', to: decodeAddress(form.to.value.trim()), amount: parseAmount(form.amount.value) })),
           }),
         ),
@@ -1024,7 +1044,7 @@ function walletView(root) {
               h('h2', null, 'Into the pot'),
               actionForm({
                 label: 'Pay',
-                fields: [field('Hashes', amountInput('amount')), field('Memo', h('input', { name: 'memo', autocomplete: 'off', maxlength: 64, placeholder: 'up to 32 characters' }))],
+                fields: [field('Exahashes', amountInput('amount')), field('Memo', h('input', { name: 'memo', autocomplete: 'off', maxlength: 64, placeholder: 'up to 32 characters' }))],
                 run: async (form) => sent(await send({ type: 'pot', amount: parseAmount(form.amount.value), memo: memoHex(form.memo.value) })),
               }),
             ),
@@ -1086,7 +1106,7 @@ function mineView(root) {
         label('Username: the address to pay'),
         me() ? copyBox(me()) : h('div', null, h('a', { class: 'button small hash', href: '#/wallet' }, 'Get an address')),
         label('Password: anything · d=65536 asks for that share difficulty'),
-        h('p', { class: 'muted' }, 'Solo mining over Stratum v1, with version rolling. A block pays its finder one hash for every hash it was expected to take. It also credits stash, as much as hashes unless proposals have changed it: that is how stash is first handed out.'),
+        h('p', { class: 'muted' }, 'Solo mining over Stratum v1, with version rolling. A block pays its finder one hash for every hash it was expected to take: 100 TH/s earns 8.64 exahashes (EH) a day. It also credits stash, as much as hashes unless proposals have changed it: that is how stash is first handed out.'),
       );
       const speed = hashrateOf(blocks);
       fill(

@@ -6,7 +6,7 @@ import { generateSeed, keyFromSeed, encodeAddress, decodeAddress } from './keys.
 import { signTx, STEP_PARAMS } from './tx.js';
 import { genesis } from './block.js';
 import { displayHash } from './pow.js';
-import { parseAmount, human, fromHex, toHex } from './util.js';
+import { parseAmount, exa, human, fromHex, toHex } from './util.js';
 
 const HELP = `hashstash - proof-of-work chain with Bitcoin-compatible mining
 
@@ -69,7 +69,7 @@ Governance: the competition
                                              equal to the reward in hashes
                                   blocktime  seconds between blocks
                                   blocksize  the most bytes a block may have
-      --backing N               hashes you back it with. If it is taken under
+      --backing N               what you back it with. If it is taken under
                                 consideration, its backing and the pot become its fee.
   back ID --hashes N            put more hashes behind a competing proposal
 
@@ -94,13 +94,14 @@ Common options
                                 you run or trust: it is believed about what a proposal
                                 says and about which of your transactions are waiting.
   --wallet FILE                 wallet file (default ./wallet.json)
-  --fee N                       transaction fee in hashes. Default: twice the smallest fee
+  --fee N                       transaction fee. Default: twice the smallest fee
                                 the latest block allows, worked out here from that block
                                 and the work behind it, not taken from the node's word.
                                 It is split between the miner and the buyback pot.
 
-Amounts are whole numbers and accept suffixes: 1500000, 1.5M, 20G, 3T, 1E. Commas or
-underscores may set thousands apart: 1,500,000.`;
+Amounts are in exahashes (EH), and stash in exastash (ES). One exahash is 10^18 hashes,
+the unit hashrate is counted in: 100 TH/s for a day is 8.64 EH. Write decimals with a
+point: 2, 0.5, 0.000001. Eighteen decimal places reach a single hash.`;
 
 const BOOLEAN_FLAGS = new Set(['all', 'version-rolling', 'help']);
 const REPEATABLE = new Set(['peer', 'pay', 'up', 'halve']);
@@ -156,7 +157,10 @@ function parseArgs(argv) {
 let args;
 const opt = (name, fallback) => (args.flags.has(name) ? args.flags.get(name).at(-1) : fallback);
 const opts = (name) => args.flags.get(name) ?? [];
-const fmt = (value) => {
+// An amount as it is printed: in exahashes, to the last hash. "EH" follows hashes, "ES" stash.
+const fmt = (value) => exa(value);
+// A number that is not an amount: how many blocks, how many bytes.
+const num = (value) => {
   const n = BigInt(value);
   return n >= 10000n ? `${n} (${human(n)})` : `${n}`;
 };
@@ -272,14 +276,14 @@ function main(params) {
       // reward is what the header's work vouches for; how far proposals have moved the fee
       // is the node's word (it stands in a ledger nobody here has checked block by block).
       if (least > latest.work) {
-        throw new Error(`the smallest fee the latest block allows works out at ${least} hashes, more than a block reward. To pay it, say so: --fee ${least * 2n}`);
+        throw new Error(`the smallest fee the latest block allows works out at ${fmt(least)} EH, more than a block reward. To pay it, say so: --fee ${fmt(least * 2n)}`);
       }
       fee = 2n * least;
     }
     // A transaction names the block its account was created in: if the account runs out
     // of rent and the address is funded again later, this signature is no use there.
     const raw = signTx({ fee, nonce: account.nextNonce, born: account.born, ...fields }, key, chainId);
-    if (fee > 0n) say(`fee ${fmt(fee)} hashes`);
+    if (fee > 0n) say(`fee ${fmt(fee)} EH`);
     const { id } = await api('/tx', { hex: toHex(raw) });
     return id;
   }
@@ -333,9 +337,9 @@ function main(params) {
       say(`  API        http://${node.api.host}:${node.api.port}`);
       say(`  Stratum    stratum+tcp://${node.stratum.host}:${node.stratum.port}   username = your ${params.hrp}1... address`);
       say(`  nodes      listening on ${node.p2p.host}:${node.p2p.port}${opts('peer').length ? `, connecting to ${opts('peer').join(', ')}` : ''}`);
-      say(`  reward     ${fmt(chain.next.reward)} hashes and ${fmt(chain.stashReward())} stash to the miner of the next block`);
+      say(`  reward     ${fmt(chain.next.reward)} EH and ${fmt(chain.stashReward())} ES to the miner of the next block`);
       say(`  governance one proposal at a time: ${leadPeriod(chain.state, params)} blocks in the lead, then at least ${stabilityWindow(chain.state, params)} blocks of trading`);
-      say(`  rent       ${chain.rent() > 0n ? `${fmt(chain.rent())} hashes per account per block; the pot holds ${fmt(chain.state.pot)}` : 'off'}`);
+      say(`  rent       ${chain.rent() > 0n ? `${fmt(chain.rent())} EH per account per block; the pot holds ${fmt(chain.state.pot)} EH` : 'off'}`);
       say('Waiting for miners. Stop with Ctrl+C.');
       chain.on('block', (b) => {
         const notes = [];
@@ -343,9 +347,9 @@ function main(params) {
         const active = chain.state.active;
         if (b.deleted) notes.push(`${b.deleted} account(s) could not pay the rent and were deleted`);
         if (active && active.takenUp === b.height) {
-          notes.push(`proposal ${active.id} taken under consideration, fee ${fmt(active.fee)} hashes${active.pot > 0n ? ` (${fmt(active.pot)} of it from the pot)` : ''}`);
+          notes.push(`proposal ${active.id} taken under consideration, fee ${fmt(active.fee)} EH${active.pot > 0n ? ` (${fmt(active.pot)} EH of it from the pot)` : ''}`);
           // Nobody can place an order before the proposal is taken up, so every order in its books right now is a forced sale.
-          if (active.locks.size) notes.push(`${fmt(active.totals.offerNonmint)} stash of ${active.locks.size} account(s) that owe rent put up for sale to cover it`);
+          if (active.locks.size) notes.push(`${fmt(active.totals.offerNonmint)} ES of ${active.locks.size} account(s) that owe rent put up for sale to cover it`);
         }
         const dropped = b.resolved.filter((p) => p.status === 'dropped').length;
         if (dropped) notes.push(`${dropped} other proposal(s) refunded`);
@@ -426,21 +430,21 @@ function main(params) {
       const address = rest[0] ?? myAddress();
       const a = await api(`/account/${address}`);
       say(`address  ${a.address}`);
-      say(`hashes   ${fmt(a.hashes)}`);
-      say(`stash    ${fmt(a.stash)}`);
+      say(`hashes   ${fmt(a.hashes)} EH`);
+      say(`stash    ${fmt(a.stash)} ES`);
       if (a.exists && a.rentCoversBlocks !== null) {
         if (BigInt(a.rentOwed) > 0n) {
-          say(`rent     ${fmt(a.rentPerBlock)} hashes per block: out of hashes, so it adds up. The account owes ${fmt(a.rentOwed)} hashes, and the first hashes it receives pay that`);
+          say(`rent     ${fmt(a.rentPerBlock)} EH per block: out of hashes, so it adds up. The account owes ${fmt(a.rentOwed)} EH, and the first hashes it receives pay that`);
           say('         if it still owes when the next proposal is taken up, enough of its stash to cover it is offered in both auctions');
         } else {
           const after = BigInt(a.stash) > 0n ? 'the account stays for its stash and owes its rent' : 'the account is deleted';
           const blocks = BigInt(a.rentCoversBlocks) === 1n ? 'block' : 'blocks';
-          say(`rent     ${fmt(a.rentPerBlock)} hashes per block: covered for ${fmt(a.rentCoversBlocks)} more ${blocks} at this rate, then ${after}`);
+          say(`rent     ${fmt(a.rentPerBlock)} EH per block: covered for ${num(a.rentCoversBlocks)} more ${blocks} at this rate, then ${after}`);
         }
       }
-      for (const b of a.backing) say(`backing proposal ${b.proposal}: ${fmt(b.hashes)} hashes`);
+      for (const b of a.backing) say(`backing proposal ${b.proposal}: ${fmt(b.hashes)} EH`);
       for (const lock of a.locked) {
-        say(`locked in proposal ${lock.proposal}: ${fmt(lock.hashes)} hashes, ${fmt(lock.stash)} stash`);
+        say(`locked in proposal ${lock.proposal}: ${fmt(lock.hashes)} EH, ${fmt(lock.stash)} ES`);
       }
     },
 
@@ -451,12 +455,12 @@ function main(params) {
       const checked = verifyBalanceProof(proof, params, address);
       say(`address  ${address}`);
       say(`as of    block ${checked.asOfBlock}`);
-      say(`hashes   ${fmt(checked.hashes)}`);
-      say(`stash    ${fmt(checked.stash)}`);
-      if (checked.rentOwed > 0n) say(`owes     ${fmt(checked.rentOwed)} hashes of rent`);
+      say(`hashes   ${fmt(checked.hashes)} EH`);
+      say(`stash    ${fmt(checked.stash)} ES`);
+      if (checked.rentOwed > 0n) say(`owes     ${fmt(checked.rentOwed)} EH of rent`);
       if (!checked.exists) say('the proof shows this account holds nothing');
       say(`checked here: block ${checked.committedInBlock} (${checked.blockHash}) commits to these balances, and its header carries proof of work`);
-      say(`              of difficulty ${checked.difficulty}: about ${fmt(checked.work)} hashes, which is what making this answer up would take`);
+      say(`              of difficulty ${checked.difficulty}: about ${fmt(checked.work)} EH of work, which is what making this answer up would take`);
       say('not checked:  that this block is on the chain with the most work. The node picked the block: compare its hash with a second source.');
     },
 
@@ -467,7 +471,7 @@ function main(params) {
         throw new Error("stash cannot be sent. It changes hands only in a proposal's two auctions: offer it there to sell, bid there to buy.");
       }
       const id = await submit({ type: 'transfer', to: accountOf(to), amount: parseAmount(amount) });
-      say(`sent ${fmt(parseAmount(amount))} hashes to ${to}`);
+      say(`sent ${fmt(parseAmount(amount))} EH to ${to}`);
       say(`transaction ${id} (waiting for the next block)`);
     },
 
@@ -476,7 +480,7 @@ function main(params) {
       if (!amount) throw new Error('usage: pot AMOUNT [--memo HEX]');
       const memo = memoOption();
       const id = await submit({ type: 'pot', amount: parseAmount(amount), memo });
-      say(`paid ${fmt(parseAmount(amount))} hashes into the pot${memo ? `, with memo ${memo}` : ''}`);
+      say(`paid ${fmt(parseAmount(amount))} EH into the pot${memo ? `, with memo ${memo}` : ''}`);
       say(`transaction ${id} (waiting for the next block)`);
     },
 
@@ -495,7 +499,7 @@ function main(params) {
         if (scaled === 0n) throw new Error('--price must be greater than zero');
         mint = (raise * 10n ** BigInt(decimals)) / scaled;
       } else throw new Error('give the price with --price P (hashes per stash), or the stash to mint with --mint N');
-      if (mint < 1n) throw new Error('at that price the raise does not buy even 1 stash');
+      if (mint < 1n) throw new Error('at that price the raise mints no stash at all');
       const payments = opts('pay').map((entry) => {
         const cut = String(entry).lastIndexOf(':');
         if (cut < 0) throw new Error('--pay takes ADDRESS:AMOUNT');
@@ -504,7 +508,7 @@ function main(params) {
       const burn = parseAmount(opt('burn', '0'));
       const total = payments.reduce((sum, p) => sum + p.amount, burn);
       if (total !== raise) {
-        throw new Error(`the instruction must account for the whole raise: --pay and --burn add up to ${total}, the raise is ${raise}`);
+        throw new Error(`the instruction must account for the whole raise: --pay and --burn add up to ${fmt(total)} EH, the raise is ${fmt(raise)} EH`);
       }
       const steps = [];
       for (const direction of ['up', 'halve']) {
@@ -516,12 +520,12 @@ function main(params) {
       }
       const status = await api('/status');
       if (opt('backing') === undefined) {
-        throw new Error(`say how many hashes you back it with: --backing N (at least ${status.minimums.backing} right now). The best-backed proposal is the one taken under consideration.`);
+        throw new Error(`say what you back it with: --backing N (at least ${fmt(status.minimums.backing)} EH right now). The best-backed proposal is the one taken under consideration.`);
       }
       const backing = parseAmount(opt('backing'));
       const memo = memoOption();
       const id = await submit({ type: 'propose', raise, mint, burn, payments, steps, backing, memo }, status);
-      say(`proposal entered: raise ${fmt(raise)} hashes by minting ${fmt(mint)} stash, backed with ${fmt(backing)} hashes${memo ? `, with memo ${memo}` : ''}`);
+      say(`proposal entered: raise ${fmt(raise)} EH by minting ${fmt(mint)} ES, backed with ${fmt(backing)} EH${memo ? `, with memo ${memo}` : ''}`);
       if (steps.length) say(`if its mint locks in it will also: ${steps.map(stepText).join(', ')}`);
       say(`transaction ${id}. It gets its number in the next block: node src/cli.js proposals`);
     },
@@ -532,7 +536,7 @@ function main(params) {
       const p = await proposalIn(idText, 'competing');
       const amount = parseAmount(opt('hashes'));
       const id = await submit({ type: 'back', proposal: p.id, key: p.key, amount });
-      say(`backed proposal ${idText} with ${fmt(amount)} more hashes`);
+      say(`backed proposal ${idText} with ${fmt(amount)} EH more`);
       say(`transaction ${id}`);
     },
 
@@ -545,10 +549,10 @@ function main(params) {
       if (opt('stash') !== undefined) stash = parseAmount(opt('stash'));
       else if (opt('hashes') !== undefined) {
         stash = (parseAmount(opt('hashes')) * BigInt(p.mint)) / BigInt(p.raise);
-        if (stash < 1n) throw new Error(`that is less than the price of one stash (${p.price} hashes)`);
+        if (stash < 1n) throw new Error(`that buys no stash at all: the price is ${p.price} hashes per stash`);
       } else throw new Error('say how much: --stash N or --hashes N');
       const id = await submit({ type: 'bid', proposal: p.id, key: p.key, auction, stash });
-      say(`bid for ${fmt(stash)} stash in the ${auction} auction of proposal ${idText}`);
+      say(`bid for ${fmt(stash)} ES in the ${auction} auction of proposal ${idText}`);
       say(`transaction ${id}`);
     },
 
@@ -560,7 +564,7 @@ function main(params) {
       const p = await proposalIn(idText, 'open');
       const stash = parseAmount(opt('stash'));
       const id = await submit({ type: 'offer', proposal: p.id, key: p.key, auction, stash });
-      say(`offered ${fmt(stash)} stash in the ${auction} auction of proposal ${idText}`);
+      say(`offered ${fmt(stash)} ES in the ${auction} auction of proposal ${idText}`);
       say(`transaction ${id}`);
     },
 
@@ -585,10 +589,10 @@ function main(params) {
       if (!/^\d+$/.test(rest[0] ?? '')) throw new Error('usage: proposal ID');
       const p = await api(`/proposal/${rest[0]}`);
       printProposal(p);
-      for (const b of p.backers ?? []) say(`    backer ${b.address}  ${fmt(b.amount)} hashes`);
+      for (const b of p.backers ?? []) say(`    backer ${b.address}  ${fmt(b.amount)} EH`);
       for (const side of ['mint', 'nonmint']) {
-        for (const b of p.bids?.[side] ?? []) say(`    bid   ${side.padEnd(7)} ${b.address}  ${fmt(b.stash)} stash`);
-        for (const o of p.offers?.[side] ?? []) say(`    offer ${side.padEnd(7)} ${o.address}  ${fmt(o.stash)} stash`);
+        for (const b of p.bids?.[side] ?? []) say(`    bid   ${side.padEnd(7)} ${b.address}  ${fmt(b.stash)} ES`);
+        for (const o of p.offers?.[side] ?? []) say(`    offer ${side.padEnd(7)} ${o.address}  ${fmt(o.stash)} ES`);
       }
     },
 
@@ -597,25 +601,25 @@ function main(params) {
       const g = s.governance;
       say(`height      ${s.height}`);
       say(`tip         ${s.tip}`);
-      say(`next block  difficulty ${s.nextBlock.difficulty}, reward ${fmt(s.nextBlock.reward)} hashes and ${fmt(s.nextBlock.stash)} stash`);
-      say(`blocks      one every ${s.nextBlock.blockTime} seconds is the aim; each may have up to ${fmt(s.nextBlock.maxBytes)} bytes`);
-      say(`hashes      ${fmt(s.hashes.circulating)} circulating (${fmt(s.hashes.minted)} mined, ${fmt(s.hashes.burned)} burned)`);
-      say(`stash       ${fmt(s.stash.supply)} in existence`);
+      say(`next block  difficulty ${s.nextBlock.difficulty}, reward ${fmt(s.nextBlock.reward)} EH and ${fmt(s.nextBlock.stash)} ES`);
+      say(`blocks      one every ${s.nextBlock.blockTime} seconds is the aim; each may have up to ${num(s.nextBlock.maxBytes)} bytes`);
+      say(`hashes      ${fmt(s.hashes.circulating)} EH circulating (${fmt(s.hashes.minted)} EH mined, ${fmt(s.hashes.burned)} EH burned)`);
+      say(`stash       ${fmt(s.stash.supply)} ES in existence`);
       say(`governance  ${g.underConsideration === null ? 'nothing under consideration' : `proposal ${g.underConsideration} under consideration`}, ${g.competing} competing`);
-      if (g.leader) say(`            proposal ${g.leader.proposal} leads with ${fmt(g.leader.backing)} hashes since block ${g.leader.since}`);
+      if (g.leader) say(`            proposal ${g.leader.proposal} leads with ${fmt(g.leader.backing)} EH since block ${g.leader.since}`);
       say(`            lead period ${g.leadPeriod} blocks, stability window ${g.stabilityWindow} blocks`);
       say(`mempool     ${s.mempool} waiting`);
       say(`nodes       ${s.peers} connected${s.sync.behind ? `; catching up: at block ${s.sync.blocks}, headers up to ${s.sync.headers}` : ''}`);
-      say(`minimums    fee ${fmt(s.minimums.fee)} hashes per transaction, backing ${fmt(s.minimums.backing)} hashes for a new proposal`);
+      say(`minimums    fee ${fmt(s.minimums.fee)} EH per transaction, backing ${fmt(s.minimums.backing)} EH for a new proposal`);
       const weights = [BigInt(s.feeSplit.miners), BigInt(s.feeSplit.buyback)];
       const percent = (weight) => `${Number((weight * 1000n) / (weights[0] + weights[1])) / 10}%`;
       say(`fee split   miners ${weights[0]} : ${weights[1]} buyback pot (${percent(weights[0])} / ${percent(weights[1])} of every transaction fee)`);
       if (BigInt(s.rent.perBlock) > 0n) {
         const owing = s.rent.owing > 0 ? `, ${s.rent.owing} of them out of hashes and owing it` : '';
-        say(`rent        ${fmt(s.rent.perBlock)} hashes per account per block, ${s.rent.accounts} account(s)${owing}`);
+        say(`rent        ${fmt(s.rent.perBlock)} EH per account per block, ${s.rent.accounts} account(s)${owing}`);
       }
       else say('rent        off');
-      say(`pot         ${fmt(s.pot)} hashes of fees and rent: part of the next proposal's fee, to buy and burn stash`);
+      say(`pot         ${fmt(s.pot)} EH of fees and rent: part of the next proposal's fee, to buy and burn stash`);
       const moved = Object.entries(s.steps).filter(([, k]) => k.up !== 0 || k.halve !== 0);
       if (moved.length) {
         say(`changed     ${moved.map(([name, k]) => `${PARAMETER[name]} x${stepFactor(k)}`).join(', ')} (by proposals, from the starting values)`);
@@ -629,11 +633,11 @@ function main(params) {
       say(`  time        ${new Date(b.time * 1000).toISOString()}`);
       say(`  difficulty  ${b.difficulty} (bits ${b.bits})`);
       say(`  miner       ${b.miner ?? '-'}`);
-      say(`  reward      ${fmt(b.reward)} hashes, plus ${fmt(b.fees)} as the miner's part of the fees`);
-      if (BigInt(b.rent) > 0n) say(`  rent        ${fmt(b.rent)} hashes per account${b.accountsDeleted ? `; ${b.accountsDeleted} account(s) could not pay and were deleted` : ''}`);
+      say(`  reward      ${fmt(b.reward)} EH, plus ${fmt(b.fees)} EH as the miner's part of the fees`);
+      if (BigInt(b.rent) > 0n) say(`  rent        ${fmt(b.rent)} EH per account${b.accountsDeleted ? `; ${b.accountsDeleted} account(s) could not pay and were deleted` : ''}`);
       if (b.stateRoot) say(`  state root  ${b.stateRoot}`);
       for (const tx of b.txs) {
-        const paid = tx.type === 'pot' ? `: ${fmt(tx.amount)} hashes into the pot${tx.memo ? `, memo ${tx.memo}` : ''}` : '';
+        const paid = tx.type === 'pot' ? `: ${fmt(tx.amount)} EH into the pot${tx.memo ? `, memo ${tx.memo}` : ''}` : '';
         say(`  tx ${tx.id.slice(0, 16)}... ${tx.type} from ${tx.from}${paid}`);
       }
     },
@@ -654,27 +658,27 @@ function main(params) {
   };
 
   function printProposal(p) {
-    const pays = p.instruction.pay.map((x) => `pay ${fmt(x.amount)} to ${x.to}`);
-    if (BigInt(p.instruction.burn) > 0n) pays.push(`burn ${fmt(p.instruction.burn)}`);
+    const pays = p.instruction.pay.map((x) => `pay ${fmt(x.amount)} EH to ${x.to}`);
+    if (BigInt(p.instruction.burn) > 0n) pays.push(`burn ${fmt(p.instruction.burn)} EH`);
     for (const step of p.instruction.steps) pays.push(stepText(step));
     const label = { competing: 'competing', dropped: 'dropped (backing returned)', open: 'under consideration', unfilled: 'closed, neither market filled' }[p.status] ?? p.status;
     say(`proposal ${p.id}: ${label}`);
-    say(`  raise ${fmt(p.raise)} hashes at ${p.price} hashes per stash (mints ${fmt(p.mint)} stash)`);
+    say(`  raise ${fmt(p.raise)} EH at ${p.price} hashes per stash (mints ${fmt(p.mint)} ES)`);
     say(`  instruction: ${pays.join('; ')}`);
     if (p.memo) say(`  memo ${p.memo}`);
     if (p.status === 'competing' || p.status === 'dropped') {
-      say(`  backed with ${fmt(p.backing)} hashes${p.leading ? `, leading since block ${p.leadingSince}` : ''}`);
+      say(`  backed with ${fmt(p.backing)} EH${p.leading ? `, leading since block ${p.leadingSince}` : ''}`);
       return;
     }
-    const fromPot = BigInt(p.pot) > 0n ? ` (${fmt(p.pot)} of it from the pot)` : '';
-    say(`  fee ${fmt(p.fee)} hashes${fromPot}: bids for ${fmt(p.feeBidsFor)} stash in both auctions; what it buys is burned, and so is what it does not spend`);
-    say(`  mint auction      ${fmt(p.mintAuction.bids)} bid for ${fmt(p.mintAuction.forSale)} on sale (${fmt(p.mintAuction.offeredByHolders)} from holders): ${p.mintAuction.filled ? 'filled' : 'not filled'}`);
-    say(`  non-mint auction  ${fmt(p.nonmintAuction.bids)} bid for ${fmt(p.nonmintAuction.offeredByHolders)} offered: ${p.nonmintAuction.filled ? 'filled' : 'not filled'}`);
+    const fromPot = BigInt(p.pot) > 0n ? ` (${fmt(p.pot)} EH of it from the pot)` : '';
+    say(`  fee ${fmt(p.fee)} EH${fromPot}: bids for ${fmt(p.feeBidsFor)} ES in both auctions; what it buys is burned, and so is what it does not spend`);
+    say(`  mint auction      ${fmt(p.mintAuction.bids)} ES bid for ${fmt(p.mintAuction.forSale)} ES on sale (${fmt(p.mintAuction.offeredByHolders)} ES from holders): ${p.mintAuction.filled ? 'filled' : 'not filled'}`);
+    say(`  non-mint auction  ${fmt(p.nonmintAuction.bids)} ES bid for ${fmt(p.nonmintAuction.offeredByHolders)} ES offered: ${p.nonmintAuction.filled ? 'filled' : 'not filled'}`);
     if (p.status === 'open') {
       if (p.leader === 'none') say(`  neither market is filled since block ${p.leaderSince}; closes with nothing happening at block ${p.locksInAt} unless that changes`);
       else say(`  ${p.leader === 'mint' ? 'mint' : 'non-mint'} is leading since block ${p.leaderSince}; locks in at block ${p.locksInAt} unless it flips`);
     } else {
-      say(`  resolved at block ${p.resolved}: ${fmt(p.result.stashSold)} stash sold, ${fmt(p.result.stashMinted)} minted, ${fmt(p.result.stashBurned)} bought by the fee and burned`);
+      say(`  resolved at block ${p.resolved}: ${fmt(p.result.stashSold)} ES sold, ${fmt(p.result.stashMinted)} ES minted, ${fmt(p.result.stashBurned)} ES bought by the fee and burned`);
       for (const step of p.result.steps) say(`  ${stepText(step)}: ${step.applied ? 'done' : 'not possible, nothing changed'}`);
     }
   }

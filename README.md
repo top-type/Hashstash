@@ -171,7 +171,7 @@ A block's body is matched to its header by the merkle root of its transactions. 
 
 The files in [web](web) are the whole site: no build step and nothing loaded from anywhere else. A node serves them itself, next to its API, so `http://127.0.0.1:8442/` is the site of the node you run.
 
-- **Wallet.** Three ways in: make a new key, open a key you have, or watch an address without any key. It shows the address, its hashes and stash and how long its rent is covered (or what it owes), and sends hashes. The rest is behind "More": the whole balances, the rent in full, paying into the pot, and broadcasting a transaction signed elsewhere. A key is created and kept in the browser and signs there; the node only ever receives signed transactions. The site asks before it removes a key or puts anything else in its place. A key from the site and a `wallet.json` from the command line are the same thing, and each opens in the other.
+- **Wallet.** Three ways in: make a new key, open a key you have, or watch an address without any key. It shows the address, its hashes and stash and how long its rent is covered (or what it owes), and sends hashes. Amounts are in exahashes, cut to four digits, with every digit on hover. The rest is behind "More": the balances to the last hash, the rent in full, paying into the pot, and broadcasting a transaction signed elsewhere. A key is created and kept in the browser and signs there; the node only ever receives signed transactions. The site asks before it removes a key or puts anything else in its place. A key from the site and a `wallet.json` from the command line are the same thing, and each opens in the other.
 - **Governance.** The proposal under consideration with its two markets, the competition, forms to enter a proposal, back one, bid and offer, and what past proposals decided.
 - **Explorer.** Recent blocks, any block with its transactions, any address, and the transactions waiting for a block.
 - **Mine.** The pool address and username to put in a miner, the difficulty and what a block pays.
@@ -269,7 +269,7 @@ What has been verified: header hashing against Bitcoin's genesis block and block
 
 Rent and fees destroy nothing by themselves. Rent and the pot's part of every fee collect in the pot, which becomes part of the next proposal's fee.
 
-Amounts are whole numbers. The command line accepts hashrate-style suffixes: `1.5M`, `20G`, `3T`, `1E`.
+Amounts are written in exahashes (EH). One exahash is 10^18 hashes, the unit hashrate is counted in: a rig doing 100 TH/s for a day has done 8.64 EH, and earns as much. Stash is written the same way, in exastash (ES). The site, the cold signer and the command line all show amounts this way and take them this way: `1.5` is 1.5 EH, and eighteen decimal places reach a single hash. The chain itself counts in single hashes, and so does everything a program reads: a transaction, the API, a proof.
 
 ## Ledger and state commitment
 
@@ -303,22 +303,22 @@ The tests rebuild the tree from scratch after every block and require it to equa
 ## Taking part in governance
 
 ```
-node src/cli.js propose --raise 1M --price 2 --pay <address>:800k --burn 200k --backing 50k
-node src/cli.js back 1 --hashes 20k             # put more hashes behind proposal 1
+node src/cli.js propose --raise 100 --price 2 --pay <address>:80 --burn 20 --backing 5
+node src/cli.js back 1 --hashes 2               # put 2 EH more behind proposal 1
 node src/cli.js proposals                       # what is under consideration, and the competition
 ```
 
 To change a parameter, add steps to a proposal. They take effect only if its mint locks in:
 
 ```
-node src/cli.js propose --raise 1k --price 1 --burn 1k --backing 50k --halve rent --up window
+node src/cli.js propose --raise 1 --price 1 --burn 1 --backing 5 --halve rent --up window
 ```
 
 Once a proposal is under consideration:
 
 ```
-node src/cli.js bid 1 mint --hashes 500k        # buy if the mint happens
-node src/cli.js offer 1 nonmint --stash 100k   # sell at this price if it does not
+node src/cli.js bid 1 mint --hashes 50          # commit 50 EH to buy if the mint happens
+node src/cli.js offer 1 nonmint --stash 10      # sell 10 ES at this price if it does not
 node src/cli.js proposal 1
 ```
 
@@ -339,7 +339,7 @@ Rules this version adds where the description above is silent. They live in [src
 - Whether a signature counts is settled by the chain's own rules where Ed25519 libraries differ: the public key and the signature's point must be written in canonical form, neither may be one of the curve's eight points of small order, and the signature's number must be below the order of the group. Nodes on different builds of Node.js therefore agree on every transaction.
 - A transaction must pay at least the minimum fee, or it is not accepted, and a new proposal needs a minimum backing. Like the rent, both are fractions of the block reward. Unless you pass `--fee`, the command line pays twice the minimum fee, and it works that minimum out itself from the latest block: from the work its header shows and the ledger totals it commits to, not from what the node says the minimum is. A minimum above a whole block reward it does not pay unasked: it says what the fee would be and leaves it to `--fee`.
 - The command line signs for this chain only. It works out the chain's first block from its own parameters and gives a node on any other chain nothing. It does believe its node about what a proposal says and about which of your transactions are waiting, so point `--api` at a node you run or trust.
-- An amount is a whole number, with a suffix if you like (`1.5M`). Commas or underscores may set thousands apart (`1,500,000`) and nothing else: `1,5M` is refused, not read as fifteen million. A word or an option a command does not know is refused too.
+- An amount is typed in exahashes, as digits with a point for decimals: `2`, `0.5`, `0.000001`. A comma is refused and not guessed at: read as setting thousands apart, the one in `0,006` would turn six thousandths into six. A letter after the number is refused as well. So is a word or an option a command does not know.
 - The minimum fee is the same for every transaction, whatever its size: a proposal with 32 payments pays no more than a transfer. Size counts in two other places. No transaction may be longer than 4,096 bytes, and a block takes waiting transactions in the order they arrived until it is full.
 - The whole fee of a transaction is split between the miner and the pot, not only the minimum. If it does not divide evenly, the odd hash goes to the pot.
 - The stash a block credits is counted on its reward only. The miner's part of the fees is hashes that already existed, and brings no stash.

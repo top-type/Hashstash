@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getParams } from '../src/params.js';
 import { scaled } from '../test-support/scaled.js';
+import { eh, said } from '../test-support/amounts.js';
 import {
   State,
   processBlock,
@@ -417,7 +418,7 @@ test('a new proposal needs a minimum backing, and backing is checked for what it
   assert.equal(minimumBacking(w.state, REWARD, scaled()), 1n); // never zero
   assert.equal(minimumBacking(w.state, 10n ** 24n, w.params), 10n ** 23n); // keeps pace with difficulty
   const tiny = { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [] };
-  w.rejects('alice', { ...tiny, backing: 6552n }, /backed with at least 6553 hashes/);
+  w.rejects('alice', { ...tiny, backing: 6552n }, said(`backed with at least ${eh(6553)} EH`));
   w.rejects('alice', { ...tiny, backing: REWARD + 1n }, /not enough hashes/);
   w.block([w.tx('alice', { ...tiny, backing: 6553n }), w.tx('bob', { ...tiny, backing: 7000n })]);
   assert.equal(w.state.candidates.size, 2);
@@ -436,7 +437,7 @@ test('when the competition is full, a new proposal gets in by bringing more back
   assert.deepEqual(w.state.lead, { id: 2, since: 5 });
 
   // Both places are taken. As much backing as the least-backed one has is not enough.
-  w.rejects('carol', { ...tiny, backing: 600n }, /the competition is full: a new proposal needs more backing than the least-backed one there, which has 600 hashes/);
+  w.rejects('carol', { ...tiny, backing: 600n }, said(`the competition is full: a new proposal needs more backing than the least-backed one there, which has ${eh(600)} EH`));
   // One hash more is. Alice's proposal leaves, with its backing returned, like any that loses the competition.
   const alices = w.account('alice').hashes;
   let out = w.block([w.tx('carol', { ...tiny, backing: 601n })]); // 6: proposal 3
@@ -883,7 +884,7 @@ test('an account that holds stash is never deleted: out of hashes it stays, and 
   // The ledger keeps no separate debt: his level never moved, and the total has run past it.
   assert.equal(w.state.rentTotal - w.state.accounts.get(bob).level, 22n * RENT - 35n);
   // Without hashes he cannot pay for anything, and is told why.
-  w.rejects('bob', { type: 'transfer', to: w.id('alice'), amount: 1n }, /not enough hashes: the account owes 1460 hashes of rent/);
+  w.rejects('bob', { type: 'transfer', to: w.id('alice'), amount: 1n }, said(`not enough hashes: the account owes ${eh(1460)} EH of rent`));
 
   // Someone sends him less than he owes. All of it goes to the pot, and he still has no hashes.
   let owed = 23n * RENT - 35n; // what he owes once block 29 has charged its rent
@@ -1588,7 +1589,7 @@ test('invalid transactions are rejected without side effects', () => {
   w.rejects('alice', { ...tiny, burn: 9n }, /add up/);
   w.rejects('alice', { ...tiny, raise: 0n }, /raise/);
   w.rejects('alice', { ...tiny, mint: 0n }, /mint/);
-  w.rejects('alice', { ...tiny, backing: 0n }, /backed with at least 1 hashes/);
+  w.rejects('alice', { ...tiny, backing: 0n }, said(`backed with at least ${eh(1)} EH`));
   w.rejects('alice', { ...tiny, payments: [{ to: w.id('dave'), amount: 0n }] }, /positive/);
   w.rejects('alice', { type: 'bid', proposal: 1, key: w.key(1), auction: 'mint', stash: 1n }, /not under consideration/);
   w.block([w.tx('alice', tiny)]); // taken under consideration
@@ -1628,14 +1629,14 @@ test('the minimum fee is a fraction of the block reward, and whatever is paid is
   assert.equal(minimumFee(w.state, 10n ** 24n, w.params), 10n ** 21n); // keeps pace with difficulty
   assert.equal(minimumFee(w.state, 3n, w.params), 1n); // switched on, it is never less than one hash
   const transfer = { type: 'transfer', to: w.id('dave'), amount: 5n };
-  w.rejects('alice', { ...transfer, fee: 64n }, /fee is below the minimum of 65 /);
+  w.rejects('alice', { ...transfer, fee: 64n }, said(`fee is below the minimum of ${eh(65)} EH`));
   const out = w.block([w.tx('alice', { ...transfer, fee: 65n }), w.tx('bob', { ...transfer, fee: 100n })], 'erin');
   assert.equal(out.fees, 82n);
   assert.equal(w.account('erin').hashes, REWARD + 82n); // the reward, and half of each fee: 32 and 50
   assert.equal(w.state.pot, 83n); // the other half of each, with the odd hash: 33 and 50
   assert.equal(w.account('alice').hashes, REWARD - 5n - 65n);
   assert.equal(w.account('bob').hashes, REWARD - 5n - 100n);
-  w.rejects('alice', { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], backing: 5n, fee: 64n }, /fee is below the minimum of 65 /);
+  w.rejects('alice', { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], backing: 5n, fee: 64n }, said(`fee is below the minimum of ${eh(65)} EH`));
 });
 
 test('a proposal can carry a memo, which stays with it and changes nothing it does', () => {
@@ -1728,7 +1729,7 @@ test('a pot transaction pays hashes straight into the pot: all of the amount, wi
 
   w.rejects('alice', { type: 'pot', amount: 0n, fee: 100n }, /amount must be positive/);
   w.rejects('alice', { type: 'pot', amount: before.alice, fee: 100n }, /not enough hashes/);
-  w.rejects('alice', { type: 'pot', amount: 10n, fee: 64n }, /fee is below the minimum of 65 /);
+  w.rejects('alice', { type: 'pot', amount: 10n, fee: 64n }, said(`fee is below the minimum of ${eh(65)} EH`));
 
   // What was paid in is part of the pot like any other hash in it: the next proposal taken up gets it all as fee.
   const pot = w.state.pot;

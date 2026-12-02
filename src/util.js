@@ -189,28 +189,60 @@ export class Reader {
   }
 }
 
-const SUFFIX_POWER = { k: 3, M: 6, G: 9, T: 12, P: 15, E: 18, Z: 21, Y: 24 };
-const SUFFIXES = ['', 'k', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y'];
+// Amounts. The chain counts in single hashes, and so does everything a program reads: a
+// transaction, the API, a proof. People read and type amounts in exahashes. One exahash
+// (EH) is 10^18 hashes, the unit hashrate is counted in: a rig doing 100 TH/s for a day
+// has done 8.64 EH, and earns as much. Stash is written the same way, in exastash
+// (ES).
+
+/** Decimal places of an amount in exahashes. The last one is a single hash. */
+const EXA_PLACES = 18;
 
 /**
- * Parses a whole-number amount. Accepts plain digits ("1500000") or the hashrate-style
- * suffixes miners already use ("1.5M", "20G", "3T", "1E").
+ * Reads an amount written in exahashes ("1.5", "0.006", ".5") and returns it in single
+ * hashes. Eighteen decimal places reach a single hash, and no amount is finer than that.
  */
 export function parseAmount(text) {
-  // A comma or an underscore may set thousands apart ("1,500,000") and does nothing else.
-  // Dropped wherever it stands, the comma of "1,5M" would turn one and a half million
-  // into fifteen.
-  const m = /^(\d+|\d{1,3}(?:[,_]\d{3})+)(?:\.(\d+))?([kMGTPEZY])?$/.exec(String(text).trim());
+  // Digits and one point, nothing else. A comma is refused and not guessed at: read as
+  // setting thousands apart, the comma of "0,006" would turn six thousandths into six.
+  const m = /^(?:(\d+)(?:\.(\d*))?|\.(\d+))$/.exec(String(text).trim());
   if (!m) throw new Error(`invalid amount: ${text}`);
-  const power = m[3] ? SUFFIX_POWER[m[3]] : 0;
-  const fraction = m[2] ?? '';
-  if (fraction.length > power) throw new Error(`amount must be a whole number: ${text}`);
-  const value = BigInt(m[1].replace(/[,_]/g, '') + fraction.padEnd(power, '0'));
+  const fraction = m[2] ?? m[3] ?? '';
+  if (fraction.length > EXA_PLACES) throw new Error(`an amount has at most ${EXA_PLACES} decimal places: ${text}`);
+  const value = BigInt((m[1] ?? '0') + fraction.padEnd(EXA_PLACES, '0'));
   if (value > MAX_U128) throw new Error(`amount too large: ${text}`);
   return value;
 }
 
-/** Short human form of an amount, e.g. 4295032833 -> "4.295G". */
+/** An amount of single hashes written in exahashes, to the last hash: 1500000000000000000 -> "1.5". */
+export function exa(value) {
+  const n = BigInt(value);
+  const digits = (n < 0n ? -n : n).toString().padStart(EXA_PLACES + 1, '0');
+  const fraction = digits.slice(-EXA_PLACES).replace(/0+$/, '');
+  return `${n < 0n ? '-' : ''}${digits.slice(0, -EXA_PLACES)}${fraction ? `.${fraction}` : ''}`;
+}
+
+/**
+ * The same, cut to four significant digits, which is what a page shows at a glance:
+ * "1.386", "0.006046", "0.000000001229". The whole part is never cut, and nothing is
+ * rounded up: an amount never reads as more than it is. With `up` the cut goes the other
+ * way, for the least amount to type somewhere: cut short, it would fall below that.
+ */
+export function exaShort(value, up = false) {
+  const n = BigInt(value);
+  const size = n < 0n ? -n : n;
+  const digits = size.toString().padStart(EXA_PLACES + 1, '0');
+  const units = digits.slice(0, -EXA_PLACES);
+  const zeros = /^0*/.exec(digits.slice(-EXA_PLACES))[0].length;
+  const keep = Math.min(EXA_PLACES, units === '0' ? zeros + 4 : Math.max(0, 4 - units.length));
+  const step = 10n ** BigInt(EXA_PLACES - keep);
+  const [whole, fraction] = exa(((size + (up ? step - 1n : 0n)) / step) * step).split('.');
+  return `${n < 0n ? '-' : ''}${whole.replace(/\B(?=(\d{3})+$)/g, ',')}${fraction ? `.${fraction}` : ''}`;
+}
+
+const SUFFIXES = ['', 'k', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y'];
+
+/** Short form of a number that is not an amount (a hashrate, a size in bytes), e.g. 4295032833 -> "4.295G". */
 export function human(value) {
   const n = BigInt(value);
   const digits = n.toString();

@@ -16,7 +16,7 @@
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { sha256d, toHex, fromHex, leToBigInt, bigMax } from './util.js';
+import { sha256d, toHex, fromHex, leToBigInt, bigMax, exa } from './util.js';
 import { serializeHeader, hashHeader, difficulty, shareTarget, displayHash, work, DIFF1_TARGET } from './pow.js';
 import { coinbaseParts } from './coinbase.js';
 import { coinbaseBranch, rootFromBranch } from './merkle.js';
@@ -493,7 +493,7 @@ export class StratumServer extends EventEmitter {
         const out = this.chain.addBlock(serializeBlock(header, coinbase, job.tpl.txs));
         c.blocks += 1;
         this.stats.blocks += 1;
-        this.log(`block ${out.height} ${displayHash(hash)} found by ${c.address}${c.worker ? `.${c.worker}` : ''}: ${out.reward} hashes minted`);
+        this.log(`block ${out.height} ${displayHash(hash)} found by ${c.address}${c.worker ? `.${c.worker}` : ''}: ${exa(out.reward)} EH minted`);
         this.emit('block', { height: out.height, hash, address: c.address, reward: out.reward });
       } catch (e) {
         if (!(e instanceof BlockError)) throw e;

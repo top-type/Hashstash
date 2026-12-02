@@ -112,7 +112,7 @@
 import { work, MAX_BLOCK_TIME } from './pow.js';
 import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
 import { verifyTx, STEP_PARAMS } from './tx.js';
-import { sha256, toHex, bigMax, MAX_U128 } from './util.js';
+import { sha256, toHex, bigMax, exa, MAX_U128 } from './util.js';
 import { syncTree, hashOf, referenceRoot, leafName } from './statetree.js';
 
 /** A transaction that breaks a rule. Anything else thrown from here is a bug. */
@@ -568,7 +568,7 @@ const totalKey = (kind, auction) => `${kind}${auction === 'mint' ? 'Mint' : 'Non
 function shortOfHashes(state, id) {
   const owed = state.owed(id);
   if (owed === 0n) return 'not enough hashes';
-  return `not enough hashes: the account owes ${owed} hashes of rent, which the first hashes it receives will pay`;
+  return `not enough hashes: the account owes ${exa(owed)} EH of rent, which the first hashes it receives will pay`;
 }
 
 /** A transfer moves hashes. Stash cannot be transferred. */
@@ -618,7 +618,7 @@ function applyPropose(state, tx, account, ctx) {
   // is taken up; it also decides who competes, so nobody holds the places by being first.
   const giveWay = state.candidates.size >= ctx.params.maxCandidates ? leastBacked(state) : null;
   if (giveWay && tx.backing <= giveWay.backed) {
-    throw new TxError(`the competition is full: a new proposal needs more backing than the least-backed one there, which has ${giveWay.backed} hashes`);
+    throw new TxError(`the competition is full: a new proposal needs more backing than the least-backed one there, which has ${exa(giveWay.backed)} EH`);
   }
   if (tx.raise <= 0n) throw new TxError('raise must be positive');
   if (tx.mint <= 0n) throw new TxError('mint must be positive');
@@ -635,7 +635,7 @@ function applyPropose(state, tx, account, ctx) {
     stepped.add(step.param);
   }
   const floor = minimumBacking(state, ctx.reward, ctx.params);
-  if (tx.backing < floor) throw new TxError(`a proposal must be backed with at least ${floor} hashes`);
+  if (tx.backing < floor) throw new TxError(`a proposal must be backed with at least ${exa(floor)} EH`);
   if (account.hashes < tx.fee + tx.backing) throw new TxError(shortOfHashes(state, tx.sender));
 
   state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.backing, nonce: account.nonce + 1 });
@@ -737,7 +737,7 @@ export function applyTx(state, tx, ctx) {
   const account = state.account(tx.sender);
   if (tx.nonce !== account.nonce) throw new TxError(`nonce must be ${account.nonce}`);
   const floor = minimumFee(state, ctx.reward, ctx.params);
-  if (tx.fee < floor) throw new TxError(`fee is below the minimum of ${floor} hashes`);
+  if (tx.fee < floor) throw new TxError(`fee is below the minimum of ${exa(floor)} EH`);
   if (tx.type === 'transfer') applyTransfer(state, tx, account);
   else if (tx.type === 'pot') applyPot(state, tx, account);
   else if (tx.type === 'propose') applyPropose(state, tx, account, ctx);

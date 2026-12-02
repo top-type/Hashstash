@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { scaled } from '../test-support/scaled.js';
+import { eh, said } from '../test-support/amounts.js';
 import { Chain, BlockError } from '../src/chain.js';
 import { mineBlock, solve } from '../src/mining.js';
 import { BLOCK_VERSION } from '../src/chain.js';
@@ -551,7 +552,7 @@ test('a waiting transaction is dropped once rising difficulty lifts the minimum 
   mine('alice');
   assert.equal(chain.minimums().fee, 32n); // an eighth of the 256-hash reward
   const transfer = (fee, nonce) => signTx({ type: 'transfer', to: id('bob'), amount: 10n, fee, nonce, born: 1 }, key('alice'), chain.chainId);
-  assert.throws(() => chain.addTx(transfer(31n, 0)), /fee is below the minimum of 32 /);
+  assert.throws(() => chain.addTx(transfer(31n, 0)), said(`fee is below the minimum of ${eh(32)} EH`));
   chain.addTx(transfer(32n, 0));
   assert.equal(chain.mempool.length, 1);
 
@@ -676,7 +677,7 @@ test('rent through real blocks: the mempool, the block template and every miner\
     assert.deepEqual(chain.pendingState().account(id('dave')), { hashes: 0n, stash: 256n, nonce: 1, born: 2 });
     assert.equal(chain.pendingState().owed(id('dave')), 8n);
     assert.equal(chain.pendingState().accounts.has(id('erin')), false);
-    assert.throws(() => send('dave', { type: 'transfer', to: id('alice'), amount: 1n, fee: 4n }), /not enough hashes: the account owes 8 hashes of rent/);
+    assert.throws(() => send('dave', { type: 'transfer', to: id('alice'), amount: 1n, fee: 4n }), said(`not enough hashes: the account owes ${eh(8)} EH of rent`));
     assert.throws(() => send('erin', { type: 'transfer', to: id('alice'), amount: 1n, fee: 4n }), /holds nothing/);
 
     // A miner's root is the state all miners share plus that miner's reward. It has to be

@@ -2,7 +2,7 @@
 // is tested against Bitcoin itself rather than against this code's own assumptions.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sha256, sha256d, fromHex, toHex, parseAmount, human, Writer, Reader } from '../src/util.js';
+import { sha256, sha256d, fromHex, toHex, parseAmount, exa, exaShort, human, Writer, Reader } from '../src/util.js';
 import {
   bitsToTarget,
   targetToBits,
@@ -304,18 +304,50 @@ test('a real Stratum job from the original protocol documentation assembles into
   assert.ok(meetsTarget(hash, DIFF1_TARGET), `share hash ${displayHash(hash)} should meet difficulty 1`);
 });
 
-test('amounts parse and format with hashrate-style suffixes', () => {
-  assert.equal(parseAmount('1500000'), 1500000n);
-  assert.equal(parseAmount('1.5M'), 1500000n);
-  assert.equal(parseAmount('2E'), 2000000000000000000n);
-  assert.equal(parseAmount('1,000'), 1000n);
-  assert.equal(parseAmount('1,500,000'), 1500000n);
-  assert.equal(parseAmount('1_500_000.5k'), 1500000500n);
-  // A comma sets thousands apart and nothing else. As a decimal comma it would have made
-  // one and a half million into fifteen.
-  for (const text of ['1,5M', '1,5', '1,50', '1,5000', ',500', '1,,000', '1,000,', '1000,000', '1_0', '1.5,000M']) assert.throws(() => parseAmount(text), /invalid amount/, text);
-  assert.throws(() => parseAmount('1.5'));
-  assert.throws(() => parseAmount('-3'));
+test('amounts are read and written in exahashes', () => {
+  // One exahash is 10^18 hashes, and its last decimal place is a single hash.
+  assert.equal(parseAmount('1'), 10n ** 18n);
+  assert.equal(parseAmount('1.5'), 1500000000000000000n);
+  assert.equal(parseAmount('0.006'), 6000000000000000n);
+  assert.equal(parseAmount('.5'), 500000000000000000n);
+  assert.equal(parseAmount('2.'), 2n * 10n ** 18n);
+  assert.equal(parseAmount(' 007 '), 7n * 10n ** 18n);
+  assert.equal(parseAmount('0.000000000000000001'), 1n);
+  assert.equal(parseAmount('0'), 0n);
+  assert.throws(() => parseAmount('0.0000000000000000001'), /at most 18 decimal places/);
+  // A comma is refused and not guessed at: read as setting thousands apart, the one in
+  // "0,006" would make six thousandths into six. Nothing else is read into an amount either.
+  for (const text of ['0,006', '1,500', '1,5', '1_000', '1.5M', '2E', '1e3', '-3', '+3', '', '.', '1.5.5', '1 5', '0x10']) assert.throws(() => parseAmount(text), /invalid amount/, text);
+  assert.equal(parseAmount('340282366920938463463.374607431768211455'), (1n << 128n) - 1n);
+  assert.throws(() => parseAmount('340282366920938463463.374607431768211456'), /amount too large/);
+
+  // Written to the last hash.
+  assert.equal(exa(0n), '0');
+  assert.equal(exa(1n), '0.000000000000000001');
+  assert.equal(exa(1500000000000000000n), '1.5');
+  assert.equal(exa(6046130473192248n), '0.006046130473192248');
+  assert.equal(exa(12345n * 10n ** 18n), '12345');
+  assert.equal(exa('1229822102'), '0.000000001229822102');
+  // And cut to four significant digits: nothing is rounded up, and the whole part is never cut.
+  assert.equal(exaShort(1386979275403123456n), '1.386');
+  assert.equal(exaShort(6046130473192248n), '0.006046');
+  assert.equal(exaShort(1229822102n), '0.000000001229');
+  assert.equal(exaShort(5630897n), '0.00000000000563');
+  assert.equal(exaShort(999999999999999999n), '0.9999');
+  assert.equal(exaShort(12345678901234567890n), '12.34');
+  assert.equal(exaShort(1234567890123456789012n), '1,234');
+  assert.equal(exaShort(12345678n * 10n ** 18n + 9n), '12,345,678');
+  assert.equal(exaShort(1n), '0.000000000000000001');
+  assert.equal(exaShort(0n), '0');
+  // Asked to, the cut goes up instead: for the least amount to type somewhere.
+  assert.equal(exaShort(60461304731922n), '0.00006046');
+  assert.equal(exaShort(60461304731922n, true), '0.00006047');
+  assert.equal(exaShort(6046n * 10n ** 10n, true), '0.00006046');
+  assert.equal(exaShort(999950000000000001n, true), '1');
+  // What is written reads back as the same amount.
+  for (const value of [0n, 1n, 5630897n, 6046130473192248n, 10n ** 18n, (1n << 128n) - 1n]) assert.equal(parseAmount(exa(value)), value);
+
+  // A number that is not an amount (a hashrate, a size in bytes) is shortened with a letter.
   assert.equal(human(999n), '999');
   assert.equal(human(65537n), '65.54k');
   assert.equal(human(4295032833n), '4.295G');

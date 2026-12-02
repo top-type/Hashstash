@@ -1,5 +1,8 @@
 /* hashstash. Ember orange is hashes (the hexagon), crystal blue is stash (the sphere);
-   green is the mint market, violet the non-mint market. */
+   green is the mint market, violet the non-mint market. The orange and the blue are taken
+   from the pictures: the glowing liquid from its bright cells down to its ember, and the
+   crystal spheres from their glints down to their sapphire. Each has a light end, the tone
+   that text is set in, and a deep end; nothing else in this file names an orange or a blue. */
 :root {
   --bg: #07090c;
   --panel: rgba(255, 255, 255, 0.035);
@@ -8,10 +11,12 @@
   --line-strong: rgba(255, 255, 255, 0.2);
   --text: #f1f2f5;
   --muted: #98a1b0;
-  --hash: #ff9a3d;
-  --hash-deep: #ff7a00;
-  --stash: #5cc8ff;
-  --stash-deep: #1fa4f0;
+  --hash-light: #ffb84a;
+  --hash: #ff8a30;
+  --hash-deep: #f0551a;
+  --stash-light: #a8d4ff;
+  --stash: #5a9fff;
+  --stash-deep: #1f6fe6;
   --mint: #6fe3bf;
   --nonmint: #bd9bff;
   --error: #ff9aa5;
@@ -37,8 +42,8 @@ body {
   font: 16px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
   background:
-    radial-gradient(1100px 700px at -10% -10%, rgba(255, 122, 0, 0.17), transparent 60%),
-    radial-gradient(1100px 800px at 110% 110%, rgba(31, 164, 240, 0.17), transparent 60%),
+    radial-gradient(1100px 700px at -10% -10%, color-mix(in srgb, var(--hash-deep) 17%, transparent), transparent 60%),
+    radial-gradient(1100px 800px at 110% 110%, color-mix(in srgb, var(--stash-deep) 17%, transparent), transparent 60%),
     var(--bg);
   background-attachment: fixed;
 }
@@ -59,7 +64,7 @@ a {
 }
 
 a:hover {
-  color: #a9e2ff;
+  color: var(--stash-light);
 }
 
 h1,
@@ -153,7 +158,7 @@ code,
 .brand img {
   width: 42px;
   height: 42px;
-  filter: drop-shadow(0 0 10px rgba(255, 140, 40, 0.45));
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--hash) 45%, transparent));
   transition: transform 0.6s ease;
 }
 
@@ -163,7 +168,7 @@ code,
 
 .brand .h,
 .grad-hash {
-  background: linear-gradient(180deg, #ffd08a, var(--hash-deep));
+  background: linear-gradient(180deg, var(--hash-light), var(--hash-deep));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -171,7 +176,7 @@ code,
 
 .brand .s,
 .grad-stash {
-  background: linear-gradient(180deg, #c8efff, var(--stash-deep));
+  background: linear-gradient(180deg, var(--stash-light), var(--stash-deep));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -465,12 +470,12 @@ main {
 @keyframes breathe {
   0%,
   100% {
-    filter: drop-shadow(0 0 16px rgba(255, 122, 0, 0.35)) drop-shadow(0 0 16px rgba(31, 164, 240, 0.2));
+    filter: drop-shadow(0 0 16px color-mix(in srgb, var(--hash-deep) 35%, transparent)) drop-shadow(0 0 16px color-mix(in srgb, var(--stash-deep) 20%, transparent));
     transform: translateY(0);
   }
 
   50% {
-    filter: drop-shadow(0 0 30px rgba(255, 122, 0, 0.6)) drop-shadow(0 0 30px rgba(31, 164, 240, 0.45));
+    filter: drop-shadow(0 0 30px color-mix(in srgb, var(--hash-deep) 60%, transparent)) drop-shadow(0 0 30px color-mix(in srgb, var(--stash-deep) 45%, transparent));
     transform: translateY(-4px);
   }
 }
@@ -616,7 +621,7 @@ main {
   flex: none;
 }
 
-/* What an amount is counted in: EH after hashes, ES after stash. */
+/* What an amount is counted in: EH after hashes, the word stash after stash. */
 .coin .unit {
   font-size: 0.82em;
   font-weight: 600;
@@ -649,12 +654,12 @@ main {
 
 .coin.hashes svg {
   fill: var(--hash-deep);
-  filter: drop-shadow(0 0 5px rgba(255, 122, 0, 0.7));
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--hash-deep) 70%, transparent));
 }
 
 .coin.stash svg {
   fill: var(--stash-deep);
-  filter: drop-shadow(0 0 5px rgba(31, 164, 240, 0.7));
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--stash-deep) 70%, transparent));
 }
 
 .pill {
@@ -733,28 +738,28 @@ button:disabled {
 button.hash {
   border: none;
   color: #170c02;
-  background: linear-gradient(135deg, #ffc47a, var(--hash-deep));
-  box-shadow: 0 8px 26px rgba(255, 122, 0, 0.32);
+  background: linear-gradient(135deg, var(--hash-light), var(--hash-deep));
+  box-shadow: 0 8px 26px color-mix(in srgb, var(--hash-deep) 32%, transparent);
 }
 
 .button.stash,
 button.stash {
   border: none;
-  color: #021019;
-  background: linear-gradient(135deg, #b9eaff, var(--stash-deep));
-  box-shadow: 0 8px 26px rgba(31, 164, 240, 0.32);
+  color: #041230;
+  background: linear-gradient(135deg, var(--stash-light), var(--stash-deep));
+  box-shadow: 0 8px 26px color-mix(in srgb, var(--stash-deep) 32%, transparent);
 }
 
 .button.hash:hover,
 button.hash:hover {
   color: #170c02;
-  box-shadow: 0 10px 34px rgba(255, 122, 0, 0.5);
+  box-shadow: 0 10px 34px color-mix(in srgb, var(--hash-deep) 50%, transparent);
 }
 
 .button.stash:hover,
 button.stash:hover {
-  color: #021019;
-  box-shadow: 0 10px 34px rgba(31, 164, 240, 0.5);
+  color: #041230;
+  box-shadow: 0 10px 34px color-mix(in srgb, var(--stash-deep) 50%, transparent);
 }
 
 button.small,
@@ -876,8 +881,8 @@ textarea.mono {
 }
 
 .message.warn {
-  border-color: rgba(255, 154, 61, 0.4);
-  background: rgba(255, 154, 61, 0.08);
+  border-color: color-mix(in srgb, var(--hash) 40%, transparent);
+  background: color-mix(in srgb, var(--hash) 8%, transparent);
   color: var(--hash);
 }
 
@@ -984,8 +989,8 @@ dl.facts dd {
 }
 
 .bar.hash > span {
-  background: linear-gradient(90deg, rgba(255, 154, 61, 0.5), var(--hash-deep));
-  box-shadow: 0 0 14px rgba(255, 122, 0, 0.7);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--hash) 50%, transparent), var(--hash-deep));
+  box-shadow: 0 0 14px color-mix(in srgb, var(--hash-deep) 70%, transparent);
 }
 
 .addr {

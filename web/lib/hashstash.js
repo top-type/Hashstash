@@ -565,8 +565,8 @@ export function txId(signedHex) {
 // The chain counts in single hashes, and so does everything a program reads: a
 // transaction, the API, a proof. People read and type amounts in exahashes. One exahash
 // (EH) is 10^18 hashes, the unit hashrate is counted in: a rig doing 100 TH/s for a day
-// has done 8.64 EH, and earns as much. Stash is written the same way, in exastash
-// (ES).
+// has done 8.64 EH, and earns as much. Stash is written at the same scale and has no
+// prefix: one stash is 10^18 of what the chain counts.
 
 /** Decimal places of an amount in exahashes. The last one is a single hash. */
 const EXA_PLACES = 18;

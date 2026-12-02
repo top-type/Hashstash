@@ -106,11 +106,11 @@ function glyph(kind) {
   return svg;
 }
 
-// Amounts are written in exahashes (EH), and stash in exastash (ES): 10^18 of what the
-// chain and its API count in. The lib's exa() writes one to the last hash, exaShort() cuts
+// Hashes are written in exahashes (EH), and stash in stash, with no prefix: each is 10^18
+// of what the chain and its API count in. The lib's exa() writes one to the last hash, exaShort() cuts
 // it to four digits, and parseAmount() reads what is typed, in the same unit.
-const UNIT = { hashes: 'EH', stash: 'ES' };
-const UNIT_NAME = { hashes: 'exahashes', stash: 'exastash' };
+const UNIT = { hashes: 'EH', stash: 'stash' };
+const UNIT_NAME = { hashes: 'exahashes', stash: 'stash' };
 
 /** An amount in a line of text: four digits and its unit, with every digit on hover. */
 const amount = (value, kind) => h('span', { title: `${exa(value)} ${UNIT_NAME[kind]}` }, `${exaShort(value)} ${UNIT[kind]}`);
@@ -575,7 +575,7 @@ function tiedUp(a) {
           ' and ',
           stash(l.stash),
           ' locked',
-          h('div', { class: 'hint' }, ['mint', 'nonmint'].flatMap((side) => [BigInt(l.bids[side]) > 0n ? `bid for ${exaShort(l.bids[side])} ES in ${marketName(side)}. ` : '', BigInt(l.offers[side]) > 0n ? `offer of ${exaShort(l.offers[side])} ES in ${marketName(side)}. ` : ''])),
+          h('div', { class: 'hint' }, ['mint', 'nonmint'].flatMap((side) => [BigInt(l.bids[side]) > 0n ? `bid for ${exaShort(l.bids[side])} stash in ${marketName(side)}. ` : '', BigInt(l.offers[side]) > 0n ? `offer of ${exaShort(l.offers[side])} stash in ${marketName(side)}. ` : ''])),
         ),
       ),
     ],
@@ -601,7 +601,7 @@ function walletBody(a, status) {
 /** And what it keeps behind "More": the whole numbers, the rent in full, and the account's history. */
 function walletMore(a, status) {
   const rent = rentInFull(a, status);
-  return facts([['Hashes', `${exa(a.hashes)} EH`], ['Stash', `${exa(a.stash)} ES`], rent && ['Rent', rent], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')]]);
+  return facts([['Hashes', `${exa(a.hashes)} EH`], ['Stash', `${exa(a.stash)} stash`], rent && ['Rent', rent], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')]]);
 }
 
 function accountView(root, address) {
@@ -698,7 +698,7 @@ function orderForms(p) {
       actionForm({
         label: 'Buy stash',
         kind: 'hash',
-        fields: h('div', { class: 'fields' }, field('Market', market()), field('Exastash', amountInput('stash', `at ${p.price} hashes per stash`))),
+        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash', `at ${p.price} hashes per stash`))),
         run: async (form) => sent(await send({ type: 'bid', proposal: p.id, key: p.key, auction: form.auction.value, stash: parseAmount(form.stash.value) })),
       }),
     ),
@@ -709,7 +709,7 @@ function orderForms(p) {
       actionForm({
         label: 'Sell stash',
         kind: 'stash',
-        fields: h('div', { class: 'fields' }, field('Market', market()), field('Exastash', amountInput('stash', `at ${p.price} hashes per stash`))),
+        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash', `at ${p.price} hashes per stash`))),
         run: async (form) => sent(await send({ type: 'offer', proposal: p.id, key: p.key, auction: form.auction.value, stash: parseAmount(form.stash.value) })),
       }),
     ),

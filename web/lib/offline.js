@@ -156,15 +156,15 @@ export function describeRequest(request) {
   if (tx.type === 'transfer') does.push(`Send ${exa(tx.amount)} EH to ${tx.to}`);
   else if (tx.type === 'pot') does.push(`Pay ${exa(tx.amount)} EH into the pot${tx.memo ? `, with the memo ${tx.memo}` : ''}`);
   else if (tx.type === 'propose') {
-    does.push(`Enter a proposal: raise ${exa(tx.raise)} EH by minting ${exa(tx.mint)} ES, ${price(tx.raise, tx.mint)} hashes per stash`);
+    does.push(`Enter a proposal: raise ${exa(tx.raise)} EH by minting ${exa(tx.mint)} stash, ${price(tx.raise, tx.mint)} hashes per stash`);
     for (const p of tx.payments) does.push(`If the mint wins, pay ${exa(p.amount)} EH to ${p.to}`);
     if (tx.burn > 0n) does.push(`If the mint wins, burn ${exa(tx.burn)} EH`);
     for (const s of tx.steps) does.push(s.direction === 'up' ? `If the mint wins, raise the ${PARAMETER[s.param]} by half` : `If the mint wins, halve the ${PARAMETER[s.param]}`);
     if (tx.memo) does.push(`Attach the memo ${tx.memo}`);
     does.push(`Back it with ${exa(tx.backing)} EH`);
   } else if (tx.type === 'back') does.push(`Back proposal ${tx.proposal} with ${exa(tx.amount)} EH`);
-  else if (tx.type === 'bid') does.push(`Bid for ${exa(tx.stash)} ES in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
-  else does.push(`Offer ${exa(tx.stash)} ES for sale in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
+  else if (tx.type === 'bid') does.push(`Bid for ${exa(tx.stash)} stash in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
+  else does.push(`Offer ${exa(tx.stash)} stash for sale in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
   return {
     does,
     facts: [

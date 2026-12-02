@@ -20,11 +20,11 @@ import { sha256 } from '../src/util.js';
 import { hashHeader, meetsTarget, bitsToTarget } from '../src/pow.js';
 
 const run = promisify(execFile);
-// The command line takes and prints amounts in exahashes (EH), and stash in exastash (ES).
+// The command line takes and prints hashes in exahashes (EH), and stash in stash at the same scale.
 // These chains run on a few hundred hashes, so eh(300) types 300 hashes that way, and
-// EH(300) and ES(300) are how the command line prints as much.
+// EH(300) and STASH(300) are how the command line prints as much.
 const EH = (hashes) => `${eh(hashes)} EH`;
-const ES = (stash) => `${eh(stash)} ES`;
+const STASH = (stash) => `${eh(stash)} stash`;
 /** A line of output: its label, some space, and this text. */
 const row = (label, text) => new RegExp(`${esc(label)}\\s+${esc(text)}`);
 // The command line as it is, given the small numbers of the chain a test runs (see test-support/cli.js).
@@ -127,9 +127,9 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     mine(address.alice); // height 2: each block credited her 256 hashes and 256 stash
     let out = await cli('alice', 'balance');
     assert.match(out, row('hashes', EH(512)));
-    assert.match(out, row('stash', ES(512)));
-    assert.match(await cli('alice', 'status'), new RegExp(`next block\\s+difficulty \\S+ reward ${esc(EH(256))} and ${esc(ES(256))}`));
-    assert.match(await cli('alice', 'status'), row('stash', `${ES(512)} in existence`));
+    assert.match(out, row('stash', STASH(512)));
+    assert.match(await cli('alice', 'status'), new RegExp(`next block\\s+difficulty \\S+ reward ${esc(EH(256))} and ${esc(STASH(256))}`));
+    assert.match(await cli('alice', 'status'), row('stash', `${STASH(512)} in existence`));
     assert.equal((await get('/status')).nextBlock.stash, '256');
     assert.equal((await get('/block/2')).stash, '256');
 
@@ -142,14 +142,14 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.match(await cli('alice', 'balance', address.bob), row('hashes', EH(12)));
     out = await cli('alice', 'balance');
     assert.match(out, row('hashes', EH(198)));
-    assert.match(out, row('stash', ES(512)));
+    assert.match(out, row('stash', STASH(512)));
 
     // --- The competition: enter a proposal and back it.
     const terms = ['--raise', eh(200), '--price', '2', '--pay', `${address.bob}:${eh(150)}`, '--burn', eh(50)];
     assert.match(await fails('alice', 'propose', ...terms), said(`--backing N (at least ${EH(1)} right now)`));
     assert.match(await fails('alice', 'propose', '--raise', eh(200), '--price', '2', '--pay', `${address.bob}:${eh(150)}`, '--backing', eh(20)), /whole raise/);
     out = await cli('alice', 'propose', ...terms, '--backing', eh(20));
-    assert.match(out, said(`raise ${EH(200)} by minting ${ES(100)}, backed with ${EH(20)}`));
+    assert.match(out, said(`raise ${EH(200)} by minting ${STASH(100)}, backed with ${EH(20)}`));
     assert.match(await fails('carol', 'back', '1', '--hashes', eh(5)), /no such proposal/); // not mined yet
     mine(); // height 4: proposal 1 is in the running and leads
     out = await cli('alice', 'proposals');
@@ -167,27 +167,27 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     out = await cli('alice', 'proposals');
     assert.match(out, /proposal 1: under consideration/);
     // A 2-hash transaction fee was split earlier: 1 to the miner, 1 to the pot, which is now part of this fee.
-    assert.match(out, said(`fee ${EH(51)} (${EH(1)} of it from the pot): bids for ${ES(25)} in both auctions; what it buys is burned, and so is what it does not spend`));
+    assert.match(out, said(`fee ${EH(51)} (${EH(1)} of it from the pot): bids for ${STASH(25)} in both auctions; what it buys is burned, and so is what it does not spend`));
     assert.match(out, /non-mint is leading since block 5; locks in at block 7/); // the fee bids, nobody offers
     assert.match(out, /no proposals are competing/);
     assert.match(await fails('carol', 'back', '1', '--hashes', eh(1)), /under consideration; this needs a proposal that is competing/);
 
     // --- The two auctions.
-    assert.match(await cli('carol', 'bid', '1', 'mint', '--hashes', eh(200)), said(`bid for ${ES(100)}`));
-    assert.match(await cli('alice', 'offer', '1', 'nonmint', '--stash', eh(30)), said(`offered ${ES(30)}`));
+    assert.match(await cli('carol', 'bid', '1', 'mint', '--hashes', eh(200)), said(`bid for ${STASH(100)}`));
+    assert.match(await cli('alice', 'offer', '1', 'nonmint', '--stash', eh(30)), said(`offered ${STASH(30)}`));
     assert.match(await fails('bob', 'bid', '1', 'mint', '--stash', eh(50)), /not enough hashes/);
     mine(); // height 6: holders offer more into non-mint than is bid there, so mint leads
     out = await cli('alice', 'proposal', '1');
     assert.match(out, /mint is leading since block 6; locks in at block 8/);
-    assert.match(out, row('mint auction', `${ES(125)} bid for ${ES(100)} on sale`));
-    assert.match(out, row('non-mint auction', `${ES(25)} bid for ${ES(30)} offered: not filled`));
+    assert.match(out, row('mint auction', `${STASH(125)} bid for ${STASH(100)} on sale`));
+    assert.match(out, row('non-mint auction', `${STASH(25)} bid for ${STASH(30)} offered: not filled`));
     assert.match(out, row(`backer ${address.alice}`, EH(20)));
     assert.match(out, row(`backer ${address.carol}`, EH(30)));
-    assert.match(out, new RegExp(`bid\\s+mint\\s+${address.carol}\\s+${esc(ES(100))}`));
-    assert.match(out, new RegExp(`offer\\s+nonmint\\s+${address.alice}\\s+${esc(ES(30))}`));
+    assert.match(out, new RegExp(`bid\\s+mint\\s+${address.carol}\\s+${esc(STASH(100))}`));
+    assert.match(out, new RegExp(`offer\\s+nonmint\\s+${address.alice}\\s+${esc(STASH(30))}`));
     out = await cli('carol', 'balance');
     assert.match(out, row('hashes', EH(70)));
-    assert.match(out, said(`locked in proposal 1: ${EH(200)}, ${ES(0)}`));
+    assert.match(out, said(`locked in proposal 1: ${EH(200)}, ${STASH(0)}`));
     mine();
     mine(); // height 8: mint locks in
 
@@ -216,7 +216,7 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.match(out, /governance\s+nothing under consideration, 0 competing/);
     out = await cli('alice', 'proposals', '--all');
     assert.match(out, /proposal 1: minted/);
-    assert.match(out, said(`${ES(100)} sold, ${ES(100)} minted, ${ES(20)} bought by the fee and burned`));
+    assert.match(out, said(`${STASH(100)} sold, ${STASH(100)} minted, ${STASH(20)} bought by the fee and burned`));
 
     // --- The next round: two proposals compete, the better-backed one is taken up, the other is refunded.
     await cli('bob', 'propose', '--raise', eh(20), '--price', '1', '--burn', eh(20), '--backing', eh(10));
@@ -236,7 +236,7 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     out = await cli('carol', 'proof');
     assert.match(out, /as of\s+block 11\b/);
     assert.match(out, row('hashes', EH(70))); // 110, less the 40 she put behind proposal 3
-    assert.match(out, row('stash', ES(80)));
+    assert.match(out, row('stash', STASH(80)));
     // It says what it checked, how much work stands behind it, and what it could not check.
     assert.match(out, /checked here: block 11 \([0-9a-f]{64}\) commits to these balances, and its header carries proof of work/);
     assert.match(out, new RegExp(`of difficulty \\S+: about ${esc(EH(256))} of work`));
@@ -336,7 +336,7 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     await h.restart();
     assert.equal(h.node.chain.tip.height, 11);
     assert.equal(digest(h.node.chain.state), before);
-    assert.match(await cli('carol', 'balance'), row('stash', ES(80)));
+    assert.match(await cli('carol', 'balance'), row('stash', STASH(80)));
     out = await cli('alice', 'proposals', '--all');
     assert.match(out, /proposal 3: under consideration/);
     assert.match(out, /proposal 1: minted/);
@@ -579,7 +579,7 @@ test('rent, the pot and a parameter step through the CLI and API', async () => {
     assert.equal(BigInt(open.fee), 20n + BigInt(open.pot)); // the backing and the pot are one fee
     assert.equal(open.feeBidsFor, open.fee); // at 1 hash per stash
     assert.equal((await get('/status')).pot, '0');
-    assert.match(await cli('alice', 'proposal', '1'), said(`fee ${EH(open.fee)} (${EH(open.pot)} of it from the pot): bids for ${ES(open.feeBidsFor)} in both auctions`));
+    assert.match(await cli('alice', 'proposal', '1'), said(`fee ${EH(open.fee)} (${EH(open.pot)} of it from the pot): bids for ${STASH(open.feeBidsFor)} in both auctions`));
 
     // Holders offer more into non-mint than the fee bids for there, and the mint is covered.
     await cli('alice', 'offer', '1', 'nonmint', '--stash', eh(BigInt(open.feeBidsFor) + 1n));
@@ -686,7 +686,7 @@ test('rent, the pot and a parameter step through the CLI and API', async () => {
     assert.equal(owing.rentOwed, '5');
     assert.equal(BigInt(owing.stash), BigInt(alice.stash) - 5n);
     assert.deepEqual(owing.locked.map((l) => [l.proposal, l.stash, l.offers.mint, l.offers.nonmint]), [[second, '5', '5', '5']]);
-    assert.match(await cli('alice', 'balance'), said(`locked in proposal ${second}: ${EH(0)}, ${ES(5)}`));
+    assert.match(await cli('alice', 'balance'), said(`locked in proposal ${second}: ${EH(0)}, ${STASH(5)}`));
     for (let i = 0; i < 4; i++) mine(); // 26. Non-mint locked in at 25, under the window of 3: the fee bought her 5 stash and burned it.
     sale = await get(`/proposal/${second}`);
     assert.equal(sale.status, 'rejected');

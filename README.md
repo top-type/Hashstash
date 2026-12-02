@@ -269,7 +269,7 @@ What has been verified: header hashing against Bitcoin's genesis block and block
 
 Rent and fees destroy nothing by themselves. Rent and the pot's part of every fee collect in the pot, which becomes part of the next proposal's fee.
 
-Amounts are written in exahashes (EH). One exahash is 10^18 hashes, the unit hashrate is counted in: a rig doing 100 TH/s for a day has done 8.64 EH, and earns as much. Stash is written the same way, in exastash (ES). The site, the cold signer and the command line all show amounts this way and take them this way: `1.5` is 1.5 EH, and eighteen decimal places reach a single hash. The chain itself counts in single hashes, and so does everything a program reads: a transaction, the API, a proof.
+Amounts are written in exahashes (EH). One exahash is 10^18 hashes, the unit hashrate is counted in: a rig doing 100 TH/s for a day has done 8.64 EH, and earns as much. Stash is written at the same scale and has no prefix: one stash is 10^18 of the units the chain counts, so a block that mints 1 EH credits 1 stash to begin with. The site, the cold signer and the command line all show amounts this way and take them this way: `1.5` is 1.5 EH, or 1.5 stash, and eighteen decimal places reach a single hash. The chain itself counts in single hashes, and so does everything a program reads: a transaction, the API, a proof.
 
 ## Ledger and state commitment
 
@@ -318,7 +318,7 @@ Once a proposal is under consideration:
 
 ```
 node src/cli.js bid 1 mint --hashes 50          # commit 50 EH to buy if the mint happens
-node src/cli.js offer 1 nonmint --stash 10      # sell 10 ES at this price if it does not
+node src/cli.js offer 1 nonmint --stash 10      # sell 10 stash at this price if it does not
 node src/cli.js proposal 1
 ```
 

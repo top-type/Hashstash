@@ -21,10 +21,10 @@ import { targetToBits, bitsToTarget, work, hashHeader } from '../src/pow.js';
 import { audit, rentPerBlock } from '../src/consensus.js';
 
 const say = (line = '') => console.log(line);
-// Amounts are written in exahashes and exastash, as everywhere. This chain is mined by one
+// Hashes are written in exahashes and stash in stash, as everywhere. This chain is mined by one
 // CPU, so they are small ones.
 const eh = (n) => `${exa(n)} EH`;
-const es = (n) => `${exa(n)} ES`;
+const asStash = (n) => `${exa(n)} stash`;
 
 // Measure this machine so the demo chain produces a block every second or two.
 function measureHashrate() {
@@ -92,13 +92,13 @@ function table(names) {
   say(`     ${'name'.padEnd(7)} ${'hashes'.padEnd(25)} stash`);
   for (const name of names) {
     const a = balance(name);
-    say(`     ${name.padEnd(7)} ${eh(a.hashes).padEnd(25)} ${es(a.stash)}`);
+    say(`     ${name.padEnd(7)} ${eh(a.hashes).padEnd(25)} ${asStash(a.stash)}`);
   }
 }
 
 let quiet = false;
 chain.on('block', (b) => {
-  if (!quiet) say(`   block ${String(b.height).padStart(2)}  +${eh(b.reward)} and +${es(b.stash)} to ${nameOf(b.minerId)}  (the work its target is expected to take: ${eh(work(bitsToTarget(b.bits)))})`);
+  if (!quiet) say(`   block ${String(b.height).padStart(2)}  +${eh(b.reward)} and +${asStash(b.stash)} to ${nameOf(b.minerId)}  (the work its target is expected to take: ${eh(work(bitsToTarget(b.bits)))})`);
 });
 
 /** Enters a proposal into the competition and returns its number. */
@@ -134,7 +134,7 @@ try {
   say();
   say('2. Stash. Each block credited Alice as much stash as hashes.');
   quiet = true;
-  say(`   Stash supply: ${es(chain.state.stashSupply)}, all of it hers. Hashes mined: ${eh(chain.state.minted)}.`);
+  say(`   Stash supply: ${asStash(chain.state.stashSupply)}, all of it hers. Hashes mined: ${eh(chain.state.minted)}.`);
   await transact('Alice', { type: 'transfer', to: people.Carol.id, amount: (balance('Alice').hashes * 4n) / 10n });
   say('   Alice also sends hashes to Carol. Being sent hashes gives nobody stash: it comes from mining and from the two auctions.');
   table(['Alice', 'Bob', 'Carol', 'Dave']);
@@ -187,7 +187,7 @@ try {
 
   say();
   say('5. Under consideration: two conditional auctions at 2 hashes per stash.');
-  say(`   The fee bids for ${es(p1.feeStash)} in both. With nothing offered, non-mint is filled and leads: the status quo is the default.`);
+  say(`   The fee bids for ${asStash(p1.feeStash)} in both. With nothing offered, non-mint is filled and leads: the status quo is the default.`);
   const before1 = { carol: balance('Carol'), dave: balance('Dave').hashes, burned: chain.state.burned, supply: chain.state.stashSupply, height: chain.tip.height };
   /** Stash the blocks after `height` credited their miners. */
   const creditedSince = (height) => {
@@ -198,16 +198,16 @@ try {
   const rentShare = () => params.rentDivisor * 2 ** chain.state.steps.rent.halve; // the rent is the block reward divided by this
   const offered = p1.feeStash * 2n;
   await transact('Alice', { type: 'offer', proposal: first, key: p1.key, auction: 'nonmint', stash: offered });
-  say(`   Alice offers ${es(offered)} in the non-mint auction: more than is bid for there, so it is no longer filled.`);
+  say(`   Alice offers ${asStash(offered)} in the non-mint auction: more than is bid for there, so it is no longer filled.`);
   await transact('Carol', { type: 'bid', proposal: first, key: p1.key, auction: 'mint', stash: mint });
-  say(`   Carol bids for ${es(mint)} in the mint auction. With the fee's bid it is filled, and mint leads.`);
+  say(`   Carol bids for ${asStash(mint)} in the mint auction. With the fee's bid it is filled, and mint leads.`);
   const shareBefore = rentShare();
   const done1 = await decided(first);
   say(`   Block ${done1.resolved}: proposal ${first} is ${done1.status}.`);
-  say(`   ${es(done1.result.stashMinted)} minted. Carol got ${es(balance('Carol').stash - before1.carol.stash)} of it.`);
-  say(`   The fee bought the other ${es(done1.result.stashBurned)} for ${eh(done1.result.feeSpent)}, and that stash was burned.`);
+  say(`   ${asStash(done1.result.stashMinted)} minted. Carol got ${asStash(balance('Carol').stash - before1.carol.stash)} of it.`);
+  say(`   The fee bought the other ${asStash(done1.result.stashBurned)} for ${eh(done1.result.feeSpent)}, and that stash was burned.`);
   say(`   The ${eh(done1.result.feeBurned)} of the fee that bought nothing was burned too.`);
-  say(`   Dave was paid ${eh(done1.result.paidByInstruction)}. Stash supply: ${es(before1.supply)} -> ${es(chain.state.stashSupply)}, of which ${es(creditedSince(before1.height))} is what the blocks since credited their miner.`);
+  say(`   Dave was paid ${eh(done1.result.paidByInstruction)}. Stash supply: ${asStash(before1.supply)} -> ${asStash(chain.state.stashSupply)}, of which ${asStash(creditedSince(before1.height))} is what the blocks since credited their miner.`);
   if (chain.state.stashSupply !== before1.supply + creditedSince(before1.height) + done1.result.stashMinted - done1.result.stashBurned) {
     throw new Error('demo check failed: the stash supply should be what was credited and minted, less what was burned');
   }
@@ -225,15 +225,15 @@ try {
   const second = await enter('Carol', { raise, mint, burn: raise, payments: [], steps: [], backing: backing2 });
   say(`   Proposal ${second} (Carol): raise ${eh(raise)} at 2 hashes per stash and burn it. Backed with ${eh(backing2)}.`);
   const p2 = await consider(second);
-  say(`   Block ${p2.takenUp}: it is taken under consideration. Its fee of ${eh(p2.fee)}, ${eh(p2.pot)} of it from the pot, bids for ${es(p2.feeStash)} in both auctions.`);
+  say(`   Block ${p2.takenUp}: it is taken under consideration. Its fee of ${eh(p2.fee)}, ${eh(p2.pot)} of it from the pot, bids for ${asStash(p2.feeStash)} in both auctions.`);
   const before2 = { supply: chain.state.stashSupply, burned: chain.state.burned, height: chain.tip.height };
   const selling = p2.feeStash / 2n;
   await transact('Alice', { type: 'offer', proposal: second, key: p2.key, auction: 'nonmint', stash: selling });
-  say(`   Alice offers ${es(selling)} in the non-mint auction. That is within what is bid there, so non-mint stays filled.`);
+  say(`   Alice offers ${asStash(selling)} in the non-mint auction. That is within what is bid there, so non-mint stays filled.`);
   const done2 = await decided(second);
   say(`   Block ${done2.resolved}: proposal ${second} is ${done2.status}. Nothing is minted and no instruction runs.`);
-  say(`   The fee bought Alice's ${es(done2.result.stashBurned)} for ${eh(done2.result.feeSpent)} and burned it.`);
-  say(`   Stash supply: ${es(before2.supply)} -> ${es(chain.state.stashSupply)}: ${es(creditedSince(before2.height))} credited by the blocks since, ${es(selling)} burned. The rest of the fee, ${eh(done2.result.feeBurned)}, was burned.`);
+  say(`   The fee bought Alice's ${asStash(done2.result.stashBurned)} for ${eh(done2.result.feeSpent)} and burned it.`);
+  say(`   Stash supply: ${asStash(before2.supply)} -> ${asStash(chain.state.stashSupply)}: ${asStash(creditedSince(before2.height))} credited by the blocks since, ${asStash(selling)} burned. The rest of the fee, ${eh(done2.result.feeBurned)}, was burned.`);
   if (done2.status !== 'rejected' || chain.state.stashSupply !== before2.supply + creditedSince(before2.height) - selling) {
     throw new Error('demo check failed: the second proposal should have lost to the status quo');
   }

@@ -94,12 +94,12 @@ test('a request reads back as what was written, and says what it does in words',
     assert.deepEqual(facts.map(([name]) => name), ['Fee', 'From', 'Transaction number', 'Chain']);
   }
   const words = (fields) => describeRequest(readRequest(makeRequest(fields, from, CHAIN))).does;
-  // Amounts are shown in exahashes (EH) and exastash (ES), to the last hash: a request
+  // Hashes are shown in exahashes (EH) and stash in stash, to the last unit: a request
   // carries them as whole numbers of single hashes, and the signer writes them as people read them.
   assert.deepEqual(words(SAMPLES[0]), [`Send 123456789012.34567890123456789 EH to ${encodeAddress('hash', other('bob'))}`]);
   assert.deepEqual(words(SAMPLES[2]), [`Pay 0.000000000000000001 EH into the pot, with the memo ${'ab'.repeat(32)}`]);
   assert.deepEqual(words(SAMPLES[3]), [
-    'Enter a proposal: raise 0.0000000000001 EH by minting 0.00000000000005 ES, 2 hashes per stash',
+    'Enter a proposal: raise 0.0000000000001 EH by minting 0.00000000000005 stash, 2 hashes per stash',
     `If the mint wins, pay ${eh(35000)} EH to ${encodeAddress('hash', other('carol'))}`,
     `If the mint wins, pay ${eh(25000)} EH to ${encodeAddress('hash', other('dave'))}`,
     `If the mint wins, burn ${eh(40000)} EH`,
@@ -114,8 +114,8 @@ test('a request reads back as what was written, and says what it does in words',
   assert.deepEqual(words(SAMPLES[4]).slice(1), [`If the mint wins, burn ${eh(7)} EH`, `Attach the memo ${'cd'.repeat(32)}`, `Back it with ${eh(1)} EH`]);
   assert.ok(!words(SAMPLES[3]).some((line) => /memo/.test(line)));
   assert.deepEqual(words(SAMPLES[5]), [`Back proposal 4 with ${eh(777)} EH`]);
-  assert.deepEqual(words(SAMPLES[6]), [`Bid for ${eh(60000)} ES in the mint market of proposal 4`]);
-  assert.deepEqual(words(SAMPLES[7]), ['Offer 0.000000000000000001 ES for sale in the non-mint market of proposal 4']);
+  assert.deepEqual(words(SAMPLES[6]), [`Bid for ${eh(60000)} stash in the mint market of proposal 4`]);
+  assert.deepEqual(words(SAMPLES[7]), ['Offer 0.000000000000000001 stash for sale in the non-mint market of proposal 4']);
   // And an amount of the size people hold reads the way the site shows it.
   assert.deepEqual(words({ ...SAMPLES[0], amount: 1500000000000000000n }), [`Send 1.5 EH to ${encodeAddress('hash', other('bob'))}`]);
   assert.deepEqual(describeRequest(readRequest(makeRequest({ ...SAMPLES[0], fee: 12092260946n }, from, CHAIN))).facts[0], ['Fee', '0.000000012092260946 EH']);

@@ -79,7 +79,7 @@ const compact = (value) => (BigInt(value) < 100000n ? full(value) : human(BigInt
  * hexagons that are always on the move, stash is heavy blue stone that stays where it is.
  * Browsers keep a picture for a day, so the number goes up when pictures are replaced.
  */
-const picture = (name) => `art/${name}.webp?v=3`;
+const picture = (name) => `art/${name}.webp?v=4`;
 
 /** The mark of a coin: a hexagon for hashes, a sphere for stash. */
 function glyph(kind) {

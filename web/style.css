@@ -372,27 +372,33 @@ main {
   text-shadow: 0 2px 24px rgba(0, 0, 0, 0.8);
 }
 
+/* The pictures share one idea. Hashes are a glowing liquid, always moving; stash is the same
+   stuff gone cold, a few still spheres of blue crystal; an account is a plain stone bowl. Each
+   banner is placed so that both show. */
 .banner.wallet {
-  background-image: url('art/wallet.webp?v=2');
-  /* Low enough to show the hashes streaming past the vault door, not only the stash inside. */
-  background-position: center 72%;
+  background-image: url('art/wallet.webp?v=4');
+  /* The bowl with its three spheres, the stream coming in and the stream going out. */
+  background-position: center 52%;
   min-height: 210px;
 }
 
 .banner.governance {
-  background-image: url('art/governance.webp?v=3');
-  /* Low enough to show the stash coming out of the crucible as well as the hashes going in. */
-  background-position: center 60%;
+  background-image: url('art/governance.webp?v=4');
+  /* The two pools, across the curves where the liquid sets into spheres. */
+  background-position: center 48%;
   min-height: 230px;
 }
 
 .banner.explorer {
-  background-image: url('art/explorer.webp');
+  background-image: url('art/explorer.webp?v=4');
+  /* High enough to show the newest layer, still liquid, on top of the cold ones. */
+  background-position: center 22%;
 }
 
 .banner.mine {
-  background-image: url('art/mining.webp');
-  background-position: center 40%;
+  background-image: url('art/mining.webp?v=4');
+  /* Low enough to show the first sphere setting where the liquid gathers. */
+  background-position: center 80%;
 }
 
 .hero {
@@ -403,7 +409,9 @@ main {
   min-height: 480px;
   display: flex;
   align-items: center;
-  background: #0b0d11 url('art/hero.webp?v=3') right 62% / cover no-repeat;
+  /* Where the picture is wider than the frame, 56% across keeps the shore in it, with the river
+     on one side and the stash on the other. */
+  background: #0b0d11 url('art/hero.webp?v=4') 56% 62% / cover no-repeat;
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
 }
 
@@ -412,7 +420,7 @@ main {
   position: absolute;
   inset: 0;
   /* Dark behind the words, but not so dark that the river of hashes on the left disappears:
-     the picture is that river cooling into stash. */
+     the picture is that river, the shore where it sets, and the stash at rest beyond it. */
   background:
     linear-gradient(90deg, rgba(7, 9, 12, 0.82) 0%, rgba(7, 9, 12, 0.5) 30%, rgba(7, 9, 12, 0.12) 55%, rgba(7, 9, 12, 0) 75%),
     linear-gradient(180deg, rgba(7, 9, 12, 0.5) 0%, rgba(7, 9, 12, 0) 45%);
@@ -1047,7 +1055,7 @@ footer a:hover {
 
   .hero {
     min-height: 0;
-    background-position: 70% center;
+    background-position: 58% center;
   }
 
   .hero .inner {

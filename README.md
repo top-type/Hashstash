@@ -171,7 +171,7 @@ A block's body is matched to its header by the merkle root of its transactions. 
 
 The files in [web](web) are the whole site: no build step and nothing loaded from anywhere else. A node serves them itself, next to its API, so `http://127.0.0.1:8442/` is the site of the node you run.
 
-- **Wallet.** Three ways in: make a new key, open a key you have, or watch an address without any key. It shows the address, its hashes and stash, what rent it pays and what it owes, and sends hashes or pays into the pot. A key is created and kept in the browser and signs there; the node only ever receives signed transactions. The site asks before it removes a key or puts anything else in its place. A key from the site and a `wallet.json` from the command line are the same thing, and each opens in the other.
+- **Wallet.** Three ways in: make a new key, open a key you have, or watch an address without any key. It shows the address, its hashes and stash and how long its rent is covered (or what it owes), and sends hashes. The rest is behind "More": the whole balances, the rent in full, paying into the pot, and broadcasting a transaction signed elsewhere. A key is created and kept in the browser and signs there; the node only ever receives signed transactions. The site asks before it removes a key or puts anything else in its place. A key from the site and a `wallet.json` from the command line are the same thing, and each opens in the other.
 - **Governance.** The proposal under consideration with its two markets, the competition, forms to enter a proposal, back one, bid and offer, and what past proposals decided.
 - **Explorer.** Recent blocks, any block with its transactions, any address, and the transactions waiting for a block.
 - **Mine.** The pool address and username to put in a miner, the difficulty and what a block pays.
@@ -185,7 +185,7 @@ For hashes and stash that should never have their key on a computer that is onli
 - **The cold signer** is [web/cold.html](web/cold.html), linked from the site as "cold signer". It is one file with everything inside it, it works with no network, and its own policy forbids it any connection. Save it and open the saved file on a computer that is offline.
 - **The key is a passphrase.** The cold signer's key is SHA-256 of the passphrase's UTF-8 text, exactly as typed: capitals, spaces and every character count. Typing the passphrase shows the address. Nothing is stored; the same passphrase gives the same key every time. Anyone who guesses the passphrase has the key, so it has to be long and unguessable.
 - **Watch only.** Give the site's wallet that address under "Watch only". It then shows the balances like any wallet, and everything it can do (send, pay into the pot, propose, back, bid, offer) opens a request instead of signing.
-- **Signing.** Paste the request into the cold signer. It shows in words exactly what the transaction does, and signs only a request written for its own address. Paste the signed transaction back into the site, which broadcasts it. "Broadcast" in the wallet takes any signed transaction.
+- **Signing.** Paste the request into the cold signer. It shows in words exactly what the transaction does, and signs only a request written for its own address. Paste the signed transaction back into the site, which broadcasts it. "Broadcast", under "More" in the wallet, takes any signed transaction.
 
 What travels between the two ([web/lib/offline.js](web/lib/offline.js)):
 

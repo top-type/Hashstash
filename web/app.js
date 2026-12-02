@@ -311,10 +311,10 @@ const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash
 // ---------------------------------------------------------------------------
 // Home
 
+// The first page says what this is and where to go. How things work is on the page where they
+// are used: mining numbers on Mine, how a proposal is decided on Governance.
 function homeView(root) {
   const stats = h('div', { class: 'grid stats' });
-  const lead = h('span', null, '36');
-  const window_ = h('span', null, '36');
   const artCard = (name, title, tone, text) => h('div', { class: 'card flat' }, h('img', { class: 'art', src: picture(name), alt: '', loading: 'lazy' }), h('div', { class: 'body' }, h('h2', { class: tone }, title), h('p', { class: 'muted' }, text)));
   root.append(
     h(
@@ -328,7 +328,7 @@ function homeView(root) {
           { class: 'inner' },
           h('img', { class: 'emblem', src: 'logo-512.png', alt: '' }),
           h('h1', null, h('span', null, h('span', { class: 'grad-hash' }, 'Hashes'), ' to spend.'), h('br'), h('span', null, h('span', { class: 'grad-stash' }, 'Stash'), ' to hold.')),
-          h('p', null, 'Mined like Bitcoin. Governed by two markets.'),
+          h('p', null, 'Mined like Bitcoin. Governed by futarchy.'),
           h('div', { class: 'row' }, h('a', { class: 'button hash', href: '#/wallet' }, 'Open a wallet'), h('a', { class: 'button stash', href: '#/mine' }, 'Mine it')),
         ),
       ),
@@ -336,9 +336,9 @@ function homeView(root) {
       h(
         'div',
         { class: 'grid three' },
-        artCard('hashes', 'Hashes', 'grad-hash', 'One hash is minted for every hash a block is expected to take. Supply is work.'),
-        artCard('stash', 'Stash', 'grad-stash', 'A block credits its miner stash too: as much as hashes, unless proposals have changed it. A winning proposal mints more. It never moves except through the two markets.'),
-        artCard('mining', 'Mining', '', "Bitcoin's SHA-256, over Stratum. An ASIC mines it by changing its pool address."),
+        artCard('hashes', 'Hashes', 'grad-hash', 'One for every hash of work.'),
+        artCard('stash', 'Stash', 'grad-stash', 'Mined with them, or bought when a proposal is decided. It cannot be sent.'),
+        artCard('mining', 'Mining', '', 'Point a Bitcoin ASIC at it.'),
       ),
       h(
         'section',
@@ -347,46 +347,29 @@ function homeView(root) {
         h(
           'div',
           { class: 'body stack' },
-          h('h2', null, 'One proposal at a time, decided by two markets'),
-          h(
-            'div',
-            { class: 'steps' },
-            h('div', null, h('h3', null, 'Competition'), h('p', null, 'Back proposals with hashes. The one that leads for ', lead, ' blocks is taken up.')),
-            h('div', null, h('h3', null, 'Two markets'), h('p', null, h('span', { class: 'mint' }, 'Mint'), ' sells fresh stash at the proposal’s price. ', h('span', { class: 'nonmint' }, 'Non-mint'), ' sells only what holders offer.')),
-            h('div', null, h('h3', null, 'Status quo first'), h('p', null, 'Non-mint wins if it fills. Otherwise mint, if it fills. The leader must hold ', window_, ' blocks.')),
-            h('div', null, h('h3', null, 'Buy and burn'), h('p', null, 'The winning backing and the pot bid in both markets. What they buy is burned.')),
-          ),
+          h('h2', null, 'One proposal at a time'),
+          h('p', { class: 'muted' }, 'Proposals compete for backing. The leader is put to the market, and passes only if buyers take the stash it mints at its price.'),
           h('div', { class: 'row' }, h('a', { class: 'button', href: '#/governance' }, 'Proposals')),
         ),
       ),
       h(
         'div',
         { class: 'grid two' },
-        h('div', { class: 'card flat' }, h('img', { class: 'art wide', src: picture('rent'), alt: '', loading: 'lazy' }), h('div', { class: 'body' }, h('h2', null, 'Rent'), h('p', { class: 'muted' }, 'Every account pays every block. One that cannot pay is deleted. One that holds stash owes instead, and sells just enough at the next proposal.'))),
-        h('div', { class: 'card flat' }, h('img', { class: 'art wide', src: picture('pot'), alt: '', loading: 'lazy' }), h('div', { class: 'body' }, h('h2', null, 'The pot'), h('p', { class: 'muted' }, 'All rent and half of every fee. At the next proposal it buys stash and burns it.'))),
+        h('div', { class: 'card flat' }, h('img', { class: 'art wide', src: picture('rent'), alt: '', loading: 'lazy' }), h('div', { class: 'body' }, h('h2', null, 'Rent'), h('p', { class: 'muted' }, 'Every account pays a little every block.'))),
+        h('div', { class: 'card flat' }, h('img', { class: 'art wide', src: picture('pot'), alt: '', loading: 'lazy' }), h('div', { class: 'body' }, h('h2', null, 'The pot'), h('p', { class: 'muted' }, 'Rent and part of every fee. It buys stash and burns it.'))),
       ),
     ),
   );
   return {
-    async refresh(alive) {
+    async refresh() {
       const s = app.status;
-      const blocks = await api('blocks?limit=30');
-      if (!alive()) return;
-      lead.textContent = s.governance.leadPeriod;
-      window_.textContent = s.governance.stabilityWindow;
-      const speed = hashrateOf(blocks);
       const g = s.governance;
       fill(
         stats,
-        stat('Block', full(s.height), s.height > 0 ? since(s.tipTime) : 'waiting for the first'),
-        stat('Difficulty', difficultyText(s.nextBlock.difficulty), ['next block pays ', hashes(s.nextBlock.reward), ' and ', stash(s.nextBlock.stash)]),
-        stat('Hashrate', speed === null ? '—' : rate(speed), speed === null ? null : `last ${blocks.filter((b) => b.height > 0).length} blocks`),
-        stat('Block time', `${full(s.nextBlock.blockTime)} s`, `blocks up to ${human(BigInt(s.nextBlock.maxBytes))} bytes`),
-        stat('Hashes', hashes(s.hashes.circulating), ['mined ', count(s.hashes.minted), ' · burned ', count(s.hashes.burned)]),
-        stat('Stash', stash(s.stash.supply), 'credited to miners, minted by proposals'),
-        stat('Pot', hashes(s.pot), 'to buy and burn stash'),
-        stat('Accounts', full(s.rent.accounts), ['rent ', hashes(s.rent.perBlock), ' a block']),
-        stat('Governance', g.underConsideration ? `#${g.underConsideration}` : full(g.competing), g.underConsideration ? 'under consideration' : 'competing'),
+        stat('Hashes', hashes(s.hashes.circulating)),
+        stat('Stash', stash(s.stash.supply)),
+        stat('Pot', hashes(s.pot)),
+        stat('Proposals', g.underConsideration ? `#${g.underConsideration}` : full(g.competing), g.underConsideration ? 'under consideration' : 'competing'),
       );
     },
   };
@@ -528,48 +511,77 @@ function blockView(root, which) {
   };
 }
 
-function accountBody(a, status) {
-  const covered = a.rentCoversBlocks === null ? null : BigInt(a.rentCoversBlocks);
-  const owed = BigInt(a.rentOwed);
-  let rent = null;
-  if (a.exists && owed > 0n) rent = ['owes ', hashes(owed), ' · paid by the first hashes it gets, or by selling stash at the next proposal'];
-  else if (a.exists && covered !== null) rent = [hashes(a.rentPerBlock), ' a block · covered for ', plural(covered, 'block'), status ? ` (${ago(Number(covered) * status.nextBlock.blockTime)}) · then ` : ' · then ', BigInt(a.stash) > 0n ? 'it owes' : 'deleted'];
+/** An account's two balances. The whole numbers go under the short ones only where asked for. */
+function balanceCards(a, whole) {
+  return h(
+    'div',
+    { class: 'grid two' },
+    h('div', { class: 'card hash stack tight' }, label('Hashes'), h('div', { class: 'big' }, hashes(a.hashes)), whole ? exact(a.hashes) : null),
+    h('div', { class: 'card stash stack tight' }, label('Stash'), h('div', { class: 'big' }, stash(a.stash)), whole ? exact(a.stash) : null),
+  );
+}
+
+/** An account's rent in full: what it pays, how long that is covered and what follows, or what it owes. */
+function rentInFull(a, status) {
+  if (!a.exists) return null;
+  if (BigInt(a.rentOwed) > 0n) return ['owes ', hashes(a.rentOwed), ' · paid by the first hashes it gets, or by selling stash at the next proposal'];
+  if (a.rentCoversBlocks === null) return null;
+  const covered = BigInt(a.rentCoversBlocks);
+  return [hashes(a.rentPerBlock), ' a block · covered for ', plural(covered, 'block'), status ? ` (${ago(Number(covered) * status.nextBlock.blockTime)}) · then ` : ' · then ', BigInt(a.stash) > 0n ? 'it owes' : 'deleted'];
+}
+
+/** The same in a line, for the wallet: how long the rent is covered, or that it is owed. */
+function rentInShort(a, status) {
+  if (!a.exists) return null;
+  if (BigInt(a.rentOwed) > 0n) return ['Owes ', hashes(a.rentOwed), ' in rent. Stash is sold for it at the next proposal.'];
+  if (a.rentCoversBlocks === null) return null;
+  const covered = BigInt(a.rentCoversBlocks);
+  return [`Rent is covered for ${status ? ago(Number(covered) * status.nextBlock.blockTime) : plural(covered, 'block')}.`];
+}
+
+/** Where an account's hashes and stash are tied up: behind proposals, and in the two markets. */
+function tiedUp(a) {
   return [
-    h(
-      'div',
-      { class: 'grid two' },
-      h('div', { class: 'card hash stack tight' }, label('Hashes'), h('div', { class: 'big' }, hashes(a.hashes)), exact(a.hashes)),
-      h('div', { class: 'card stash stack tight' }, label('Stash'), h('div', { class: 'big' }, stash(a.stash)), exact(a.stash)),
-    ),
-    rent || a.backing.length || a.locked.length || a.exists
-      ? h(
+    a.backing.length > 0 && ['Backing', a.backing.map((b) => h('div', null, hashes(b.hashes), ' behind ', proposalLink(b.proposal)))],
+    a.locked.length > 0 && [
+      'In the markets',
+      a.locked.map((l) =>
+        h(
           'div',
-          { class: 'card' },
-          facts([
-            rent && ['Rent', rent],
-            a.exists && ['Since', blockLink(a.born)],
-            a.exists && ['Sent', plural(a.nonce, 'transaction')],
-            a.backing.length > 0 && ['Backing', a.backing.map((b) => h('div', null, hashes(b.hashes), ' behind ', proposalLink(b.proposal)))],
-            a.locked.length > 0 && [
-              'In the markets',
-              a.locked.map((l) =>
-                h(
-                  'div',
-                  null,
-                  proposalLink(l.proposal),
-                  ': ',
-                  hashes(l.hashes),
-                  ' and ',
-                  stash(l.stash),
-                  ' locked',
-                  h('div', { class: 'hint' }, ['mint', 'nonmint'].flatMap((side) => [BigInt(l.bids[side]) > 0n ? `bid ${full(l.bids[side])} in ${marketName(side)}. ` : '', BigInt(l.offers[side]) > 0n ? `offer ${full(l.offers[side])} in ${marketName(side)}. ` : ''])),
-                ),
-              ),
-            ],
-          ]),
-        )
-      : null,
+          null,
+          proposalLink(l.proposal),
+          ': ',
+          hashes(l.hashes),
+          ' and ',
+          stash(l.stash),
+          ' locked',
+          h('div', { class: 'hint' }, ['mint', 'nonmint'].flatMap((side) => [BigInt(l.bids[side]) > 0n ? `bid ${full(l.bids[side])} in ${marketName(side)}. ` : '', BigInt(l.offers[side]) > 0n ? `offer ${full(l.offers[side])} in ${marketName(side)}. ` : ''])),
+        ),
+      ),
+    ],
   ];
+}
+
+/** Everything about an account, as the explorer shows it. */
+function accountBody(a, status) {
+  const rent = rentInFull(a, status);
+  return [
+    balanceCards(a, true),
+    rent || a.backing.length || a.locked.length || a.exists ? h('div', { class: 'card' }, facts([rent && ['Rent', rent], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')], ...tiedUp(a)])) : null,
+  ];
+}
+
+/** What the wallet shows at first: the balances, the rent in a line, and what is tied up. */
+function walletBody(a, status) {
+  const rent = rentInShort(a, status);
+  const tied = tiedUp(a).filter(Boolean);
+  return [balanceCards(a, false), rent ? h('p', { class: 'muted' }, rent) : null, tied.length ? h('div', { class: 'card' }, facts(tied)) : null];
+}
+
+/** And what it keeps behind "More": the whole numbers, the rent in full, and the account's history. */
+function walletMore(a, status) {
+  const rent = rentInFull(a, status);
+  return facts([['Hashes', full(a.hashes)], ['Stash', full(a.stash)], rent && ['Rent', rent], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')]]);
 }
 
 function accountView(root, address) {
@@ -636,7 +648,7 @@ function marketCard(side, p) {
     h('div', { class: `bar ${side}`, title: 'bids against what is for sale' }, h('span', { style: `width:${share}%` })),
     facts([
       ['For sale', side === 'mint' ? [stash(a.forSale), ' · ', count(a.freshStash), ' fresh, ', count(a.offeredByHolders), ' offered'] : [stash(a.offeredByHolders), ' offered']],
-      ['Bids', [stash(a.bids), ' · ', count(p.feeBidsFor), ' from the fee']],
+      ['Bids', [stash(a.bids), ' · ', count(p.feeBidsFor), ' from the buyback']],
     ]),
   );
 }
@@ -647,7 +659,7 @@ function openProposal(p, status) {
   const held = Math.min(100, Math.max(0, ((window_ - left) / window_) * 100));
   const leader = p.leader === 'none' ? 'Neither market is filled' : p.leader === 'mint' ? [h('span', { class: 'mint' }, 'Mint'), ' leads'] : [h('span', { class: 'nonmint' }, 'Non-mint'), ' leads'];
   return [
-    h('div', { class: 'card stack' }, h('div', { class: 'row spread' }, h('h2', null, proposalLink(p.id), ' · under consideration'), h('span', { class: 'pill' }, `fee ${compact(p.fee)}`)), proposalTerms(p)),
+    h('div', { class: 'card stack' }, h('div', { class: 'row spread' }, h('h2', null, proposalLink(p.id), ' · under consideration'), h('span', { class: 'pill', title: 'its backing and the pot: they bid for stash in both markets, and what they buy is burned' }, `buyback ${compact(p.fee)}`)), proposalTerms(p)),
     h('div', { class: 'grid two' }, marketCard('mint', p), marketCard('nonmint', p)),
     h('div', { class: 'card stack tight' }, h('div', { class: 'row spread' }, h('div', null, leader, ` · locks in at block ${full(p.locksInAt)}`), h('span', { class: 'muted' }, `${plural(left, 'block')} to go`)), h('div', { class: `bar ${p.leader === 'mint' ? 'mint' : p.leader === 'nonmint' ? 'nonmint' : 'hash'}` }, h('span', { style: `width:${held}%` }))),
   ];
@@ -701,8 +713,8 @@ function proposeForm(status) {
       label('If the mint wins'),
       payments,
       h('div', { class: 'fields' }, h('input', { name: 'burn', placeholder: 'burn (hashes)', autocomplete: 'off', inputmode: 'decimal' }), h('div', null, h('button', { type: 'button', class: 'small', onclick: addPayment }, 'Another payment'))),
-      steps,
-      h('div', { class: 'fields' }, field('Memo', h('input', { name: 'memo', autocomplete: 'off', maxlength: 64, placeholder: 'up to 32 characters' }))),
+      // Most proposals only raise and pay. What else one can carry is closed until asked for.
+      h('details', null, h('summary', null, 'Parameters and memo'), h('div', { class: 'stack tight' }, steps, h('div', { class: 'fields' }, field('Memo', h('input', { name: 'memo', autocomplete: 'off', maxlength: 64, placeholder: 'up to 32 characters' }))))),
     ],
     run: async (form) => {
       const raise = parseAmount(form.raise.value);
@@ -736,13 +748,31 @@ function governanceView(root) {
   const propose = h('div', { class: 'card stack' });
   let ordersFor = null;
   let proposeFor = null;
-  root.append(h('div', { class: 'stack' }, banner('governance', 'Governance'), top, orders, h('h2', null, 'Competition'), competition, h('h2', null, 'New proposal'), propose, h('h2', null, 'Decided'), decided));
+  // How a proposal is decided, for whoever wants it: closed until asked for.
+  const lead = h('span', null, '…');
+  const window_ = h('span', null, '…');
+  const how = h(
+    'details',
+    { class: 'card how' },
+    h('summary', null, 'How a proposal is decided'),
+    h(
+      'div',
+      { class: 'steps' },
+      h('div', null, h('h3', null, 'Competition'), h('p', null, 'Back proposals with hashes. The one that leads for ', lead, ' blocks is taken up.')),
+      h('div', null, h('h3', null, 'Two markets'), h('p', null, h('span', { class: 'mint' }, 'Mint'), ' sells fresh stash at the proposal’s price. ', h('span', { class: 'nonmint' }, 'Non-mint'), ' sells only what holders offer.')),
+      h('div', null, h('h3', null, 'Status quo first'), h('p', null, 'Non-mint wins if it fills. Otherwise mint, if it fills. The leader must hold ', window_, ' blocks.')),
+      h('div', null, h('h3', null, 'Buy and burn'), h('p', null, 'The winning backing and the pot bid in both markets. What they buy is burned.')),
+    ),
+  );
+  root.append(h('div', { class: 'stack' }, banner('governance', 'Governance'), how, top, orders, h('h2', null, 'Competition'), competition, h('h2', null, 'New proposal'), propose, h('h2', null, 'Decided'), decided));
   return {
     async refresh(alive) {
       const s = app.status;
       const [open, competing, closed] = await Promise.all([api('proposals?status=open'), api('proposals?status=competing&limit=50'), api('proposals?status=closed&limit=20')]);
       if (!alive()) return;
       const g = s.governance;
+      lead.textContent = g.leadPeriod;
+      window_.textContent = g.stabilityWindow;
       fill(
         top,
         open.length ? openProposal(open[0], s) : g.leader ? h('div', { class: 'card' }, proposalLink(g.leader.proposal), ' leads with ', hashes(g.leader.backing), ` · taken up at block ${full(g.leader.since + g.leadPeriod)}`) : null,
@@ -838,10 +868,10 @@ function proposalView(root, id) {
                 ['Decided', blockLink(p.resolved)],
                 ['Sold', stash(r.stashSold)],
                 ['Minted', stash(r.stashMinted)],
-                ['Burned by the fee', stash(r.stashBurned)],
+                ['Bought and burned', stash(r.stashBurned)],
                 ['Paid out', hashes(r.paidByInstruction)],
                 ['Burned', hashes(r.burnedByInstruction)],
-                ['Fee', [hashes(p.fee), ' · ', count(r.feeSpent), ' bought stash, ', count(r.feeBurned), ' burned']],
+                ['Buyback', [hashes(p.fee), ' · ', count(r.feeSpent), ' bought stash, ', count(r.feeBurned), ' burned']],
                 r.allocations && r.allocations.length > 0 && ['Buyers', people(r.allocations, stash, 'stash')],
               ]),
             ),
@@ -883,6 +913,7 @@ function walletView(root) {
   const box = h('div', { class: 'stack' });
   root.append(box);
   const balances = h('div', { class: 'stack' });
+  const more = h('div'); // the account's details, inside the fold: refilled without closing it
   let built = null;
 
   function open(wallet) {
@@ -951,30 +982,6 @@ function walletView(root) {
             run: async (form) => sent(await send({ type: 'transfer', to: decodeAddress(form.to.value.trim()), amount: parseAmount(form.amount.value) })),
           }),
         ),
-        h(
-          'div',
-          { class: 'card stack tight' },
-          h('h2', null, 'Into the pot'),
-          actionForm({
-            label: 'Pay',
-            fields: [field('Hashes', amountInput('amount')), field('Memo', h('input', { name: 'memo', autocomplete: 'off', maxlength: 64, placeholder: 'up to 32 characters' }))],
-            run: async (form) => sent(await send({ type: 'pot', amount: parseAmount(form.amount.value), memo: memoHex(form.memo.value) })),
-          }),
-        ),
-      ),
-      h(
-        'div',
-        { class: 'grid two' },
-        h(
-          'div',
-          { class: 'card stack tight' },
-          h('h2', null, 'Broadcast'),
-          actionForm({
-            label: 'Broadcast',
-            fields: raw,
-            run: async () => `Sent. ${(await api('tx', { hex: readSigned(raw.value) })).id.slice(0, 16)}…`,
-          }),
-        ),
         built === 'key'
           ? h(
               'div',
@@ -998,6 +1005,41 @@ function walletView(root) {
               h('div', { class: 'row' }, h('a', { class: 'button stash', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold signer'), h('button', { type: 'button', class: 'link', onclick: () => open() }, 'Stop watching')),
             ),
       ),
+      // What few come for: closed until asked for.
+      h(
+        'details',
+        { class: 'card how' },
+        h('summary', null, 'More'),
+        h(
+          'div',
+          { class: 'stack' },
+          more,
+          h(
+            'div',
+            { class: 'grid two' },
+            h(
+              'div',
+              { class: 'stack tight' },
+              h('h2', null, 'Into the pot'),
+              actionForm({
+                label: 'Pay',
+                fields: [field('Hashes', amountInput('amount')), field('Memo', h('input', { name: 'memo', autocomplete: 'off', maxlength: 64, placeholder: 'up to 32 characters' }))],
+                run: async (form) => sent(await send({ type: 'pot', amount: parseAmount(form.amount.value), memo: memoHex(form.memo.value) })),
+              }),
+            ),
+            h(
+              'div',
+              { class: 'stack tight' },
+              h('h2', null, 'Broadcast'),
+              actionForm({
+                label: 'Broadcast',
+                fields: raw,
+                run: async () => `Sent. ${(await api('tx', { hex: readSigned(raw.value) })).id.slice(0, 16)}…`,
+              }),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1017,7 +1059,8 @@ function walletView(root) {
       if (walletMode() === 'none') return;
       const a = await api(`account/${me()}`);
       if (!alive()) return;
-      fill(balances, accountBody(a, app.status));
+      fill(balances, walletBody(a, app.status));
+      fill(more, walletMore(a, app.status));
     },
   };
 }
@@ -1047,7 +1090,7 @@ function mineView(root) {
       const speed = hashrateOf(blocks);
       fill(
         stats,
-        stat('Difficulty', difficultyText(s.nextBlock.difficulty)),
+        stat('Difficulty', difficultyText(s.nextBlock.difficulty), `a block every ${full(s.nextBlock.blockTime)} s, up to ${human(BigInt(s.nextBlock.maxBytes))} bytes`),
         stat('A block pays', hashes(s.nextBlock.reward), ['and ', stash(s.nextBlock.stash), ', plus fees']),
         stat('Hashrate', speed === null ? '—' : rate(speed), speed === null ? null : `last ${blocks.filter((b) => b.height > 0).length} blocks`),
         stat('Miners', s.mining ? full(s.mining.miners) : '—', s.mining && s.mining.miners ? rate(s.mining.hashrate) : 'connected here'),

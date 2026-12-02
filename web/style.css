@@ -978,6 +978,15 @@ details summary {
   margin-bottom: 10px;
 }
 
+/* An explanation that stays shut until asked for: one line when closed. */
+details.how {
+  padding: 14px 22px;
+}
+
+details.how:not([open]) summary {
+  margin-bottom: 0;
+}
+
 /* ---- the sheet that asks for a signature made elsewhere ---- */
 
 dialog.sheet {

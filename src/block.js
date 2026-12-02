@@ -1,0 +1,60 @@
+// Block layout: the 80-byte Bitcoin header, then the coinbase and the transactions,
+// each prefixed with its length.
+import { Writer, Reader, sha256d } from './util.js';
+import { parseHeader, serializeHeader, hashHeader } from './pow.js';
+import { MAX_TX_BYTES, MIN_TX_BYTES } from './tx.js';
+
+/**
+ * The largest block there can ever be, whatever governance does to the block size: nodes
+ * refuse anything bigger before looking at it, on the wire and on disk.
+ */
+export const MAX_BLOCK_BYTES = 32 * 1024 * 1024;
+/** Room a header and a coinbase are allowed for when a block is filled. */
+export const BLOCK_OVERHEAD_BYTES = 400;
+/**
+ * The smallest the block size can be governed down to: an empty block and one
+ * transaction of the largest size, so that a proposal can always get in.
+ */
+export const MIN_BLOCK_BYTES = BLOCK_OVERHEAD_BYTES + MAX_TX_BYTES + 3;
+
+export function serializeBlock(headerBytes, coinbase, txs) {
+  const w = new Writer().bytes(headerBytes).varint(1 + txs.length).varbytes(coinbase);
+  for (const tx of txs) w.varbytes(tx);
+  return w.done();
+}
+
+export function parseBlock(raw) {
+  const r = new Reader(raw);
+  const headerBytes = r.bytes(80);
+  const count = r.varint();
+  if (count < 1) throw new Error('a block needs a coinbase');
+  // No transaction is shorter than MIN_TX_BYTES, so a block cannot list more of them than
+  // it has bytes for. Without this, a block-sized message of empty "transactions" would
+  // be tens of millions of entries to walk through before anything could be said against it.
+  if (count - 1 > (raw.length - 80) / (MIN_TX_BYTES + 1)) throw new Error('it lists more transactions than it has room for');
+  const coinbase = r.varbytes(1000);
+  const txs = [];
+  for (let i = 1; i < count; i++) {
+    const tx = r.varbytes(MAX_TX_BYTES);
+    if (tx.length < MIN_TX_BYTES) throw new Error('a transaction in it is shorter than any transaction can be');
+    txs.push(tx);
+  }
+  r.end();
+  return { headerBytes, header: parseHeader(headerBytes), coinbase, txs, size: raw.length };
+}
+
+/**
+ * The genesis block is fixed by the network parameters. It carries no coins and needs
+ * no proof of work; its hash identifies the chain.
+ */
+export function genesis(params) {
+  const headerBytes = serializeHeader({
+    version: 1,
+    prevHash: Buffer.alloc(32),
+    merkleRoot: sha256d(Buffer.from(params.genesisMessage)),
+    time: params.genesisTime,
+    bits: params.initialBits,
+    nonce: 0,
+  });
+  return { headerBytes, hash: hashHeader(headerBytes) };
+}

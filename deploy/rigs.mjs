@@ -1,0 +1,214 @@
+#!/usr/bin/env node
+// Rented hashrate from MiningRigRentals: find rigs, save the pool settings, rent, watch a rental.
+//
+//   node deploy/rigs.mjs balance
+//   node deploy/rigs.mjs list [--min 50] [--max 500] [--hours 24]   rigs free right now, cheapest first (TH/s)
+//   node deploy/rigs.mjs profile --host HOST --address hash1...     save this chain's pool as a profile in the account
+//                        [--port 3333] [--difficulty N] [--name NAME]
+//   node deploy/rigs.mjs rent [RIG] [--hours 96] [--min 95] [--max 125]
+//                                                                   rent a rig for this chain's server and pay for it
+//   node deploy/rigs.mjs watch                                      rentals that are running, and what they deliver
+//
+// `rent` spends bitcoin from the account's balance, so it is for a person to run: it shows
+// the rig, the length, the price and what will be left, and pays only when it runs in a
+// terminal and the word RENT is typed there. Run any other way it shows the same and stops.
+// Without a rig number it takes the cheapest good rig that is free right now.
+//
+// The key and secret are read from mining.txt (MRR_API_KEY=..., MRR_API_SECRET=...) or the environment.
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline/promises';
+import { createHmac } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MARKETS = ['sha256', 'sha256ab']; // plain and ASICBoost rigs; this chain takes both
+const [command, ...rest] = process.argv.slice(2);
+const flag = (name, fallback) => {
+  const i = rest.indexOf(`--${name}`);
+  return i >= 0 && rest[i + 1] ? rest[i + 1] : fallback;
+};
+
+function keys() {
+  let text = '';
+  const file = path.join(ROOT, 'mining.txt');
+  if (fs.existsSync(file)) text = fs.readFileSync(file, 'utf8');
+  const read = (name) => process.env[name]?.trim() ?? new RegExp(`${name}\\s*=\\s*(\\S+)`).exec(text)?.[1];
+  const key = read('MRR_API_KEY');
+  const secret = read('MRR_API_SECRET');
+  if (!key || !secret) throw new Error('no MiningRigRentals key: put MRR_API_KEY=... and MRR_API_SECRET=... in mining.txt');
+  return { key, secret };
+}
+
+let lastNonce = 0;
+async function mrr(pathname, { method = 'GET', body } = {}) {
+  const { key, secret } = keys();
+  const nonce = Math.max(Date.now() * 1000, lastNonce + 1);
+  lastNonce = nonce;
+  const sign = createHmac('sha1', secret).update(key + nonce + pathname.split('?')[0]).digest('hex');
+  const response = await fetch(`https://www.miningrigrentals.com/api/v2${pathname}`, {
+    method,
+    headers: { 'x-api-key': key, 'x-api-nonce': String(nonce), 'x-api-sign': sign, 'content-type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = await response.json().catch(() => null);
+  if (!json?.success) throw new Error(`MiningRigRentals: ${json?.data?.message ?? JSON.stringify(json)?.slice(0, 300) ?? response.status}`);
+  return json.data;
+}
+
+/** A hashrate as the site gives it ({ hash, type }) in TH/s. */
+function terahashes(h) {
+  const scale = { h: 1e-12, kh: 1e-9, mh: 1e-6, gh: 1e-3, th: 1, ph: 1e3, eh: 1e6 }[String(h.type ?? h.unit).toLowerCase()] ?? 1;
+  return Number(h.hash) * scale;
+}
+
+const commands = {
+  async balance() {
+    const balance = await mrr('/account/balance');
+    for (const [coin, b] of Object.entries(balance)) if (Number(b.confirmed) > 0 || Number(b.unconfirmed) > 0) console.log(`${coin}  ${b.confirmed}${Number(b.unconfirmed) > 0 ? ` (+${b.unconfirmed} unconfirmed)` : ''}`);
+  },
+
+  async list() {
+    const min = Number(flag('min', 50));
+    const max = Number(flag('max', 500));
+    const hours = Number(flag('hours', 24));
+    const found = [];
+    for (const market of MARKETS) {
+      for (let offset = 0; offset < 2000; offset += 100) {
+        const page = await mrr(`/rig?type=${market}&count=100&offset=${offset}&hash.min=${min}&hash.max=${max}&hash.type=th`);
+        for (const rig of page.records ?? []) {
+          const speed = terahashes(rig.hashrate.advertised);
+          const price = rig.price?.BTC;
+          if (rig.status?.status !== 'available' || !price?.enabled || !(speed >= min && speed <= max)) continue;
+          if (Number(rig.minhours) > hours || Number(rig.maxhours) < hours) continue;
+          const perPhDay = Number(price.price) * ({ th: 1e3, ph: 1, eh: 1e-3, gh: 1e6 }[String(rig.price.type).toLowerCase()] ?? 1);
+          found.push({ id: rig.id, market, speed, perPhDay, cost: (perPhDay * speed * hours) / 1000 / 24, rpi: rig.rpi, region: rig.region, minhours: rig.minhours, maxhours: rig.maxhours, name: String(rig.name).slice(0, 40), last: terahashes(rig.hashrate.last_30min) });
+        }
+        if ((page.records ?? []).length < 100) break;
+      }
+    }
+    found.sort((a, b) => a.perPhDay - b.perPhDay);
+    console.log(`free rigs of ${min} to ${max} TH/s that can be rented for ${hours} hours, cheapest per hash first:\n`);
+    console.log('rig      market    TH/s   BTC per PH/day   BTC for the rental   score   hours     region       name');
+    for (const r of found.slice(0, Number(flag('show', 25)))) {
+      console.log(`${String(r.id).padEnd(8)} ${r.market.padEnd(9)} ${r.speed.toFixed(0).padStart(5)}   ${r.perPhDay.toFixed(8).padStart(12)}     ${r.cost.toFixed(8).padStart(12)}       ${String(r.rpi).padStart(5)}   ${`${r.minhours}-${r.maxhours}`.padEnd(8)}  ${String(r.region).padEnd(12)} ${r.name}`);
+    }
+    console.log(`\n${found.length} in all. A rig's page: https://www.miningrigrentals.com/rigs/<rig>`);
+  },
+
+  async profile() {
+    const host = flag('host');
+    const address = flag('address');
+    if (!host || !address) throw new Error('usage: profile --host HOST --address hash1... [--port 3333] [--difficulty N] [--name NAME]');
+    const port = flag('port', '3333');
+    const difficulty = flag('difficulty');
+    const name = flag('name', `hashstash ${host}`);
+    const made = [];
+    for (const market of MARKETS) {
+      const pool = await mrr('/account/pool', {
+        method: 'PUT',
+        body: { type: market, name: `${name} (${market})`, host, port: Number(port), user: `${address}.rental`, pass: difficulty ? `d=${difficulty}` : 'x', notes: 'hashstash: solo mining, the username is the address that is paid' },
+      });
+      const profile = await mrr('/account/profile', { method: 'PUT', body: { name: `${name} (${market})`, algo: market } });
+      const profileId = profile.id ?? profile.pid;
+      await mrr(`/account/profile/${profileId}`, { method: 'PUT', body: { poolid: pool.id, priority: 0 } });
+      made.push(`${market}: profile ${profileId} "${name} (${market})" -> stratum+tcp://${host}:${port} as ${address}.rental`);
+    }
+    console.log(made.join('\n'));
+  },
+
+  async rent() {
+    const hours = Number(flag('hours', 96));
+    if (!(hours > 0)) throw new Error('--hours must be a number of hours');
+    const serverFile = path.join(ROOT, 'deploy', 'server.json');
+    if (!fs.existsSync(serverFile)) throw new Error('no server yet: deploy/server.json is missing');
+    const { ip } = JSON.parse(fs.readFileSync(serverFile, 'utf8'));
+
+    // Which rig: the one named, or the cheapest good one that is free right now.
+    let rigId = /^\d+$/.test(rest[0] ?? '') ? rest[0] : null;
+    if (!rigId) {
+      const min = Number(flag('min', 95));
+      const max = Number(flag('max', 125));
+      const free = [];
+      for (const market of MARKETS) {
+        const page = await mrr(`/rig?type=${market}&count=100&hash.min=${min}&hash.max=${max}&hash.type=th`);
+        for (const r of page.records ?? []) {
+          const speed = terahashes(r.hashrate.advertised);
+          if (r.status?.status !== 'available' || !r.price?.BTC?.enabled || !(speed >= min && speed <= max)) continue;
+          if (Number(r.minhours) > hours || Number(r.maxhours) < hours || !(Number(r.rpi) >= 95)) continue;
+          free.push({ id: r.id, price: Number(r.price.BTC.price), score: Number(r.rpi) });
+        }
+      }
+      free.sort((a, b) => a.price - b.price || b.score - a.score);
+      if (!free.length) throw new Error(`no rig of ${min} to ${max} TH/s with a score of 95 or more is free for ${hours} hours right now. Try again in a while, or widen --min and --max.`);
+      rigId = free[0].id;
+    }
+
+    const found = await mrr(`/rig/${rigId}`);
+    const rig = Array.isArray(found) ? found[0] : found;
+    if (!rig?.id) throw new Error(`rig ${rigId} was not found`);
+    const price = rig.price?.BTC;
+    if (rig.status?.status !== 'available') throw new Error(`rig ${rig.id} is not free right now (${rig.status?.status}). Run the command again without a rig number to take another.`);
+    if (!price?.enabled) throw new Error(`rig ${rig.id} cannot be paid for in BTC`);
+    if (hours < Number(rig.minhours) || hours > Number(rig.maxhours)) throw new Error(`rig ${rig.id} rents for ${rig.minhours} to ${rig.maxhours} hours, not ${hours}`);
+    const cost = Number(price.hour) * hours;
+    if (!(cost > 0)) throw new Error(`could not work out what rig ${rig.id} costs`);
+
+    // Where it will mine: the saved profile for this kind of rig that points at this chain's server.
+    const wanted = flag('profile');
+    const profiles = await mrr('/account/profile');
+    const profile = profiles.find((p) => (wanted ? String(p.id) === String(wanted) : p.algo?.name === rig.type && p.pools?.[0]?.host === ip));
+    if (!profile) throw new Error(`no saved pool profile for ${rig.type} rigs points at ${ip}. Make one first: node deploy/rigs.mjs profile --host ${ip} --address <hash1...>`);
+    const pool = profile.pools[0];
+
+    const balance = Number((await mrr('/account/balance')).BTC?.confirmed ?? 0);
+    const btc = (n) => n.toFixed(8);
+    console.log(`rig       ${rig.id} "${rig.name}" (${rig.type}, ${rig.region}, score ${rig.rpi})`);
+    console.log(`speed     ${terahashes(rig.hashrate.advertised).toFixed(0)} TH/s advertised, ${terahashes(rig.hashrate.last_30min).toFixed(0)} TH/s over its last 30 minutes`);
+    console.log(`length    ${hours} hours`);
+    console.log(`price     ${price.price} BTC per ${String(rig.price.type).toUpperCase()}/s per day`);
+    console.log(`cost      ${btc(cost)} BTC, from a balance of ${btc(balance)} BTC: ${btc(balance - cost)} BTC left`);
+    console.log(`mines at  stratum+tcp://${pool.host}:${pool.port} as ${pool.user}  (profile ${profile.id} "${profile.name}")`);
+    console.log(`page      https://www.miningrigrentals.com/rigs/${rig.id}`);
+    if (cost > balance) throw new Error('the balance does not cover that');
+
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      console.log('\nNothing rented. This pays only when you run it yourself in a terminal and type RENT.');
+      return;
+    }
+    const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await prompt.question(`\nType RENT to pay ${btc(cost)} BTC for this rental, anything else to leave it: `);
+    prompt.close();
+    if (answer.trim() !== 'RENT') {
+      console.log('Nothing rented.');
+      return;
+    }
+    // The price is passed along as the most to pay: if the owner raised it a moment ago, the rental fails instead.
+    const rental = await mrr('/rental', { method: 'PUT', body: { rig: Number(rig.id), length: hours, profile: Number(profile.id), currency: 'BTC', rate: { type: rig.price.type, price: Number(price.price) } } });
+    console.log(`\nrented: rental ${rental.id}, ${rental.start} to ${rental.end}, paid ${rental.price?.paid ?? '?'} ${rental.price?.currency ?? 'BTC'}`);
+    console.log(`rental page  https://www.miningrigrentals.com/rental/${rental.id}`);
+    console.log('The rig connects within a minute or two. Follow it with: node deploy/rigs.mjs watch');
+  },
+
+  async watch() {
+    const data = await mrr('/rental?type=renter&history=false');
+    const rentals = data.rentals ?? [];
+    if (!rentals.length) return console.log('no rental is running');
+    for (const r of rentals) {
+      const advertised = r.hashrate?.advertised ? `${terahashes(r.hashrate.advertised).toFixed(1)} TH/s advertised` : '';
+      const average = r.hashrate?.average ? `, ${terahashes(r.hashrate.average).toFixed(1)} TH/s delivered so far` : '';
+      console.log(`rental ${r.id}: rig ${r.rig?.id ?? '?'} "${r.rig?.name ?? ''}", ${r.length} h, started ${r.start}, ${advertised}${average}, paid ${r.price?.paid ?? '?'} ${r.price?.currency ?? ''}`);
+    }
+  },
+};
+
+if (!commands[command]) {
+  console.log('usage: node deploy/rigs.mjs balance | list [--min TH] [--max TH] [--hours N] | profile --host HOST --address ADDR | rent [RIG] [--hours N] | watch');
+  process.exit(command ? 1 : 0);
+}
+try {
+  await commands[command]();
+} catch (e) {
+  console.error(`error: ${e.message}`);
+  process.exit(1);
+}

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "hashstash-preview",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["test-support/preview.js"],
+      "port": 18442
+    }
+  ]
+}

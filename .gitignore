@@ -1,0 +1,15 @@
+node_modules/
+data/
+data-*/
+wallet*.json
+*.log
+
+# Keys for the rental market, the server host and the picture service. Never committed, never uploaded.
+mining.txt
+vultr.txt
+venice.txt
+
+# Which server this computer deploys to: written by deploy/deploy.mjs create.
+deploy/server.json
+
+.claude/settings.local.json

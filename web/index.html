@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>hashstash</title>
+  <meta name="description" content="A proof-of-work chain that mines like Bitcoin. Hashes to spend, stash to hold, and governance by two markets.">
+  <meta name="theme-color" content="#07090c">
+  <link rel="icon" href="logo-64.png" type="image/png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="#/"><img src="logo-128.png" alt=""><span><span class="h">hash</span><span class="s">stash</span></span></a>
+      <nav id="nav">
+        <a href="#/wallet" data-route="wallet">Wallet</a>
+        <a href="#/governance" data-route="governance">Governance</a>
+        <a href="#/explorer" data-route="explorer">Explorer</a>
+        <a href="#/mine" data-route="mine">Mine</a>
+      </nav>
+      <a class="tip" id="tip" href="#/explorer"><span class="dot" id="tip-dot"></span><span id="tip-text">connecting…</span></a>
+    </div>
+  </header>
+  <main>
+    <div class="wrap" id="view">
+      <noscript><p class="message warn">This site needs JavaScript: the wallet signs in your browser.</p></noscript>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <span>hashes to spend · stash to hold</span>
+      <span><a href="cold.html" target="_blank" rel="noopener">cold signer</a> · <a href="api/status">api</a> · <span id="chain"></span></span>
+    </div>
+  </footer>
+</body>
+</html>

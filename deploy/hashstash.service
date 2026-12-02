@@ -1,0 +1,28 @@
+[Unit]
+Description=hashstash node (chain, mining server, site and API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=hashstash
+Group=hashstash
+WorkingDirectory=/opt/hashstash
+# Miners (3333) and other nodes (8443) connect from anywhere. The site and API stay on
+# this machine (8442) and are published by nginx.
+ExecStart=/usr/local/bin/node src/cli.js node --data /var/lib/hashstash --stratum-host 0.0.0.0 --p2p-host 0.0.0.0
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+
+# The node needs nothing but its own data folder.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ReadWritePaths=/var/lib/hashstash
+
+[Install]
+WantedBy=multi-user.target

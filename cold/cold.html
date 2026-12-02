@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- This page may run its own script and nothing else, and it may not connect to anything. -->
+<meta http-equiv="Content-Security-Policy" content="{{POLICY}}">
+<title>hashstash cold signer</title>
+<link rel="icon" href="{{LOGO}}">
+<style>
+{{STYLE}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="{{LOGO}}" alt="">
+    <div>
+      <h1><span class="h">hash</span><span class="s">stash</span> <span class="sub">cold signer</span></h1>
+      <p id="offline" class="tag">offline: this page cannot connect to anything</p>
+    </div>
+  </header>
+
+  <section>
+    <h2><span class="n">1</span> Passphrase</h2>
+    <div class="line">
+      <input id="phrase" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="your passphrase">
+      <button id="show" type="button">Show</button>
+    </div>
+    <p class="note">The key is SHA-256 of the passphrase, exactly as typed.</p>
+    <div class="out" id="address-box" hidden>
+      <span class="label">Address</span>
+      <code id="address"></code>
+      <button id="copy-address" type="button">Copy</button>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="n">2</span> Request</h2>
+    <textarea id="request" rows="4" spellcheck="false" placeholder="hashstash:tx:…"></textarea>
+    <div id="review"></div>
+  </section>
+
+  <section>
+    <h2><span class="n">3</span> Signed transaction</h2>
+    <button id="sign" class="go" type="button" disabled>Sign</button>
+    <div class="out" id="signed-box" hidden>
+      <code id="signed"></code>
+      <button id="copy-signed" type="button">Copy</button>
+    </div>
+  </section>
+</main>
+<script>{{SCRIPT}}</script>
+</body>
+</html>

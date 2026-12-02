@@ -1,0 +1,757 @@
+// Peer-to-peer: how nodes learn of each other's blocks and transactions.
+//
+// A connection starts with a hello from each side that names the network by its genesis
+// hash. After that the two sides are equals and speak eight messages:
+//
+//   getheaders   "this is where I am (a locator): send me the headers after that"
+//   headers      the answer: up to 2000 block headers of the sender's chain, in order
+//   getblocks    "send me these blocks", by hash
+//   block        one whole block: an answer to getblocks, or a new block passed on
+//   tip          the header of the sender's newest block, passed on to a peer that is
+//                more than one block behind
+//   tx           one transaction passed on
+//   ping, pong   to notice a dead connection
+//
+// Headers come first because a header is small and proves the work behind it. A node
+// asks for bodies only along the header chain with the most work, so it never downloads
+// or runs blocks for a branch that could not win. A new block is sent whole to every
+// peer that has the block before it, and as a header to peers further behind, which
+// then ask for what they are missing.
+//
+// Every message is framed as "BHP1" | type (1 byte) | payload length (4 bytes) | payload.
+// Nothing a peer sends is trusted: sizes are capped, blocks and headers are checked by
+// the chain before anything else happens, and a peer that sends something invalid is
+// disconnected. Nor may a peer take up this node's memory: what it sends is not kept
+// waiting for more than a message's worth, and what it asks for and does not read is
+// not queued without end.
+import net from 'node:net';
+import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { toHex } from './util.js';
+import { hashHeader } from './pow.js';
+import { BlockError } from './chain.js';
+import { TxError } from './consensus.js';
+import { MAX_TX_BYTES } from './tx.js';
+import { MAX_BLOCK_BYTES } from './block.js';
+
+const MAGIC = Buffer.from('BHP1');
+const HEAD = 9;
+const HELLO = 1;
+const GETHEADERS = 2;
+const HEADERS = 3;
+const GETBLOCKS = 4;
+const BLOCK = 5;
+const TX = 6;
+const PING = 7;
+const PONG = 8;
+const TIP = 9;
+
+const VERSION = 2;
+const MAX_HEADERS = 2000; // headers in one message
+const MAX_HASHES = 64; // hashes in a locator or a getblocks
+const WINDOW = 16; // blocks asked for at a time, at most
+const MAX_REPLY_BYTES = 8 * 1024 * 1024; // blocks sent in answer to one getblocks
+
+/** Message types, by name. */
+export const MESSAGE = { HELLO, GETHEADERS, HEADERS, GETBLOCKS, BLOCK, TX, PING, PONG, TIP };
+
+/** The address a connection comes from or goes to, written one way (an IPv4 address inside an IPv6 one is the IPv4 address). */
+const hostOf = (socket) => String(socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+
+/** One message as it goes over the wire. */
+export function frame(type, payload) {
+  const head = Buffer.alloc(HEAD);
+  MAGIC.copy(head, 0);
+  head[4] = type;
+  head.writeUInt32LE(payload.length, 5);
+  return Buffer.concat([head, payload]);
+}
+
+function encodeHashes(hashes) {
+  const count = Buffer.alloc(2);
+  count.writeUInt16LE(hashes.length);
+  return Buffer.concat([count, ...hashes]);
+}
+
+/** Returns the hashes, or null if the payload is not a well-formed list of at most MAX_HASHES. */
+function decodeHashes(payload) {
+  if (payload.length < 2) return null;
+  const count = payload.readUInt16LE(0);
+  if (count > MAX_HASHES || payload.length !== 2 + 32 * count) return null;
+  const out = [];
+  for (let i = 0; i < count; i++) out.push(payload.subarray(2 + 32 * i, 34 + 32 * i));
+  return out;
+}
+
+function parseAddress(text) {
+  const cut = String(text).lastIndexOf(':');
+  const port = Number(String(text).slice(cut + 1));
+  if (cut < 1 || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`a peer is given as HOST:PORT, not "${text}"`);
+  return { host: String(text).slice(0, cut), port, name: String(text) };
+}
+
+export class PeerNetwork extends EventEmitter {
+  /**
+   * chain   the Chain this node keeps
+   * host    interface to accept peers on; port 0 picks a free one
+   * peers   addresses ("host:port") to connect to and stay connected to
+   */
+  constructor({
+    chain,
+    host = '127.0.0.1',
+    port = 0,
+    peers = [],
+    maxInbound = 32,
+    maxInboundPerHost = Math.max(1, Math.floor(maxInbound / 4)), // one address gets a share of the places for callers, not all of them
+    maxQueued = null, // bytes that may wait for one peer to read them; by default one answer and two blocks of the size in force
+    log = () => {},
+    tickMs = 5000, // how often to look for dead peers and stuck requests
+    requestMs = 20_000, // how long a peer gets to answer before someone else is asked
+    pingMs = 30_000,
+    deadMs = 90_000, // silence that ends a connection, and the longest one message may take to arrive
+    handshakeMs = 10_000,
+    retryMs = 1000, // first wait before dialling a lost peer again; doubles up to 30 seconds
+    window = WINDOW,
+    headersPerMessage = MAX_HEADERS,
+  }) {
+    super();
+    Object.assign(this, { chain, host, port, maxInbound, maxInboundPerHost, maxQueued, log, tickMs, requestMs, pingMs, deadMs, handshakeMs, retryMs, window, headersPerMessage });
+    this.nonce = crypto.randomBytes(8).toString('hex'); // tells this node apart from the others, and from itself
+    this.targets = peers.map((text) => ({ ...parseAddress(text), peer: null, delay: retryMs, timer: null, twin: null }));
+    this.connections = new Set();
+    this.inflight = new Map(); // block hash -> { peer, at, announced, tried }: bodies asked for and not yet here
+    this.announcers = new Map(); // block hash -> the peer that sent its header, so it has the block
+    this.deferred = new Set(); // block hashes that came when there was no room to keep them: asked for again in their turn
+    this.nextId = 1;
+    this.server = null;
+    this.timer = null;
+    this.running = false;
+    this.onTip = (event) => this.relayTip(event);
+    this.onTx = (tx, source) => this.relayTx(tx, source);
+  }
+
+  listen() {
+    return new Promise((resolve, reject) => {
+      this.server = net.createServer((socket) => this.accept(socket));
+      this.server.once('error', reject);
+      this.server.listen(this.port, this.host, () => {
+        this.server.off('error', reject);
+        // From here on a failure of the listening socket (no file handles left, say) is logged. Left unheard it would end the process.
+        this.server.on('error', (e) => this.log(`the listening socket reported an error: ${e.message}`));
+        this.port = this.server.address().port;
+        this.running = true;
+        this.chain.on('tip', this.onTip);
+        this.chain.on('tx', this.onTx);
+        this.timer = setInterval(() => {
+          try {
+            this.tick();
+          } catch (e) {
+            this.log(`error in the periodic check: ${e.stack ?? e}`);
+          }
+        }, this.tickMs);
+        this.timer.unref();
+        for (const target of this.targets) this.dial(target);
+        resolve(this.port);
+      });
+    });
+  }
+
+  close() {
+    this.running = false;
+    clearInterval(this.timer);
+    this.chain.off('tip', this.onTip);
+    this.chain.off('tx', this.onTx);
+    for (const target of this.targets) clearTimeout(target.timer);
+    for (const peer of [...this.connections]) this.drop(peer, 'this node is stopping');
+    return new Promise((resolve) => {
+      if (!this.server) resolve();
+      else this.server.close(() => resolve());
+    });
+  }
+
+  /** Adds a node ("host:port") to connect to and stay connected to. */
+  connect(address) {
+    const target = { ...parseAddress(address), peer: null, delay: this.retryMs, timer: null, twin: null };
+    this.targets.push(target);
+    this.dial(target);
+  }
+
+  /** Connected peers that have finished the handshake. */
+  ready() {
+    return [...this.connections].filter((peer) => peer.ready);
+  }
+
+  /** What the status page shows about each peer. */
+  peers() {
+    return this.ready().map((peer) => ({
+      address: peer.address,
+      direction: peer.inbound ? 'inbound' : 'outbound',
+      height: peer.height,
+      work: peer.work,
+    }));
+  }
+
+  // -------------------------------------------------------------------------
+  // Connections
+
+  accept(socket) {
+    const inbound = [...this.connections].filter((peer) => peer.inbound);
+    const host = hostOf(socket);
+    const full = inbound.length >= this.maxInbound || inbound.filter((peer) => peer.host === host).length >= this.maxInboundPerHost;
+    if (!this.running || full) {
+      socket.destroy();
+      return;
+    }
+    this.setup(socket, null);
+  }
+
+  dial(target) {
+    if (!this.running || target.peer) return;
+    const socket = net.connect({ host: target.host, port: target.port });
+    target.peer = this.setup(socket, target);
+  }
+
+  setup(socket, target) {
+    const inbound = target === null;
+    const peer = {
+      id: this.nextId++,
+      socket,
+      inbound,
+      target,
+      address: inbound ? `${socket.remoteAddress}:${socket.remotePort}` : target.name,
+      host: inbound ? hostOf(socket) : null, // set for a dialled peer once it is connected
+      ready: false,
+      closed: false,
+      reason: null,
+      nonce: null,
+      work: 0n, // the most work this peer's chain is known to have
+      height: 0,
+      chunks: [], // what has arrived of a message that is not complete yet
+      buffered: 0, // bytes in chunks
+      need: HEAD, // bytes that have to be there before anything can be read
+      partialSince: 0, // when the first of those bytes arrived
+      statedWork: 0n, // the work this node's hello told it of
+      askedHeaders: 0, // when headers were last asked for and not yet answered
+      askedFrom: null, // the header they were asked from
+      lastHeader: null, // the last header it sent in an answer
+      retraced: -1, // height its last answer ended at, if that answer held nothing new (see onHeaders)
+      more: false, // it has more headers to give than it has sent so far
+      answeredAt: 0, // when it last sent a block it had been asked for
+      lastHeard: Date.now(),
+      lastPing: 0,
+      handshake: null,
+    };
+    this.connections.add(peer);
+    socket.setNoDelay(true);
+    socket.on('data', (data) => this.guard(peer, () => this.read(peer, data)));
+    socket.on('error', () => {}); // 'close' follows and does the work
+    socket.on('close', () => this.guard(peer, () => this.gone(peer)));
+    peer.handshake = setTimeout(() => this.drop(peer, 'said nothing'), this.handshakeMs);
+    peer.handshake.unref();
+    if (inbound) this.sendHello(peer);
+    else {
+      socket.once('connect', () =>
+        this.guard(peer, () => {
+          peer.host = hostOf(socket);
+          this.sendHello(peer);
+        }),
+      );
+    }
+    return peer;
+  }
+
+  /** Nothing a peer does may take the node down: an unexpected error only costs that peer its connection. */
+  guard(peer, action) {
+    try {
+      action();
+    } catch (e) {
+      this.log(`error while handling peer ${peer.address}: ${e.stack ?? e}`);
+      this.drop(peer, 'internal error');
+    }
+  }
+
+  drop(peer, reason) {
+    if (peer.closed) return;
+    peer.reason = reason;
+    peer.socket.destroy();
+    this.gone(peer);
+  }
+
+  gone(peer) {
+    if (peer.closed) return;
+    peer.closed = true;
+    clearTimeout(peer.handshake);
+    this.connections.delete(peer);
+    peer.chunks = [];
+    for (const [hex, asked] of this.inflight) if (asked.peer === peer.id) asked.at = 0; // ask someone else at once, and not this one again first
+    for (const [hex, id] of this.announcers) if (id === peer.id) this.announcers.delete(hex);
+    if (peer.ready) this.log(`peer ${peer.address} disconnected${peer.reason ? `: ${peer.reason}` : ''}`);
+    else if (peer.reason && peer.reason !== 'this node is stopping') this.log(`peer ${peer.address} refused: ${peer.reason}`);
+    this.emit('gone', peer);
+    if (!this.running) return;
+    if (peer.target) {
+      peer.target.peer = null;
+      this.redial(peer.target);
+    }
+    this.fetch(); // what it was asked for has to come from someone else
+  }
+
+  redial(target) {
+    clearTimeout(target.timer);
+    target.timer = setTimeout(() => {
+      // Two nodes that list each other keep one connection between them, not two.
+      const linked = target.twin !== null && this.ready().some((peer) => peer.nonce === target.twin.nonce && peer.host === target.twin.host);
+      if (linked) this.redial(target);
+      else this.dial(target);
+    }, target.delay);
+    target.timer.unref();
+    target.delay = Math.min(target.delay * 2, 30_000);
+  }
+
+  // -------------------------------------------------------------------------
+  // Messages
+
+  send(peer, type, payload) {
+    if (peer.closed) return;
+    peer.socket.write(frame(type, payload));
+    // What a peer has not read yet waits in this node's memory. A peer that goes on
+    // asking and reads nothing is let go before that adds up.
+    const most = this.maxQueued ?? MAX_REPLY_BYTES + 2 * this.chain.blockBytes();
+    if (peer.socket.writableLength > most) this.drop(peer, 'does not read what it is sent');
+  }
+
+  /** The largest payload a message of this type may have from this peer; undefined for an unknown type. */
+  cap(type, peer) {
+    switch (type) {
+      case HELLO:
+        return 1024;
+      case GETHEADERS:
+      case GETBLOCKS:
+        return 2 + 32 * MAX_HASHES;
+      case HEADERS:
+        return 2 + 80 * MAX_HEADERS;
+      case BLOCK:
+        // A new block is no bigger than the block size in force. An older one can be
+        // (the size may have been larger when it was made), and those only come when
+        // asked for.
+        return this.asked(peer) ? MAX_BLOCK_BYTES : this.chain.blockBytes();
+      case TIP:
+        return 80;
+      case TX:
+        return MAX_TX_BYTES;
+      case PING:
+      case PONG:
+        return 8;
+      default:
+        return undefined;
+    }
+  }
+
+  /** Whether this node is waiting for a block it asked this peer for. */
+  asked(peer) {
+    for (const request of this.inflight.values()) if (request.peer === peer.id) return true;
+    return false;
+  }
+
+  read(peer, data) {
+    peer.lastHeard = Date.now();
+    if (peer.buffered === 0) peer.partialSince = peer.lastHeard;
+    peer.chunks.push(data);
+    peer.buffered += data.length;
+    // Until all of a message is here its pieces are only collected. Joining them on
+    // every arrival would copy a large block over and over as it comes in.
+    if (peer.buffered < peer.need) return undefined;
+    const buf = peer.chunks.length === 1 ? peer.chunks[0] : Buffer.concat(peer.chunks);
+    let at = 0;
+    peer.need = HEAD;
+    while (!peer.closed && buf.length - at >= HEAD) {
+      if (!buf.subarray(at, at + 4).equals(MAGIC)) return this.drop(peer, 'does not speak this protocol');
+      const type = buf[at + 4];
+      const length = buf.readUInt32LE(at + 5);
+      // Hello comes first. From a peer that has not said it, nothing else is waited for, of whatever size.
+      if (!peer.ready && type !== HELLO) return this.drop(peer, 'spoke before saying hello');
+      const cap = this.cap(type, peer);
+      if (cap === undefined || length > cap) return this.drop(peer, 'sent an unknown or oversized message');
+      if (buf.length - at < HEAD + length) {
+        peer.need = HEAD + length;
+        break;
+      }
+      const payload = buf.subarray(at + HEAD, at + HEAD + length);
+      at += HEAD + length;
+      this.handle(peer, type, payload);
+    }
+    if (peer.closed) return undefined;
+    // What is left is the start of the next message. It is copied out if it is small, so
+    // that it does not keep a large message that came with it in memory.
+    let rest = buf.subarray(at);
+    if (at > 0 && rest.length > 0 && rest.length < buf.length / 2) rest = Buffer.from(rest);
+    peer.chunks = rest.length > 0 ? [rest] : [];
+    peer.buffered = rest.length;
+    if (at > 0) peer.partialSince = rest.length > 0 ? Date.now() : 0;
+    return undefined;
+  }
+
+  handle(peer, type, payload) {
+    switch (type) {
+      case HELLO:
+        return this.onHello(peer, payload);
+      case GETHEADERS:
+        return this.onGetHeaders(peer, payload);
+      case HEADERS:
+        return this.onHeaders(peer, payload);
+      case GETBLOCKS:
+        return this.onGetBlocks(peer, payload);
+      case BLOCK:
+        return this.onBlock(peer, payload);
+      case TIP:
+        return this.onTipMessage(peer, payload);
+      case TX:
+        return this.onTxMessage(peer, payload);
+      case PING:
+        return this.send(peer, PONG, payload);
+      default:
+        return undefined; // pong: hearing it was the point
+    }
+  }
+
+  sendHello(peer) {
+    const hello = {
+      v: VERSION,
+      chain: toHex(this.chain.chainId),
+      nonce: this.nonce,
+      height: this.chain.tip.height,
+      work: this.chain.tip.work.toString(16),
+    };
+    peer.statedWork = this.chain.tip.work;
+    this.send(peer, HELLO, Buffer.from(JSON.stringify(hello)));
+  }
+
+  onHello(peer, payload) {
+    let hello;
+    try {
+      hello = JSON.parse(payload.toString('utf8'));
+    } catch {
+      return this.drop(peer, 'sent a hello that cannot be read');
+    }
+    if (peer.ready) return this.drop(peer, 'said hello twice');
+    const wellFormed =
+      hello !== null &&
+      typeof hello === 'object' &&
+      typeof hello.nonce === 'string' &&
+      typeof hello.work === 'string' &&
+      /^[0-9a-f]{1,64}$/.test(hello.work) &&
+      Number.isSafeInteger(hello.height) &&
+      hello.height >= 0;
+    if (!wellFormed) return this.drop(peer, 'sent a hello that cannot be read');
+    if (hello.v !== VERSION) return this.drop(peer, 'speaks another version of the protocol');
+    if (hello.chain !== toHex(this.chain.chainId)) return this.drop(peer, 'is on another chain');
+    if (hello.nonce === this.nonce) return this.drop(peer, 'is this node itself');
+
+    // Two nodes that dialled each other end up with two connections. Both sides keep the
+    // one made by the node with the smaller nonce, so they agree on which one goes. That
+    // is only said of two connections with the same address at the other end: a nonce is
+    // sent in every hello, and a stranger repeating someone else's must not cost that
+    // someone their connection.
+    const twin = this.ready().find((other) => other.nonce === hello.nonce && other.host === peer.host);
+    if (twin) {
+      const keepInbound = hello.nonce < this.nonce;
+      const loser = peer.inbound === keepInbound ? twin : peer;
+      if (loser.target) loser.target.twin = { nonce: hello.nonce, host: peer.host };
+      this.drop(loser, 'is already connected');
+      if (loser === peer) return undefined;
+    }
+
+    clearTimeout(peer.handshake);
+    peer.ready = true;
+    peer.nonce = hello.nonce;
+    peer.work = BigInt(`0x${hello.work}`);
+    peer.height = hello.height;
+    if (peer.target) peer.target.delay = this.retryMs;
+    this.log(`peer ${peer.address} connected (${peer.inbound ? 'it called' : 'called it'}); it is at block ${hello.height}`);
+    this.emit('peer', peer);
+    // This node's hello may be out of date by now: a block that came in after it was sent
+    // went only to the peers that were ready then.
+    if (this.chain.tip.work > peer.statedWork && this.chain.tip.work > peer.work) this.send(peer, TIP, this.chain.tip.header);
+    if (peer.work > this.chain.bestHeader.work) this.askHeaders(peer);
+    return undefined;
+  }
+
+  askHeaders(peer) {
+    if (peer.askedHeaders !== 0 || peer.closed) return;
+    peer.askedHeaders = Date.now();
+    // From the last header this peer gave, if it gave any. Its chain need not be this
+    // node's, and a question put from this node's own best header would then get the
+    // same answer every time.
+    const last = peer.lastHeader;
+    const from = last && last.status !== 'invalid' && this.chain.entries.get(last.hex) === last ? last : this.chain.bestHeader;
+    peer.askedFrom = from;
+    this.send(peer, GETHEADERS, encodeHashes(this.chain.locator(from).slice(0, MAX_HASHES)));
+  }
+
+  /** A peer has shown this header: it should have the block, and its chain has at least that much work. */
+  heard(peer, entry) {
+    if (entry.status === 'header' && !this.announcers.has(entry.hex)) {
+      if (this.announcers.size >= 100_000) this.announcers.clear(); // only a hint for whom to ask first
+      this.announcers.set(entry.hex, peer.id);
+    }
+    if (entry.work > peer.work) {
+      peer.work = entry.work;
+      peer.height = entry.height;
+    }
+  }
+
+  onGetHeaders(peer, payload) {
+    const locator = decodeHashes(payload);
+    if (locator === null) return this.drop(peer, 'sent a malformed request');
+    const theirs = locator.length > 0 ? this.chain.entries.get(toHex(locator[0])) : undefined;
+    if (theirs && theirs.work > peer.work) peer.work = theirs.work; // the first hash is the best header it knows
+    const headers = this.chain.headersAfter(locator, this.headersPerMessage);
+    const count = Buffer.alloc(2);
+    count.writeUInt16LE(headers.length);
+    return this.send(peer, HEADERS, Buffer.concat([count, ...headers]));
+  }
+
+  onHeaders(peer, payload) {
+    if (payload.length < 2) return this.drop(peer, 'sent malformed headers');
+    const count = payload.readUInt16LE(0);
+    if (count > MAX_HEADERS || payload.length !== 2 + 80 * count) return this.drop(peer, 'sent malformed headers');
+    // Headers are an answer, one to each question. (A new block's header comes as a tip message.)
+    if (peer.askedHeaders === 0) return this.drop(peer, 'sent headers it was not asked for');
+    const from = peer.askedFrom;
+    peer.askedHeaders = 0;
+    peer.askedFrom = null;
+    let last = null;
+    let learned = false;
+    for (let i = 0; i < count; i++) {
+      const bytes = payload.subarray(2 + 80 * i, 82 + 80 * i);
+      const known = this.chain.entries.has(toHex(hashHeader(bytes)));
+      let entry;
+      try {
+        entry = this.chain.addHeader(bytes);
+      } catch (e) {
+        if (!(e instanceof BlockError)) throw e;
+        // Dated in the future: nothing wrong with the peer, but the rest of this batch cannot be placed yet.
+        if (e.code === 'time-too-new') break;
+        // An answer starts from a block this node named, so every header in it has a place here. One without is no answer.
+        if (e.code === 'orphan') return this.drop(peer, 'answered with headers that do not follow from what it was asked');
+        if (e.code === 'low-work') return this.drop(peer, 'sends headers of a branch with too little work behind it');
+        return this.drop(peer, `sent an invalid header: ${e.message}`);
+      }
+      if (entry.status === 'invalid') return this.drop(peer, 'follows a chain that breaks the rules');
+      this.heard(peer, entry);
+      if (!known) learned = true;
+      last = entry;
+    }
+    // Did the answer lead anywhere: to headers this node did not have, or further along
+    // the chain it was asked from?
+    const further = last !== null && from !== null && last.height > from.height && this.chain.ancestor(last, from.height) === from;
+    // An answer made only of headers this node has can still be the way to ones it has
+    // not: when the peer has changed branch, its answer starts over from the last block
+    // the two have in common. That is followed for as long as each such answer ends
+    // higher than the one before, which cannot go on for ever.
+    const onward = last !== null && !learned && !further && last.height > peer.retraced;
+    if (last !== null && (learned || further || onward)) {
+      peer.retraced = onward ? last.height : -1;
+      // There may be more where these came from. That is asked from where these end, once
+      // the blocks for these are in, and until an answer brings nothing: what the peer
+      // said of its work earlier is no guide, since its chain may have changed since.
+      peer.lastHeader = last;
+      peer.more = true;
+    } else {
+      // It did not. Whatever the peer said, it has shown no more than this node already
+      // knew, and it is not asked the same thing over and over.
+      peer.more = false;
+      peer.retraced = -1;
+      if (peer.work > this.chain.bestHeader.work) peer.work = this.chain.bestHeader.work;
+    }
+    return this.fetch();
+  }
+
+  /** The header of a peer's newest block, sent without being asked. */
+  onTipMessage(peer, payload) {
+    if (payload.length !== 80) return this.drop(peer, 'sent a malformed header');
+    let entry;
+    try {
+      entry = this.chain.addHeader(payload);
+    } catch (e) {
+      if (!(e instanceof BlockError)) throw e;
+      if (e.code === 'time-too-new') return undefined;
+      // This node is missing what comes before it: ask how to get there. One question at a
+      // time, so a peer sending headers out of nowhere is asked once and has to answer.
+      if (e.code === 'orphan') return this.askHeaders(peer);
+      if (e.code === 'low-work') return this.drop(peer, 'sends headers of a branch with too little work behind it');
+      return this.drop(peer, `sent an invalid header: ${e.message}`);
+    }
+    if (entry.status === 'invalid') return this.drop(peer, 'follows a chain that breaks the rules');
+    this.heard(peer, entry);
+    return this.fetch();
+  }
+
+  onGetBlocks(peer, payload) {
+    const hashes = decodeHashes(payload);
+    if (hashes === null) return this.drop(peer, 'sent a malformed request');
+    let sent = 0;
+    for (const hash of hashes) {
+      const raw = this.chain.blockByHash(toHex(hash));
+      if (raw === null) continue;
+      if (sent > 0 && sent + raw.length > MAX_REPLY_BYTES) break; // it will ask again for the rest
+      this.send(peer, BLOCK, raw);
+      sent += raw.length;
+      const entry = this.chain.entries.get(toHex(hash));
+      if (entry.work > peer.work) {
+        peer.work = entry.work; // once this arrives, it has that much
+        peer.height = entry.height;
+      }
+    }
+    return undefined;
+  }
+
+  onBlock(peer, payload) {
+    if (payload.length < 80) return this.drop(peer, 'sent a malformed block');
+    const hex = toHex(hashHeader(payload.subarray(0, 80)));
+    const asked = this.inflight.get(hex);
+    if (asked && asked.peer === peer.id) peer.answeredAt = Date.now(); // it is sending what it was asked for
+    this.inflight.delete(hex);
+    this.announcers.delete(hex);
+    let result;
+    try {
+      result = this.chain.receive(payload, { source: peer.id });
+    } catch (e) {
+      if (!(e instanceof BlockError)) throw e;
+      if (e.code === 'orphan') return this.askHeaders(peer); // this node is missing what comes before it
+      if (e.code === 'time-too-new') return undefined;
+      return this.drop(peer, `sent an invalid block: ${e.message}`);
+    }
+    if (result.entry.work > peer.work) {
+      peer.work = result.entry.work;
+      peer.height = result.entry.height;
+    }
+    // Only its header was kept: the block came before the one it builds on, and there was
+    // no room to hold it. Asking for it again right away would only bring it again.
+    if (result.status === 'header' && result.entry.prev.status !== 'valid') {
+      if (this.deferred.size >= 10_000) this.deferred.clear();
+      this.deferred.add(hex);
+    } else this.deferred.delete(hex);
+    return this.fetch();
+  }
+
+  onTxMessage(peer, payload) {
+    try {
+      this.chain.addTx(payload, { source: peer.id });
+    } catch (e) {
+      if (!(e instanceof TxError)) throw e; // already waiting here, or not valid on this node's chain
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Keeping up
+
+  /** Asks for the next bodies this node needs, from peers that should have them. */
+  fetch() {
+    if (!this.running) return;
+    // No more blocks at a time than fit in one answer, so that what is asked for is what comes back.
+    const room = Math.max(1, Math.floor(MAX_REPLY_BYTES / this.chain.blockBytes()));
+    const missing = this.chain.missingBodies(Math.min(this.window, room));
+    // A request for a block that is no longer wanted (it came another way, or the header
+    // chain with the most work is another one now) is not remembered.
+    const wanted = new Set(missing.map((entry) => entry.hex));
+    for (const hex of this.inflight.keys()) if (!wanted.has(hex)) this.inflight.delete(hex);
+    if (missing.length === 0) {
+      // Every header known so far has its block. A peer that has more headers is asked for them.
+      const peer = this.ready().find((p) => p.more);
+      if (peer) {
+        peer.more = false;
+        this.askHeaders(peer);
+      }
+      return;
+    }
+    const now = Date.now();
+    const byId = new Map(this.ready().map((peer) => [peer.id, peer]));
+    // A request is waited on for as long as its peer keeps sending blocks it was asked
+    // for: a long answer is not a missing one.
+    const waiting = (asked) => now - Math.max(asked.at, byId.get(asked.peer)?.answeredAt ?? 0) < this.requestMs;
+    const requests = new Map();
+    const slow = new Set(); // peers that announced a block, were asked for it, and sent nothing they were asked for in time
+    for (const entry of missing) {
+      const asked = this.inflight.get(entry.hex);
+      if (asked && asked.announced && byId.has(asked.peer) && !waiting(asked)) slow.add(asked.peer);
+    }
+    const able = this.ready().filter((peer) => !slow.has(peer.id));
+    for (const entry of missing) {
+      if (this.deferred.has(entry.hex)) {
+        if (entry.prev.status !== 'valid') continue; // its turn comes when the block before it has been checked
+        this.deferred.delete(entry.hex);
+      }
+      const asked = this.inflight.get(entry.hex);
+      if (asked && waiting(asked)) continue;
+      // Whoever sent the header has the block. Failing that, anyone whose chain has at
+      // least that much work may have it. Each of them is asked before anyone is asked
+      // twice, so a peer that has the block is reached however many do not.
+      const tried = asked ? asked.tried : new Set();
+      const announcer = this.announcers.get(entry.hex);
+      const candidates = able.filter((p) => p.id === announcer || p.work >= entry.work);
+      let peer = candidates.find((p) => p.id === announcer && !tried.has(p.id)) ?? candidates.find((p) => !tried.has(p.id));
+      if (!peer && candidates.length > 0) {
+        tried.clear(); // everyone has had a turn: start over
+        peer = candidates[0];
+      }
+      if (!peer) {
+        this.inflight.delete(entry.hex);
+        continue;
+      }
+      tried.add(peer.id);
+      this.inflight.set(entry.hex, { peer: peer.id, at: now, announced: peer.id === announcer, tried });
+      if (!requests.has(peer)) requests.set(peer, []);
+      requests.get(peer).push(entry.hash);
+    }
+    for (const [peer, hashes] of requests) this.send(peer, GETBLOCKS, encodeHashes(hashes));
+    for (const peer of this.ready()) if (slow.has(peer.id)) this.drop(peer, 'did not send a block it was asked for');
+  }
+
+  tick() {
+    const now = Date.now();
+    for (const peer of this.ready()) {
+      if (now - peer.lastHeard > this.deadMs) {
+        this.drop(peer, 'went silent');
+        continue;
+      }
+      // A message that has been arriving for that long is not going to: what there is of it is not kept.
+      if (peer.partialSince !== 0 && now - peer.partialSince > this.deadMs) {
+        this.drop(peer, 'did not finish a message');
+        continue;
+      }
+      if (now - peer.lastHeard > this.pingMs && now - peer.lastPing > this.pingMs) {
+        peer.lastPing = now;
+        this.send(peer, PING, crypto.randomBytes(8));
+      }
+      if (peer.askedHeaders !== 0 && now - peer.askedHeaders > this.requestMs) {
+        this.drop(peer, 'did not answer a request for headers');
+        continue;
+      }
+      if (peer.work > this.chain.bestHeader.work) this.askHeaders(peer);
+    }
+    this.fetch(); // also asks someone else for what a slow peer did not send
+  }
+
+  /** The tip changed: pass the new block on to every peer that is behind it. */
+  relayTip({ entry, source }) {
+    const raw = this.chain.rawOf(entry);
+    for (const peer of this.ready()) {
+      if (peer.id === source || peer.work >= entry.work) continue;
+      if (peer.work >= entry.prev.work) {
+        // It has the block before this one: send the whole block.
+        peer.work = entry.work;
+        peer.height = entry.height;
+        this.send(peer, BLOCK, raw);
+      } else {
+        // It is further behind. The header is enough to tell it there is more, and it
+        // will ask from where it is.
+        this.send(peer, TIP, entry.header);
+      }
+    }
+  }
+
+  relayTx(tx, source) {
+    for (const peer of this.ready()) if (peer.id !== source) this.send(peer, TX, tx.raw);
+  }
+}

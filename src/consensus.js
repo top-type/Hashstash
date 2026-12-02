@@ -1,0 +1,1265 @@
+// The ledger and its rules: balances, the block reward, rent, and governance.
+//
+// Two assets:
+//   hashes  the reference currency. Minted only by mining, one per expected hash.
+//   stash   the store of value. A block credits its miner stash on top of the reward:
+//           as much stash as hashes to begin with, less once proposals have halved it.
+//           Apart from that only a winning proposal mints it. Stash cannot be
+//           transferred: it changes hands only in a proposal's two auctions.
+//
+// Rent. State costs every node something for as long as it exists, so every account pays
+// for as long as it exists: the same rent in hashes every block, a fraction of the block
+// reward. Nobody is let off. An account that cannot pay is deleted, unless it holds
+// stash: then it stays, and owes what it could not pay.
+//   * The ledger keeps one running total, rentTotal: all the rent charged to each
+//     account so far. A block adds its rent to it, whatever the rate is at the time.
+//   * An account stores a level: the value of that total at which its hashes run out.
+//     Its balance is level - rentTotal, so it drops by the rent every block without the
+//     account being touched, and a change of rate needs nothing recalculated.
+//   * After adding its rent, a block looks at every account whose level is now below the
+//     total: it could not pay. What it had left goes where rent goes. If it holds no
+//     stash it is deleted, and its record leaves the ledger, nonce included.
+//   * Stash is used in governance and nowhere else, so rent never touches it: an
+//     account that holds stash and cannot pay stays. Its level stays as it is, so it
+//     goes on being charged like every other account, and rentTotal - level is what it
+//     owes. Hashes it receives, from anyone and for any reason, pay that first; only
+//     what is left over is its balance.
+//   * Forced liquidation. When a proposal is taken under consideration, every account
+//     that owes rent has stash offered for it in both auctions: just enough, at that
+//     proposal's price, to cover what it owes at that moment, or all it has. From there
+//     they are offers like any others, and what they sell for is paid to the account,
+//     where it pays the rent first. Stash on offer still counts as stash the account
+//     holds. One that has sold all its stash and still cannot pay holds nothing, and
+//     is deleted.
+//   * An address can be funded again later. That makes a new account with a new birth
+//     block. A transaction names the birth block it was signed for, so nothing from the
+//     address's earlier life can be replayed.
+//   * Hashes backing a proposal or locked in an order are not in an account. They pay no
+//     rent, and when released they are credited to the address, which creates the
+//     account again if it is gone.
+//
+// The pot. Every transaction fee is split between the miner of its block and a pot: half
+// each to begin with. All rent goes into the pot, and anyone can pay hashes straight
+// into it with a pot transaction. Miners also keep the block reward. The pot is the
+// chain's buyback: governance spends it, in step 3 below.
+//
+// Governance runs as a cycle, one proposal at a time:
+//
+//   1. Competition. Anyone can create a proposal and anyone can back any proposal with
+//      hashes. Once nothing else is under consideration, the proposal that has held the
+//      lead in backing for the lead period is taken under consideration. Every other
+//      proposal is refunded and dropped.
+//
+//   2. Consideration ("simple mint-futarchy"). The proposal has a price, a raise
+//      amount and an instruction. Here the price is stated exactly as raise / mint,
+//      where `mint` is the amount of fresh stash (raise / price). Two conditional
+//      pro-rata auctions open at that price:
+//        mint      sell side = the fresh stash + any stash holders offer in; buyers
+//                  cover both. If it wins, the stash is minted, holders who offered
+//                  are paid, and the instruction executes against the raised hashes.
+//        nonmint   sell side = stash offered by holders only. No issuance, no instruction.
+//      If non-mint fills, it wins (status quo bias). Otherwise, if only mint fills, it
+//      wins. If neither fills, nothing happens. A winner locks in only after the
+//      leading outcome has held for a stability window; a flip restarts the clock.
+//
+//   3. The fee. When a proposal is taken up, its backing and everything in the pot
+//      become its fee, and the fee is never returned. It stands as one buyer in BOTH
+//      auctions, and the stash it buys in the auction that settles is burned: a
+//      buy-and-burn paid for by whoever wanted the proposal considered, and by everyone
+//      who held an account or sent a transaction since the last one. Fee hashes that end
+//      up buying nothing are burned as hashes. Nothing goes back to anyone or to the pot.
+//
+// The instruction. It pays the raised hashes to addresses and/or burns them. It can also
+// carry steps, "halve X" or "raise X by half", for the rent rate, the minimum fee, the
+// minimum backing, the lead period, the stability window, the miners' part of
+// transaction fees, the stash a block credits its miner, the block time and the block
+// size. Steps apply when the proposal's mint locks in. Nothing goes below 1: one hash or
+// one stash for an amount, one block for a period, one second for the block time.
+//
+// Choices made here where the description above is silent:
+//   * A block charges rent first, before its transactions. Every account that exists
+//     when a block begins pays for that block; an account created in a block first pays
+//     in the next one. (It also means an account cannot be deleted and created again in
+//     the same block after sending a transaction, which is what makes naming the birth
+//     block enough to stop replays.)
+//   * Bids are stated in stash wanted. A bid locks ceil(stash * raise / mint) hashes.
+//   * An auction fills when it has bids and they cover its whole sell side. The fee
+//     counts as a bid, so the non-mint auction is filled unless holders offer more
+//     than the fee and the other bidders will take.
+//   * Backing and orders cannot be withdrawn or cancelled.
+//   * The same hashes (or stash) back a participant's orders in both auctions, because
+//     only one auction can ever settle.
+//   * "Neither auction is filled" is treated like the other two outcomes: once it has
+//     held through the stability window, the proposal closes and nothing happens.
+//     Orders are refunded; the fee is not.
+//   * The leading outcome is judged once per block, after all its transactions.
+//   * Rounding always favours the system: buyers pay rounded up, sellers are paid
+//     rounded down, and the difference (at most a few hashes) is burned. The miner's
+//     part of a fee is rounded down too, and the odd hash goes to the pot.
+//   * The whole fee of a transaction is split, not only the minimum it has to pay.
+//   * Backing and orders name their proposal by number and by the id of the
+//     transaction that created it, so they can never attach to a different proposal.
+//   * A step that cannot be applied (it would take a value out of its range, or the
+//     parameter is switched off on this network) changes nothing; the rest of the
+//     proposal stands.
+//   * A forced sale is offered in both auctions, like a holder who wants to sell
+//     whichever way the proposal goes. Its size is fixed when the proposal is taken up,
+//     from what the account owes at that moment. That is before the block's miner is
+//     paid: a miner who owes rent and mines that very block has stash offered even
+//     though the reward then pays what was owed.
+//   * A buyer's stash is paid for out of the hashes locked for the bid. Only what is
+//     left of the lock comes back to the account, and only that pays rent it owes.
+import { work, MAX_BLOCK_TIME } from './pow.js';
+import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
+import { verifyTx, STEP_PARAMS } from './tx.js';
+import { sha256, toHex, bigMax, MAX_U128 } from './util.js';
+import { syncTree, hashOf, referenceRoot, leafName } from './statetree.js';
+
+/** A transaction that breaks a rule. Anything else thrown from here is a bug. */
+export class TxError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'TxError';
+  }
+}
+
+const EMPTY_ACCOUNT = Object.freeze({ hashes: 0n, stash: 0n, nonce: 0, born: 0 });
+const NO_LOCK = Object.freeze({ hashes: 0n, stash: 0n });
+const NO_STEPS = Object.freeze(Object.fromEntries(STEP_PARAMS.map((name) => [name, Object.freeze({ up: 0, halve: 0 })])));
+/** Name under which the proposal's fee takes part in the pro-rata allocation. */
+const FEE = 'fee';
+
+function copyProposal(p) {
+  return {
+    ...p,
+    bids: { mint: new Map(p.bids.mint), nonmint: new Map(p.bids.nonmint) },
+    offers: { mint: new Map(p.offers.mint), nonmint: new Map(p.offers.nonmint) },
+    locks: new Map(p.locks),
+    totals: { ...p.totals },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Which accounts have run out
+//
+// A block has to find the accounts whose level fell below the running total without
+// looking at every account. The ledger keeps (level, account) entries in a heap with the
+// lowest level on top, so a block only looks at the entries that are due.
+//
+// The heap is an index, not ledger data: nothing in it is hashed into the state root,
+// and which accounts it finds does not depend on how it is arranged. An entry is added
+// whenever an account's level changes. The entry for the old level stays behind and is
+// skipped when it surfaces, because the account no longer has that level. Heap nodes are
+// never modified (it is a leftist heap), so copies of the state share them.
+
+const rankOf = (node) => (node === null ? 0 : node.rank);
+const queueEntry = (level, id) => ({ level, id, left: null, right: null, rank: 1 });
+
+function mergeQueues(a, b) {
+  if (a === null) return b;
+  if (b === null) return a;
+  if (b.level < a.level) [a, b] = [b, a];
+  const right = mergeQueues(a.right, b);
+  const left = a.left;
+  // Keep the shorter path on the right, which is the only side a merge walks down.
+  return rankOf(left) >= right.rank
+    ? { level: a.level, id: a.id, left, right, rank: right.rank + 1 }
+    : { level: a.level, id: a.id, left: right, right: left, rank: rankOf(left) + 1 };
+}
+
+/** A heap holding one entry per account that still has hashes to run out of. */
+function buildQueue(accounts, rentTotal) {
+  let layer = [];
+  for (const [id, record] of accounts) if (record.level >= rentTotal) layer.push(queueEntry(record.level, id));
+  while (layer.length > 1) {
+    const next = [];
+    for (let i = 0; i < layer.length; i += 2) next.push(i + 1 < layer.length ? mergeQueues(layer[i], layer[i + 1]) : layer[i]);
+    layer = next;
+  }
+  return layer.length > 0 ? layer[0] : null;
+}
+
+// ---------------------------------------------------------------------------
+// State
+
+/**
+ * The full ledger state after some block.
+ *
+ * clone() is a cheap shallow copy: account records are never modified in place, and a
+ * proposal record is copied the first time a given State instance writes to it.
+ */
+export class State {
+  constructor() {
+    this.height = 0; // the block being processed, or the last one processed
+    this.accounts = new Map(); // account id (hex) -> { level, stash, nonce, born }
+    this.rentTotal = 0n; // all the rent charged to each account so far
+    this.pot = 0n; // the pot's part of fees, and rent, waiting to join the next proposal's fee
+    this.outOfHashes = 0; // accounts kept for their stash whose hashes have run out: they owe their rent
+    this.steps = NO_STEPS; // for each governed parameter, how often it was raised by half and how often halved
+    this.candidates = new Map(); // proposals competing for consideration: number -> record
+    this.lead = null; // { id, since }: the best-backed candidate and the block it took the lead
+    this.active = null; // the one proposal under consideration, if any
+    this.nextProposalId = 1;
+    this.minted = 0n; // hashes ever created by mining
+    this.burned = 0n; // hashes destroyed by fees, instructions and rounding
+    this.stashSupply = 0n;
+    // Bookkeeping, not part of the ledger itself:
+    this.resolved = []; // proposals that left the ledger in the block being processed
+    this.owned = new Set(); // proposal numbers whose records this instance may modify in place
+    this.tree = null; // the state tree (statetree.js) as of the last time the root was computed
+    this.changed = new Set([leafName.globals]); // leaves of that tree that are out of date since then
+    this.queue = null; // accounts by level, lowest on top (see above)
+    this.queued = 0; // entries in that queue, stale ones included
+  }
+
+  clone() {
+    // Stale queue entries only leave when they surface. Once they outnumber the
+    // accounts, start the queue over with one entry per account.
+    if (this.queued > 2 * this.accounts.size + 64) this.reindex();
+    const s = new State();
+    s.height = this.height;
+    s.accounts = new Map(this.accounts);
+    s.rentTotal = this.rentTotal;
+    s.pot = this.pot;
+    s.outOfHashes = this.outOfHashes;
+    s.steps = this.steps;
+    s.candidates = new Map(this.candidates);
+    s.lead = this.lead;
+    s.active = this.active;
+    s.nextProposalId = this.nextProposalId;
+    s.minted = this.minted;
+    s.burned = this.burned;
+    s.stashSupply = this.stashSupply;
+    s.tree = this.tree; // tree nodes are never modified, so the copy can share them
+    s.changed = new Set(this.changed);
+    s.queue = this.queue; // likewise
+    s.queued = this.queued;
+    // The records are now shared, so neither copy may keep modifying them in place.
+    this.owned = new Set();
+    return s;
+  }
+
+  reindex() {
+    this.queue = buildQueue(this.accounts, this.rentTotal);
+    this.queued = this.accounts.size - this.outOfHashes;
+  }
+
+  /**
+   * The state root: the commitment to everything in this state. Only the leaves that
+   * changed since the last call are rehashed.
+   */
+  root() {
+    if (this.changed.size > 0) {
+      this.tree = syncTree(this.tree, this, this.changed);
+      this.changed = new Set();
+    }
+    return hashOf(this.tree);
+  }
+
+  /**
+   * An account as its holder sees it: hashes (what is left after all rent charged so
+   * far; none once the total has passed its level), stash, nonce, and the block it was
+   * created in. An address with no account reads as holding nothing.
+   */
+  account(id) {
+    const record = this.accounts.get(id);
+    if (!record) return EMPTY_ACCOUNT;
+    const hashes = record.level > this.rentTotal ? record.level - this.rentTotal : 0n;
+    return { hashes, stash: record.stash, nonce: record.nonce, born: record.born };
+  }
+
+  /**
+   * The rent an account owes: what it has been charged beyond the hashes it had. Only an
+   * account that holds stash gets that far; any other is deleted first.
+   */
+  owed(id) {
+    const record = this.accounts.get(id);
+    return record && record.level < this.rentTotal ? this.rentTotal - record.level : 0n;
+  }
+
+  /**
+   * Sets an account's hashes, stash and nonce. Creating it records the current block as
+   * its birth. An account that owes rent has no hashes, so `hashes` is then what it is
+   * being given: that pays what it owes first, into the pot, and only the rest is its
+   * balance.
+   */
+  setAccount(id, { hashes, stash, nonce }) {
+    if (hashes < 0n || stash < 0n) throw new Error('internal error: negative balance');
+    const old = this.accounts.get(id);
+    this.changed.add(leafName.account(id));
+    let level = this.rentTotal + hashes;
+    if (old && old.level < this.rentTotal) {
+      this.outOfHashes -= 1; // counted again below if it still owes
+      if (hashes > 0n) {
+        const owed = this.rentTotal - old.level;
+        this.pot += hashes < owed ? hashes : owed;
+        this.changed.add(leafName.globals);
+      }
+      level = old.level + hashes; // the level never restarts: what was charged stays charged
+    }
+    if (level < this.rentTotal) {
+      // It still owes. Only an account that holds stash is kept in that position.
+      if (stash === 0n && this.onOffer(id) === 0n) {
+        this.accounts.delete(id);
+        return;
+      }
+      this.outOfHashes += 1;
+      this.accounts.set(id, { level, stash, nonce, born: old.born });
+      return; // it has nothing left to run out of, so the queue has no use for it
+    }
+    // An account that holds nothing and never sent a transaction is no account at all.
+    // Stash it has on offer is stash it holds, here as above.
+    if (level === this.rentTotal && stash === 0n && nonce === 0 && this.onOffer(id) === 0n) {
+      this.accounts.delete(id);
+      return;
+    }
+    this.accounts.set(id, { level, stash, nonce, born: old ? old.born : this.height });
+    if (!old || old.level !== level) {
+      this.queue = mergeQueues(this.queue, queueEntry(level, id));
+      this.queued += 1;
+    }
+  }
+
+  /**
+   * Stash the account has on offer in the proposal under consideration. It is out of
+   * the account until the proposal is decided, but it still counts as stash it holds.
+   */
+  onOffer(id) {
+    const lock = this.active === null ? undefined : this.active.locks.get(id);
+    return lock === undefined ? 0n : lock.stash;
+  }
+
+  credit(id, asset, amount) {
+    if (amount === 0n) return;
+    const a = this.account(id);
+    this.setAccount(id, { ...a, [asset]: a[asset] + amount });
+  }
+
+  /** Hands hashes and stash to an account in one step. Either may be zero. */
+  give(id, hashes, stash) {
+    const a = this.account(id);
+    this.setAccount(id, { hashes: a.hashes + hashes, stash: a.stash + stash, nonce: a.nonce });
+  }
+
+  debit(id, asset, amount) {
+    if (amount === 0n) return;
+    const a = this.account(id);
+    this.setAccount(id, { ...a, [asset]: a[asset] - amount });
+  }
+
+  /** A candidate record this instance may modify in place (copied on first use). */
+  writableCandidate(id) {
+    const c = this.candidates.get(id);
+    if (this.owned.has(id)) return c;
+    const copy = { ...c, backing: new Map(c.backing) };
+    this.candidates.set(id, copy);
+    this.owned.add(id);
+    return copy;
+  }
+
+  /** The record of the proposal under consideration, safe to modify in place. */
+  writableActive() {
+    if (!this.owned.has(this.active.id)) {
+      this.active = copyProposal(this.active);
+      this.owned.add(this.active.id);
+    }
+    return this.active;
+  }
+
+  /** Any proposal still in the ledger: competing, or under consideration. */
+  proposal(id) {
+    return this.active && this.active.id === id ? this.active : (this.candidates.get(id) ?? null);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Prices
+
+/** Hashes a buyer pays (and must lock) for `stash` at the proposal's price, rounded up. */
+export function costOf(p, stash) {
+  return stash === 0n ? 0n : (stash * p.raise + p.mint - 1n) / p.mint;
+}
+
+/** Hashes a seller receives for `stash` at the proposal's price, rounded down. */
+export function proceedsOf(p, stash) {
+  return (stash * p.raise) / p.mint;
+}
+
+/** The proposal's price in hashes per stash, as a decimal string. */
+export function priceString(p) {
+  const scale = 10n ** 12n;
+  const scaled = (p.raise * scale) / p.mint;
+  const fraction = (scaled % scale).toString().padStart(12, '0').replace(/0+$/, '');
+  return fraction ? `${scaled / scale}.${fraction}` : `${scaled / scale}`;
+}
+
+// ---------------------------------------------------------------------------
+// Governed parameters
+//
+// Nine numbers can be moved by proposals. A step either halves a number or raises it by
+// half:
+//
+//   stash      stash a block credits its miner        = block reward / stashDivisor
+//   rent       hashes every account pays per block    = block reward / rentDivisor
+//   fee        smallest fee of a transaction          = block reward / txFeeDivisor
+//   backing    smallest backing of a new proposal     = block reward / minBackingDivisor
+//   lead       blocks a proposal must lead the competition to be taken up
+//   window     blocks a leading outcome must hold to lock in
+//   miners     the miners' part of every transaction fee, against the pot's part
+//   blocktime  seconds between blocks that the difficulty aims for
+//   blocksize  the most bytes a block may have
+//
+// The network parameters give each number's starting value. The state holds, for each,
+// how many times it has been raised by half and how many times it has been halved, and
+// the number in force is the starting value x 3^raised / 2^(raised + halved), rounded
+// down where it has to be whole. The two kinds of step do not undo each other (half of
+// one and a half is three quarters), so between them they can take a number as close as
+// anyone likes to any value in its range. Keeping the two counts rather than the number
+// means no rounding is carried from one step to the next.
+//
+// The four amounts are fractions of the block reward, so they keep their meaning as
+// difficulty grows. A starting divisor of 0 means that amount is switched off on this
+// network. No amount is ever less than 1, and none is more than the chain can state as a
+// number (2^128 - 1); between those a proposal can take it anywhere. The stash credit
+// starts at the whole block reward, as much stash as hashes, and can go above it as well
+// as below.
+//
+// The fee split is a ratio, miners : pot, starting at the network's feeSplit (1 : 1, half
+// each). Raising `miners` by half makes it 3 : 2, three fifths to miners; halving it
+// makes it 1 : 2, one third. No step cuts a side off.
+//
+// The block time is never less than a second, and never more than a header can state
+// (MAX_BLOCK_TIME in pow.js). The block size never falls below what an empty block and
+// one transaction of the largest size need, so that a proposal can always get in, and
+// never rises above the largest block nodes pass around (MAX_BLOCK_BYTES in block.js).
+
+const RATE_BASE = { stash: 'stashDivisor', rent: 'rentDivisor', fee: 'txFeeDivisor', backing: 'minBackingDivisor' };
+const MAX_PERIOD = 2 ** 32 - 1; // a ceiling no chain will reach; it keeps periods exact integers
+// The whole numbers: where each starts, and the range it stays in.
+const WHOLE = {
+  lead: { base: 'leadPeriod', least: 1, most: MAX_PERIOD },
+  window: { base: 'stabilityWindow', least: 1, most: MAX_PERIOD },
+  blocktime: { base: 'targetSpacing', least: 1, most: MAX_BLOCK_TIME },
+  blocksize: { base: 'maxBlockBytes', least: MIN_BLOCK_BYTES, most: MAX_BLOCK_BYTES },
+};
+// Amounts are below 2^128. Once one side of the fee split outweighs the other by that
+// much, a further step would not change how any fee is divided.
+const MAX_SPLIT_BITS = 128n;
+const MAX_STEPS = 2 ** 32 - 1; // each count is stored in four bytes
+
+const POWERS_OF_3 = [1n];
+const pow3 = (n) => {
+  while (POWERS_OF_3.length <= n) POWERS_OF_3.push(POWERS_OF_3[POWERS_OF_3.length - 1] * 3n);
+  return POWERS_OF_3[n];
+};
+/** What steps have made of a starting value: value x 3^up / 2^(up + halve), rounded down. */
+const stepped = (value, { up, halve }) => (BigInt(value) * pow3(up)) >> BigInt(up + halve);
+
+/** One of the four amounts for a block with this reward. 0 when it is switched off. */
+function amountOf(state, params, name, reward) {
+  const divisor = BigInt(params[RATE_BASE[name]]);
+  if (divisor === 0n) return 0n;
+  const { up, halve } = state.steps[name];
+  const amount = (reward * pow3(up)) / (divisor << BigInt(up + halve));
+  // Never less than 1, and never more than the chain can state as a number.
+  return amount < 1n ? 1n : amount > MAX_U128 ? MAX_U128 : amount;
+}
+
+/** Stash the miner of a block with this reward is credited, on top of the reward itself. */
+export function stashPerBlock(state, reward, params) {
+  return amountOf(state, params, 'stash', reward);
+}
+
+/** Hashes every account pays in a block with this reward. */
+export function rentPerBlock(state, reward, params) {
+  return amountOf(state, params, 'rent', reward);
+}
+
+/** Smallest fee a transaction may pay in a block with this reward. */
+export function minimumFee(state, reward, params) {
+  return amountOf(state, params, 'fee', reward);
+}
+
+/** Smallest backing a new proposal must start with. Never below 1. */
+export function minimumBacking(state, reward, params) {
+  return bigMax(amountOf(state, params, 'backing', reward), 1n);
+}
+
+/**
+ * The two weights a transaction fee is divided by, miners : buyback (the pot). The
+ * miner's part of a fee is fee * miners / (miners + buyback).
+ */
+export function feeSplit(state, params) {
+  const { up, halve } = state.steps.miners;
+  return { miners: BigInt(params.feeSplit.miners) * pow3(up), buyback: BigInt(params.feeSplit.buyback) << BigInt(up + halve) };
+}
+
+/** The miner's part of a transaction fee, rounded down. The rest goes to the pot. */
+export function minersPart(state, fee, params) {
+  const { miners, buyback } = feeSplit(state, params);
+  return (fee * miners) / (miners + buyback);
+}
+
+const wholeOf = (state, params, name) => Number(stepped(params[WHOLE[name].base], state.steps[name]));
+
+/** Blocks the best-backed proposal must hold the lead to be taken under consideration. */
+export function leadPeriod(state, params) {
+  return wholeOf(state, params, 'lead');
+}
+
+/** Blocks a leading outcome must hold before it locks in. */
+export function stabilityWindow(state, params) {
+  return wholeOf(state, params, 'window');
+}
+
+/** Seconds between blocks that the difficulty aims for. The next block's header must state exactly this. */
+export function blockTime(state, params) {
+  return wholeOf(state, params, 'blocktime');
+}
+
+/** The most bytes the next block may have. */
+export function blockBytes(state, params) {
+  return wholeOf(state, params, 'blocksize');
+}
+
+/**
+ * Applies the steps of a proposal whose mint just locked in. Returns each step with
+ * whether it took effect. `reward` is the reward of the block it locks in at.
+ */
+function applySteps(state, steps, reward, params) {
+  const outcome = [];
+  for (const { param, direction } of steps) {
+    const now = state.steps[param];
+    const after = Object.freeze(direction === 'up' ? { up: now.up + 1, halve: now.halve } : { up: now.up, halve: now.halve + 1 });
+    let applied;
+    if (after.up > MAX_STEPS || after.halve > MAX_STEPS) applied = false;
+    else if (param in RATE_BASE) {
+      const base = BigInt(params[RATE_BASE[param]]);
+      if (base === 0n) applied = false;
+      // Raised, an amount has to stay a number the chain can state. Nothing else is in its way.
+      else if (direction === 'up') applied = (reward * pow3(after.up)) / (base << BigInt(after.up + after.halve)) <= MAX_U128;
+      // An amount already down to one cannot be halved.
+      else applied = amountOf(state, params, param, reward) > 1n;
+    } else if (param === 'miners') {
+      // A side that starts with nothing stays at nothing, so there is no ratio to move.
+      const miners = BigInt(params.feeSplit.miners) * pow3(after.up);
+      const buyback = BigInt(params.feeSplit.buyback) << BigInt(after.up + after.halve);
+      applied = miners > 0n && buyback > 0n && miners <= buyback << MAX_SPLIT_BITS && buyback <= miners << MAX_SPLIT_BITS;
+    } else {
+      const { base, least, most } = WHOLE[param];
+      const next = stepped(params[base], after);
+      applied = next >= BigInt(least) && next <= BigInt(most);
+    }
+    if (applied) {
+      state.steps = Object.freeze({ ...state.steps, [param]: after });
+      state.changed.add(leafName.globals);
+    }
+    outcome.push({ param, direction, applied });
+  }
+  return outcome;
+}
+
+// ---------------------------------------------------------------------------
+// Transactions
+
+const totalKey = (kind, auction) => `${kind}${auction === 'mint' ? 'Mint' : 'Nonmint'}`;
+
+/** What to tell a sender who cannot cover a transaction. One who owes rent is told that. */
+function shortOfHashes(state, id) {
+  const owed = state.owed(id);
+  if (owed === 0n) return 'not enough hashes';
+  return `not enough hashes: the account owes ${owed} hashes of rent, which the first hashes it receives will pay`;
+}
+
+/** A transfer moves hashes. Stash cannot be transferred. */
+function applyTransfer(state, tx, account) {
+  if (tx.amount <= 0n) throw new TxError('amount must be positive');
+  if (account.hashes < tx.fee + tx.amount) throw new TxError(shortOfHashes(state, tx.sender));
+  state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.amount, nonce: account.nonce + 1 });
+  state.credit(tx.to, 'hashes', tx.amount);
+}
+
+/**
+ * Pays hashes straight into the pot. The whole amount goes there; the fee is split as
+ * for any transaction. A memo, if there is one, stays in the transaction: the ledger
+ * does nothing with it.
+ */
+function applyPot(state, tx, account) {
+  if (tx.amount <= 0n) throw new TxError('amount must be positive');
+  if (account.hashes < tx.fee + tx.amount) throw new TxError(shortOfHashes(state, tx.sender));
+  state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.amount, nonce: account.nonce + 1 });
+  state.pot += tx.amount;
+  state.changed.add(leafName.globals);
+}
+
+/** The candidate that gives way when the competition is full: the least backed, and of those the newest. */
+function leastBacked(state) {
+  let least = null;
+  for (const c of state.candidates.values()) {
+    if (!least || c.backed < least.backed || (c.backed === least.backed && c.id > least.id)) least = c;
+  }
+  return least;
+}
+
+/** Takes a proposal out of the competition and gives its backers their hashes back. */
+function dropCandidate(state, c, height) {
+  state.changed.add(leafName.candidate(c.id));
+  for (const who of c.backing.keys()) state.changed.add(leafName.backing(c.id, who));
+  state.candidates.delete(c.id);
+  for (const [who, amount] of c.backing) state.credit(who, 'hashes', amount);
+  state.owned.delete(c.id);
+  state.resolved.push({ ...c, status: 'dropped', resolved: height });
+}
+
+function applyPropose(state, tx, account, ctx) {
+  // The competition has room for so many proposals. Once it is full, a new one gets in
+  // only with more backing than the least-backed one there, and that one leaves with its
+  // backing returned, like any proposal that loses the competition. Backing decides who
+  // is taken up; it also decides who competes, so nobody holds the places by being first.
+  const giveWay = state.candidates.size >= ctx.params.maxCandidates ? leastBacked(state) : null;
+  if (giveWay && tx.backing <= giveWay.backed) {
+    throw new TxError(`the competition is full: a new proposal needs more backing than the least-backed one there, which has ${giveWay.backed} hashes`);
+  }
+  if (tx.raise <= 0n) throw new TxError('raise must be positive');
+  if (tx.mint <= 0n) throw new TxError('mint must be positive');
+  if (tx.payments.length > ctx.params.maxPayments) throw new TxError('too many payments in the instruction');
+  let total = tx.burn;
+  for (const payment of tx.payments) {
+    if (payment.amount <= 0n) throw new TxError('each payment must be positive');
+    total += payment.amount;
+  }
+  if (total !== tx.raise) throw new TxError('payments plus burn must add up to exactly the raise');
+  const stepped = new Set();
+  for (const step of tx.steps) {
+    if (stepped.has(step.param)) throw new TxError(`the instruction changes "${step.param}" more than once`);
+    stepped.add(step.param);
+  }
+  const floor = minimumBacking(state, ctx.reward, ctx.params);
+  if (tx.backing < floor) throw new TxError(`a proposal must be backed with at least ${floor} hashes`);
+  if (account.hashes < tx.fee + tx.backing) throw new TxError(shortOfHashes(state, tx.sender));
+
+  state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.backing, nonce: account.nonce + 1 });
+  // Only now, with the sender charged: the one that gives way may be the sender's own, and its backing comes back on top.
+  if (giveWay) dropCandidate(state, giveWay, ctx.height);
+  const id = state.nextProposalId;
+  state.nextProposalId += 1;
+  state.candidates.set(id, {
+    id,
+    key: toHex(tx.id), // the creating transaction: what backing and orders must name
+    proposer: tx.sender,
+    raise: tx.raise,
+    mint: tx.mint,
+    burn: tx.burn,
+    payments: tx.payments.map((p) => ({ to: p.to, amount: p.amount })),
+    steps: tx.steps.map((s) => ({ param: s.param, direction: s.direction })),
+    memo: tx.memo ?? null, // carried along for whoever reads the proposal; no rule looks at it (the key already commits to it)
+    created: ctx.height,
+    status: 'competing',
+    backing: new Map([[tx.sender, tx.backing]]), // account -> hashes put behind it
+    backed: tx.backing,
+  });
+  state.owned.add(id);
+  state.changed.add(leafName.globals);
+  state.changed.add(leafName.candidate(id));
+  state.changed.add(leafName.backing(id, tx.sender));
+}
+
+function applyBack(state, tx, account) {
+  const c = state.candidates.get(tx.proposal);
+  if (!c) throw new TxError(`proposal ${tx.proposal} is not competing for consideration`);
+  if (c.key !== tx.key) throw new TxError(`proposal ${tx.proposal} is not the proposal this transaction was signed for`);
+  if (tx.amount <= 0n) throw new TxError('amount must be positive');
+  if (account.hashes < tx.fee + tx.amount) throw new TxError(shortOfHashes(state, tx.sender));
+  state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.amount, nonce: account.nonce + 1 });
+  const w = state.writableCandidate(c.id);
+  w.backing.set(tx.sender, (w.backing.get(tx.sender) ?? 0n) + tx.amount);
+  w.backed += tx.amount;
+  state.changed.add(leafName.candidate(c.id));
+  state.changed.add(leafName.backing(c.id, tx.sender));
+}
+
+function applyOrder(state, tx, account) {
+  const p = state.active;
+  if (!p || p.id !== tx.proposal) throw new TxError(`proposal ${tx.proposal} is not under consideration`);
+  if (p.key !== tx.key) throw new TxError(`proposal ${tx.proposal} is not the proposal this transaction was signed for`);
+  if (tx.stash <= 0n) throw new TxError('stash amount must be positive');
+
+  const isBid = tx.type === 'bid';
+  const book = isBid ? p.bids : p.offers;
+  const mine = { mint: book.mint.get(tx.sender) ?? 0n, nonmint: book.nonmint.get(tx.sender) ?? 0n };
+  mine[tx.auction] += tx.stash;
+  if (mine[tx.auction] > MAX_U128) throw new TxError('order too large');
+
+  // Only one auction can settle, so the lock is the larger of the two commitments.
+  const lock = p.locks.get(tx.sender) ?? NO_LOCK;
+  let needHashes = tx.fee;
+  let needStash = 0n;
+  let newLock;
+  if (isBid) {
+    const required = bigMax(costOf(p, mine.mint), costOf(p, mine.nonmint));
+    needHashes += required - lock.hashes;
+    newLock = { hashes: required, stash: lock.stash };
+  } else {
+    const required = bigMax(mine.mint, mine.nonmint);
+    needStash = required - lock.stash;
+    newLock = { hashes: lock.hashes, stash: required };
+  }
+  if (account.hashes < needHashes) throw new TxError(shortOfHashes(state, tx.sender));
+  if (account.stash < needStash) throw new TxError('not enough stash');
+
+  const w = state.writableActive();
+  (isBid ? w.bids : w.offers)[tx.auction].set(tx.sender, mine[tx.auction]);
+  w.totals[totalKey(tx.type, tx.auction)] += tx.stash;
+  w.locks.set(tx.sender, newLock);
+  state.changed.add(leafName.proposal);
+  state.changed.add(leafName.order(tx.sender));
+  // The books first: stash on offer still counts as stash the account holds.
+  state.setAccount(tx.sender, {
+    hashes: account.hashes - needHashes,
+    stash: account.stash - needStash,
+    nonce: account.nonce + 1,
+  });
+}
+
+/**
+ * Applies one transaction to `state`. Throws TxError and leaves the state untouched if
+ * the transaction is not valid at this point. Its fee is split between the miner and the
+ * pot (see feeSplit). Returns the miner's part; the rest has gone to the pot.
+ * ctx = { height, params, chainId, reward } where reward is the block's reward
+ */
+export function applyTx(state, tx, ctx) {
+  if (!verifyTx(tx, ctx.chainId)) throw new TxError('bad signature');
+  const record = state.accounts.get(tx.sender);
+  if (!record) throw new TxError('the sending address holds nothing, so there is no account to send from');
+  if (tx.born !== record.born) {
+    throw new TxError(`the account at this address was created in block ${record.born}; this transaction was signed for one created in block ${tx.born}`);
+  }
+  const account = state.account(tx.sender);
+  if (tx.nonce !== account.nonce) throw new TxError(`nonce must be ${account.nonce}`);
+  const floor = minimumFee(state, ctx.reward, ctx.params);
+  if (tx.fee < floor) throw new TxError(`fee is below the minimum of ${floor} hashes`);
+  if (tx.type === 'transfer') applyTransfer(state, tx, account);
+  else if (tx.type === 'pot') applyPot(state, tx, account);
+  else if (tx.type === 'propose') applyPropose(state, tx, account, ctx);
+  else if (tx.type === 'back') applyBack(state, tx, account);
+  else if (tx.type === 'bid' || tx.type === 'offer') applyOrder(state, tx, account);
+  else throw new TxError('unknown transaction type');
+  const toMiner = minersPart(state, tx.fee, ctx.params);
+  if (tx.fee > toMiner) {
+    state.pot += tx.fee - toMiner;
+    state.changed.add(leafName.globals);
+  }
+  return toMiner;
+}
+
+// ---------------------------------------------------------------------------
+// Governance: the competition
+
+/** The best-backed candidate. On a tie the current leader keeps the lead, then the older proposal. */
+function bestBacked(state) {
+  let best = null;
+  for (const c of state.candidates.values()) {
+    if (!best || c.backed > best.backed) best = c;
+  }
+  if (best && state.lead) {
+    const current = state.candidates.get(state.lead.id);
+    if (current && current.backed === best.backed) return current;
+  }
+  return best;
+}
+
+/** Moves the winning candidate under consideration and ends the round for the others. */
+function takeUp(state, c, height) {
+  // Every competing proposal leaves the state tree; the winner returns as the proposal under consideration.
+  for (const candidate of state.candidates.values()) {
+    state.changed.add(leafName.candidate(candidate.id));
+    for (const who of candidate.backing.keys()) state.changed.add(leafName.backing(candidate.id, who));
+  }
+  state.changed.add(leafName.proposal);
+  state.changed.add(leafName.globals);
+  state.candidates.delete(c.id);
+  for (const other of state.candidates.values()) {
+    for (const [who, amount] of other.backing) state.credit(who, 'hashes', amount);
+    state.owned.delete(other.id);
+    state.resolved.push({ ...other, status: 'dropped', resolved: height });
+  }
+  state.candidates = new Map();
+  state.lead = null;
+  // Everything collected since the last proposal was taken up becomes part of this one's fee.
+  const pot = state.pot;
+  state.pot = 0n;
+  const p = {
+    id: c.id,
+    key: c.key,
+    proposer: c.proposer,
+    raise: c.raise,
+    mint: c.mint,
+    burn: c.burn,
+    payments: c.payments,
+    steps: c.steps,
+    memo: c.memo,
+    created: c.created,
+    backing: c.backing, // kept as a record of who backed it
+    fee: c.backed + pot, // its backing and the pot are now one fee: one buyer in both auctions
+    pot, // how much of that fee came from the pot
+    feeStash: ((c.backed + pot) * c.mint) / c.raise, // stash the fee can buy at the proposal's price
+    takenUp: height,
+    status: 'open',
+    leader: 'none',
+    leaderSince: height,
+    bids: { mint: new Map(), nonmint: new Map() }, // account -> stash wanted
+    offers: { mint: new Map(), nonmint: new Map() }, // account -> stash offered
+    totals: { bidMint: 0n, offerMint: 0n, bidNonmint: 0n, offerNonmint: 0n },
+    locks: new Map(), // account -> { hashes, stash } held until the proposal resolves
+    resolved: null,
+    result: null,
+  };
+  state.active = p;
+  state.owned.add(p.id);
+  liquidate(state, p);
+  p.leader = standing(p).leader;
+}
+
+/**
+ * Forced liquidation. Every account that owes rent when a proposal is taken up sells
+ * stash to cover it: just enough, at this proposal's price, to bring in what it owes at
+ * this moment, or all it has if that is not enough. They are offered in both auctions,
+ * and from there on they are offers like any others: they count in the sell side, they
+ * are locked until the proposal is decided, and what they sell for is paid to the
+ * account, where it pays the rent owed first.
+ */
+function liquidate(state, p) {
+  if (state.outOfHashes === 0) return;
+  const owing = [];
+  for (const [id, record] of state.accounts) if (record.level < state.rentTotal) owing.push(id);
+  owing.sort();
+  for (const id of owing) {
+    const record = state.accounts.get(id);
+    const owed = state.rentTotal - record.level;
+    // The least stash whose proceeds, rounded down as for any seller, cover what is owed.
+    const needed = (owed * p.mint + p.raise - 1n) / p.raise;
+    const stash = needed < record.stash ? needed : record.stash;
+    if (stash === 0n) continue;
+    p.offers.mint.set(id, stash);
+    p.offers.nonmint.set(id, stash);
+    p.totals.offerMint += stash;
+    p.totals.offerNonmint += stash;
+    p.locks.set(id, { hashes: 0n, stash: stash });
+    state.changed.add(leafName.order(id));
+    state.setAccount(id, { hashes: 0n, stash: record.stash - stash, nonce: record.nonce });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Governance: the two conditional auctions
+
+/**
+ * Which auctions are filled right now, and the outcome that leads because of it.
+ * The fee bids in both auctions alongside everyone else.
+ */
+export function standing(p) {
+  const t = p.totals;
+  const bidMint = t.bidMint + p.feeStash;
+  const bidNonmint = t.bidNonmint + p.feeStash;
+  const mintFilled = bidMint >= p.mint + t.offerMint;
+  // With nothing offered there, the non-mint auction is filled whether anyone bids or
+  // not: nothing is left unsold. So the status quo leads until holders offer more stash
+  // than is bid for, and a proposal priced so that its own fee cannot buy one stash does
+  // not get past it by that.
+  const nonmintFilled = bidNonmint >= t.offerNonmint;
+  return { mintFilled, nonmintFilled, leader: nonmintFilled ? 'nonmint' : mintFilled ? 'mint' : 'none' };
+}
+
+/**
+ * Pro-rata allocation of `supply` stash across bids. Each bidder gets
+ * floor(bid * supply / totalBids); the little stash left by rounding goes one each to
+ * bidders in name order. Requires totalBids >= supply.
+ */
+function allocate(bids, totalBids, supply) {
+  const ids = [...bids.keys()].sort();
+  const allocation = new Map();
+  let given = 0n;
+  for (const id of ids) {
+    const share = (bids.get(id) * supply) / totalBids;
+    allocation.set(id, share);
+    given += share;
+  }
+  let left = supply - given;
+  for (const id of ids) {
+    if (left === 0n) break;
+    if (allocation.get(id) < bids.get(id)) {
+      allocation.set(id, allocation.get(id) + 1n);
+      left -= 1n;
+    }
+  }
+  if (left !== 0n) throw new Error('internal error: allocation did not exhaust the supply');
+  return allocation;
+}
+
+/**
+ * Closes the proposal under consideration.
+ * outcome: 'mint' | 'nonmint' | 'none' (neither auction filled)
+ * ctx = { height, params, reward }
+ */
+function resolve(state, p, outcome, ctx) {
+  const { height } = ctx;
+  // The proposal and every order in its books leave the state tree.
+  state.changed.add(leafName.proposal);
+  state.changed.add(leafName.globals);
+  for (const who of p.locks.keys()) state.changed.add(leafName.order(who));
+  // What each participant gets back: everything they had locked, as changed by the winning
+  // auction's trades. It is handed over in one piece at the end, so a buyer's stash is
+  // paid for out of the hashes locked for them before any of those hashes count as
+  // received (which matters to an account that owes rent).
+  const back = new Map();
+  for (const [id, lock] of p.locks) back.set(id, { hashes: lock.hashes, stash: lock.stash });
+  const result = {
+    outcome,
+    height,
+    stashSold: 0n,
+    stashMinted: 0n,
+    stashBurned: 0n, // bought by the fee and destroyed
+    paidByBuyers: 0n, // includes what the fee paid
+    paidToSellers: 0n,
+    paidByInstruction: 0n,
+    burnedByInstruction: 0n,
+    feeSpent: 0n, // fee hashes that bought stash
+    feeBurned: 0n, // fee hashes that bought nothing and were destroyed
+    dustBurned: 0n,
+    steps: [], // the instruction's parameter steps, and whether each took effect
+    allocations: {},
+  };
+
+  if (outcome !== 'none') {
+    const offered = outcome === 'mint' ? p.totals.offerMint : p.totals.offerNonmint;
+    const totalBids = (outcome === 'mint' ? p.totals.bidMint : p.totals.bidNonmint) + p.feeStash;
+    const supply = (outcome === 'mint' ? p.mint : 0n) + offered;
+    if (supply > 0n) {
+      const bids = new Map(p.bids[outcome]);
+      if (p.feeStash > 0n) bids.set(FEE, p.feeStash);
+      for (const [id, stash] of allocate(bids, totalBids, supply)) {
+        if (stash === 0n) continue;
+        const pay = costOf(p, stash);
+        result.paidByBuyers += pay;
+        if (id === FEE) {
+          // Buy and burn: the fee pays like any buyer, and its stash ceases to exist.
+          result.feeSpent = pay;
+          result.stashBurned = stash;
+        } else {
+          const mine = back.get(id);
+          mine.hashes -= pay;
+          mine.stash += stash;
+          result.allocations[id] = stash;
+        }
+      }
+      for (const [id, stash] of p.offers[outcome]) {
+        const proceeds = proceedsOf(p, stash);
+        const mine = back.get(id);
+        mine.stash -= stash;
+        mine.hashes += proceeds;
+        result.paidToSellers += proceeds;
+      }
+      result.stashSold = supply;
+    }
+    let owed = result.paidToSellers;
+    if (outcome === 'mint') {
+      state.stashSupply += p.mint;
+      result.stashMinted = p.mint;
+      // The instruction executes against the raised hashes: pay, then burn.
+      for (const payment of p.payments) {
+        state.credit(payment.to, 'hashes', payment.amount);
+        result.paidByInstruction += payment.amount;
+      }
+      state.burned += p.burn;
+      result.burnedByInstruction = p.burn;
+      owed += p.raise;
+    }
+    state.stashSupply -= result.stashBurned;
+    result.dustBurned = result.paidByBuyers - owed;
+    if (result.dustBurned < 0n) throw new Error('internal error: buyers paid less than is owed');
+    state.burned += result.dustBurned;
+  }
+  // The fee is never returned. Whatever it did not spend buying stash is destroyed,
+  // and it makes no difference whether those hashes came from the backing or from the pot.
+  result.feeBurned = p.fee - result.feeSpent;
+  if (result.feeBurned < 0n) throw new Error('internal error: the fee overspent');
+  state.burned += result.feeBurned;
+  // The rest of the instruction: its parameter steps.
+  if (outcome === 'mint') result.steps = applySteps(state, p.steps, ctx.reward, ctx.params);
+  // From here the proposal is no longer under consideration and nothing is on offer any
+  // more. Not earlier: while the instruction above paid out, stash on offer still counted
+  // as held, so a payment to an account that owes rent paid the rent and left the account.
+  state.owned.delete(p.id);
+  state.active = null;
+  // Everyone with an order gets back what is theirs. An account that owes rent pays it
+  // out of the hashes it gets; one left owing with no stash holds nothing and is gone.
+  for (const [id, mine] of back) {
+    if (mine.hashes < 0n || mine.stash < 0n) throw new Error('internal error: an order settled for more than was locked');
+    state.give(id, mine.hashes, mine.stash);
+  }
+
+  // A closed proposal leaves the ledger state; the caller keeps the record as history.
+  const status = outcome === 'mint' ? 'minted' : outcome === 'nonmint' ? 'rejected' : 'unfilled';
+  state.resolved.push({ ...p, status, resolved: height, locks: new Map(), result });
+}
+
+/**
+ * Run at the end of every block: settle or advance the proposal under consideration,
+ * then the competition. ctx = { height, params, reward }
+ */
+function governance(state, ctx) {
+  const { height, params } = ctx;
+  if (state.active) {
+    let p = state.active;
+    const { leader } = standing(p);
+    if (leader !== p.leader) {
+      p = state.writableActive();
+      p.leader = leader;
+      p.leaderSince = height;
+      state.changed.add(leafName.proposal);
+    }
+    // Whatever is leading, including "neither auction is filled", locks in once it has
+    // held through the stability window.
+    if (height - p.leaderSince >= stabilityWindow(state, params)) resolve(state, p, leader, ctx);
+  }
+
+  const best = bestBacked(state);
+  if (!best) state.lead = null;
+  else if (!state.lead || state.lead.id !== best.id) state.lead = { id: best.id, since: height };
+
+  if (!state.active && state.lead && height - state.lead.since >= leadPeriod(state, params)) {
+    takeUp(state, state.candidates.get(state.lead.id), height);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Blocks
+
+/**
+ * The first thing a block does: charge its rent, and deal with the accounts that cannot
+ * pay it. Returns { reward, rent, deleted, collected }: the block's reward, the rent each
+ * account paid, how many accounts were deleted, and the hashes that went to the pot.
+ */
+export function startBlock(state, { height, target }, params) {
+  if (height !== state.height + 1) throw new Error('block is not the next height');
+  state.height = height;
+  state.resolved = [];
+  state.changed.add(leafName.globals);
+  const reward = work(target);
+  const rent = rentPerBlock(state, reward, params);
+  const out = { reward, rent, deleted: 0, collected: 0n };
+  if (rent === 0n) return out;
+
+  const before = state.rentTotal;
+  state.rentTotal = before + rent;
+  const handled = new Set(); // an account can have more than one entry at its current level
+  while (state.queue !== null && state.queue.level < state.rentTotal) {
+    const { level, id } = state.queue;
+    state.queue = mergeQueues(state.queue.left, state.queue.right);
+    state.queued -= 1;
+    const record = state.accounts.get(id);
+    if (!record || record.level !== level) continue; // an entry for a level the account no longer has
+    // It ran out before and stayed for its stash: in an earlier block, or a moment ago.
+    if (level < before || handled.has(id)) continue;
+    handled.add(id);
+    // The account cannot pay this block's rent. The hashes it had left go to the pot.
+    out.collected += level - before;
+    if (record.stash > 0n || state.onOffer(id) > 0n) {
+      // It holds stash, so it stays. Its level is left where it is: from here on the
+      // total runs ahead of it, and the difference is the rent it owes.
+      state.outOfHashes += 1;
+      continue;
+    }
+    state.accounts.delete(id);
+    state.changed.add(leafName.account(id));
+    out.deleted += 1;
+  }
+  out.collected += rent * BigInt(state.accounts.size - state.outOfHashes); // everyone who could pay
+  state.pot += out.collected;
+  return out;
+}
+
+/**
+ * What crediting `pending` (what a block's miner is owed, in hashes and in stash) does
+ * to the miner's account, without doing it: the record afterwards, and how much of the
+ * reward goes to the pot because the miner owed rent. A credit always adds to the level,
+ * whether the account had hashes or owed.
+ */
+export function rewardEffect(state, minerId, pending) {
+  const old = state.accounts.get(minerId);
+  if (!old) {
+    // The reward creates the account.
+    return { record: { level: state.rentTotal + pending.hashes, stash: pending.stash, nonce: 0, born: state.height }, repaid: 0n };
+  }
+  const owed = old.level < state.rentTotal ? state.rentTotal - old.level : 0n;
+  return {
+    record: { ...old, level: old.level + pending.hashes, stash: old.stash + pending.stash },
+    repaid: pending.hashes < owed ? pending.hashes : owed,
+  };
+}
+
+/**
+ * Everything a block does after its transactions: the reward and governance. `fees` is
+ * the miner's part of the block's transaction fees.
+ *
+ * The miner is paid last: `pending` is the reward and the fees in hashes, and the stash
+ * minted for the reward (fees are hashes that already existed, so they bring no stash).
+ * With `minerId` null it is not credited to anyone and is returned instead. That
+ * gives the state every miner's block has in common; a particular miner's block differs
+ * from it only by `pending` added to that miner's account, and to the pot whatever part
+ * of it pays rent the miner owed (see rewardEffect and Chain.template).
+ *
+ * Returns { reward, stash, fees, resolved, pending } where stash is what the block minted
+ * for its miner and resolved lists the proposals that left the ledger in this block
+ * (decided, or dropped from the competition).
+ */
+export function finishBlock(state, { height, minerId, target, fees }, params) {
+  if (height !== state.height) throw new Error('internal error: the block was not started');
+  // One coin per expected hash: the reward is exactly the work the block proves.
+  const reward = work(target);
+  // Stash at the rate the block began with: a step that locks in below counts from the next block.
+  const stash = stashPerBlock(state, reward, params);
+  const pending = { hashes: reward + fees, stash };
+  state.minted += reward;
+  state.stashSupply += stash;
+  governance(state, { height, params, reward });
+  state.changed.add(leafName.globals);
+  if (minerId === null) return { reward, stash, fees, resolved: state.resolved, pending };
+  state.credit(minerId, 'hashes', pending.hashes);
+  state.credit(minerId, 'stash', pending.stash);
+  return { reward, stash, fees, resolved: state.resolved, pending: null };
+}
+
+/**
+ * Applies a block's effects to `state` (callers pass a clone and discard it on failure).
+ * block = { height, minerId (hex), target, txs: decoded transactions }
+ * ctx   = { params, chainId }
+ * Returns what finishBlock returns, plus `rent`: { perAccount, collected, deleted }.
+ */
+export function processBlock(state, block, ctx) {
+  const start = startBlock(state, block, ctx.params);
+  const txCtx = { height: block.height, params: ctx.params, chainId: ctx.chainId, reward: start.reward };
+  let fees = 0n;
+  for (const tx of block.txs) fees += applyTx(state, tx, txCtx);
+  const end = finishBlock(state, { height: block.height, minerId: block.minerId, target: block.target, fees }, ctx.params);
+  return {
+    ...end,
+    rent: { perAccount: start.rent, collected: start.collected, deleted: start.deleted },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Inspection
+
+/**
+ * Verifies that nothing was created or lost: all hashes and all stash are in an account,
+ * backing a proposal, locked in the auctions, or in the pot, and the books add up. Also
+ * checks that no account that has run out is still there unless it holds stash, and
+ * that the indexes kept beside the ledger (the state tree, the rent queue) agree with
+ * it. Throws on any mismatch.
+ */
+export function audit(state) {
+  let hashes = state.pot;
+  let stash = 0n;
+  if (state.pot < 0n) throw new Error('audit: negative pot');
+  let out = 0;
+  for (const [id, record] of state.accounts) {
+    if (record.stash < 0n || record.nonce < 0) throw new Error('audit: negative balance');
+    if (record.born < 0 || record.born > state.height) throw new Error(`audit: account ${id} has an impossible birth block`);
+    if (record.level < state.rentTotal) {
+      if (record.stash === 0n && state.onOffer(id) === 0n) throw new Error(`audit: account ${id} has run out, holds no stash, and is still there`);
+      out += 1;
+    } else hashes += record.level - state.rentTotal;
+    stash += record.stash;
+  }
+  if (out !== state.outOfHashes) throw new Error(`audit: ${out} accounts are out of hashes, the ledger counts ${state.outOfHashes}`);
+  for (const [id, c] of state.candidates) {
+    if (c.status !== 'competing' || c.id !== id) throw new Error(`audit: candidate ${id} is in the wrong place`);
+    let sum = 0n;
+    for (const amount of c.backing.values()) sum += amount;
+    if (sum !== c.backed || sum <= 0n) throw new Error(`audit: candidate ${id} backing total`);
+    hashes += sum;
+  }
+  if (state.lead && !state.candidates.has(state.lead.id)) throw new Error('audit: the lead names a missing candidate');
+  const p = state.active;
+  if (p) {
+    if (p.status !== 'open') throw new Error('audit: the active proposal is not open');
+    for (const kind of ['bid', 'offer']) {
+      for (const auction of ['mint', 'nonmint']) {
+        let sum = 0n;
+        for (const v of (kind === 'bid' ? p.bids : p.offers)[auction].values()) sum += v;
+        if (sum !== p.totals[totalKey(kind, auction)]) throw new Error(`audit: ${kind}/${auction} total`);
+      }
+    }
+    if (standing(p).leader !== p.leader) throw new Error('audit: the recorded leader is stale');
+    if (costOf(p, p.feeStash) > p.fee) throw new Error('audit: the fee cannot afford its own bid');
+    if (p.pot < 0n || p.pot > p.fee) throw new Error('audit: the pot is more than the fee it is part of');
+    hashes += p.fee;
+    for (const [who, lock] of p.locks) {
+      const wantHashes = bigMax(costOf(p, p.bids.mint.get(who) ?? 0n), costOf(p, p.bids.nonmint.get(who) ?? 0n));
+      const wantStash = bigMax(p.offers.mint.get(who) ?? 0n, p.offers.nonmint.get(who) ?? 0n);
+      if (lock.hashes !== wantHashes || lock.stash !== wantStash) throw new Error(`audit: lock for ${who}`);
+      hashes += lock.hashes;
+      stash += lock.stash;
+    }
+  }
+  if (hashes !== state.minted - state.burned) {
+    throw new Error(`audit: hashes ${hashes} != minted ${state.minted} - burned ${state.burned}`);
+  }
+  if (stash !== state.stashSupply) throw new Error(`audit: stash ${stash} != supply ${state.stashSupply}`);
+
+  // The rent queue must hold every account that still has hashes, at its current level, lowest level on top.
+  const entries = new Set();
+  const stack = state.queue === null ? [] : [state.queue];
+  let count = 0;
+  while (stack.length > 0) {
+    const node = stack.pop();
+    count += 1;
+    entries.add(`${node.id}@${node.level}`);
+    for (const child of [node.left, node.right]) {
+      if (child === null) continue;
+      if (child.level < node.level) throw new Error('audit: the rent queue is out of order');
+      stack.push(child);
+    }
+  }
+  if (count !== state.queued) throw new Error('audit: the rent queue miscounts its entries');
+  for (const [id, record] of state.accounts) {
+    if (record.level >= state.rentTotal && !entries.has(`${id}@${record.level}`)) throw new Error(`audit: account ${id} is missing from the rent queue`);
+  }
+  // The incrementally maintained state tree must equal one built from scratch.
+  if (!state.root().equals(referenceRoot(state))) throw new Error('audit: the state tree is out of step with the state');
+  return { hashes, stash };
+}
+
+const sortedEntries = (map) => [...map.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+const stepsText = (steps) => steps.map((s) => `${s.direction}:${s.param}`).join(',');
+
+/** A fingerprint of the whole ledger state; two nodes that agree on it agree on every balance. */
+export function digest(state) {
+  const lines = [
+    `height=${state.height} minted=${state.minted} burned=${state.burned} stash=${state.stashSupply}`,
+    `next=${state.nextProposalId}`,
+    `lead=${state.lead ? `${state.lead.id}@${state.lead.since}` : 'none'}`,
+    `rent=${state.rentTotal} pot=${state.pot} out=${state.outOfHashes} steps=${STEP_PARAMS.map((name) => `${state.steps[name].up}/${state.steps[name].halve}`).join(',')}`,
+  ];
+  for (const [id, a] of sortedEntries(state.accounts)) lines.push(`${id} ${a.level} ${a.stash} ${a.nonce} ${a.born}`);
+  for (const [id, c] of [...state.candidates.entries()].sort(([a], [b]) => a - b)) {
+    lines.push(`c${id} ${c.key} ${c.proposer} ${c.raise} ${c.mint} ${c.burn} ${c.created} ${c.backed} ${stepsText(c.steps)}`);
+    for (const pay of c.payments) lines.push(` pay ${pay.to} ${pay.amount}`);
+    for (const [who, v] of sortedEntries(c.backing)) lines.push(` back ${who} ${v}`);
+  }
+  const p = state.active;
+  if (p) {
+    lines.push(
+      `p${p.id} ${p.key} ${p.proposer} ${p.raise} ${p.mint} ${p.burn} ${p.created} ${p.takenUp} ${p.fee} ${p.pot} ${p.feeStash} ${p.leader} ${p.leaderSince} ${stepsText(p.steps)}`,
+    );
+    for (const pay of p.payments) lines.push(` pay ${pay.to} ${pay.amount}`);
+    for (const kind of ['bids', 'offers']) {
+      for (const auction of ['mint', 'nonmint']) {
+        for (const [who, v] of sortedEntries(p[kind][auction])) lines.push(` ${kind} ${auction} ${who} ${v}`);
+      }
+    }
+    for (const [who, lock] of sortedEntries(p.locks)) lines.push(` lock ${who} ${lock.hashes} ${lock.stash}`);
+  }
+  return sha256(Buffer.from(lines.join('\n'))).toString('hex');
+}

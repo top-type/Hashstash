@@ -1,0 +1,589 @@
+// Read-only HTTP JSON API plus one write endpoint (POST /tx) for signed transactions.
+// Amounts are JSON strings because they do not fit in a JavaScript number.
+//
+//   GET  /status              chain, supply, rent, the pot, governance and mining overview
+//   GET  /account/<address>   balances, rent, next nonce, amounts backing or locked in proposals
+//   GET  /block/<n|latest>    one block (also accepts a block hash)
+//   GET  /blocks              summaries of recent blocks, newest first  ?limit=20  ?before=<height>
+//   GET  /proposals           proposals, newest first
+//                             ?status=competing|open|closed|all (default all)  ?limit=50  ?before=<number>
+//   GET  /proposal/<number>   one proposal with its backers and order books
+//   GET  /proof/<address>     the account's balances (or absence) with a proof against the tip block
+//   GET  /mempool             transactions waiting for a block
+//   GET  /miners              connected Stratum miners
+//   GET  /peers               connected nodes
+//   POST /tx  {"hex": "..."}  submit a signed transaction
+//
+// Every route also answers under /api (GET /api/status and so on). Any other path is a
+// file of the website in the web folder, which is how the node serves its own site.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { toJson, toHex, fromHex } from './util.js';
+import { difficulty, displayHash } from './pow.js';
+import { encodeAddress, decodeAddress } from './keys.js';
+import { standing, priceString, rentPerBlock, leadPeriod, stabilityWindow, feeSplit, TxError } from './consensus.js';
+import { parseBlock } from './block.js';
+import { parseCoinbase } from './coinbase.js';
+import { decodeTx } from './tx.js';
+
+const MAX_BODY = 64 * 1024;
+const MAX_LIST = 200; // most proposals returned by one request
+const MAX_SCAN = 20_000; // most proposal numbers examined by one request
+const MAX_DETAIL = 1000; // most backers or orders listed for one proposal
+const MAX_BLOCKS = 100; // most block summaries returned by one request
+const MAX_KEPT = 16 * 1024 * 1024; // characters of ready-made answers kept
+const TAKES_ARGUMENT = new Set(['account', 'block', 'proposal', 'proof']); // the routes with something after their name
+
+/** A number in a query: digits, or left out. Anything else is refused, not guessed at. */
+function numberIn(query, name) {
+  const text = query.get(name);
+  if (text === null) return null;
+  if (!/^\d{1,15}$/.test(text)) throw new HttpError(400, `${name} must be a whole number`);
+  return Number(text);
+}
+
+/**
+ * An answer that is already written out. A block never changes, and the waiting
+ * transactions change only when one comes or goes, so their JSON is made once and kept:
+ * with thousands of transactions it takes the node's one thread tens of milliseconds to
+ * make, and anyone can ask for it again and again.
+ */
+class Ready {
+  constructor(text) {
+    this.text = text;
+  }
+}
+
+const ROUTES = new Set(['status', 'account', 'block', 'blocks', 'proposals', 'proposal', 'proof', 'mempool', 'miners', 'peers', 'tx']);
+const WEB_DIR = fileURLToPath(new URL('../web', import.meta.url));
+const WEB_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+};
+// The site's pages run only their own scripts and talk only to this node. A page that
+// holds a wallet key should not be able to load anything else.
+const WEB_POLICY = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export class ApiServer {
+  /** `webDir` is the folder of the website to serve next to the API; null serves the API alone. */
+  constructor({ chain, stratum = null, p2p = null, host = '127.0.0.1', port = 0, webDir = WEB_DIR }) {
+    this.chain = chain;
+    this.stratum = stratum;
+    this.p2p = p2p;
+    this.host = host;
+    this.port = port;
+    this.webDir = webDir && fs.existsSync(path.join(webDir, 'index.html')) ? path.resolve(webDir) : null;
+    this.kept = new Map(); // block hash -> its answer, oldest first
+    this.keptSize = 0;
+    this.waiting = null; // the answer for the waiting transactions, and what it was made from
+    this.server = http.createServer((req, res) => {
+      this.handle(req, res).catch(() => res.destroy());
+    });
+  }
+
+  listen() {
+    return new Promise((resolve, reject) => {
+      this.server.once('error', reject);
+      this.server.listen(this.port, this.host, () => {
+        this.server.off('error', reject);
+        this.port = this.server.address().port;
+        resolve(this.port);
+      });
+    });
+  }
+
+  close() {
+    return new Promise((resolve) => {
+      this.server.close(() => resolve());
+      this.server.closeAllConnections?.();
+    });
+  }
+
+  async handle(req, res) {
+    let status = 200;
+    let text;
+    try {
+      let url;
+      try {
+        url = new URL(req.url, 'http://localhost');
+      } catch {
+        throw new HttpError(400, 'bad request path');
+      }
+      let parts = url.pathname.split('/').filter(Boolean);
+      const underApi = parts[0] === 'api';
+      if (underApi) parts = parts.slice(1);
+      if (!underApi && this.webDir && !ROUTES.has(parts[0])) return await this.file(req, res, url.pathname);
+      // One spelling per path. The parser above takes a backslash for a slash and drops
+      // doubled slashes and dot segments. A proxy in front of this node may read those
+      // differently, and a rule it has (the site keeps /api/miners and /api/peers on the
+      // server) must not be got around by a spelling only this node understands.
+      const spelled = req.url.split('?')[0];
+      const canonical = `/${(underApi ? ['api', ...parts] : parts).join('/')}`;
+      // The bare API ("/api", which answers with the status) may end in a slash.
+      if (spelled !== canonical && !(parts.length === 0 && spelled === `${canonical}/`)) throw new HttpError(404, 'not found');
+      const answer = await this.route(req, parts, url.searchParams);
+      text = answer instanceof Ready ? answer.text : toJson(answer, 2);
+    } catch (e) {
+      if (e instanceof HttpError) status = e.status;
+      else if (e instanceof TxError) status = 400;
+      else status = 500;
+      if (status === 500) console.error(e);
+      text = toJson({ error: status === 500 ? 'internal error' : e.message }, 2);
+    }
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), 'cache-control': 'no-store' });
+    res.end(text);
+  }
+
+  /** Sends one file of the website. Anything that is not a file inside the web folder is a 404. */
+  async file(req, res, pathname) {
+    const plain = (status, text) => {
+      res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'content-length': Buffer.byteLength(text) });
+      res.end(text);
+    };
+    if (req.method !== 'GET' && req.method !== 'HEAD') return plain(405, 'method not allowed');
+    let relative;
+    try {
+      relative = decodeURIComponent(pathname);
+    } catch {
+      return plain(400, 'bad request path');
+    }
+    if (relative.endsWith('/')) relative += 'index.html';
+    const file = path.join(this.webDir, relative);
+    if (relative.includes(String.fromCharCode(0)) || !file.startsWith(this.webDir + path.sep)) return plain(404, 'not found');
+    const type = WEB_TYPES[path.extname(file).toLowerCase()];
+    let body;
+    try {
+      if (!type) throw new Error('not a kind of file the site has');
+      body = await fs.promises.readFile(file);
+    } catch {
+      return plain(404, 'not found');
+    }
+    const page = type.startsWith('text/html');
+    const headers = {
+      'content-type': type,
+      'content-length': body.length,
+      // Pictures may be kept for a day. Pages, scripts and styles are asked for again each
+      // time, so the parts of the site always match each other.
+      'cache-control': type.startsWith('image/') ? 'public, max-age=86400' : 'no-cache',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+    };
+    // The cold signer is one file with its script inside and carries its own, stricter policy.
+    if (page && path.basename(file) !== 'cold.html') headers['content-security-policy'] = WEB_POLICY;
+    res.writeHead(200, headers);
+    res.end(req.method === 'HEAD' ? undefined : body);
+  }
+
+  async route(req, parts, query) {
+    if (req.method === 'POST' && parts.length === 1 && parts[0] === 'tx') return this.postTx(req);
+    if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
+    const [first = 'status', second] = parts;
+    if (parts.length > 2 || (second !== undefined && !TAKES_ARGUMENT.has(first))) throw new HttpError(404, 'not found');
+    switch (first) {
+      case 'status':
+        return this.status();
+      case 'account':
+        return this.account(second);
+      case 'block':
+        return this.block(second ?? 'latest');
+      case 'blocks':
+        return this.blocks(query);
+      case 'proposals':
+        return this.proposals(query);
+      case 'proposal':
+        return this.proposal(second);
+      case 'proof':
+        return this.proof(second);
+      case 'mempool':
+        return this.mempool();
+      case 'miners':
+        this.onlyHere(req);
+        return this.stratum ? this.stratum.miners() : [];
+      case 'peers':
+        this.onlyHere(req);
+        return this.p2p ? this.p2p.peers() : [];
+      default:
+        throw new HttpError(404, 'not found');
+    }
+  }
+
+  /**
+   * Who is mining here and which nodes are connected, with their addresses, is told only
+   * to a request addressed to this machine itself. One that names another host was
+   * passed on by a proxy (the site's), or comes from a web page that pointed a name of
+   * its own at this machine.
+   */
+  onlyHere(req) {
+    const host = String(req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) throw new HttpError(404, 'not found');
+  }
+
+  /** The waiting transactions, written out once for as long as the list stays the same. */
+  mempool() {
+    const list = this.chain.mempool;
+    const made = `${toHex(this.chain.tip.hash)} ${list.length} ${list[0]?.idHex} ${list.at(-1)?.idHex}`;
+    if (this.waiting?.made !== made) this.waiting = { made, answer: new Ready(toJson(list.map((entry) => this.txView(entry.tx)), 2)) };
+    return this.waiting.answer;
+  }
+
+  address(id) {
+    return encodeAddress(this.chain.params.hrp, id);
+  }
+
+  status() {
+    const { chain } = this;
+    const { state, params } = chain;
+    const miners = this.stratum ? this.stratum.miners() : [];
+    const leader = state.lead ? state.candidates.get(state.lead.id) : null;
+    return {
+      chainId: displayHash(chain.chainId),
+      height: chain.tip.height,
+      tip: displayHash(chain.tip.hash),
+      tipTime: chain.tip.time,
+      nextBlock: {
+        bits: chain.next.bits.toString(16).padStart(8, '0'),
+        difficulty: difficulty(chain.next.target),
+        reward: chain.next.reward, // one coin per expected hash
+        stash: chain.stashReward(), // stash its miner is credited on top: the reward divided by the governed divisor
+        blockTime: chain.blockTime(), // seconds between blocks the difficulty aims for
+        maxBytes: chain.blockBytes(), // the most bytes it may have
+      },
+      minimums: chain.minimums(), // transaction fee and new-proposal backing, for the next block
+      rent: {
+        perBlock: chain.rent(), // hashes every account is charged in the next block
+        accounts: state.accounts.size,
+        owing: state.outOfHashes, // of those, accounts kept for their stash that are out of hashes and owe their rent
+      },
+      // Every transaction fee is divided between the miner and the pot by these two weights.
+      feeSplit: feeSplit(state, params),
+      // The pot's part of fees, and all rent, collected since the last proposal was taken up.
+      // It becomes part of the next one's fee: what that buys is burned, and so is the rest.
+      pot: state.pot,
+      // How many times proposals have raised each governed parameter by half, and how many times halved it.
+      steps: state.steps,
+      stateRoot: toHex(chain.stateRoot), // commitment to the whole ledger as of the tip; the tip block's coinbase carries it
+      hashes: {
+        minted: state.minted,
+        burned: state.burned,
+        circulating: state.minted - state.burned,
+      },
+      stash: {
+        supply: state.stashSupply,
+      },
+      governance: {
+        leadPeriod: leadPeriod(state, params),
+        stabilityWindow: stabilityWindow(state, params),
+        underConsideration: state.active ? state.active.id : null,
+        competing: state.candidates.size,
+        leader: leader ? { proposal: leader.id, backing: leader.backed, since: state.lead.since } : null,
+        // The leader is taken up once it has led for leadPeriod blocks and nothing else
+        // is under consideration.
+        total: state.nextProposalId - 1,
+      },
+      mempool: chain.mempool.length,
+      peers: this.p2p ? this.p2p.peers().length : 0,
+      // The last block this node has checked, and the furthest header it has heard of.
+      // They differ while it is catching up with the network.
+      sync: { blocks: chain.tip.height, headers: chain.bestHeader.height, behind: chain.bestHeader.work > chain.tip.work },
+      mining: this.stratum
+        ? { stratumPort: this.stratum.port, miners: miners.length, hashrate: miners.reduce((sum, m) => sum + m.hashrate, 0) }
+        : null,
+    };
+  }
+
+  account(address) {
+    let id;
+    try {
+      id = toHex(decodeAddress(this.chain.params.hrp, address ?? ''));
+    } catch (e) {
+      throw new HttpError(400, `bad address: ${e.message}`);
+    }
+    const { state } = this.chain;
+    const account = state.account(id);
+    const backing = [];
+    for (const c of state.candidates.values()) {
+      const amount = c.backing.get(id);
+      if (amount) backing.push({ proposal: c.id, hashes: amount });
+    }
+    const locked = [];
+    const p = state.active;
+    const lock = p ? p.locks.get(id) : null;
+    if (lock) {
+      locked.push({
+        proposal: p.id,
+        hashes: lock.hashes,
+        stash: lock.stash,
+        bids: { mint: p.bids.mint.get(id) ?? 0n, nonmint: p.bids.nonmint.get(id) ?? 0n },
+        offers: { mint: p.offers.mint.get(id) ?? 0n, nonmint: p.offers.nonmint.get(id) ?? 0n },
+      });
+    }
+    const rent = this.chain.rent();
+    return {
+      address,
+      exists: state.accounts.has(id), // false: the address holds nothing, so there is no account
+      hashes: account.hashes,
+      stash: account.stash,
+      nonce: account.nonce,
+      born: state.accounts.has(id) ? account.born : null, // the block this account was created in; transactions must name it
+      rentPerBlock: rent,
+      // Blocks of rent the hashes cover at the current rate. In the block after that the
+      // account is deleted, unless it holds stash: then it stays and owes its rent.
+      rentCoversBlocks: rent > 0n ? account.hashes / rent : null,
+      // Rent charged that the account could not pay. Hashes it receives pay this first.
+      rentOwed: state.owed(id),
+      nextNonce: this.chain.pendingState().account(id).nonce, // counts transactions still waiting
+      backing, // hashes behind proposals still competing (returned if another one is taken up)
+      locked, // orders in the auctions of the proposal under consideration
+    };
+  }
+
+  block(which) {
+    const { chain } = this;
+    let height;
+    if (which === 'latest') height = chain.tip.height;
+    else if (/^\d{1,15}$/.test(which)) height = Number(which);
+    else if (/^[0-9a-fA-F]{64}$/.test(which)) height = chain.heightOfDisplayHash(which.toLowerCase());
+    const summary = height === undefined ? null : chain.blockSummary(height);
+    if (!summary) throw new HttpError(404, 'no such block');
+    const kept = this.kept.get(summary.hash);
+    if (kept) return kept;
+    const view = { ...summary, miner: summary.miner ? this.address(summary.miner) : null, txs: [] };
+    if (height > 0) {
+      const block = parseBlock(chain.rawBlock(height));
+      view.stateRoot = toHex(parseCoinbase(block.coinbase).stateRoot); // commits to the ledger state this block produced
+      view.txs = block.txs.map((raw) => this.txView(decodeTx(raw)));
+    }
+    const answer = new Ready(toJson(view, 2));
+    this.kept.set(summary.hash, answer);
+    this.keptSize += answer.text.length;
+    for (const [hash, old] of this.kept) {
+      if (this.keptSize <= MAX_KEPT || old === answer) break;
+      this.kept.delete(hash);
+      this.keptSize -= old.text.length;
+    }
+    return answer;
+  }
+
+  /** Summaries of recent blocks, newest first, without their transactions. */
+  blocks(query) {
+    const { chain } = this;
+    const limit = Math.min(Math.max(numberIn(query, 'limit') ?? 20, 1), MAX_BLOCKS);
+    const before = numberIn(query, 'before');
+    const out = [];
+    for (let height = before !== null ? Math.min(before - 1, chain.tip.height) : chain.tip.height; height >= 0 && out.length < limit; height--) {
+      const summary = chain.blockSummary(height);
+      out.push({ ...summary, miner: summary.miner ? this.address(summary.miner) : null });
+    }
+    return out;
+  }
+
+  /** Balances as of the tip, or the fact that the address has no account, with everything needed to verify it (see proof.js). */
+  proof(address) {
+    let id;
+    try {
+      id = toHex(decodeAddress(this.chain.params.hrp, address ?? ''));
+    } catch (e) {
+      throw new HttpError(400, `bad address: ${e.message}`);
+    }
+    const p = this.chain.balanceProof(id);
+    if (!p) throw new HttpError(404, 'no proof yet: no block has been mined');
+    return {
+      address,
+      asOfBlock: p.asOfBlock,
+      exists: p.exists, // false: the proof shows the address has no account
+      account: {
+        hashes: p.account.hashes,
+        stash: p.account.stash,
+        nonce: p.account.nonce,
+        born: p.record ? p.record.born : null,
+        level: p.record ? p.record.level : null, // what the ledger stores: hashes = level - rent charged so far
+      },
+      stateRoot: toHex(p.stateRoot),
+      siblings: p.siblings.map(toHex), // sibling hash at each level, from the root down
+      terminal: p.terminal ? { path: toHex(p.terminal.path), valueHash: toHex(p.terminal.valueHash) } : null,
+      // The ledger totals (they hold the rent charged so far) and their own proof to the same root.
+      totals: { value: toHex(p.totals.value), siblings: p.totals.siblings.map(toHex) },
+      commitment: {
+        block: p.commitment.block,
+        header: toHex(p.commitment.header),
+        coinbase: toHex(p.commitment.coinbase),
+        coinbaseBranch: p.commitment.coinbaseBranch.map(toHex),
+      },
+    };
+  }
+
+  txView(tx) {
+    const view = { id: toHex(tx.id), type: tx.type, from: this.address(tx.sender), nonce: tx.nonce, born: tx.born, fee: tx.fee };
+    if (tx.type === 'transfer') Object.assign(view, { to: this.address(tx.to), amount: tx.amount });
+    else if (tx.type === 'pot') Object.assign(view, { amount: tx.amount, memo: tx.memo }); // memo: 64 hex characters, or null
+    else if (tx.type === 'propose') {
+      Object.assign(view, {
+        raise: tx.raise,
+        mint: tx.mint,
+        pay: tx.payments.map((p) => ({ to: this.address(p.to), amount: p.amount })),
+        burn: tx.burn,
+        steps: tx.steps,
+        backing: tx.backing,
+        memo: tx.memo, // 64 hex characters, or null
+      });
+    } else if (tx.type === 'back') Object.assign(view, { proposal: tx.proposal, key: tx.key, amount: tx.amount });
+    else Object.assign(view, { proposal: tx.proposal, key: tx.key, auction: tx.auction, stash: tx.stash });
+    return view;
+  }
+
+  /** A bounded page of proposals. */
+  proposals(query) {
+    const filter = query.get('status') ?? 'all';
+    if (!['competing', 'open', 'closed', 'all'].includes(filter)) {
+      throw new HttpError(400, 'status must be competing, open, closed or all');
+    }
+    const limit = Math.min(Math.max(numberIn(query, 'limit') ?? 50, 1), MAX_LIST);
+    const { state } = this.chain;
+    if (filter === 'open') return state.active ? [this.proposalView(state.active, false)] : [];
+    if (filter === 'competing') {
+      // Best backed first: the order that decides which one is taken up.
+      return [...state.candidates.values()]
+        .sort((a, b) => (a.backed === b.backed ? a.id - b.id : a.backed > b.backed ? -1 : 1))
+        .slice(0, limit)
+        .map((c) => this.proposalView(c, false));
+    }
+    const newest = state.nextProposalId - 1;
+    const before = numberIn(query, 'before');
+    const out = [];
+    let id = before !== null ? Math.min(before - 1, newest) : newest;
+    for (let scanned = 0; id >= 1 && out.length < limit && scanned < MAX_SCAN; id--, scanned++) {
+      const p = this.chain.proposal(id);
+      if (!p || (filter === 'closed' && (p.status === 'open' || p.status === 'competing'))) continue;
+      out.push(this.proposalView(p, false));
+    }
+    return out;
+  }
+
+  proposal(idText) {
+    const p = /^\d{1,10}$/.test(idText ?? '') ? this.chain.proposal(Number(idText)) : null;
+    if (!p) throw new HttpError(404, 'no such proposal');
+    return this.proposalView(p, true);
+  }
+
+  /**
+   * status is one of:
+   *   competing  in the running for consideration      dropped   lost the competition, backing returned
+   *   open       under consideration, auctions running  minted / rejected / unfilled   decided
+   */
+  proposalView(p, detailed) {
+    const { params, state } = this.chain;
+    const people = (map) => [...map.entries()].slice(0, MAX_DETAIL).map(([id, amount]) => ({ address: this.address(id), amount }));
+    const view = {
+      id: p.id,
+      key: p.key, // id of the transaction that created it; backing, bids and offers must quote it
+      status: p.status,
+      proposer: this.address(p.proposer),
+      price: priceString(p), // hashes per stash = raise / mint
+      raise: p.raise,
+      mint: p.mint,
+      instruction: {
+        pay: p.payments.map((x) => ({ to: this.address(x.to), amount: x.amount })),
+        burn: p.burn,
+        steps: p.steps, // parameters it halves or raises by half if its mint locks in
+      },
+      memo: p.memo ?? null, // 32 bytes its proposer attached, as 64 hex characters; the chain does nothing with them
+      created: p.created,
+    };
+    if (p.trimmed) view.detailTrimmed = true; // old proposals keep totals but not per-account detail
+
+    if (p.status === 'competing' || p.status === 'dropped') {
+      view.backing = p.backed;
+      if (p.status === 'competing') {
+        view.leading = state.lead !== null && state.lead.id === p.id;
+        if (view.leading) view.leadingSince = state.lead.since;
+      } else {
+        view.resolved = p.resolved;
+      }
+      if (detailed) view.backers = people(p.backing);
+      return view;
+    }
+
+    const live = standing(p);
+    view.takenUp = p.takenUp;
+    // The fee: the backing it won with plus the pot it took up. It bids in both auctions.
+    // What it buys is burned, and what it does not spend is burned too.
+    view.fee = p.fee;
+    view.pot = p.pot; // how much of the fee came from the pot
+    view.feeBidsFor = p.feeStash; // stash the fee asks for in each auction
+    view.mintAuction = {
+      freshStash: p.mint,
+      offeredByHolders: p.totals.offerMint,
+      forSale: p.mint + p.totals.offerMint,
+      bids: p.totals.bidMint + p.feeStash,
+      filled: live.mintFilled,
+    };
+    view.nonmintAuction = {
+      offeredByHolders: p.totals.offerNonmint,
+      bids: p.totals.bidNonmint + p.feeStash,
+      filled: live.nonmintFilled,
+    };
+    if (p.status === 'open') {
+      view.leader = p.leader;
+      view.leaderSince = p.leaderSince;
+      // What leads now (mint, nonmint, or none = neither auction filled) locks in at this block unless it changes.
+      view.locksInAt = p.leaderSince + stabilityWindow(state, params);
+    } else {
+      view.resolved = p.resolved;
+      const { allocations, ...totals } = p.result;
+      view.result = totals;
+      if (detailed) {
+        view.result.allocations = Object.entries(allocations)
+          .slice(0, MAX_DETAIL)
+          .map(([id, stash]) => ({ address: this.address(id), stash }));
+      }
+    }
+    if (detailed) {
+      const book = (map) => [...map.entries()].slice(0, MAX_DETAIL).map(([id, stash]) => ({ address: this.address(id), stash }));
+      view.backers = people(p.backing);
+      view.bids = { mint: book(p.bids.mint), nonmint: book(p.bids.nonmint) };
+      view.offers = { mint: book(p.offers.mint), nonmint: book(p.offers.nonmint) };
+    }
+    return view;
+  }
+
+  async postTx(req) {
+    // A body that says up front it is too long is refused unread.
+    if (Number(req.headers['content-length'] ?? 0) > MAX_BODY) throw new HttpError(413, 'request too large');
+    const chunks = [];
+    let size = 0;
+    try {
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > MAX_BODY) throw new HttpError(413, 'request too large');
+        chunks.push(chunk);
+      }
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(400, 'the request ended before its body did'); // the sender went away: nothing of this node's went wrong
+    }
+    let raw;
+    try {
+      raw = fromHex(JSON.parse(Buffer.concat(chunks).toString('utf8')).hex);
+    } catch {
+      throw new HttpError(400, 'expected a JSON body like {"hex": "<signed transaction>"}');
+    }
+    return { id: this.chain.addTx(raw) };
+  }
+}

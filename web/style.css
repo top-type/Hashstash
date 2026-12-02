@@ -1,0 +1,1119 @@
+/* hashstash. Ember orange is hashes (the hexagon), crystal blue is stash (the sphere);
+   green is the mint market, violet the non-mint market. */
+:root {
+  --bg: #07090c;
+  --panel: rgba(255, 255, 255, 0.035);
+  --panel-strong: rgba(255, 255, 255, 0.07);
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.2);
+  --text: #f1f2f5;
+  --muted: #98a1b0;
+  --hash: #ff9a3d;
+  --hash-deep: #ff7a00;
+  --stash: #5cc8ff;
+  --stash-deep: #1fa4f0;
+  --mint: #6fe3bf;
+  --nonmint: #bd9bff;
+  --error: #ff9aa5;
+  --radius: 20px;
+  --mono: 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace;
+  --sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, Arial, Helvetica, sans-serif;
+  --display: Bahnschrift, 'DIN Alternate', 'Avenir Next Condensed', 'Roboto Condensed', 'Segoe UI', system-ui, sans-serif;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--text);
+  font: 16px/1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  background:
+    radial-gradient(1100px 700px at -10% -10%, rgba(255, 122, 0, 0.17), transparent 60%),
+    radial-gradient(1100px 800px at 110% 110%, rgba(31, 164, 240, 0.17), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+/* A faint honeycomb over everything. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  opacity: 0.045;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='100' viewBox='0 0 56 100'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100' fill='none' stroke='%23fff'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34' fill='none' stroke='%23fff'/%3E%3C/svg%3E");
+}
+
+a {
+  color: var(--stash);
+  text-decoration: none;
+}
+
+a:hover {
+  color: #a9e2ff;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+h1 {
+  font-size: 34px;
+}
+
+h2 {
+  font-size: 19px;
+  letter-spacing: 0.08em;
+}
+
+h3 {
+  font-size: 14px;
+  letter-spacing: 0.12em;
+}
+
+p {
+  margin: 0;
+}
+
+code,
+.mono {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.hash {
+  color: var(--hash);
+}
+
+.stash {
+  color: var(--stash);
+}
+
+.mint {
+  color: var(--mint);
+}
+
+.nonmint {
+  color: var(--nonmint);
+}
+
+.wrap {
+  width: min(1160px, 100% - 32px);
+  margin-inline: auto;
+}
+
+/* ---- top bar ---- */
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: rgba(7, 9, 12, 0.72);
+  backdrop-filter: blur(14px) saturate(140%);
+  border-bottom: 1px solid var(--line);
+}
+
+.top .wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px 22px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 700 23px/1 var(--display);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.brand img {
+  width: 42px;
+  height: 42px;
+  filter: drop-shadow(0 0 10px rgba(255, 140, 40, 0.45));
+  transition: transform 0.6s ease;
+}
+
+.brand:hover img {
+  transform: rotate(180deg);
+}
+
+.brand .h,
+.grad-hash {
+  background: linear-gradient(180deg, #ffd08a, var(--hash-deep));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.brand .s,
+.grad-stash {
+  background: linear-gradient(180deg, #c8efff, var(--stash-deep));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+nav {
+  display: flex;
+  gap: 2px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+nav a {
+  color: var(--muted);
+  padding: 7px 14px;
+  border-radius: 999px;
+  font: 600 14px var(--display);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+nav a:hover {
+  color: var(--text);
+  background: var(--panel);
+}
+
+nav a.here {
+  color: var(--text);
+  background: var(--panel-strong);
+  box-shadow: inset 0 -2px 0 var(--hash-deep);
+}
+
+.tip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font: 13px var(--mono);
+  white-space: nowrap;
+}
+
+.tip:hover {
+  color: var(--text);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.dot.live {
+  background: var(--mint);
+  box-shadow: 0 0 0 0 rgba(111, 227, 191, 0.6);
+  animation: pulse 2s infinite;
+}
+
+.dot.down {
+  background: var(--error);
+}
+
+@keyframes pulse {
+  70% {
+    box-shadow: 0 0 0 9px rgba(111, 227, 191, 0);
+  }
+
+  100% {
+    box-shadow: 0 0 0 0 rgba(111, 227, 191, 0);
+  }
+}
+
+/* ---- page ---- */
+
+main {
+  padding: 24px 0 72px;
+  min-height: 72vh;
+}
+
+.stack {
+  display: grid;
+  gap: 20px;
+}
+
+.stack.tight {
+  gap: 10px;
+}
+
+.row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.row.spread {
+  justify-content: space-between;
+}
+
+.grid {
+  display: grid;
+  gap: 16px;
+}
+
+.grid.two {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+}
+
+.grid.three {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+}
+
+.grid.stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+}
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 22px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 18px 50px rgba(0, 0, 0, 0.35);
+}
+
+.card.stack {
+  align-content: start;
+}
+
+.card.flat {
+  padding: 0;
+  overflow: hidden;
+}
+
+/* A card that belongs to one side wears that side's light on its edge. */
+.card.hash,
+.card.stash,
+.card.mint,
+.card.nonmint {
+  border-color: transparent;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--edge) 9%, #0c0e12), #0c0e12 75%) padding-box,
+    linear-gradient(150deg, color-mix(in srgb, var(--edge) 85%, transparent), color-mix(in srgb, var(--edge) 10%, transparent) 55%) border-box;
+}
+
+.card.hash {
+  --edge: var(--hash-deep);
+}
+
+.card.stash {
+  --edge: var(--stash-deep);
+}
+
+.card.mint {
+  --edge: var(--mint);
+}
+
+.card.nonmint {
+  --edge: var(--nonmint);
+}
+
+/* ---- banners ---- */
+
+.banner {
+  position: relative;
+  min-height: 170px;
+  border-radius: 24px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: flex-end;
+  background: #0b0d11 center / cover no-repeat;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+.banner::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(7, 9, 12, 0.1) 0%, rgba(7, 9, 12, 0.55) 55%, rgba(7, 9, 12, 0.95) 100%);
+}
+
+.banner .inner {
+  position: relative;
+  width: 100%;
+  padding: 22px 26px;
+  display: flex;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+.banner h1 {
+  font-size: clamp(34px, 6vw, 58px);
+  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.8);
+}
+
+.banner.wallet {
+  background-image: url('art/wallet.webp?v=2');
+  /* Low enough to show the hashes streaming past the vault door, not only the stash inside. */
+  background-position: center 72%;
+  min-height: 210px;
+}
+
+.banner.governance {
+  background-image: url('art/governance.webp?v=3');
+  /* Low enough to show the stash coming out of the crucible as well as the hashes going in. */
+  background-position: center 60%;
+  min-height: 230px;
+}
+
+.banner.explorer {
+  background-image: url('art/explorer.webp');
+}
+
+.banner.mine {
+  background-image: url('art/mining.webp');
+  background-position: center 40%;
+}
+
+.hero {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  overflow: hidden;
+  min-height: 480px;
+  display: flex;
+  align-items: center;
+  background: #0b0d11 url('art/hero.webp?v=3') right 62% / cover no-repeat;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
+}
+
+.hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  /* Dark behind the words, but not so dark that the river of hashes on the left disappears:
+     the picture is that river cooling into stash. */
+  background:
+    linear-gradient(90deg, rgba(7, 9, 12, 0.82) 0%, rgba(7, 9, 12, 0.5) 30%, rgba(7, 9, 12, 0.12) 55%, rgba(7, 9, 12, 0) 75%),
+    linear-gradient(180deg, rgba(7, 9, 12, 0.5) 0%, rgba(7, 9, 12, 0) 45%);
+}
+
+.hero .inner {
+  position: relative;
+  padding: 44px;
+  max-width: 100%;
+  display: grid;
+  gap: 18px;
+  justify-items: start;
+}
+
+.hero h1 span {
+  white-space: nowrap;
+}
+
+.hero .emblem {
+  width: 132px;
+  height: 132px;
+  margin: -10px 0 -6px -14px;
+  animation: breathe 5s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 16px rgba(255, 122, 0, 0.35)) drop-shadow(0 0 16px rgba(31, 164, 240, 0.2));
+    transform: translateY(0);
+  }
+
+  50% {
+    filter: drop-shadow(0 0 30px rgba(255, 122, 0, 0.6)) drop-shadow(0 0 30px rgba(31, 164, 240, 0.45));
+    transform: translateY(-4px);
+  }
+}
+
+.hero h1 {
+  font-size: clamp(32px, 5.4vw, 64px);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  text-shadow: 0 2px 30px rgba(0, 0, 0, 0.7);
+}
+
+.hero p {
+  color: #d3d8e0;
+  font-size: 18px;
+  max-width: 460px;
+}
+
+.art {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  object-position: 40% 35%;
+  transition: transform 0.6s ease;
+}
+
+.art.wide {
+  aspect-ratio: 16 / 6;
+  object-position: center 40%;
+}
+
+.card.flat:hover .art {
+  transform: scale(1.04);
+}
+
+.card.flat .body {
+  position: relative;
+  padding: 18px 22px 22px;
+  display: grid;
+  gap: 8px;
+  background: linear-gradient(180deg, rgba(12, 14, 18, 0.2), rgba(12, 14, 18, 0.9));
+}
+
+.steps {
+  counter-reset: step;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+
+.steps > div {
+  counter-increment: step;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.steps > div::before {
+  content: counter(step);
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #0b0d11;
+  font: 700 14px var(--display);
+  background: linear-gradient(135deg, var(--hash), var(--stash));
+}
+
+.steps p {
+  color: var(--muted);
+  font-size: 15px;
+}
+
+/* ---- numbers ---- */
+
+.stat {
+  position: relative;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 14px 16px 14px 20px;
+  overflow: hidden;
+}
+
+.stat::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: linear-gradient(180deg, var(--hash-deep), var(--stash-deep));
+}
+
+.label,
+.stat .label {
+  color: var(--muted);
+  font: 600 11.5px var(--display);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.stat .value {
+  font: 700 28px/1.2 var(--display);
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+
+.stat .note {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.big {
+  font: 700 40px/1.1 var(--display);
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+/* The whole number under a shortened one. */
+.exact {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* The two coins: a hexagon for hashes, a sphere for stash. */
+.coin {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3em;
+  white-space: nowrap;
+}
+
+.coin svg {
+  width: 0.78em;
+  height: 0.78em;
+  align-self: center;
+  flex: none;
+}
+
+.coin.hashes svg {
+  fill: var(--hash-deep);
+  filter: drop-shadow(0 0 5px rgba(255, 122, 0, 0.7));
+}
+
+.coin.stash svg {
+  fill: var(--stash-deep);
+  filter: drop-shadow(0 0 5px rgba(31, 164, 240, 0.7));
+}
+
+.pill {
+  display: inline-block;
+  padding: 3px 11px;
+  border-radius: 999px;
+  font: 600 11.5px var(--display);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.pill.hash {
+  color: var(--hash);
+  border-color: color-mix(in srgb, var(--hash-deep) 60%, transparent);
+  background: color-mix(in srgb, var(--hash-deep) 12%, transparent);
+}
+
+.pill.stash {
+  color: var(--stash);
+  border-color: color-mix(in srgb, var(--stash-deep) 60%, transparent);
+  background: color-mix(in srgb, var(--stash-deep) 12%, transparent);
+}
+
+.pill.mint {
+  color: var(--mint);
+  border-color: color-mix(in srgb, var(--mint) 55%, transparent);
+  background: color-mix(in srgb, var(--mint) 12%, transparent);
+}
+
+.pill.nonmint {
+  color: var(--nonmint);
+  border-color: color-mix(in srgb, var(--nonmint) 55%, transparent);
+  background: color-mix(in srgb, var(--nonmint) 12%, transparent);
+}
+
+/* ---- buttons and forms ---- */
+
+.button,
+button {
+  font: 600 14px var(--display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-strong);
+  color: var(--text);
+  padding: 10px 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.button:hover,
+button:hover {
+  color: var(--text);
+  border-color: var(--muted);
+  transform: translateY(-1px);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+  transform: none;
+}
+
+.button.hash,
+button.hash {
+  border: none;
+  color: #170c02;
+  background: linear-gradient(135deg, #ffc47a, var(--hash-deep));
+  box-shadow: 0 8px 26px rgba(255, 122, 0, 0.32);
+}
+
+.button.stash,
+button.stash {
+  border: none;
+  color: #021019;
+  background: linear-gradient(135deg, #b9eaff, var(--stash-deep));
+  box-shadow: 0 8px 26px rgba(31, 164, 240, 0.32);
+}
+
+.button.hash:hover,
+button.hash:hover {
+  color: #170c02;
+  box-shadow: 0 10px 34px rgba(255, 122, 0, 0.5);
+}
+
+.button.stash:hover,
+button.stash:hover {
+  color: #021019;
+  box-shadow: 0 10px 34px rgba(31, 164, 240, 0.5);
+}
+
+button.small,
+.button.small {
+  padding: 5px 13px;
+  font-size: 12px;
+}
+
+button.link {
+  background: none;
+  border: none;
+  color: var(--muted);
+  padding: 0;
+  letter-spacing: 0.08em;
+}
+
+button.link:hover {
+  color: var(--text);
+  transform: none;
+}
+
+form {
+  display: grid;
+  gap: 12px;
+}
+
+label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font: 600 11.5px var(--display);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+input,
+select,
+textarea {
+  font: 15px var(--sans);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 13px;
+  width: 100%;
+  min-width: 0;
+}
+
+select {
+  appearance: none;
+  padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%2398a1b0' stroke-width='2'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 13px center;
+}
+
+select option {
+  background: #12151a;
+}
+
+textarea {
+  resize: vertical;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #5d6675;
+}
+
+input:focus,
+select:focus,
+textarea:focus,
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--stash);
+  outline-offset: 1px;
+}
+
+input.mono,
+textarea.mono {
+  font-family: var(--mono);
+  font-size: 14px;
+}
+
+.fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+}
+
+.hint {
+  font: 13px var(--sans);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+}
+
+.message {
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 14px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+
+.message.error {
+  border-color: rgba(255, 154, 165, 0.4);
+  background: rgba(255, 154, 165, 0.08);
+  color: var(--error);
+}
+
+.message.ok {
+  border-color: rgba(111, 227, 191, 0.4);
+  background: rgba(111, 227, 191, 0.08);
+  color: var(--mint);
+}
+
+.message.warn {
+  border-color: rgba(255, 154, 61, 0.4);
+  background: rgba(255, 154, 61, 0.08);
+  color: var(--hash);
+}
+
+/* ---- tables and lists ---- */
+
+.scroll {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+th {
+  color: var(--muted);
+  font: 600 11.5px var(--display);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+tbody tr {
+  transition: background 0.15s ease;
+}
+
+tbody tr:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+tr:last-child td {
+  border-bottom: none;
+}
+
+td.num,
+th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+dl.facts {
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) 1fr;
+  gap: 9px 22px;
+  margin: 0;
+  font-size: 15px;
+}
+
+dl.facts dt {
+  color: var(--muted);
+  font: 600 11.5px/1.9 var(--display);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+dl.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.txline {
+  display: grid;
+  gap: 2px;
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14.5px;
+}
+
+.txline:last-child {
+  border-bottom: none;
+}
+
+.bar {
+  height: 12px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.6s ease;
+}
+
+.bar.mint > span {
+  background: linear-gradient(90deg, rgba(111, 227, 191, 0.5), var(--mint));
+  box-shadow: 0 0 14px rgba(111, 227, 191, 0.7);
+}
+
+.bar.nonmint > span {
+  background: linear-gradient(90deg, rgba(189, 155, 255, 0.5), var(--nonmint));
+  box-shadow: 0 0 14px rgba(189, 155, 255, 0.7);
+}
+
+.bar.hash > span {
+  background: linear-gradient(90deg, rgba(255, 154, 61, 0.5), var(--hash-deep));
+  box-shadow: 0 0 14px rgba(255, 122, 0, 0.7);
+}
+
+.addr {
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+
+.copybox {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px 8px 8px 14px;
+  font-family: var(--mono);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.copybox span {
+  flex: 1;
+  min-width: 0;
+}
+
+.copybox.tall span {
+  max-height: 110px;
+  overflow: auto;
+}
+
+details summary {
+  cursor: pointer;
+  color: var(--muted);
+  font: 600 11.5px var(--display);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+
+/* ---- the sheet that asks for a signature made elsewhere ---- */
+
+dialog.sheet {
+  width: min(620px, 100% - 24px);
+  color: var(--text);
+  padding: 26px;
+  border: 1px solid transparent;
+  border-radius: 24px;
+  background:
+    linear-gradient(#0e1014, #0b0d11) padding-box,
+    linear-gradient(140deg, var(--hash-deep), rgba(255, 255, 255, 0.08) 40%, var(--stash-deep)) border-box;
+  box-shadow: 0 40px 120px rgba(0, 0, 0, 0.7);
+}
+
+dialog.sheet::backdrop {
+  background: rgba(4, 5, 7, 0.72);
+  backdrop-filter: blur(6px);
+}
+
+footer {
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font: 12.5px var(--mono);
+  padding: 22px 0 44px;
+}
+
+footer .wrap {
+  display: flex;
+  gap: 8px 24px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+}
+
+footer a {
+  color: var(--muted);
+}
+
+footer a:hover {
+  color: var(--text);
+}
+
+@media (max-width: 640px) {
+  .top {
+    position: static;
+  }
+
+  .brand {
+    font-size: 20px;
+  }
+
+  .brand img {
+    width: 34px;
+    height: 34px;
+  }
+
+  /* The name and the tip share the first row; the pages get the second. */
+  nav {
+    order: 3;
+    flex-basis: 100%;
+    justify-content: space-between;
+  }
+
+  .top .tip {
+    order: 2;
+    width: auto;
+    margin-left: auto;
+    font-size: 11.5px;
+  }
+
+  nav a {
+    padding: 6px 10px;
+    font-size: 12.5px;
+  }
+
+  .hero {
+    min-height: 0;
+    background-position: 70% center;
+  }
+
+  .hero .inner {
+    padding: 24px 20px 26px;
+    gap: 14px;
+  }
+
+  .hero .emblem {
+    width: 92px;
+    height: 92px;
+    margin: -6px 0 -4px -8px;
+  }
+
+  .hero h1 span {
+    white-space: normal;
+  }
+
+  .hero p {
+    font-size: 16px;
+  }
+
+  .hero::before {
+    background: linear-gradient(180deg, rgba(7, 9, 12, 0.86) 0%, rgba(7, 9, 12, 0.62) 100%);
+  }
+
+  .banner {
+    min-height: 130px;
+  }
+
+  .banner.governance {
+    min-height: 150px;
+  }
+
+  .banner .inner {
+    padding: 16px 18px;
+  }
+
+  .card {
+    padding: 18px;
+  }
+
+  .grid.stats {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  }
+
+  .stat .value {
+    font-size: 23px;
+  }
+
+  .big {
+    font-size: 32px;
+  }
+
+  dl.facts {
+    grid-template-columns: 1fr;
+    gap: 2px 0;
+  }
+
+  dl.facts dd {
+    margin-bottom: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

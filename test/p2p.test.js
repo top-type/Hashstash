@@ -1,0 +1,569 @@
+// Nodes talking to each other over real TCP connections on this machine.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import { scaled } from '../test-support/scaled.js';
+import { Chain } from '../src/chain.js';
+import { PeerNetwork, MESSAGE, frame } from '../src/p2p.js';
+import { mineBlock, solve } from '../src/mining.js';
+import { serializeBlock, MAX_BLOCK_BYTES } from '../src/block.js';
+import { hashHeader, parentLink } from '../src/pow.js';
+import { audit, digest } from '../src/consensus.js';
+import { signTx } from '../src/tx.js';
+import { keyFromSeed } from '../src/keys.js';
+import { sha256, toHex } from '../src/util.js';
+
+const OVERRIDES = {
+  initialBits: 0x2000ffff, // 256 expected hashes per block
+  targetSpacing: 60,
+  asertHalflife: 600,
+  leadPeriod: 1,
+  stabilityWindow: 2,
+  rentDivisor: 64,
+  txFeeDivisor: 128,
+};
+const PARAMS = scaled(OVERRIDES);
+const FAR = () => PARAMS.genesisTime + 10_000_000;
+const key = (name) => keyFromSeed(sha256(Buffer.from(`seed:${name}`)));
+const id = (name) => toHex(key(name).id);
+const blockHash = (raw) => toHex(hashHeader(raw.subarray(0, 80)));
+const newChain = (params = PARAMS) => new Chain({ params, clock: FAR });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const history = (chain) => [...chain.closed.values()].map((p) => `${p.id}:${p.status}:${p.resolved}:${p.proposer}`).join(',');
+
+function mine(chain, name) {
+  const raw = mineBlock(chain, { minerId: key(name).id, time: chain.tip.time + 60 });
+  chain.addBlock(raw);
+  return raw;
+}
+
+function send(chain, name, fields) {
+  const account = chain.pendingState().account(id(name));
+  return chain.addTx(signTx({ fee: chain.minimums().fee, nonce: account.nonce, born: account.born, ...fields }, key(name), chain.chainId));
+}
+
+async function until(condition, what, ms = 20_000) {
+  const deadline = Date.now() + ms;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await sleep(10);
+  }
+}
+
+/** Runs a test with a helper that starts networks and closes them all afterwards. */
+async function withNetworks(body) {
+  const open = [];
+  const start = async (chain, options = {}) => {
+    const logs = [];
+    const network = new PeerNetwork({ chain, port: 0, tickMs: 100, requestMs: 400, retryMs: 50, handshakeMs: 2000, log: (line) => logs.push(line), ...options });
+    network.logs = logs;
+    open.push(network);
+    await network.listen();
+    return network;
+  };
+  try {
+    await body(start);
+  } finally {
+    await Promise.all(open.map((network) => network.close()));
+  }
+}
+const at = (network) => `127.0.0.1:${network.port}`;
+const sameTip = (...chains) => chains.every((c) => toHex(c.tip.hash) === toHex(chains[0].tip.hash));
+
+test('a block mined on one node reaches the others, and so does a transaction', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    const b = newChain();
+    const c = newChain();
+    // A line: c is connected to b, and b to a.
+    const netA = await start(a);
+    const netB = await start(b, { peers: [at(netA)] });
+    const netC = await start(c, { peers: [at(netB)] });
+    await until(() => netA.peers().length === 1 && netB.peers().length === 2 && netC.peers().length === 1, 'the three to connect');
+
+    for (let i = 0; i < 3; i++) mine(a, 'alice');
+    await until(() => c.tip.height === 3, 'the blocks to reach the far end');
+    assert.ok(sameTip(a, b, c));
+
+    // A transaction handed to the far end travels the other way, and comes back in a block.
+    send(c, 'alice', { type: 'transfer', to: id('bob'), amount: 40n });
+    await until(() => a.mempool.length === 1 && b.mempool.length === 1, 'the transaction to reach the miner');
+    mine(a, 'alice');
+    await until(() => c.tip.height === 4, 'the block with the transaction');
+    assert.equal(c.state.account(id('bob')).hashes, 40n);
+    assert.equal(c.mempool.length, 0);
+    // Blocks can come from either end.
+    mine(c, 'carol');
+    await until(() => a.tip.height === 5, 'a block mined at the far end');
+    for (const chain of [a, b, c]) audit(chain.state);
+    assert.ok(sameTip(a, b, c));
+    assert.equal(digest(a.state), digest(c.state));
+    assert.equal(digest(b.state), digest(c.state));
+    assert.deepEqual(netB.peers().map((p) => p.height), [5, 5]);
+  });
+});
+
+test('a node that starts late catches up: headers first, then the blocks a few at a time', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    for (let i = 0; i < 4; i++) mine(a, i < 2 ? 'alice' : 'bob');
+    send(a, 'alice', { type: 'transfer', to: id('dave'), amount: 300n });
+    send(a, 'alice', { type: 'propose', raise: 100n, mint: 100n, burn: 100n, payments: [], steps: [{ param: 'rent', direction: 'halve' }], backing: 20n });
+    for (let i = 0; i < 41; i++) mine(a, 'alice'); // 45 blocks: a transfer, a decided proposal, rent charged throughout
+    assert.equal(a.proposal(1).status, 'rejected');
+
+    // Small batches on both sides, so the sync takes several rounds of each kind.
+    const netA = await start(a, { headersPerMessage: 10 });
+    const b = newChain();
+    const netB = await start(b, { peers: [at(netA)], window: 4 });
+    await until(() => b.tip.height === 45, 'the new node to catch up');
+    assert.ok(sameTip(a, b));
+    assert.equal(digest(b.state), digest(a.state));
+    assert.equal(toHex(b.stateRoot), toHex(a.stateRoot));
+    audit(b.state);
+    assert.equal(history(b), history(a));
+    for (let h = 1; h <= 45; h++) assert.equal(toHex(b.rawBlock(h)), toHex(a.rawBlock(h)), `block ${h}`);
+
+    // And it stays in step afterwards, in both directions.
+    mine(a, 'alice');
+    await until(() => b.tip.height === 46, 'the next block');
+    mine(b, 'carol');
+    await until(() => a.tip.height === 47, 'a block from the node that joined late');
+    assert.equal(digest(b.state), digest(a.state));
+    assert.equal(netB.peers().length, 1);
+  });
+});
+
+test('two nodes that mined apart end up on the branch with more work, with the same ledger', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    const b = newChain();
+    for (let i = 0; i < 4; i++) b.receive(mine(a, i < 2 ? 'alice' : 'bob'));
+
+    // Apart: a decides a proposal and makes a transfer; b mines a longer branch with a proposal of its own.
+    send(a, 'alice', { type: 'propose', raise: 100n, mint: 100n, burn: 100n, payments: [], steps: [], backing: 20n });
+    send(a, 'alice', { type: 'transfer', to: id('erin'), amount: 70n });
+    for (let i = 0; i < 4; i++) mine(a, 'alice'); // heights 5 to 8
+    assert.equal(a.proposal(1).status, 'rejected');
+    send(b, 'bob', { type: 'propose', raise: 60n, mint: 30n, burn: 60n, payments: [], steps: [], backing: 30n });
+    for (let i = 0; i < 6; i++) mine(b, 'carol'); // heights 5 to 10
+    const reorgs = [];
+    a.on('reorg', (r) => reorgs.push([r.fork, r.dropped, r.added]));
+    b.on('reorg', (r) => reorgs.push('b should not move'));
+
+    const netA = await start(a);
+    await start(b, { peers: [at(netA)] });
+    await until(() => sameTip(a, b), 'the two to agree');
+    assert.equal(a.tip.height, 10);
+    assert.equal(reorgs.length, 1);
+    assert.deepEqual(reorgs[0].slice(0, 2), [4, 4]); // back to block 4, four blocks dropped
+    assert.equal(digest(a.state), digest(b.state));
+    audit(a.state);
+    assert.equal(history(a), history(b));
+    assert.equal(a.proposal(1).proposer, id('bob'));
+    assert.equal(a.state.account(id('erin')).hashes, 0n); // the transfer was on the dropped branch
+
+    // What a's dropped blocks carried waits again on a, and goes into the next block there.
+    assert.equal(a.mempool.length, 2);
+    mine(a, 'alice');
+    await until(() => b.tip.height === 11, 'the next block');
+    assert.equal(b.state.account(id('erin')).hashes, 70n);
+    assert.equal(b.state.proposal(2).proposer, id('alice'));
+    assert.equal(digest(a.state), digest(b.state));
+    audit(b.state);
+  });
+});
+
+test('the heavier chain wins even when the fork is older than the ledgers a node keeps at hand', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    const b = newChain();
+    for (let i = 0; i < 2; i++) b.receive(mine(a, 'alice'));
+    for (let i = 0; i < 20; i++) mine(a, 'alice'); // a: 22 blocks
+    for (let i = 0; i < 26; i++) mine(b, 'carol'); // b: 28 blocks, parting after block 2
+    const reorgs = [];
+    a.on('reorg', (r) => reorgs.push([r.fork, r.dropped]));
+
+    const netB = await start(b);
+    await start(a, { peers: [at(netB)], window: 5 });
+    await until(() => sameTip(a, b), 'a to move to the heavier chain');
+    assert.equal(a.tip.height, 28);
+    assert.deepEqual(reorgs, [[2, 20]]);
+    assert.equal(digest(a.state), digest(b.state));
+    audit(a.state);
+    assert.equal(a.held, 0);
+  });
+});
+
+test('nodes on different networks refuse each other', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    const other = newChain(scaled({ ...OVERRIDES, genesisMessage: 'some other chain' }));
+    assert.notEqual(toHex(a.chainId), toHex(other.chainId));
+    mine(other, 'alice');
+    const netA = await start(a);
+    const netOther = await start(other, { peers: [at(netA)] });
+    await until(() => netA.logs.some((line) => /is on another chain/.test(line)), 'the refusal');
+    await sleep(150);
+    assert.equal(netA.peers().length, 0);
+    assert.equal(netOther.peers().length, 0);
+    assert.equal(a.tip.height, 0);
+  });
+});
+
+/** A bare TCP client that speaks the framing, for sending a node things a real node would not. */
+function rawPeer(port, chain) {
+  const socket = net.connect({ port, host: '127.0.0.1' });
+  const peer = { socket, frames: [], closed: false };
+  let buf = Buffer.alloc(0);
+  socket.on('data', (data) => {
+    buf = Buffer.concat([buf, data]);
+    while (buf.length >= 9 && buf.length >= 9 + buf.readUInt32LE(5)) {
+      const length = buf.readUInt32LE(5);
+      peer.frames.push({ type: buf[4], payload: buf.subarray(9, 9 + length) });
+      buf = buf.subarray(9 + length);
+    }
+  });
+  socket.on('error', () => {});
+  socket.on('close', () => (peer.closed = true));
+  peer.hello = (extra = {}) => {
+    const hello = { v: 2, chain: toHex(chain.chainId), nonce: toHex(sha256(Buffer.from(String(Math.random())))).slice(0, 16), height: 0, work: '0', ...extra };
+    socket.write(frame(MESSAGE.HELLO, Buffer.from(JSON.stringify(hello))));
+  };
+  peer.send = (type, payload) => socket.write(frame(type, payload));
+  return peer;
+}
+
+test('a peer that sends something invalid is disconnected, and nothing it sent changes the chain', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    for (let i = 0; i < 3; i++) mine(a, 'alice');
+    const netA = await start(a);
+    const before = { tip: toHex(a.tip.hash), state: digest(a.state) };
+    const base = { version: a.template().version, prevHash: parentLink(a.tip.hash), bits: a.nextBits(), time: a.tip.time + 60, height: 4, minerId: key('mallory').id };
+
+    // A block with real proof of work that commits to the wrong ledger state.
+    const wrong = solve({ ...base, stateRoot: sha256(Buffer.from('made up')) });
+    const bad = serializeBlock(wrong.header, wrong.coinbase, []);
+    let peer = rawPeer(netA.port, a);
+    peer.hello();
+    await until(() => netA.peers().length === 1, 'the handshake');
+    peer.send(MESSAGE.BLOCK, bad);
+    await until(() => peer.closed, 'the peer to be dropped');
+    assert.ok(netA.logs.some((line) => /sent an invalid block/.test(line)));
+    assert.equal(a.entries.get(blockHash(bad)).status, 'invalid');
+    assert.equal(netA.peers().length, 0);
+
+    // A block nobody can place: the node asks where it comes from, and keeps the connection.
+    const lost = solve({ ...base, prevHash: sha256(Buffer.from('nowhere')), stateRoot: sha256(Buffer.from('x')) });
+    peer = rawPeer(netA.port, a);
+    peer.hello();
+    await until(() => netA.peers().length === 1, 'the handshake');
+    peer.send(MESSAGE.BLOCK, serializeBlock(lost.header, lost.coinbase, []));
+    await until(() => peer.frames.some((f) => f.type === MESSAGE.GETHEADERS), 'the node to ask for headers');
+    assert.equal(peer.closed, false);
+    // It answers with a header that is not what this chain asks of its next block.
+    const fake = Buffer.concat([Buffer.from([1, 0]), Buffer.from(wrong.header).fill(0xff, 72, 76)]);
+    peer.send(MESSAGE.HEADERS, fake);
+    await until(() => peer.closed, 'the peer to be dropped for a bad header');
+    assert.ok(netA.logs.some((line) => /sent an invalid header/.test(line)));
+
+    // Headers are an answer. Sent without a question they end the connection, and so does
+    // an answer that does not follow from the question.
+    peer = rawPeer(netA.port, a);
+    peer.hello();
+    await until(() => netA.peers().length === 1, 'the handshake');
+    peer.send(MESSAGE.HEADERS, Buffer.from([0, 0]));
+    await until(() => peer.closed, 'unasked headers to end the connection');
+    assert.ok(netA.logs.some((line) => /sent headers it was not asked for/.test(line)));
+    peer = rawPeer(netA.port, a);
+    peer.hello();
+    await until(() => netA.peers().length === 1, 'the handshake');
+    peer.send(MESSAGE.TIP, lost.header); // the header of a block nobody can place: the node asks, once
+    await until(() => peer.frames.some((f) => f.type === MESSAGE.GETHEADERS), 'the node to ask for headers');
+    for (let i = 0; i < 20; i++) peer.send(MESSAGE.TIP, lost.header);
+    await sleep(100);
+    assert.equal(peer.frames.filter((f) => f.type === MESSAGE.GETHEADERS).length, 1);
+    assert.equal(peer.closed, false);
+    peer.send(MESSAGE.HEADERS, Buffer.concat([Buffer.from([1, 0]), lost.header])); // "after what you named comes this", and it does not
+    await until(() => peer.closed, 'an answer out of nowhere to end the connection');
+    assert.ok(netA.logs.some((line) => /answered with headers that do not follow/.test(line)));
+    // A tip that breaks the rules does as well.
+    peer = rawPeer(netA.port, a);
+    peer.hello();
+    await until(() => netA.peers().length === 1, 'the handshake');
+    peer.send(MESSAGE.TIP, Buffer.from(wrong.header).fill(0xff, 72, 76));
+    await until(() => peer.closed, 'a bad tip to end the connection');
+
+    // Bytes that are not this protocol, a message far too large, and talking before the hello.
+    peer = rawPeer(netA.port, a);
+    peer.socket.write(Buffer.from('GET / HTTP/1.1\r\n\r\n'));
+    await until(() => peer.closed, 'a stranger to be dropped');
+    peer = rawPeer(netA.port, a);
+    peer.hello();
+    await until(() => netA.peers().length === 1, 'the handshake');
+    const huge = Buffer.alloc(9);
+    Buffer.from('BHP1').copy(huge);
+    huge[4] = MESSAGE.BLOCK;
+    huge.writeUInt32LE(MAX_BLOCK_BYTES + 1, 5); // bigger than any block can be
+    peer.socket.write(huge);
+    await until(() => peer.closed, 'an oversized message to be refused');
+    // A block nobody asked for is a new block, and no new block is bigger than the block size in force.
+    peer = rawPeer(netA.port, a);
+    peer.hello();
+    await until(() => netA.peers().length === 1, 'the handshake');
+    huge.writeUInt32LE(a.blockBytes() + 1, 5);
+    peer.socket.write(huge);
+    await until(() => peer.closed, 'an unasked block over the size in force to be refused');
+    peer = rawPeer(netA.port, a);
+    peer.send(MESSAGE.GETHEADERS, Buffer.from([0, 0]));
+    await until(() => peer.closed, 'a peer that skips the hello to be dropped');
+    // Before the hello nothing else is waited for: the start of a large message is enough to end it.
+    peer = rawPeer(netA.port, a);
+    huge.writeUInt32LE(100_000, 5);
+    peer.socket.write(huge);
+    await until(() => peer.closed, 'a peer that starts with a block to be dropped before the block comes');
+    assert.equal(netA.logs.filter((line) => /spoke before saying hello/.test(line)).length, 2);
+
+    assert.deepEqual({ tip: toHex(a.tip.hash), state: digest(a.state) }, before);
+    assert.equal(netA.peers().length, 0);
+    // The node is still fine: a real block is taken as usual.
+    mine(a, 'alice');
+    assert.equal(a.tip.height, 4);
+  });
+});
+
+test('a peer that claims a longer chain and then says nothing does not hold a node up', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    for (let i = 0; i < 30; i++) mine(a, 'alice');
+    const netA = await start(a);
+    // The silent one: it completes the handshake claiming an enormous amount of work, then ignores everything.
+    const sockets = [];
+    const liar = net.createServer((socket) => {
+      sockets.push(socket);
+      socket.on('error', () => {});
+      socket.write(frame(MESSAGE.HELLO, Buffer.from(JSON.stringify({ v: 2, chain: toHex(a.chainId), nonce: '00ff00ff00ff00ff', height: 999999, work: 'ffffffffffffffff' }))));
+    });
+    await new Promise((resolve) => liar.listen(0, '127.0.0.1', resolve));
+    try {
+      const b = newChain();
+      const netB = await start(b, { peers: [`127.0.0.1:${liar.address().port}`, at(netA)], window: 3 });
+      const began = Date.now();
+      await until(() => b.tip.height === 30, 'the node to catch up from the honest peer');
+      assert.ok(Date.now() - began < 2000, 'the silent peer should not slow the others down');
+      assert.ok(sameTip(a, b));
+      assert.equal(digest(a.state), digest(b.state));
+      // And the silent one is let go once it has failed to answer.
+      await until(() => netB.logs.some((line) => /did not answer a request for headers/.test(line)), 'the silent peer to be dropped');
+      assert.ok(netB.peers().some((p) => p.address === at(netA)));
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => liar.close(resolve));
+    }
+  });
+});
+
+test('two nodes that list each other keep a single connection between them', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    const b = newChain();
+    const netA = await start(a);
+    const netB = await start(b, { peers: [at(netA)] });
+    netA.connect(at(netB));
+    await until(() => netA.peers().length === 1 && netB.peers().length === 1, 'the two to connect');
+    await sleep(600); // long enough for the second connection to be made, noticed and dropped, and for any redial
+    assert.equal(netA.peers().length, 1);
+    assert.equal(netB.peers().length, 1);
+    assert.equal(netA.connections.size, 1);
+    assert.equal(netB.connections.size, 1);
+    mine(a, 'alice');
+    await until(() => b.tip.height === 1, 'a block over the one connection');
+    mine(b, 'bob');
+    await until(() => a.tip.height === 2, 'a block the other way');
+  });
+});
+
+test('a header whose block never arrives does not silence a node or cost honest peers their connection', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    const b = newChain();
+    const d = newChain();
+    const c = newChain(); // where the withheld blocks really are
+    for (let i = 0; i < 3; i++) {
+      const raw = mine(a, 'alice');
+      for (const chain of [b, c, d]) chain.receive(raw);
+    }
+    const x1 = mine(c, 'carol');
+    const x2 = mine(c, 'carol'); // blocks 4 and 5 of another branch
+    const netA = await start(a);
+    const netB = await start(b, { peers: [at(netA)] });
+    const netD = await start(d, { peers: [at(netA)] });
+    await until(() => netA.peers().length === 2, 'the honest peers to connect');
+
+    // A peer announces both headers and then says nothing more.
+    const peer = rawPeer(netA.port, a);
+    peer.hello();
+    await until(() => netA.peers().length === 3, 'the withholder to connect');
+    peer.send(MESSAGE.TIP, x1.subarray(0, 80));
+    peer.send(MESSAGE.TIP, x2.subarray(0, 80));
+    await until(() => a.bestHeader.height === 5, 'the headers to be taken');
+    assert.equal(a.tip.height, 3);
+    await until(() => peer.frames.some((f) => f.type === MESSAGE.GETBLOCKS), 'the node to ask for the blocks');
+
+    // Meanwhile a mines its own block 4. It goes out as usual, though a header with more work is known.
+    mine(a, 'alice');
+    await until(() => b.tip.height === 4 && d.tip.height === 4, 'the honest peers to get the new block');
+    // The withholder is let go for not sending what it announced. The honest peer never
+    // announced those blocks, so being asked for them and not having them costs it nothing.
+    await until(() => peer.closed, 'the withholder to be dropped');
+    assert.ok(netA.logs.some((line) => /did not send a block it was asked for/.test(line)));
+    await sleep(1000);
+    assert.equal(netA.peers().length, 2);
+    assert.equal(netB.peers().length, 1);
+    assert.equal(netD.peers().length, 1);
+    assert.equal(a.tip.height, 4);
+
+    // When the real blocks turn up, all three move to them: that branch has more work.
+    // The two honest peers have as much work as the first withheld block and do not have
+    // it. They are asked, one after the other, and then the node that has it is.
+    await start(c, { peers: [at(netA)] });
+    await until(() => a.tip.height === 5 && b.tip.height === 5 && d.tip.height === 5, 'the withheld branch to arrive for real');
+    assert.ok(sameTip(a, b, c, d));
+    assert.equal(digest(a.state), digest(c.state));
+    assert.equal(digest(b.state), digest(c.state));
+  });
+});
+
+// --- added after the review of the peer-to-peer code
+
+test('a peer that asks and does not read what it is sent is let go', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    for (let i = 0; i < 40; i++) mine(a, 'alice');
+    // Here 20,000 bytes may wait for a peer; on the network it is megabytes.
+    const netA = await start(a, { maxQueued: 20_000 });
+    const socket = net.connect({ port: netA.port, host: '127.0.0.1' });
+    socket.on('error', () => {});
+    let closed = false;
+    socket.on('close', () => (closed = true));
+    socket.pause(); // it never reads
+    socket.write(frame(MESSAGE.HELLO, Buffer.from(JSON.stringify({ v: 2, chain: toHex(a.chainId), nonce: 'aa00aa00aa00aa00', height: 0, work: '0' }))));
+    await until(() => netA.peers().length === 1, 'the handshake');
+    // Each question is 43 bytes and its answer 40 headers, 3,200 bytes.
+    const ask = frame(MESSAGE.GETHEADERS, Buffer.concat([Buffer.from([1, 0]), a.genesis.hash]));
+    for (let i = 0; i < 2000 && !closed; i++) {
+      socket.write(ask);
+      if (i % 100 === 99) await sleep(5);
+    }
+    await until(() => netA.peers().length === 0, 'the peer that does not read to be let go');
+    assert.ok(netA.logs.some((line) => /does not read what it is sent/.test(line)));
+    socket.destroy();
+    // A peer that reads is not touched by any of it.
+    const b = newChain();
+    await start(b, { peers: [at(netA)] });
+    await until(() => b.tip.height === 40, 'an ordinary node to catch up');
+  });
+});
+
+test('a message is read whole however it arrives, and one that never finishes ends the connection', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    const b = newChain();
+    for (let i = 0; i < 3; i++) mine(b, 'alice');
+    const netA = await start(a, { deadMs: 600, pingMs: 100_000 });
+    const peer = rawPeer(netA.port, a);
+    peer.hello();
+    await until(() => netA.peers().length === 1, 'the handshake');
+    // Three blocks in one stream, a few bytes at a time.
+    const stream = Buffer.concat([1, 2, 3].map((h) => frame(MESSAGE.BLOCK, b.rawBlock(h))));
+    for (let at = 0; at < stream.length; at += 7) {
+      peer.socket.write(stream.subarray(at, at + 7));
+      if (at % 70 === 0) await sleep(1);
+    }
+    await until(() => a.tip.height === 3, 'the blocks to be put together');
+    assert.equal(peer.closed, false);
+    // A message that goes on arriving a byte at a time and would take minutes to be all
+    // there. The connection is never silent, and it is ended all the same.
+    const slow = frame(MESSAGE.TX, Buffer.alloc(2000));
+    let sent = 0;
+    const drip = setInterval(() => {
+      if (!peer.closed && sent < slow.length) peer.socket.write(slow.subarray(sent, ++sent));
+    }, 50);
+    try {
+      await until(() => peer.closed, 'the unfinished message to end the connection');
+    } finally {
+      clearInterval(drip);
+    }
+    assert.ok(netA.logs.some((line) => /did not finish a message/.test(line)));
+    assert.ok(!netA.logs.some((line) => /went silent/.test(line)));
+  });
+});
+
+test('a node deep on its own branch gets to a heavier one a batch of headers at a time', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    const b = newChain();
+    for (let i = 0; i < 3; i++) b.receive(mine(a, 'alice'));
+    for (let i = 0; i < 25; i++) mine(a, 'alice'); // a is 25 blocks along its own branch
+    for (let i = 0; i < 45; i++) mine(b, 'bob'); // b's branch is longer, and its headers come ten at a time
+    const netB = await start(b, { headersPerMessage: 10 });
+    await start(a, { peers: [at(netB)], window: 8 });
+    // The first batches do not add up to more work than a's own chain. It has to go on
+    // asking from where the last batch ended, not from its own best header again.
+    await until(() => a.tip.height === 48, 'a to move to the heavier branch');
+    assert.ok(sameTip(a, b));
+    assert.equal(digest(a.state), digest(b.state));
+  });
+});
+
+test('two peers answering the same question do not put each other out of use', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    const twin = newChain();
+    for (let i = 0; i < 60; i++) twin.receive(mine(a, 'alice'));
+    const netA = await start(a, { headersPerMessage: 10 });
+    const netTwin = await start(twin, { headersPerMessage: 10 });
+    const n = newChain();
+    await start(n, { peers: [at(netA), at(netTwin)], window: 4 });
+    // Both are asked and both answer with the same headers. One of them then goes away,
+    // and the other is still someone to ask for the rest.
+    await until(() => n.bestHeader.height >= 10, 'the first headers');
+    await netA.close();
+    await until(() => n.tip.height === 60, 'the node to catch up from the peer that stayed', 15_000);
+    assert.ok(sameTip(n, twin));
+  });
+});
+
+test('one address gets a share of the places for callers, and a stranger repeating a nonce costs nobody a connection', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    const b = newChain();
+    const netA = await start(a, { maxInbound: 8 }); // two places for any one address
+    const netB = await start(b, { peers: [at(netA)] });
+    await until(() => netA.peers().length === 1, 'the real node to connect');
+    // The same nonce from another address is not the same node twice.
+    const other = net.connect({ port: netA.port, host: '127.0.0.1', localAddress: '127.0.0.2' });
+    other.on('error', () => {});
+    let otherClosed = false;
+    other.on('close', () => (otherClosed = true));
+    other.write(frame(MESSAGE.HELLO, Buffer.from(JSON.stringify({ v: 2, chain: toHex(a.chainId), nonce: netB.nonce, height: 0, work: '0' }))));
+    await until(() => netA.peers().length === 2, 'the stranger to be taken as a peer of its own');
+    await sleep(300);
+    assert.equal(netB.peers().length, 1);
+    assert.equal(otherClosed, false);
+    mine(a, 'alice');
+    await until(() => b.tip.height === 1, 'the real node to go on getting blocks');
+    // From its own address it is: the later of the two connections goes.
+    const same = rawPeer(netA.port, a);
+    same.hello({ nonce: netB.nonce });
+    await until(() => same.closed || netB.peers().length === 0, 'one of the two to go');
+    await until(() => netA.ready().filter((peer) => peer.host === '127.0.0.1').length === 1, 'one connection from that address to stay');
+    // Two connections from one address are all it gets here.
+    const extra = [rawPeer(netA.port, a), rawPeer(netA.port, a), rawPeer(netA.port, a)];
+    await until(() => extra.filter((peer) => peer.closed).length >= 2, 'the callers over the share to be turned away');
+    other.destroy();
+    for (const peer of extra) peer.socket.destroy();
+    same.socket.destroy();
+  });
+});

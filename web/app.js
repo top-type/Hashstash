@@ -1,0 +1,1138 @@
+// The hashstash site. It reads the chain from this server's node (under api/) and signs
+// transactions here in the browser: the key never leaves this page. A wallet that only
+// watches an address signs nothing: it writes a request for the cold signer instead.
+import { generateSeed, keyFromSeed, encodeAddress, decodeAddress, signTx, parseAmount, human, toHex, fromHex } from './lib/hashstash.js';
+import { makeRequest, readSigned } from './lib/offline.js';
+
+const POLL_MS = 5000;
+const STORE_KEY = 'hashstash-wallet'; // a key this browser signs with
+const STORE_WATCH = 'hashstash-watch'; // an address this browser only watches
+const SVG = 'http://www.w3.org/2000/svg';
+const PARAMETERS = {
+  rent: 'rent',
+  fee: 'minimum fee',
+  backing: 'minimum backing',
+  lead: 'lead period',
+  window: 'stability window',
+  miners: "miners' part of fees",
+  stash: "miners' stash per block",
+  blocktime: 'block time',
+  blocksize: 'block size',
+};
+const stepText = (step) => (step.direction === 'up' ? `raise the ${PARAMETERS[step.param]} by half` : `halve the ${PARAMETERS[step.param]}`);
+
+const app = { status: null, online: null, view: null, mounted: 0, key: null, watch: null };
+
+// ---------------------------------------------------------------------------
+// Small helpers
+
+/** Builds an element. Text always goes in as text, never as markup. */
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(props ?? {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (name === 'class') el.className = value;
+    else if (name.startsWith('on')) el.addEventListener(name.slice(2), value);
+    else if (name === 'value' || name === 'checked' || name === 'disabled' || name === 'hidden') el[name] = value;
+    else el.setAttribute(name, value === true ? '' : value);
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === undefined || child === null || child === false) continue;
+    el.append(child.nodeType ? child : document.createTextNode(String(child)));
+  }
+  return el;
+}
+
+function fill(el, ...children) {
+  el.replaceChildren(...h('div', null, ...children).childNodes);
+  return el;
+}
+
+async function api(path, body) {
+  let response;
+  try {
+    response = await fetch(`api/${path}`, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
+  } catch {
+    throw new Error('Cannot reach the node');
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error(`The node answered ${response.status}`);
+  }
+  if (!response.ok) throw new Error(data.error ?? `request failed (${response.status})`);
+  return data;
+}
+
+const sentence = (text) => {
+  const s = String(text);
+  return s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? '' : '.');
+};
+const full = (value) => BigInt(value).toLocaleString('en-US');
+const plural = (n, one, many = `${one}s`) => `${full(n)} ${BigInt(n) === 1n ? one : many}`;
+const short = (address) => (address.length > 22 ? `${address.slice(0, 12)}…${address.slice(-6)}` : address);
+const compact = (value) => (BigInt(value) < 100000n ? full(value) : human(BigInt(value)));
+
+/**
+ * Where a picture is. The pictures show what each coin is for: hashes are small orange
+ * hexagons that are always on the move, stash is heavy blue stone that stays where it is.
+ * Browsers keep a picture for a day, so the number goes up when pictures are replaced.
+ */
+const picture = (name) => `art/${name}.webp?v=3`;
+
+/** The mark of a coin: a hexagon for hashes, a sphere for stash. */
+function glyph(kind) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const shape = document.createElementNS(SVG, kind === 'stash' ? 'circle' : 'path');
+  if (kind === 'stash') {
+    shape.setAttribute('cx', '12');
+    shape.setAttribute('cy', '12');
+    shape.setAttribute('r', '10');
+  } else shape.setAttribute('d', 'M12 1 21.5 6.5v11L12 23 2.5 17.5v-11z');
+  svg.append(shape);
+  return svg;
+}
+
+/** An amount of hashes or stash: its mark and a short number, with the exact number on hover. */
+function coin(value, kind) {
+  return h('span', { class: `coin ${kind}`, title: `${full(value)} ${kind}` }, glyph(kind), compact(value));
+}
+
+/** The whole number under a shortened one, where the two differ. A touch screen has no hover to show it. */
+const exact = (value) => (compact(value) === full(value) ? null : h('div', { class: 'muted mono exact' }, full(value)));
+const hashes = (value) => coin(value, 'hashes');
+const stash = (value) => coin(value, 'stash');
+const count = (value) => h('span', { title: full(value) }, compact(value));
+
+function ago(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 90) return `${s} s`;
+  if (s < 90 * 60) return `${Math.round(s / 60)} min`;
+  if (s < 36 * 3600) return `${Math.round(s / 3600)} h`;
+  if (s < 2 * 365 * 86400) return `${Math.round(s / 86400)} d`;
+  return `${full(Math.round(s / (365 * 86400)))} years`;
+}
+
+const since = (time) => `${ago(Date.now() / 1000 - time)} ago`;
+const when = (time) => new Date(time * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+
+function rate(hashesPerSecond) {
+  if (!(hashesPerSecond > 0)) return '0 H/s';
+  const units = ['H/s', 'kH/s', 'MH/s', 'GH/s', 'TH/s', 'PH/s', 'EH/s', 'ZH/s'];
+  let value = hashesPerSecond;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit += 1;
+  }
+  return `${Number(value.toPrecision(3))} ${units[unit]}`;
+}
+
+function difficultyText(d) {
+  if (d < 1000) return String(Number(d.toPrecision(4)));
+  return human(BigInt(Math.round(d)));
+}
+
+const addressLink = (address, whole = false) => h('a', { class: 'addr', href: `#/account/${address}`, title: address }, whole ? address : short(address));
+const blockLink = (height) => h('a', { href: `#/block/${height}` }, `block ${full(height)}`);
+const proposalLink = (id) => h('a', { href: `#/proposal/${id}` }, `proposal ${id}`);
+const stat = (label, value, note) => h('div', { class: 'stat' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), note ? h('div', { class: 'note' }, note) : null);
+const facts = (pairs) => h('dl', { class: 'facts' }, pairs.filter(Boolean).map(([name, value]) => [h('dt', null, name), h('dd', null, value)]));
+const message = (kind, ...content) => h('div', { class: `message ${kind}` }, ...content);
+const banner = (kind, title, ...extra) => h('section', { class: `banner ${kind}` }, h('div', { class: 'inner' }, h('h1', null, title), extra));
+const label = (text) => h('div', { class: 'label' }, text);
+
+function copyBox(text, tall = false) {
+  const button = h('button', { class: 'small', type: 'button' }, 'Copy');
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      button.textContent = 'Copied';
+    } catch {
+      // No clipboard on plain http: select the text so it can be copied by hand.
+      const range = document.createRange();
+      range.selectNodeContents(button.previousSibling);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      button.textContent = 'Selected';
+    }
+    setTimeout(() => (button.textContent = 'Copy'), 1500);
+  });
+  return h('div', { class: `copybox${tall ? ' tall' : ''}` }, h('span', null, text), button);
+}
+
+/** Network hashrate over the listed blocks (newest first): the work in them over the time they took. */
+function hashrateOf(blocks) {
+  const mined = blocks.filter((b) => b.height > 0);
+  if (mined.length < 2) return null;
+  const seconds = mined[0].time - mined.at(-1).time;
+  if (seconds <= 0) return null;
+  let work = 0n;
+  for (const b of mined.slice(0, -1)) work += BigInt(b.expectedHashes);
+  return Number(work) / seconds;
+}
+
+// ---------------------------------------------------------------------------
+// The wallet: a key that signs here, or an address that is only watched
+
+function loadWallet() {
+  try {
+    const seed = localStorage.getItem(STORE_KEY);
+    if (seed) {
+      app.key = keyFromSeed(seed);
+      return;
+    }
+    const watch = localStorage.getItem(STORE_WATCH);
+    if (watch) app.watch = encodeAddress(decodeAddress(watch));
+  } catch {
+    // Nothing stored that can be used.
+  }
+}
+
+/**
+ * Changes what the wallet is. A key this browser holds is never dropped or swapped for
+ * something else without asking first: with no copy of it, what its address holds is
+ * lost. That goes for a key another tab stored after this one was opened, too. Returns
+ * false, and changes nothing, if the answer was no.
+ */
+function setWallet({ key = null, watch = null } = {}) {
+  let held = app.key ? toHex(app.key.seed) : null;
+  try {
+    held = localStorage.getItem(STORE_KEY) ?? held;
+  } catch {
+    // Storage is off: the only key there can be is the one in this page.
+  }
+  if (held && (!key || toHex(key.seed) !== held)) {
+    if (!confirm('Remove the key from this browser? Without a copy of it, what the address holds is lost.')) return false;
+  }
+  app.key = key;
+  app.watch = watch;
+  try {
+    if (key) localStorage.setItem(STORE_KEY, toHex(key.seed));
+    else localStorage.removeItem(STORE_KEY);
+    if (watch) localStorage.setItem(STORE_WATCH, watch);
+    else localStorage.removeItem(STORE_WATCH);
+  } catch {
+    // Storage is off (a private window): the wallet lives until the page is closed.
+  }
+  return true;
+}
+
+const me = () => (app.key ? encodeAddress(app.key.id) : app.watch);
+const walletMode = () => (app.key ? 'key' : app.watch ? 'watch' : 'none');
+
+/**
+ * Asks for a signature made somewhere else: shows the request for the cold signer, takes
+ * the signed transaction back and broadcasts it. Resolves like a transaction sent from here.
+ */
+function signElsewhere(request, fee) {
+  return new Promise((resolve, reject) => {
+    const note = h('div');
+    const answer = h('textarea', { class: 'mono', rows: 4, placeholder: 'hashstash:signed:…', spellcheck: 'false' });
+    const broadcast = h('button', { class: 'hash', type: 'button' }, 'Broadcast');
+    const dialog = h('dialog', { class: 'sheet' });
+    let done = false;
+    broadcast.addEventListener('click', async () => {
+      broadcast.disabled = true;
+      try {
+        const { id } = await api('tx', { hex: readSigned(answer.value) });
+        done = true;
+        dialog.close();
+        resolve({ id, fee });
+      } catch (e) {
+        fill(note, message('error', sentence(e.message)));
+        broadcast.disabled = false;
+      }
+    });
+    dialog.append(
+      h(
+        'div',
+        { class: 'stack' },
+        h('div', { class: 'row spread' }, h('h2', null, 'Sign it offline'), h('a', { class: 'button small', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold signer')),
+        h('div', { class: 'stack tight' }, label('1 · Request'), copyBox(request, true)),
+        h('div', { class: 'stack tight' }, label('2 · Signed transaction'), answer),
+        note,
+        h('div', { class: 'row' }, broadcast, h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel')),
+      ),
+    );
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      if (!done) reject(new Error('Not signed'));
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+/** Sends a transaction from the wallet: signed here, or signed elsewhere when the wallet only watches. */
+async function send(fields) {
+  const address = me();
+  if (!address) throw new Error('Open a wallet first');
+  const status = await api('status');
+  const account = await api(`account/${address}`);
+  if (!account.exists) throw new Error('This address holds nothing yet, so there is no account to send from');
+  // Twice the current minimum, so the transaction stays valid if difficulty (and with it
+  // the minimum) rises before the next block.
+  const fee = fields.fee ?? BigInt(status.minimums.fee) * 2n;
+  const tx = { ...fields, fee, nonce: account.nextNonce, born: account.born };
+  if (!app.key) return signElsewhere(makeRequest(tx, address, status.chainId), fee);
+  const { id } = await api('tx', { hex: signTx(tx, app.key, status.chainId) });
+  return { id, fee };
+}
+
+/** A form that sends something. `run` gets the form and returns the text to show on success. */
+function actionForm({ fields, label: text, kind = '', run }) {
+  const note = h('div');
+  const button = h('button', { class: kind, type: 'submit' }, text);
+  const form = h('form', null, fields, h('div', { class: 'row' }, button), note);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    fill(note);
+    try {
+      fill(note, message('ok', await run(form)));
+      tick(true);
+    } catch (e) {
+      fill(note, e.message === 'Not signed' ? null : message('error', sentence(e.message)));
+    }
+    button.disabled = false;
+  });
+  return form;
+}
+
+const sent = ({ id, fee }) => `Sent. Fee ${full(fee)}. In the next block. ${id.slice(0, 16)}…`;
+const field = (name, input, hint) => h('label', null, name, input, hint ? h('span', { class: 'hint' }, hint) : null);
+const amountInput = (name, placeholder = '') => h('input', { name, required: true, autocomplete: 'off', inputmode: 'decimal', placeholder });
+const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash', href: '#/wallet' }, 'Open a wallet'));
+
+// ---------------------------------------------------------------------------
+// Home
+
+function homeView(root) {
+  const stats = h('div', { class: 'grid stats' });
+  const lead = h('span', null, '36');
+  const window_ = h('span', null, '36');
+  const artCard = (name, title, tone, text) => h('div', { class: 'card flat' }, h('img', { class: 'art', src: picture(name), alt: '', loading: 'lazy' }), h('div', { class: 'body' }, h('h2', { class: tone }, title), h('p', { class: 'muted' }, text)));
+  root.append(
+    h(
+      'div',
+      { class: 'stack' },
+      h(
+        'section',
+        { class: 'hero' },
+        h(
+          'div',
+          { class: 'inner' },
+          h('img', { class: 'emblem', src: 'logo-512.png', alt: '' }),
+          h('h1', null, h('span', null, h('span', { class: 'grad-hash' }, 'Hashes'), ' to spend.'), h('br'), h('span', null, h('span', { class: 'grad-stash' }, 'Stash'), ' to hold.')),
+          h('p', null, 'Mined like Bitcoin. Governed by two markets.'),
+          h('div', { class: 'row' }, h('a', { class: 'button hash', href: '#/wallet' }, 'Open a wallet'), h('a', { class: 'button stash', href: '#/mine' }, 'Mine it')),
+        ),
+      ),
+      stats,
+      h(
+        'div',
+        { class: 'grid three' },
+        artCard('hashes', 'Hashes', 'grad-hash', 'One hash is minted for every hash a block is expected to take. Supply is work.'),
+        artCard('stash', 'Stash', 'grad-stash', 'A block credits its miner stash too: as much as hashes, unless proposals have changed it. A winning proposal mints more. It never moves except through the two markets.'),
+        artCard('mining', 'Mining', '', "Bitcoin's SHA-256, over Stratum. An ASIC mines it by changing its pool address."),
+      ),
+      h(
+        'section',
+        { class: 'card flat' },
+        h('img', { class: 'art wide', src: picture('governance'), alt: '', loading: 'lazy' }),
+        h(
+          'div',
+          { class: 'body stack' },
+          h('h2', null, 'One proposal at a time, decided by two markets'),
+          h(
+            'div',
+            { class: 'steps' },
+            h('div', null, h('h3', null, 'Competition'), h('p', null, 'Back proposals with hashes. The one that leads for ', lead, ' blocks is taken up.')),
+            h('div', null, h('h3', null, 'Two markets'), h('p', null, h('span', { class: 'mint' }, 'Mint'), ' sells fresh stash at the proposal’s price. ', h('span', { class: 'nonmint' }, 'Non-mint'), ' sells only what holders offer.')),
+            h('div', null, h('h3', null, 'Status quo first'), h('p', null, 'Non-mint wins if it fills. Otherwise mint, if it fills. The leader must hold ', window_, ' blocks.')),
+            h('div', null, h('h3', null, 'Buy and burn'), h('p', null, 'The winning backing and the pot bid in both markets. What they buy is burned.')),
+          ),
+          h('div', { class: 'row' }, h('a', { class: 'button', href: '#/governance' }, 'Proposals')),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'grid two' },
+        h('div', { class: 'card flat' }, h('img', { class: 'art wide', src: picture('rent'), alt: '', loading: 'lazy' }), h('div', { class: 'body' }, h('h2', null, 'Rent'), h('p', { class: 'muted' }, 'Every account pays every block. One that cannot pay is deleted. One that holds stash owes instead, and sells just enough at the next proposal.'))),
+        h('div', { class: 'card flat' }, h('img', { class: 'art wide', src: picture('pot'), alt: '', loading: 'lazy' }), h('div', { class: 'body' }, h('h2', null, 'The pot'), h('p', { class: 'muted' }, 'All rent and half of every fee. At the next proposal it buys stash and burns it.'))),
+      ),
+    ),
+  );
+  return {
+    async refresh(alive) {
+      const s = app.status;
+      const blocks = await api('blocks?limit=30');
+      if (!alive()) return;
+      lead.textContent = s.governance.leadPeriod;
+      window_.textContent = s.governance.stabilityWindow;
+      const speed = hashrateOf(blocks);
+      const g = s.governance;
+      fill(
+        stats,
+        stat('Block', full(s.height), s.height > 0 ? since(s.tipTime) : 'waiting for the first'),
+        stat('Difficulty', difficultyText(s.nextBlock.difficulty), ['next block pays ', hashes(s.nextBlock.reward), ' and ', stash(s.nextBlock.stash)]),
+        stat('Hashrate', speed === null ? '—' : rate(speed), speed === null ? null : `last ${blocks.filter((b) => b.height > 0).length} blocks`),
+        stat('Block time', `${full(s.nextBlock.blockTime)} s`, `blocks up to ${human(BigInt(s.nextBlock.maxBytes))} bytes`),
+        stat('Hashes', hashes(s.hashes.circulating), ['mined ', count(s.hashes.minted), ' · burned ', count(s.hashes.burned)]),
+        stat('Stash', stash(s.stash.supply), 'credited to miners, minted by proposals'),
+        stat('Pot', hashes(s.pot), 'to buy and burn stash'),
+        stat('Accounts', full(s.rent.accounts), ['rent ', hashes(s.rent.perBlock), ' a block']),
+        stat('Governance', g.underConsideration ? `#${g.underConsideration}` : full(g.competing), g.underConsideration ? 'under consideration' : 'competing'),
+      );
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Explorer
+
+const marketName = (auction) => (auction === 'mint' ? 'mint' : 'non-mint');
+
+/** A memo is 32 bytes. If it reads as text, show the text; otherwise the hex. */
+function memoText(hex) {
+  const bytes = fromHex(hex);
+  let end = bytes.length;
+  while (end > 0 && bytes[end - 1] === 0) end -= 1;
+  if (end > 0 && bytes.subarray(0, end).every((b) => b >= 0x20 && b < 0x7f)) return `"${String.fromCharCode(...bytes.subarray(0, end))}"`;
+  return hex;
+}
+
+function txLine(tx) {
+  const from = addressLink(tx.from);
+  let what;
+  if (tx.type === 'transfer') what = [from, ' sent ', hashes(tx.amount), ' to ', addressLink(tx.to)];
+  else if (tx.type === 'pot') what = [from, ' paid ', hashes(tx.amount), ' into the pot', tx.memo ? [' · ', h('code', null, memoText(tx.memo))] : null];
+  else if (tx.type === 'propose') what = [from, ' proposed: raise ', hashes(tx.raise), ', mint ', stash(tx.mint), ', backed with ', hashes(tx.backing), tx.memo ? [' · ', h('code', null, memoText(tx.memo))] : null];
+  else if (tx.type === 'back') what = [from, ' backed ', proposalLink(tx.proposal), ' with ', hashes(tx.amount)];
+  else if (tx.type === 'bid') what = [from, ' bid for ', stash(tx.stash), ` in ${marketName(tx.auction)}, `, proposalLink(tx.proposal)];
+  else what = [from, ' offered ', stash(tx.stash), ` in ${marketName(tx.auction)}, `, proposalLink(tx.proposal)];
+  return h('div', { class: 'txline' }, h('div', null, what), h('div', { class: 'muted mono' }, `fee ${full(tx.fee)} · ${tx.id.slice(0, 24)}…`));
+}
+
+function explorerView(root) {
+  let before = null;
+  let lowest = 0;
+  const search = h('input', { name: 'q', placeholder: 'block, hash or address', autocomplete: 'off', class: 'mono', spellcheck: 'false' });
+  const searchNote = h('div');
+  const body = h('tbody');
+  const waiting = h('div');
+  const form = h('form', { class: 'row', style: 'flex:1;min-width:min(100%,320px);max-width:520px' }, h('div', { style: 'flex:1' }, search), h('button', { type: 'submit', class: 'stash' }, 'Find'));
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const q = search.value.trim();
+    fill(searchNote);
+    if (/^\d+$/.test(q) || /^[0-9a-fA-F]{64}$/.test(q)) location.hash = `#/block/${q.toLowerCase()}`;
+    else {
+      try {
+        location.hash = `#/account/${encodeAddress(decodeAddress(q))}`;
+      } catch {
+        fill(searchNote, message('error', 'Not a block number, a block hash or an address.'));
+      }
+    }
+  });
+  const page = (direction) => {
+    before = direction === 0 ? null : lowest;
+    refresh(() => true);
+  };
+  const older = h('button', { type: 'button', class: 'small', onclick: () => page(-1) }, 'Older');
+  const newest = h('button', { type: 'button', class: 'small', onclick: () => page(0) }, 'Newest');
+  root.append(
+    h(
+      'div',
+      { class: 'stack' },
+      banner('explorer', 'Explorer', form),
+      searchNote,
+      h(
+        'div',
+        { class: 'card flat' },
+        h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Block'), h('th', null, 'Found'), h('th', null, 'Miner'), h('th', { class: 'num' }, 'Txs'), h('th', { class: 'num' }, 'Hashes'), h('th', { class: 'num' }, 'Stash'), h('th', { class: 'num' }, 'Difficulty'))), body)),
+      ),
+      h('div', { class: 'row' }, newest, older),
+      h('h2', null, 'Waiting'),
+      waiting,
+    ),
+  );
+  async function refresh(alive) {
+    const [blocks, mempool] = await Promise.all([api(`blocks?limit=25${before === null ? '' : `&before=${before}`}`), api('mempool')]);
+    if (!alive()) return;
+    lowest = blocks.length ? blocks.at(-1).height : 0;
+    older.disabled = lowest <= 0;
+    newest.disabled = before === null;
+    fill(
+      body,
+      blocks.map((b) =>
+        h(
+          'tr',
+          null,
+          h('td', null, h('a', { href: `#/block/${b.height}` }, full(b.height))),
+          h('td', { title: when(b.time) }, b.height === 0 ? 'start' : since(b.time)),
+          h('td', null, b.miner ? addressLink(b.miner) : '—'),
+          h('td', { class: 'num' }, full(b.transactions)),
+          h('td', { class: 'num' }, hashes(b.reward)),
+          h('td', { class: 'num' }, stash(b.stash)),
+          h('td', { class: 'num' }, difficultyText(b.difficulty)),
+        ),
+      ),
+    );
+    fill(waiting, mempool.length ? h('div', { class: 'card flat' }, mempool.map(txLine)) : h('p', { class: 'muted' }, 'Nothing.'));
+  }
+  return { refresh };
+}
+
+function blockView(root, which) {
+  const box = h('div', { class: 'stack' });
+  root.append(box);
+  let loaded = null;
+  return {
+    async refresh(alive) {
+      if (loaded !== null && loaded < app.status.height) return; // a block does not change, apart from getting a next one
+      let b;
+      try {
+        b = await api(`block/${which}`);
+      } catch (e) {
+        if (alive()) fill(box, banner('explorer', 'Block'), message('error', sentence(e.message)));
+        return;
+      }
+      if (!alive()) return;
+      loaded = b.height;
+      fill(
+        box,
+        banner('explorer', `Block ${full(b.height)}`, h('div', { class: 'row' }, b.height > 0 ? h('a', { class: 'button small', href: `#/block/${b.height - 1}` }, 'Previous') : null, b.height < app.status.height ? h('a', { class: 'button small', href: `#/block/${b.height + 1}` }, 'Next') : null)),
+        h(
+          'div',
+          { class: 'card' },
+          facts([
+            ['Hash', h('span', { class: 'mono' }, b.hash)],
+            ['Found', b.height === 0 ? 'the start of the chain' : `${when(b.time)} · ${since(b.time)}`],
+            b.miner && ['Miner', addressLink(b.miner, true)],
+            ['Difficulty', difficultyText(b.difficulty)],
+            b.height > 0 && ['Credited to the miner', [hashes(b.reward), ' and ', stash(b.stash)]],
+            b.height > 0 && ['Fees', hashes(b.fees)],
+            b.height > 0 && ['Rent', [hashes(b.rent), ' per account', b.accountsDeleted ? ` · ${plural(b.accountsDeleted, 'account')} deleted` : '']],
+            b.stateRoot && ['Ledger root', h('span', { class: 'mono' }, b.stateRoot)],
+          ]),
+        ),
+        h('h2', null, plural(b.txs.length, 'transaction')),
+        b.txs.length ? h('div', { class: 'card flat' }, b.txs.map(txLine)) : null,
+      );
+    },
+  };
+}
+
+function accountBody(a, status) {
+  const covered = a.rentCoversBlocks === null ? null : BigInt(a.rentCoversBlocks);
+  const owed = BigInt(a.rentOwed);
+  let rent = null;
+  if (a.exists && owed > 0n) rent = ['owes ', hashes(owed), ' · paid by the first hashes it gets, or by selling stash at the next proposal'];
+  else if (a.exists && covered !== null) rent = [hashes(a.rentPerBlock), ' a block · covered for ', plural(covered, 'block'), status ? ` (${ago(Number(covered) * status.nextBlock.blockTime)}) · then ` : ' · then ', BigInt(a.stash) > 0n ? 'it owes' : 'deleted'];
+  return [
+    h(
+      'div',
+      { class: 'grid two' },
+      h('div', { class: 'card hash stack tight' }, label('Hashes'), h('div', { class: 'big' }, hashes(a.hashes)), exact(a.hashes)),
+      h('div', { class: 'card stash stack tight' }, label('Stash'), h('div', { class: 'big' }, stash(a.stash)), exact(a.stash)),
+    ),
+    rent || a.backing.length || a.locked.length || a.exists
+      ? h(
+          'div',
+          { class: 'card' },
+          facts([
+            rent && ['Rent', rent],
+            a.exists && ['Since', blockLink(a.born)],
+            a.exists && ['Sent', plural(a.nonce, 'transaction')],
+            a.backing.length > 0 && ['Backing', a.backing.map((b) => h('div', null, hashes(b.hashes), ' behind ', proposalLink(b.proposal)))],
+            a.locked.length > 0 && [
+              'In the markets',
+              a.locked.map((l) =>
+                h(
+                  'div',
+                  null,
+                  proposalLink(l.proposal),
+                  ': ',
+                  hashes(l.hashes),
+                  ' and ',
+                  stash(l.stash),
+                  ' locked',
+                  h('div', { class: 'hint' }, ['mint', 'nonmint'].flatMap((side) => [BigInt(l.bids[side]) > 0n ? `bid ${full(l.bids[side])} in ${marketName(side)}. ` : '', BigInt(l.offers[side]) > 0n ? `offer ${full(l.offers[side])} in ${marketName(side)}. ` : ''])),
+                ),
+              ),
+            ],
+          ]),
+        )
+      : null,
+  ];
+}
+
+function accountView(root, address) {
+  const box = h('div', { class: 'stack' });
+  root.append(box);
+  return {
+    async refresh(alive) {
+      let a;
+      try {
+        a = await api(`account/${address}`);
+      } catch (e) {
+        if (alive()) fill(box, banner('explorer', 'Account'), message('error', sentence(e.message)));
+        return;
+      }
+      if (!alive()) return;
+      const mine = me() === address;
+      fill(box, banner('explorer', 'Account', mine ? null : h('button', { class: 'small', type: 'button', onclick: () => setWallet({ watch: address }) && (location.hash = '#/wallet') }, 'Watch it')), copyBox(address), accountBody(a, app.status));
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Governance
+
+const STATUS_TEXT = {
+  competing: 'competing',
+  dropped: 'dropped',
+  open: 'under consideration',
+  minted: 'mint won',
+  rejected: 'status quo kept',
+  unfilled: 'neither filled',
+};
+
+const statusPill = (p) => h('span', { class: `pill ${p.status === 'minted' ? 'mint' : p.status === 'rejected' ? 'nonmint' : p.status === 'competing' || p.status === 'open' ? 'hash' : ''}` }, STATUS_TEXT[p.status] ?? p.status);
+
+function instructionText(p) {
+  const parts = [];
+  for (const pay of p.instruction.pay) parts.push(h('div', null, 'pay ', hashes(pay.amount), ' to ', addressLink(pay.to)));
+  if (BigInt(p.instruction.burn) > 0n) parts.push(h('div', null, 'burn ', hashes(p.instruction.burn)));
+  for (const step of p.instruction.steps) parts.push(h('div', null, stepText(step)));
+  return parts;
+}
+
+function proposalTerms(p) {
+  return facts([
+    ['Raise', [hashes(p.raise), ' for ', stash(p.mint)]],
+    ['Price', [h('span', { class: 'coin hashes' }, glyph('hashes'), p.price), ' per stash']],
+    ['If mint wins', instructionText(p)],
+    p.memo && ['Memo', h('code', null, memoText(p.memo))],
+    ['By', [addressLink(p.proposer), ' · ', blockLink(p.created)]],
+  ]);
+}
+
+function marketCard(side, p) {
+  const a = side === 'mint' ? p.mintAuction : p.nonmintAuction;
+  const forSale = BigInt(side === 'mint' ? a.forSale : a.offeredByHolders);
+  const bids = BigInt(a.bids);
+  const share = forSale === 0n ? (bids > 0n ? 100 : 0) : Math.min(100, Number((bids * 1000n) / forSale) / 10);
+  const leads = p.leader === side;
+  return h(
+    'div',
+    { class: `card ${side} stack tight` },
+    h('div', { class: 'row spread' }, h('h2', { class: side }, side === 'mint' ? 'Mint' : 'Non-mint'), h('div', { class: 'row' }, leads ? h('span', { class: `pill ${side}` }, 'leading') : null, h('span', { class: `pill ${a.filled ? side : ''}` }, a.filled ? 'filled' : 'not filled'))),
+    h('div', { class: `bar ${side}`, title: 'bids against what is for sale' }, h('span', { style: `width:${share}%` })),
+    facts([
+      ['For sale', side === 'mint' ? [stash(a.forSale), ' · ', count(a.freshStash), ' fresh, ', count(a.offeredByHolders), ' offered'] : [stash(a.offeredByHolders), ' offered']],
+      ['Bids', [stash(a.bids), ' · ', count(p.feeBidsFor), ' from the fee']],
+    ]),
+  );
+}
+
+function openProposal(p, status) {
+  const left = Math.max(p.locksInAt - status.height, 0);
+  const window_ = status.governance.stabilityWindow;
+  const held = Math.min(100, Math.max(0, ((window_ - left) / window_) * 100));
+  const leader = p.leader === 'none' ? 'Neither market is filled' : p.leader === 'mint' ? [h('span', { class: 'mint' }, 'Mint'), ' leads'] : [h('span', { class: 'nonmint' }, 'Non-mint'), ' leads'];
+  return [
+    h('div', { class: 'card stack' }, h('div', { class: 'row spread' }, h('h2', null, proposalLink(p.id), ' · under consideration'), h('span', { class: 'pill' }, `fee ${compact(p.fee)}`)), proposalTerms(p)),
+    h('div', { class: 'grid two' }, marketCard('mint', p), marketCard('nonmint', p)),
+    h('div', { class: 'card stack tight' }, h('div', { class: 'row spread' }, h('div', null, leader, ` · locks in at block ${full(p.locksInAt)}`), h('span', { class: 'muted' }, `${plural(left, 'block')} to go`)), h('div', { class: `bar ${p.leader === 'mint' ? 'mint' : p.leader === 'nonmint' ? 'nonmint' : 'hash'}` }, h('span', { style: `width:${held}%` }))),
+  ];
+}
+
+function orderForms(p) {
+  if (walletMode() === 'none') return needWallet();
+  const market = () => h('select', { name: 'auction' }, h('option', { value: 'mint' }, 'Mint'), h('option', { value: 'nonmint' }, 'Non-mint'));
+  return h(
+    'div',
+    { class: 'grid two' },
+    h(
+      'div',
+      { class: 'card stack tight' },
+      h('h2', null, 'Bid'),
+      actionForm({
+        label: 'Buy stash',
+        kind: 'hash',
+        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash', `at ${p.price} hashes each`))),
+        run: async (form) => sent(await send({ type: 'bid', proposal: p.id, key: p.key, auction: form.auction.value, stash: parseAmount(form.stash.value) })),
+      }),
+    ),
+    h(
+      'div',
+      { class: 'card stack tight' },
+      h('h2', null, 'Offer'),
+      actionForm({
+        label: 'Sell stash',
+        kind: 'stash',
+        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash', `at ${p.price} hashes each`))),
+        run: async (form) => sent(await send({ type: 'offer', proposal: p.id, key: p.key, auction: form.auction.value, stash: parseAmount(form.stash.value) })),
+      }),
+    ),
+  );
+}
+
+function proposeForm(status) {
+  const payments = h('div', { class: 'stack tight' });
+  const addPayment = () => payments.append(h('div', { class: 'fields' }, h('input', { name: 'payTo', class: 'mono', placeholder: 'pay to hash1…', autocomplete: 'off', spellcheck: 'false' }), h('input', { name: 'payAmount', placeholder: 'hashes', autocomplete: 'off', inputmode: 'decimal' })));
+  addPayment();
+  const steps = h(
+    'div',
+    { class: 'fields' },
+    Object.entries(PARAMETERS).map(([param, name]) => field(name, h('select', { name: `step-${param}` }, h('option', { value: '' }, '—'), h('option', { value: 'up' }, 'up 50%'), h('option', { value: 'halve' }, 'halve')))),
+  );
+  return actionForm({
+    label: 'Enter proposal',
+    kind: 'hash',
+    fields: [
+      h('div', { class: 'fields' }, field('Raise', amountInput('raise', 'hashes')), field('Price', h('input', { name: 'price', required: true, placeholder: 'hashes per stash', autocomplete: 'off', inputmode: 'decimal' })), field('Backing', amountInput('backing', `at least ${full(status.minimums.backing)}`))),
+      label('If the mint wins'),
+      payments,
+      h('div', { class: 'fields' }, h('input', { name: 'burn', placeholder: 'burn (hashes)', autocomplete: 'off', inputmode: 'decimal' }), h('div', null, h('button', { type: 'button', class: 'small', onclick: addPayment }, 'Another payment'))),
+      steps,
+      h('div', { class: 'fields' }, field('Memo', h('input', { name: 'memo', autocomplete: 'off', maxlength: 64, placeholder: 'up to 32 characters' }))),
+    ],
+    run: async (form) => {
+      const raise = parseAmount(form.raise.value);
+      const m = /^(\d+)(?:\.(\d+))?$/.exec(form.price.value.trim());
+      if (!m) throw new Error('The price is a number of hashes per stash, like 2 or 0.25');
+      const scaled = BigInt(m[1] + (m[2] ?? ''));
+      if (scaled === 0n) throw new Error('The price must be greater than zero');
+      const mint = (raise * 10n ** BigInt((m[2] ?? '').length)) / scaled;
+      if (mint < 1n) throw new Error('At that price the raise does not buy even 1 stash');
+      const list = [];
+      const to = form.querySelectorAll('[name=payTo]');
+      const amounts = form.querySelectorAll('[name=payAmount]');
+      to.forEach((input, i) => {
+        if (!input.value.trim() && !amounts[i].value.trim()) return;
+        list.push({ to: decodeAddress(input.value.trim()), amount: parseAmount(amounts[i].value) });
+      });
+      const paid = list.reduce((sum, p) => sum + p.amount, 0n);
+      const burn = form.burn.value.trim() ? parseAmount(form.burn.value) : 0n;
+      if (paid + burn !== raise) throw new Error(`Payments and burn must add up to the raise: they come to ${full(paid + burn)}, the raise is ${full(raise)}`);
+      const chosen = Object.keys(PARAMETERS).flatMap((param) => (form[`step-${param}`].value ? [{ param, direction: form[`step-${param}`].value }] : []));
+      return sent(await send({ type: 'propose', raise, mint, burn, payments: list, steps: chosen, backing: parseAmount(form.backing.value), memo: memoHex(form.memo.value) }));
+    },
+  });
+}
+
+function governanceView(root) {
+  const top = h('div', { class: 'stack' });
+  const orders = h('div');
+  const competition = h('div', { class: 'stack tight' });
+  const decided = h('div');
+  const propose = h('div', { class: 'card stack' });
+  let ordersFor = null;
+  let proposeFor = null;
+  root.append(h('div', { class: 'stack' }, banner('governance', 'Governance'), top, orders, h('h2', null, 'Competition'), competition, h('h2', null, 'New proposal'), propose, h('h2', null, 'Decided'), decided));
+  return {
+    async refresh(alive) {
+      const s = app.status;
+      const [open, competing, closed] = await Promise.all([api('proposals?status=open'), api('proposals?status=competing&limit=50'), api('proposals?status=closed&limit=20')]);
+      if (!alive()) return;
+      const g = s.governance;
+      fill(
+        top,
+        open.length ? openProposal(open[0], s) : g.leader ? h('div', { class: 'card' }, proposalLink(g.leader.proposal), ' leads with ', hashes(g.leader.backing), ` · taken up at block ${full(g.leader.since + g.leadPeriod)}`) : null,
+      );
+      // Forms are rebuilt only when what they act on changes, so typing is not lost to a new block.
+      const mode = walletMode();
+      const openId = open.length ? `${open[0].id}:${mode}` : mode;
+      if (openId !== ordersFor) {
+        ordersFor = openId;
+        fill(orders, open.length ? orderForms(open[0]) : null);
+      }
+      fill(
+        competition,
+        competing.length
+          ? competing.map((p) =>
+              h(
+                'div',
+                { class: 'card stack tight' },
+                h('div', { class: 'row spread' }, h('div', { class: 'row' }, h('h2', null, proposalLink(p.id)), p.leading ? h('span', { class: 'pill hash' }, `leading since ${full(p.leadingSince)}`) : null), h('div', { class: 'big', style: 'font-size:26px' }, hashes(p.backing))),
+                h('div', null, 'raise ', hashes(p.raise), ' for ', stash(p.mint), ` · ${p.price} each`),
+                h('div', { class: 'muted' }, instructionText(p)),
+                mode !== 'none'
+                  ? h(
+                      'details',
+                      null,
+                      h('summary', null, 'Back it'),
+                      actionForm({
+                        label: 'Back',
+                        kind: 'hash',
+                        fields: field('Hashes', amountInput('hashes')),
+                        run: async (form) => sent(await send({ type: 'back', proposal: p.id, key: p.key, amount: parseAmount(form.hashes.value) })),
+                      }),
+                    )
+                  : null,
+              ),
+            )
+          : h('p', { class: 'muted' }, 'None.'),
+      );
+      if (proposeFor !== mode) {
+        proposeFor = mode;
+        fill(propose, mode === 'none' ? needWallet() : proposeForm(s));
+      }
+      fill(
+        decided,
+        closed.length
+          ? h(
+              'div',
+              { class: 'card flat' },
+              h(
+                'div',
+                { class: 'scroll' },
+                h(
+                  'table',
+                  null,
+                  h('thead', null, h('tr', null, h('th', null, 'Proposal'), h('th', null, 'Outcome'), h('th', { class: 'num' }, 'Raise'), h('th', { class: 'num' }, 'Price'), h('th', null, 'Decided'))),
+                  h('tbody', null, closed.map((p) => h('tr', null, h('td', null, proposalLink(p.id)), h('td', null, statusPill(p)), h('td', { class: 'num' }, hashes(p.raise)), h('td', { class: 'num' }, p.price), h('td', null, blockLink(p.resolved))))),
+                ),
+              ),
+            )
+          : h('p', { class: 'muted' }, 'None yet.'),
+      );
+    },
+  };
+}
+
+function proposalView(root, id) {
+  const box = h('div', { class: 'stack' });
+  root.append(box);
+  const people = (list, mark, key = 'amount') => (list.length ? list.map((x) => h('div', null, addressLink(x.address), ' ', mark(x[key]))) : h('span', { class: 'muted' }, '—'));
+  return {
+    async refresh(alive) {
+      let p;
+      try {
+        p = await api(`proposal/${id}`);
+      } catch (e) {
+        if (alive()) fill(box, banner('governance', 'Proposal'), message('error', sentence(e.message)));
+        return;
+      }
+      if (!alive()) return;
+      const parts = [banner('governance', `Proposal ${p.id}`, statusPill(p))];
+      if (p.status === 'open') parts.push(...openProposal(p, app.status));
+      else parts.push(h('div', { class: 'card' }, proposalTerms(p)));
+      if (p.status === 'competing' || p.status === 'dropped') {
+        parts.push(h('div', { class: 'card' }, facts([['Backing', hashes(p.backing)], p.leading && ['Leading since', blockLink(p.leadingSince)], p.resolved && ['Dropped', blockLink(p.resolved)], p.backers && ['Backers', people(p.backers, hashes)]])));
+      } else {
+        if (p.result) {
+          const r = p.result;
+          parts.push(
+            h(
+              'div',
+              { class: 'card' },
+              facts([
+                ['Decided', blockLink(p.resolved)],
+                ['Sold', stash(r.stashSold)],
+                ['Minted', stash(r.stashMinted)],
+                ['Burned by the fee', stash(r.stashBurned)],
+                ['Paid out', hashes(r.paidByInstruction)],
+                ['Burned', hashes(r.burnedByInstruction)],
+                ['Fee', [hashes(p.fee), ' · ', count(r.feeSpent), ' bought stash, ', count(r.feeBurned), ' burned']],
+                r.allocations && r.allocations.length > 0 && ['Buyers', people(r.allocations, stash, 'stash')],
+              ]),
+            ),
+          );
+        }
+        if (p.bids) {
+          parts.push(
+            h(
+              'div',
+              { class: 'grid two' },
+              h('div', { class: 'card mint stack tight' }, h('h2', { class: 'mint' }, 'Mint'), facts([['Bids', people(p.bids.mint, stash, 'stash')], ['Offers', people(p.offers.mint, stash, 'stash')]])),
+              h('div', { class: 'card nonmint stack tight' }, h('h2', { class: 'nonmint' }, 'Non-mint'), facts([['Bids', people(p.bids.nonmint, stash, 'stash')], ['Offers', people(p.offers.nonmint, stash, 'stash')]])),
+            ),
+          );
+          parts.push(h('div', { class: 'card' }, facts([['Backers', people(p.backers ?? [], hashes)]])));
+        }
+      }
+      fill(box, parts);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Wallet
+
+/** A memo as the 64 hex characters the transaction carries, or null for none. */
+function memoHex(text) {
+  const clean = text.trim();
+  if (!clean) return null;
+  if (/^[0-9a-fA-F]{64}$/.test(clean)) return clean.toLowerCase();
+  const bytes = new TextEncoder().encode(clean);
+  if (bytes.length > 32) throw new Error('A memo holds 32 bytes: that text is longer');
+  const padded = new Uint8Array(32);
+  padded.set(bytes);
+  return toHex(padded);
+}
+
+function walletView(root) {
+  const box = h('div', { class: 'stack' });
+  root.append(box);
+  const balances = h('div', { class: 'stack' });
+  let built = null;
+
+  function open(wallet) {
+    if (!setWallet(wallet)) return;
+    build();
+    tick(true);
+  }
+
+  function buildEmpty() {
+    const keyNote = h('div');
+    const watchNote = h('div');
+    const keyText = h('input', { class: 'mono', placeholder: '64-character key, or wallet.json', autocomplete: 'off', spellcheck: 'false' });
+    const watchText = h('input', { class: 'mono', placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' });
+    const openKey = () => {
+      try {
+        let seed = keyText.value.trim();
+        if (seed.startsWith('{')) seed = String(JSON.parse(seed).seed ?? '');
+        if (!/^[0-9a-fA-F]{64}$/.test(seed)) throw new Error('A key is 64 characters, each 0-9 or a-f');
+        open({ key: keyFromSeed(seed.toLowerCase()) });
+      } catch (e) {
+        fill(keyNote, message('error', sentence(e.message)));
+      }
+    };
+    const openWatch = () => {
+      try {
+        open({ watch: encodeAddress(decodeAddress(watchText.value.trim())) }); // kept in its one spelling, however it was typed
+      } catch (e) {
+        fill(watchNote, message('error', sentence(e.message)));
+      }
+    };
+    fill(
+      box,
+      banner('wallet', 'Wallet'),
+      h(
+        'div',
+        { class: 'grid three' },
+        h('div', { class: 'card hash stack' }, h('h2', null, 'New'), h('p', { class: 'muted' }, 'A fresh key, made and kept in this browser.'), h('div', null, h('button', { class: 'hash', type: 'button', onclick: () => open({ key: keyFromSeed(generateSeed()) }) }, 'Create'))),
+        h('div', { class: 'card stack' }, h('h2', null, 'Key'), keyText, h('div', null, h('button', { type: 'button', onclick: openKey }, 'Open')), keyNote),
+        h('div', { class: 'card stash stack' }, h('h2', null, 'Watch only'), watchText, h('div', { class: 'row' }, h('button', { class: 'stash', type: 'button', onclick: openWatch }, 'Watch'), h('a', { class: 'button small', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold signer')), watchNote),
+      ),
+    );
+  }
+
+  function build() {
+    built = walletMode();
+    if (built === 'none') return buildEmpty();
+    const address = me();
+    const secret = h('div');
+    const raw = h('textarea', { class: 'mono', rows: 3, placeholder: 'hashstash:signed:…', spellcheck: 'false' });
+    fill(
+      box,
+      banner('wallet', 'Wallet', h('span', { class: `pill ${built === 'key' ? 'hash' : 'stash'}` }, built === 'key' ? 'signs here' : 'watch only')),
+      copyBox(address),
+      balances,
+      h(
+        'div',
+        { class: 'grid two' },
+        h(
+          'div',
+          { class: 'card stack tight' },
+          h('h2', null, 'Send'),
+          actionForm({
+            label: 'Send',
+            kind: 'hash',
+            fields: [field('To', h('input', { name: 'to', class: 'mono', required: true, placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' })), field('Hashes', amountInput('amount'))],
+            run: async (form) => sent(await send({ type: 'transfer', to: decodeAddress(form.to.value.trim()), amount: parseAmount(form.amount.value) })),
+          }),
+        ),
+        h(
+          'div',
+          { class: 'card stack tight' },
+          h('h2', null, 'Into the pot'),
+          actionForm({
+            label: 'Pay',
+            fields: [field('Hashes', amountInput('amount')), field('Memo', h('input', { name: 'memo', autocomplete: 'off', maxlength: 64, placeholder: 'up to 32 characters' }))],
+            run: async (form) => sent(await send({ type: 'pot', amount: parseAmount(form.amount.value), memo: memoHex(form.memo.value) })),
+          }),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'grid two' },
+        h(
+          'div',
+          { class: 'card stack tight' },
+          h('h2', null, 'Broadcast'),
+          actionForm({
+            label: 'Broadcast',
+            fields: raw,
+            run: async () => `Sent. ${(await api('tx', { hex: readSigned(raw.value) })).id.slice(0, 16)}…`,
+          }),
+        ),
+        built === 'key'
+          ? h(
+              'div',
+              { class: 'card stack tight' },
+              h('h2', null, 'Key'),
+              h('p', { class: 'muted' }, 'Kept in this browser as plain text. Save a copy.'),
+              h(
+                'div',
+                { class: 'row' },
+                h('button', { type: 'button', onclick: () => fill(secret, secret.firstChild ? null : copyBox(toHex(app.key.seed))) }, 'Show'),
+                h('button', { type: 'button', onclick: () => saveWallet(address) }, 'Save wallet.json'),
+                h('button', { type: 'button', class: 'link', onclick: () => open() }, 'Remove'),
+              ),
+              secret,
+            )
+          : h(
+              'div',
+              { class: 'card stash stack tight' },
+              h('h2', null, 'Watch only'),
+              h('p', { class: 'muted' }, 'No key here. Whatever you send opens a request for the cold signer.'),
+              h('div', { class: 'row' }, h('a', { class: 'button stash', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold signer'), h('button', { type: 'button', class: 'link', onclick: () => open() }, 'Stop watching')),
+            ),
+      ),
+    );
+  }
+
+  function saveWallet(address) {
+    const blob = new Blob([`${JSON.stringify({ seed: toHex(app.key.seed), address }, null, 2)}\n`], { type: 'application/json' });
+    const link = h('a', { href: URL.createObjectURL(blob), download: 'wallet.json' });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+
+  build();
+  return {
+    async refresh(alive) {
+      if (built !== walletMode()) build();
+      if (walletMode() === 'none') return;
+      const a = await api(`account/${me()}`);
+      if (!alive()) return;
+      fill(balances, accountBody(a, app.status));
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Mine
+
+function mineView(root) {
+  const settings = h('div', { class: 'stack tight' });
+  const stats = h('div', { class: 'grid stats' });
+  root.append(h('div', { class: 'stack' }, banner('mine', 'Mine'), h('div', { class: 'card stack' }, h('h2', null, 'Point an ASIC at it'), settings), stats));
+  return {
+    async refresh(alive) {
+      const s = app.status;
+      const blocks = await api('blocks?limit=30');
+      if (!alive()) return;
+      const port = s.mining ? s.mining.stratumPort : 3333;
+      fill(
+        settings,
+        label('Pool'),
+        copyBox(`stratum+tcp://${location.hostname}:${port}`),
+        label('Username: the address to pay'),
+        me() ? copyBox(me()) : h('div', null, h('a', { class: 'button small hash', href: '#/wallet' }, 'Get an address')),
+        label('Password: anything · d=65536 asks for that share difficulty'),
+        h('p', { class: 'muted' }, 'Solo mining over Stratum v1, with version rolling. A block pays its finder one hash for every hash it was expected to take, and credits stash on top: as much as hashes, unless proposals have changed it.'),
+      );
+      const speed = hashrateOf(blocks);
+      fill(
+        stats,
+        stat('Difficulty', difficultyText(s.nextBlock.difficulty)),
+        stat('A block pays', hashes(s.nextBlock.reward), ['and ', stash(s.nextBlock.stash), ', plus fees']),
+        stat('Hashrate', speed === null ? '—' : rate(speed), speed === null ? null : `last ${blocks.filter((b) => b.height > 0).length} blocks`),
+        stat('Miners', s.mining ? full(s.mining.miners) : '—', s.mining && s.mining.miners ? rate(s.mining.hashrate) : 'connected here'),
+        stat('Last block', s.height > 0 ? since(s.tipTime) : '—', `block ${full(s.height)}`),
+      );
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Pages and the clock
+
+const ROUTES = [
+  [/^$/, homeView, ''],
+  [/^wallet$/, walletView, 'wallet'],
+  [/^governance$/, governanceView, 'governance'],
+  [/^proposal\/(\d{1,10})$/, proposalView, 'governance'],
+  [/^explorer$/, explorerView, 'explorer'],
+  [/^block\/([0-9a-f]{64}|\d{1,15}|latest)$/, blockView, 'explorer'],
+  [/^account\/([a-z0-9]{8,90})$/, accountView, 'explorer'],
+  [/^mine$/, mineView, 'mine'],
+];
+
+function route() {
+  const path = location.hash.replace(/^#\/?/, '');
+  const root = document.getElementById('view');
+  root.replaceChildren();
+  app.mounted += 1;
+  let section = null;
+  app.view = null;
+  for (const [pattern, view, name] of ROUTES) {
+    const match = pattern.exec(path);
+    if (!match) continue;
+    app.view = view(root, ...match.slice(1));
+    section = name;
+    break;
+  }
+  if (!app.view) root.append(h('div', { class: 'stack' }, h('h1', null, 'Nothing here'), h('p', null, h('a', { href: '#/' }, 'Back to the start'))));
+  for (const link of document.querySelectorAll('#nav a')) link.classList.toggle('here', link.dataset.route === section);
+  window.scrollTo(0, 0);
+  refreshView();
+}
+
+function refreshView() {
+  if (!app.view || !app.status) return;
+  const token = app.mounted;
+  Promise.resolve(app.view.refresh(() => app.mounted === token)).catch(() => {});
+}
+
+function paintTip() {
+  const dot = document.getElementById('tip-dot');
+  const text = document.getElementById('tip-text');
+  if (app.online === false) {
+    dot.className = 'dot down';
+    text.textContent = 'node not answering';
+    return;
+  }
+  const s = app.status;
+  if (!s) return;
+  dot.className = `dot ${s.height > 0 && Date.now() / 1000 - s.tipTime < 3600 ? 'live' : ''}`;
+  text.textContent = s.height > 0 ? `block ${full(s.height)} · ${since(s.tipTime)}` : 'waiting for the first block';
+  const chain = document.getElementById('chain');
+  chain.textContent = `chain ${s.chainId.slice(0, 12)}…`;
+  chain.title = s.chainId;
+}
+
+let last = '';
+async function tick(force = false) {
+  try {
+    const s = await api('status');
+    app.status = s;
+    app.online = true;
+    const now = `${s.tip}:${s.mempool}`;
+    if (force === true || now !== last) {
+      last = now;
+      refreshView();
+    }
+  } catch {
+    app.online = false;
+  }
+  paintTip();
+}
+
+loadWallet();
+window.addEventListener('hashchange', route);
+route();
+tick(true);
+setInterval(tick, POLL_MS);

@@ -1,0 +1,21 @@
+{
+  "name": "hashstash",
+  "version": "0.1.0",
+  "description": "Proof-of-work chain with Bitcoin-compatible mining, two currencies (hashes to spend, stash to hold) and mint-futarchy governance",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "hashstash": "src/cli.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "node": "node src/cli.js node",
+    "mine": "node src/cli.js mine",
+    "demo": "node scripts/demo.js",
+    "preview": "node test-support/preview.js",
+    "deploy": "node deploy/deploy.mjs"
+  }
+}

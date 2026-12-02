@@ -1,0 +1,1212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- This page may run its own script and nothing else, and it may not connect to anything. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-AwvFQC/pboO/Egynk6CrDLPIJ3qIIJxjH20wq5gpo4U='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>hashstash cold signer</title>
+<link rel="icon" href="data:image/png;base64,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">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #090b0f;
+  --panel: rgba(255, 255, 255, 0.04);
+  --line: rgba(255, 255, 255, 0.1);
+  --text: #f0f1f4;
+  --muted: #9aa3b2;
+  --hash: #ff9a3d;
+  --stash: #5cc8ff;
+  --error: #ff9aa5;
+  --mono: 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace;
+  --display: Bahnschrift, 'DIN Alternate', 'Avenir Next Condensed', 'Segoe UI', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--text);
+  font: 16px/1.5 'Segoe UI', system-ui, -apple-system, Arial, sans-serif;
+  background:
+    radial-gradient(900px 600px at 0% 0%, rgba(255, 122, 0, 0.16), transparent 60%),
+    radial-gradient(900px 600px at 100% 100%, rgba(39, 184, 255, 0.16), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+main {
+  width: min(680px, 100% - 32px);
+  margin: 0 auto;
+  padding: 36px 0 60px;
+  display: grid;
+  gap: 18px;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 6px;
+}
+
+header img {
+  width: 64px;
+  height: 64px;
+  filter: drop-shadow(0 0 18px rgba(255, 140, 40, 0.35));
+}
+
+header > div {
+  min-width: 0;
+}
+
+h1 {
+  margin: 0;
+  font: 700 30px/1.1 var(--display);
+  font-size: clamp(22px, 7vw, 32px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+h1 .h {
+  color: var(--hash);
+}
+
+h1 .s {
+  color: var(--stash);
+}
+
+h1 .sub {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.5em;
+  letter-spacing: 0.3em;
+}
+
+.tag {
+  margin: 4px 0 0;
+  font: 12px var(--mono);
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.tag.bad {
+  color: var(--error);
+}
+
+section {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 20px;
+  display: grid;
+  gap: 12px;
+}
+
+h2 {
+  margin: 0;
+  font: 600 15px var(--display);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.n {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  font-size: 13px;
+  color: #0b0d11;
+  background: linear-gradient(135deg, var(--hash), var(--stash));
+}
+
+.line {
+  display: flex;
+  gap: 8px;
+}
+
+input,
+textarea {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  font: 15px var(--mono);
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 11px 13px;
+  resize: vertical;
+}
+
+input:focus,
+textarea:focus,
+button:focus-visible {
+  outline: 2px solid var(--stash);
+  outline-offset: 1px;
+}
+
+button {
+  font: 600 14px 'Segoe UI', system-ui, sans-serif;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 8px 16px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:hover {
+  border-color: var(--muted);
+}
+
+button.go {
+  justify-self: start;
+  padding: 11px 30px;
+  font-size: 16px;
+  color: #140b02;
+  border: none;
+  background: linear-gradient(135deg, #ffb866, #ff7a00);
+  box-shadow: 0 6px 24px rgba(255, 122, 0, 0.3);
+}
+
+button:disabled {
+  opacity: 0.35;
+  cursor: default;
+  box-shadow: none;
+}
+
+.note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.out {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 10px 10px 13px;
+}
+
+.out[hidden] {
+  display: none;
+}
+
+.out code {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-height: 150px;
+  overflow: auto;
+  font: 14px var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.label {
+  font: 11px var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+#address {
+  color: var(--stash);
+}
+
+#review {
+  display: grid;
+  gap: 8px;
+}
+
+.does {
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  padding-left: 12px;
+  border-left: 3px solid var(--hash);
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: minmax(90px, 150px) 1fr;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.fact span:first-child {
+  color: var(--muted);
+}
+
+.fact span:last-child {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.error {
+  color: var(--error);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="data:image/png;base64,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" alt="">
+    <div>
+      <h1><span class="h">hash</span><span class="s">stash</span> <span class="sub">cold signer</span></h1>
+      <p id="offline" class="tag">offline: this page cannot connect to anything</p>
+    </div>
+  </header>
+
+  <section>
+    <h2><span class="n">1</span> Passphrase</h2>
+    <div class="line">
+      <input id="phrase" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="your passphrase">
+      <button id="show" type="button">Show</button>
+    </div>
+    <p class="note">The key is SHA-256 of the passphrase, exactly as typed.</p>
+    <div class="out" id="address-box" hidden>
+      <span class="label">Address</span>
+      <code id="address"></code>
+      <button id="copy-address" type="button">Copy</button>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="n">2</span> Request</h2>
+    <textarea id="request" rows="4" spellcheck="false" placeholder="hashstash:tx:…"></textarea>
+    <div id="review"></div>
+  </section>
+
+  <section>
+    <h2><span class="n">3</span> Signed transaction</h2>
+    <button id="sign" class="go" type="button" disabled>Sign</button>
+    <div class="out" id="signed-box" hidden>
+      <code id="signed"></code>
+      <button id="copy-signed" type="button">Copy</button>
+    </div>
+  </section>
+</main>
+<script>'use strict';
+const library = (() => {
+// hashstash for a web page: make keys, show addresses and sign transactions with nothing
+// but this file. It gives byte for byte what the node's own code gives (src/keys.js,
+// src/bech32.js, src/tx.js, src/util.js); test/web.test.js holds the two side by side.
+//
+// A page served over plain http is not given the browser's crypto.subtle, so SHA-256,
+// SHA-512 and Ed25519 are written out here. The one thing asked of the platform is
+// random numbers for a new seed. The same file runs in Node.
+//
+// Bytes are Uint8Array. Account ids, proposal keys, transaction ids and signed
+// transactions are hex strings, as the node's API reads and writes them.
+//
+// Sending, the way src/cli.js does it:
+//   const key = keyFromSeed(seedHex);
+//   const status = await (await fetch('/status')).json();
+//   const account = await (await fetch(`/account/${encodeAddress(key.id)}`)).json();
+//   // account.exists is false, and account.born is null, for an address that holds nothing
+//   const hex = signTx({ type: 'transfer', to: decodeAddress(address), amount: parseAmount('1.5M'),
+//     fee: BigInt(status.minimums.fee) * 2n, nonce: account.nextNonce, born: account.born }, key, status.chainId);
+//   await fetch('/tx', { method: 'POST', body: JSON.stringify({ hex }) }); // answers { id }, which is txId(hex)
+
+const MAX_U128 = (1n << 128n) - 1n;
+
+// --- Bytes and hex.
+
+function needBytes(value) {
+  if (!(value instanceof Uint8Array)) throw new TypeError('expected bytes (a Uint8Array)');
+  return value;
+}
+
+function concat(...parts) {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + needBytes(part).length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+const HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, '0'));
+
+function toHex(bytes) {
+  needBytes(bytes);
+  let text = '';
+  for (let i = 0; i < bytes.length; i++) text += HEX[bytes[i]];
+  return text;
+}
+
+function fromHex(text, bytes) {
+  if (typeof text !== 'string' || text.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(text)) {
+    throw new Error('invalid hex string');
+  }
+  const out = new Uint8Array(text.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(text.slice(2 * i, 2 * i + 2), 16);
+  if (bytes !== undefined && out.length !== bytes) {
+    throw new Error(`expected ${bytes} bytes of hex, got ${out.length}`);
+  }
+  return out;
+}
+
+/** Interprets bytes as a little-endian unsigned integer. */
+function leToBigInt(bytes) {
+  return bytes.length === 0 ? 0n : BigInt(`0x${toHex(new Uint8Array(bytes).reverse())}`);
+}
+
+/** Encodes an unsigned integer as exactly `size` little-endian bytes. */
+function bigIntToLE(value, size) {
+  if (typeof value !== 'bigint' || value < 0n) throw new RangeError('expected a non-negative integer');
+  const hex = value.toString(16);
+  if (hex.length > size * 2) throw new RangeError(`value does not fit in ${size} bytes`);
+  return fromHex(hex.padStart(size * 2, '0')).reverse();
+}
+
+// --- SHA-256 and SHA-512.
+//
+// Their constants are the first bits after the point of the square roots (the starting
+// state) and the cube roots (one per round) of the first primes: 64 bits each for
+// SHA-512, and the top 32 of the same for SHA-256. They are worked out here, exactly,
+// which keeps 88 long numbers that nobody can check by eye out of this file.
+
+/** Largest whole number whose k-th power is at most n: Newton's method, coming down from above. */
+function wholeRoot(n, k) {
+  let x = 1n << BigInt(Math.ceil(n.toString(2).length / Number(k)));
+  for (;;) {
+    const next = ((k - 1n) * x + n / x ** (k - 1n)) / k;
+    if (next >= x) return x;
+    x = next;
+  }
+}
+
+const PRIMES = [];
+for (let n = 2; PRIMES.length < 80; n++) if (PRIMES.every((p) => n % p !== 0)) PRIMES.push(n);
+
+const rootBits = (n, k) => wholeRoot(BigInt(n) << (64n * k), k) & 0xffffffffffffffffn;
+const highHalves = (words) => Int32Array.from(words, (word) => Number(word >> 32n));
+const lowHalves = (words) => Int32Array.from(words, (word) => Number(word & 0xffffffffn));
+const START = PRIMES.slice(0, 8).map((p) => rootBits(p, 2n));
+const ROUND = PRIMES.map((p) => rootBits(p, 3n));
+const START_HIGH = highHalves(START);
+const START_LOW = lowHalves(START);
+const ROUND_HIGH = highHalves(ROUND);
+const ROUND_LOW = lowHalves(ROUND);
+
+/** A copy of the message with the padding both hashes add: a 1 bit, zeros, then the length in bits. */
+function padded(bytes, blockSize) {
+  needBytes(bytes);
+  const out = new Uint8Array(Math.ceil((bytes.length + 1 + blockSize / 8) / blockSize) * blockSize);
+  out.set(bytes);
+  out[bytes.length] = 0x80;
+  const view = new DataView(out.buffer);
+  // The length in bits takes 64 bits: its high half is bytes / 2^29, and setUint32 keeps the low half of bytes * 8.
+  view.setUint32(out.length - 8, Math.floor(bytes.length / 0x20000000));
+  view.setUint32(out.length - 4, bytes.length * 8);
+  return view;
+}
+
+const rotate = (x, n) => (x >>> n) | (x << (32 - n));
+
+/** Single SHA-256. */
+function sha256(bytes) {
+  const data = padded(bytes, 64);
+  const state = Int32Array.from(START_HIGH);
+  const w = new Int32Array(64);
+  for (let offset = 0; offset < data.byteLength; offset += 64) {
+    for (let i = 0; i < 16; i++) w[i] = data.getInt32(offset + 4 * i);
+    for (let i = 16; i < 64; i++) {
+      const x = w[i - 15];
+      const y = w[i - 2];
+      w[i] = w[i - 16] + (rotate(x, 7) ^ rotate(x, 18) ^ (x >>> 3)) + w[i - 7] + (rotate(y, 17) ^ rotate(y, 19) ^ (y >>> 10));
+    }
+    let [a, b, c, d, e, f, g, h] = state;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (h + (rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)) + ((e & f) ^ (~e & g)) + ROUND_HIGH[i] + w[i]) | 0;
+      const t2 = ((rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + t1) | 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (t1 + t2) | 0;
+    }
+    [a, b, c, d, e, f, g, h].forEach((word, i) => {
+      state[i] += word;
+    });
+  }
+  const out = new DataView(new ArrayBuffer(32));
+  state.forEach((word, i) => out.setInt32(4 * i, word));
+  return new Uint8Array(out.buffer);
+}
+
+/** Double SHA-256: the hash Bitcoin uses for block headers and transaction ids. */
+function sha256d(bytes) {
+  return sha256(sha256(bytes));
+}
+
+// SHA-512 works on 64-bit words. JavaScript's fast integers are 32 bits wide, so every
+// word is kept as two halves, high and low.
+
+/** High half of the word (high, low) turned right by n bits. With the halves swapped it gives the low half. */
+const rotate64 = (high, low, n) => (n < 32 ? (high >>> n) | (low << (32 - n)) : (low >>> (n - 32)) | (high << (64 - n)));
+/** What a sum of low halves carries into the high halves. */
+const carry = (sum) => Math.floor(sum / 0x100000000);
+
+function sha512(bytes) {
+  const data = padded(bytes, 128);
+  const high = Int32Array.from(START_HIGH);
+  const low = Int32Array.from(START_LOW);
+  const wh = new Int32Array(80);
+  const wl = new Int32Array(80);
+  for (let offset = 0; offset < data.byteLength; offset += 128) {
+    for (let i = 0; i < 16; i++) {
+      wh[i] = data.getInt32(offset + 8 * i);
+      wl[i] = data.getInt32(offset + 8 * i + 4);
+    }
+    for (let i = 16; i < 80; i++) {
+      const xh = wh[i - 15];
+      const xl = wl[i - 15];
+      const yh = wh[i - 2];
+      const yl = wl[i - 2];
+      const s0h = rotate64(xh, xl, 1) ^ rotate64(xh, xl, 8) ^ (xh >>> 7);
+      const s0l = rotate64(xl, xh, 1) ^ rotate64(xl, xh, 8) ^ ((xl >>> 7) | (xh << 25));
+      const s1h = rotate64(yh, yl, 19) ^ rotate64(yh, yl, 61) ^ (yh >>> 6);
+      const s1l = rotate64(yl, yh, 19) ^ rotate64(yl, yh, 61) ^ ((yl >>> 6) | (yh << 26));
+      const sum = (wl[i - 16] >>> 0) + (s0l >>> 0) + (wl[i - 7] >>> 0) + (s1l >>> 0);
+      wl[i] = sum;
+      wh[i] = wh[i - 16] + s0h + wh[i - 7] + s1h + carry(sum);
+    }
+    let [ah, bh, ch, dh, eh, fh, gh, hh] = high;
+    let [al, bl, cl, dl, el, fl, gl, hl] = low;
+    for (let i = 0; i < 80; i++) {
+      // t1 = h + S1(e) + choose(e, f, g) + the round's constant + its word
+      const s1h = rotate64(eh, el, 14) ^ rotate64(eh, el, 18) ^ rotate64(eh, el, 41);
+      const s1l = rotate64(el, eh, 14) ^ rotate64(el, eh, 18) ^ rotate64(el, eh, 41);
+      const t1 = (hl >>> 0) + (s1l >>> 0) + (((el & fl) ^ (~el & gl)) >>> 0) + (ROUND_LOW[i] >>> 0) + (wl[i] >>> 0);
+      const t1h = (hh + s1h + ((eh & fh) ^ (~eh & gh)) + ROUND_HIGH[i] + wh[i] + carry(t1)) | 0;
+      // t2 = S0(a) + majority(a, b, c)
+      const s0h = rotate64(ah, al, 28) ^ rotate64(ah, al, 34) ^ rotate64(ah, al, 39);
+      const s0l = rotate64(al, ah, 28) ^ rotate64(al, ah, 34) ^ rotate64(al, ah, 39);
+      const t2 = (s0l >>> 0) + (((al & bl) ^ (al & cl) ^ (bl & cl)) >>> 0);
+      const t2h = (s0h + ((ah & bh) ^ (ah & ch) ^ (bh & ch)) + carry(t2)) | 0;
+      const e = (dl >>> 0) + (t1 >>> 0);
+      const a = (t1 >>> 0) + (t2 >>> 0);
+      hh = gh;
+      hl = gl;
+      gh = fh;
+      gl = fl;
+      fh = eh;
+      fl = el;
+      eh = (dh + t1h + carry(e)) | 0;
+      el = e | 0;
+      dh = ch;
+      dl = cl;
+      ch = bh;
+      cl = bl;
+      bh = ah;
+      bl = al;
+      ah = (t1h + t2h + carry(a)) | 0;
+      al = a | 0;
+    }
+    const highs = [ah, bh, ch, dh, eh, fh, gh, hh];
+    [al, bl, cl, dl, el, fl, gl, hl].forEach((word, i) => {
+      const sum = (low[i] >>> 0) + (word >>> 0);
+      low[i] = sum;
+      high[i] += highs[i] + carry(sum);
+    });
+  }
+  const out = new DataView(new ArrayBuffer(64));
+  high.forEach((word, i) => out.setInt32(8 * i, word));
+  low.forEach((word, i) => out.setInt32(8 * i + 4, word));
+  return new Uint8Array(out.buffer);
+}
+
+// --- Ed25519 (RFC 8032), on whole numbers.
+
+const P = 2n ** 255n - 19n; // the field the curve's coordinates live in
+const L = 2n ** 252n + 27742317777372353535851937790883648493n; // how many points the base point generates
+
+function mod(x, m = P) {
+  const r = x % m;
+  return r < 0n ? r + m : r;
+}
+
+/** base^exponent in the field. */
+function pow(base, exponent) {
+  let result = 1n;
+  let square = mod(base);
+  for (let e = exponent; e > 0n; e >>= 1n) {
+    if (e & 1n) result = (result * square) % P;
+    square = (square * square) % P;
+  }
+  return result;
+}
+
+const invert = (x) => pow(x, P - 2n);
+const D = mod(-121665n * invert(121666n)); // the curve is -x^2 + y^2 = 1 + D x^2 y^2
+const SQRT_MINUS_1 = pow(2n, (P - 1n) / 4n);
+
+// A point is [X, Y, Z, T] with x = X/Z, y = Y/Z and x*y = T/Z, so that adding needs no
+// division. This one formula (RFC 8032, section 5.1.4) adds any two points of the curve,
+// a point to itself included.
+function add(p, q) {
+  const a = (p[1] - p[0]) * (q[1] - q[0]);
+  const b = (p[1] + p[0]) * (q[1] + q[0]);
+  const c = mod(2n * p[3] * q[3] * D);
+  const d = mod(2n * p[2] * q[2]);
+  const e = mod(b - a);
+  const f = d - c;
+  const g = d + c;
+  const h = mod(b + a);
+  return [mod(e * f), mod(g * h), mod(f * g), mod(e * h)];
+}
+
+function multiply(scalar, point) {
+  let sum = [0n, 1n, 1n, 0n]; // the point that adds nothing
+  let doubled = point;
+  for (let s = scalar; s > 0n; s >>= 1n) {
+    if (s & 1n) sum = add(sum, doubled);
+    doubled = add(doubled, doubled);
+  }
+  return sum;
+}
+
+/** The x for a y, or null if the curve has no point there. `odd` (0n or 1n) picks one of the two. */
+function recoverX(y, odd) {
+  const xx = mod((y * y - 1n) * invert(D * y * y + 1n));
+  let x = pow(xx, (P + 3n) / 8n);
+  if (mod(x * x - xx) !== 0n) x = mod(x * SQRT_MINUS_1);
+  if (mod(x * x - xx) !== 0n) return null;
+  return (x & 1n) === odd ? x : mod(-x);
+}
+
+const BASE_Y = mod(4n * invert(5n));
+const BASE_X = recoverX(BASE_Y, 0n);
+const BASE = [BASE_X, BASE_Y, 1n, mod(BASE_X * BASE_Y)];
+
+/** A point as 32 bytes: y, with the top bit saying whether x is odd. */
+function compress(point) {
+  const zInverse = invert(point[2]);
+  const x = mod(point[0] * zInverse);
+  const y = mod(point[1] * zInverse);
+  return bigIntToLE(y | ((x & 1n) << 255n), 32);
+}
+
+// The point 32 bytes stand for, or null. OpenSSL, which the node checks signatures with,
+// reads a public key more loosely than RFC 8032 asks: a y of P or more is taken as its
+// remainder, and x = 0 may be marked odd. It is read the same way here.
+function decompress(bytes) {
+  const n = leToBigInt(bytes);
+  const y = mod(n & ((1n << 255n) - 1n));
+  const x = recoverX(y, n >> 255n);
+  return x === null ? null : [x, y, 1n, mod(x * y)];
+}
+
+/** True for the eight points that come to nothing when taken 8 times. A signature that leans on one proves nothing. */
+function smallOrder(point) {
+  const eightfold = multiply(8n, point);
+  return eightfold[0] === 0n && eightfold[1] === eightfold[2];
+}
+
+/** The secret number and the nonce prefix a seed stands for. */
+function expandSeed(seed) {
+  if (!(seed instanceof Uint8Array) || seed.length !== 32) throw new Error('a key seed is 32 bytes');
+  const hash = sha512(seed);
+  const secret = (leToBigInt(hash.subarray(0, 32)) & ((1n << 254n) - 8n)) | (1n << 254n);
+  return { secret, prefix: hash.subarray(32) };
+}
+
+const hashToScalar = (...parts) => mod(leToBigInt(sha512(concat(...parts))), L);
+
+function generateSeed() {
+  const source = globalThis.crypto;
+  if (!source || typeof source.getRandomValues !== 'function') {
+    throw new Error('no crypto.getRandomValues here, so no safe way to make a new seed');
+  }
+  return source.getRandomValues(new Uint8Array(32));
+}
+
+/** `seed` is 32 bytes, or the same as 64 hex characters. `id` is the account id in hex. */
+function keyFromSeed(seed) {
+  const bytes = typeof seed === 'string' ? fromHex(seed, 32) : seed;
+  const publicKey = compress(multiply(expandSeed(bytes).secret, BASE));
+  return { seed: new Uint8Array(bytes), publicKey, id: toHex(sha256(publicKey).subarray(0, 20)) };
+}
+
+/**
+ * Signs with the seed alone. The public key that goes into the signature is worked out
+ * from the seed again and `key.publicKey` is not read: signing one message under two
+ * different public keys gives the secret away.
+ */
+function sign(key, message) {
+  needBytes(message);
+  const { secret, prefix } = expandSeed(key.seed);
+  const publicKey = compress(multiply(secret, BASE));
+  const r = hashToScalar(prefix, message);
+  const R = compress(multiply(r, BASE));
+  const k = hashToScalar(R, publicKey, message);
+  return concat(R, bigIntToLE(mod(r + k * secret, L), 32));
+}
+
+/**
+ * True only for a signature the node takes too. Like the node, this asks for the plain
+ * equation s*B = R + k*A, with R matching byte for byte, and turns down a public key or
+ * an R of small order. Anything malformed is simply not valid.
+ */
+function verify(publicKey, message, signature) {
+  if (![publicKey, message, signature].every((value) => value instanceof Uint8Array)) return false;
+  if (publicKey.length !== 32 || signature.length !== 64) return false;
+  const A = decompress(publicKey);
+  const s = leToBigInt(signature.subarray(32));
+  if (A === null || smallOrder(A) || s >= L) return false;
+  const k = hashToScalar(signature.subarray(0, 32), publicKey, message);
+  const R = add(multiply(s, BASE), multiply(k, [mod(-A[0]), A[1], A[2], mod(-A[3])]));
+  return !smallOrder(R) && toHex(compress(R)) === toHex(signature.subarray(0, 32));
+}
+
+// --- Addresses: bech32 (BIP 173), so that typos are caught by a checksum.
+
+const CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+const GENERATOR = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+
+function polymod(values) {
+  let chk = 1;
+  for (const v of values) {
+    const top = chk >>> 25;
+    chk = ((chk & 0x1ffffff) << 5) ^ v;
+    for (let i = 0; i < 5; i++) if ((top >>> i) & 1) chk ^= GENERATOR[i];
+  }
+  return chk >>> 0;
+}
+
+function hrpExpand(hrp) {
+  const out = [];
+  for (const c of hrp) out.push(c.charCodeAt(0) >>> 5);
+  out.push(0);
+  for (const c of hrp) out.push(c.charCodeAt(0) & 31);
+  return out;
+}
+
+/** Regroups bits, e.g. bytes (8) to bech32 words (5) and back. */
+function convertBits(data, from, to, pad) {
+  let acc = 0;
+  let bits = 0;
+  const out = [];
+  const maxv = (1 << to) - 1;
+  for (const value of data) {
+    if (value < 0 || value >> from) throw new Error('invalid data for bit conversion');
+    acc = (acc << from) | value;
+    bits += from;
+    while (bits >= to) {
+      bits -= to;
+      out.push((acc >> bits) & maxv);
+    }
+    acc &= (1 << bits) - 1;
+  }
+  if (pad) {
+    if (bits > 0) out.push((acc << (to - bits)) & maxv);
+  } else if (bits >= from || (acc << (to - bits)) & maxv) {
+    throw new Error('invalid padding');
+  }
+  return out;
+}
+
+function bech32Encode(hrp, words) {
+  const check = polymod([...hrpExpand(hrp), ...words, 0, 0, 0, 0, 0, 0]) ^ 1;
+  const checksum = [];
+  for (let i = 0; i < 6; i++) checksum.push((check >>> (5 * (5 - i))) & 31);
+  return `${hrp}1${[...words, ...checksum].map((w) => CHARSET[w]).join('')}`;
+}
+
+function bech32Decode(input) {
+  let text = String(input);
+  if (text !== text.toLowerCase() && text !== text.toUpperCase()) throw new Error('address mixes upper and lower case');
+  text = text.toLowerCase();
+  const pos = text.lastIndexOf('1');
+  if (pos < 1 || pos + 7 > text.length || text.length > 90) throw new Error('malformed address');
+  const hrp = text.slice(0, pos);
+  const words = [];
+  for (const c of text.slice(pos + 1)) {
+    const v = CHARSET.indexOf(c);
+    if (v === -1) throw new Error('address contains an invalid character');
+    words.push(v);
+  }
+  if (polymod([...hrpExpand(hrp), ...words]) !== 1) throw new Error('address checksum does not match');
+  return { hrp, words: words.slice(0, -6) };
+}
+
+/** `id` is an account id: 40 hex characters, or the 20 bytes themselves. */
+function encodeAddress(id, hrp = 'hash') {
+  const bytes = typeof id === 'string' ? fromHex(id, 20) : id;
+  if (!(bytes instanceof Uint8Array) || bytes.length !== 20) throw new Error('an account id is 20 bytes');
+  return bech32Encode(hrp, convertBits(bytes, 8, 5, true));
+}
+
+/** Returns the account id in hex, or throws if the address is malformed or belongs to some other chain. */
+function decodeAddress(text, hrp = 'hash') {
+  const { hrp: found, words } = bech32Decode(text);
+  if (found !== hrp) throw new Error(`not an address of this chain (expected the "${hrp}1" prefix)`);
+  const bytes = convertBits(words, 5, 8, false);
+  if (bytes.length !== 20) throw new Error('address has the wrong length');
+  return toHex(Uint8Array.from(bytes));
+}
+
+// --- Transactions: the byte layout of src/tx.js.
+
+const AUCTIONS = ['mint', 'nonmint'];
+const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize'];
+const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
+const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, pot: 6 };
+const SIGNING_DOMAIN = Uint8Array.from('hashstash-tx:', (c) => c.charCodeAt(0));
+
+/** Append-only binary writer. */
+class Writer {
+  constructor() {
+    this.parts = [];
+  }
+  u8(v) {
+    if (!Number.isInteger(v) || v < 0 || v > 0xff) throw new RangeError('u8 out of range');
+    this.parts.push(Uint8Array.of(v));
+    return this;
+  }
+  u32(v) {
+    if (!Number.isInteger(v) || v < 0 || v > 0xffffffff) throw new RangeError('u32 out of range');
+    this.parts.push(bigIntToLE(BigInt(v), 4));
+    return this;
+  }
+  u64(v) {
+    if (!Number.isSafeInteger(v) || v < 0) throw new RangeError('u64 out of range');
+    this.parts.push(bigIntToLE(BigInt(v), 8));
+    return this;
+  }
+  /** An amount. The node's API writes amounts as strings of digits, so those are taken as they come. */
+  u128(v) {
+    this.parts.push(bigIntToLE(typeof v === 'string' && /^\d+$/.test(v) ? BigInt(v) : v, 16));
+    return this;
+  }
+  bytes(b) {
+    this.parts.push(b);
+    return this;
+  }
+  done() {
+    return concat(...this.parts);
+  }
+}
+
+function encodeUnsigned(tx) {
+  const code = TYPE_CODES[tx.type];
+  if (!code) throw new Error(`unknown transaction type: ${tx.type}`);
+  if (!(tx.publicKey instanceof Uint8Array) || tx.publicKey.length !== 32) throw new Error('public key must be 32 bytes');
+  const w = new Writer().u8(code).bytes(tx.publicKey).u64(tx.nonce).u64(tx.born).u128(tx.fee);
+  if (tx.type === 'transfer') {
+    if (tx.asset !== undefined && tx.asset !== 'hashes') throw new Error('only hashes can be transferred');
+    w.bytes(fromHex(tx.to, 20)).u128(tx.amount);
+  } else if (tx.type === 'propose') {
+    const steps = tx.steps ?? [];
+    if (tx.payments.length > 255 || steps.length > 255) throw new Error('instruction too long');
+    w.u128(tx.raise).u128(tx.mint).u128(tx.burn).u128(tx.backing).u8(tx.payments.length);
+    for (const p of tx.payments) w.bytes(fromHex(p.to, 20)).u128(p.amount);
+    w.u8(steps.length);
+    for (const s of steps) {
+      const param = STEP_PARAMS.indexOf(s.param);
+      const direction = STEP_DIRECTIONS.indexOf(s.direction);
+      if (param < 0) throw new Error(`unknown parameter: ${s.param}`);
+      if (direction < 0) throw new Error(`a step is "halve" or "up", not ${s.direction}`);
+      w.u8(param).u8(direction);
+    }
+    // A memo, as on a payment into the pot: one byte says whether it is there, then its 32 bytes.
+    if (tx.memo === undefined || tx.memo === null) w.u8(0);
+    else w.u8(1).bytes(fromHex(tx.memo, 32));
+  } else if (tx.type === 'back') {
+    w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u128(tx.amount);
+  } else if (tx.type === 'pot') {
+    // The memo is optional: one byte says whether it is there, then its 32 bytes.
+    w.u128(tx.amount);
+    if (tx.memo === undefined || tx.memo === null) w.u8(0);
+    else w.u8(1).bytes(fromHex(tx.memo, 32));
+  } else {
+    const auction = AUCTIONS.indexOf(tx.auction);
+    if (auction < 0) throw new Error(`unknown auction: ${tx.auction}`);
+    w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u8(auction).u128(tx.stash);
+  }
+  return w.done();
+}
+
+/**
+ * Builds and signs a transaction, and returns it as hex, ready for POST /tx. `fields` are
+ * those of src/tx.js: addresses go in as account ids (see decodeAddress), amounts as
+ * BigInt or strings of digits. `chainId` is the 64 hex characters GET /status gives.
+ */
+function signTx(fields, key, chainId) {
+  const unsigned = encodeUnsigned({ ...fields, publicKey: key.publicKey });
+  // The API shows the chain id byte-reversed, as it shows block hashes. What is signed is the hash itself.
+  const message = concat(SIGNING_DOMAIN, fromHex(chainId, 32).reverse(), unsigned);
+  return toHex(concat(unsigned, sign(key, message)));
+}
+
+/** The id the node knows a signed transaction by. Unlike a block hash it is not shown reversed. */
+function txId(signedHex) {
+  return toHex(sha256d(fromHex(signedHex)));
+}
+
+// --- Amounts.
+
+const SUFFIX_POWER = { k: 3, M: 6, G: 9, T: 12, P: 15, E: 18, Z: 21, Y: 24 };
+const SUFFIXES = ['', 'k', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y'];
+
+/**
+ * Parses a whole-number amount. Accepts plain digits ("1500000") or the hashrate-style
+ * suffixes miners already use ("1.5M", "20G", "3T", "1E").
+ */
+function parseAmount(text) {
+  // A comma or an underscore may set thousands apart ("1,500,000") and does nothing else.
+  // Dropped wherever it stands, the comma of "1,5M" would turn one and a half million
+  // into fifteen.
+  const m = /^(\d+|\d{1,3}(?:[,_]\d{3})+)(?:\.(\d+))?([kMGTPEZY])?$/.exec(String(text).trim());
+  if (!m) throw new Error(`invalid amount: ${text}`);
+  const power = m[3] ? SUFFIX_POWER[m[3]] : 0;
+  const fraction = m[2] ?? '';
+  if (fraction.length > power) throw new Error(`amount must be a whole number: ${text}`);
+  const value = BigInt(m[1].replace(/[,_]/g, '') + fraction.padEnd(power, '0'));
+  if (value > MAX_U128) throw new Error(`amount too large: ${text}`);
+  return value;
+}
+
+/** Short human form of an amount, e.g. 4295032833 -> "4.295G". */
+function human(value) {
+  const n = BigInt(value);
+  const digits = n.toString();
+  if (digits.length <= 4) return digits;
+  let unit = Math.min(Math.floor((digits.length - 1) / 3), SUFFIXES.length - 1);
+  let shown = Number((Number(n / 10n ** BigInt(unit * 3 - 3)) / 1000).toPrecision(4));
+  // Rounded up to a thousand of its unit, it is one of the next: 999,950 is "1M", not "1000k".
+  if (shown >= 1000 && unit < SUFFIXES.length - 1) {
+    shown /= 1000;
+    unit += 1;
+  }
+  return `${shown}${SUFFIXES[unit]}`;
+}
+
+return { toHex, fromHex, sha256, sha256d, sha512, generateSeed, keyFromSeed, sign, verify, encodeAddress, decodeAddress, signTx, txId, parseAmount, human };
+})();
+const offline = (({ sha256, keyFromSeed, encodeAddress, decodeAddress, signTx }) => {
+// Signing somewhere else. A wallet that only watches an address cannot sign, so it writes
+// a request; a signer that holds the key, the cold signer, answers with the signed
+// transaction, which any node will take.
+//
+//   request   hashstash:tx:<base64url of JSON>   { chain, from, tx }
+//   answer    hashstash:signed:<the signed transaction as hex>
+//
+// A request names addresses and whole-number amounts, never ready-made bytes. The signer
+// builds the bytes itself from the same fields it shows the person, so what gets signed
+// is what was read. It also puts in its own public key, which is why an address is all a
+// watching wallet needs to know.
+
+const REQUEST = 'hashstash:tx:';
+const SIGNED = 'hashstash:signed:';
+const AUCTIONS = ['mint', 'nonmint'];
+const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize'];
+const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
+const PARAMETER = { rent: 'rent', fee: 'minimum fee', backing: 'minimum backing', lead: 'lead period', window: 'stability window', miners: "miners' part of fees", stash: "miners' stash per block", blocktime: 'block time', blocksize: 'block size' };
+
+/** The key a passphrase stands for: SHA-256 of its text exactly as typed, as UTF-8. */
+function keyFromPassphrase(passphrase) {
+  if (typeof passphrase !== 'string' || passphrase.length === 0) throw new Error('type a passphrase');
+  return keyFromSeed(sha256(new TextEncoder().encode(passphrase)));
+}
+
+function toBase64Url(text) {
+  let binary = '';
+  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(text) {
+  const binary = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+  return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
+}
+
+/**
+ * Writes the request for a transaction. `tx` is what signTx takes (account ids for
+ * recipients, amounts as BigInt or decimal strings), `from` the address that is to sign,
+ * `chain` the chain id as GET /status gives it.
+ */
+function makeRequest(tx, from, chain) {
+  const out = { type: tx.type, nonce: tx.nonce, born: tx.born, fee: String(tx.fee) };
+  if (tx.type === 'transfer') Object.assign(out, { to: encodeAddress(tx.to), amount: String(tx.amount) });
+  else if (tx.type === 'pot') Object.assign(out, { amount: String(tx.amount), memo: tx.memo ?? null });
+  else if (tx.type === 'propose') {
+    Object.assign(out, {
+      raise: String(tx.raise),
+      mint: String(tx.mint),
+      burn: String(tx.burn),
+      backing: String(tx.backing),
+      payments: tx.payments.map((p) => ({ to: encodeAddress(p.to), amount: String(p.amount) })),
+      steps: (tx.steps ?? []).map((s) => ({ param: s.param, direction: s.direction })),
+      memo: tx.memo ?? null,
+    });
+  } else if (tx.type === 'back') Object.assign(out, { proposal: tx.proposal, key: tx.key, amount: String(tx.amount) });
+  else if (tx.type === 'bid' || tx.type === 'offer') Object.assign(out, { proposal: tx.proposal, key: tx.key, auction: tx.auction, stash: String(tx.stash) });
+  else throw new Error(`unknown transaction type: ${tx.type}`);
+  const request = REQUEST + toBase64Url(JSON.stringify({ chain, from, tx: out }));
+  readRequest(request); // refuse to hand out a request the signer would not accept
+  return request;
+}
+
+// What a transaction can hold. A request for more could be shown and signed, and then no node would take it.
+const MAX_AMOUNT = (1n << 128n) - 1n;
+const MAX_PROPOSAL = 2 ** 32 - 1; // a transaction names a proposal in four bytes
+const MAX_PAYMENTS = 32; // payment lines the chain takes in one instruction (maxPayments in src/params.js)
+
+function amountOf(value, name) {
+  if (typeof value !== 'string' || !/^(0|[1-9]\d{0,38})$/.test(value)) throw new Error(`the request's ${name} is not a whole number`);
+  const amount = BigInt(value);
+  if (amount > MAX_AMOUNT) throw new Error(`the request's ${name} is more than a transaction can state`);
+  return amount;
+}
+
+function countOf(value, name) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`the request's ${name} is not a whole number`);
+  return value;
+}
+
+function proposalOf(value) {
+  if (countOf(value, 'proposal number') > MAX_PROPOSAL) throw new Error("the request's proposal number is more than a transaction can state");
+  return value;
+}
+
+function hexOf(value, name) {
+  if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value)) throw new Error(`the request's ${name} is not 64 hex characters`);
+  return value;
+}
+
+function addressOf(value, name) {
+  try {
+    return encodeAddress(decodeAddress(value)); // in its one spelling, however the request wrote it
+  } catch (e) {
+    throw new Error(`the request's ${name} is not an address: ${e.message}`);
+  }
+}
+
+/** Reads a request and checks every field. Amounts come back as BigInt, addresses in their one spelling. */
+function readRequest(text) {
+  const clean = String(text).trim();
+  if (!clean.startsWith(REQUEST)) throw new Error(`that is not a signing request: one starts with ${REQUEST}`);
+  let body;
+  try {
+    body = JSON.parse(fromBase64Url(clean.slice(REQUEST.length)));
+  } catch {
+    throw new Error('the request is damaged: copy all of it again');
+  }
+  if (!body || typeof body !== 'object' || !body.tx || typeof body.tx !== 'object') throw new Error('the request is damaged: copy all of it again');
+  const t = body.tx;
+  const tx = { type: t.type, nonce: countOf(t.nonce, 'transaction number'), born: countOf(t.born, 'account block'), fee: amountOf(t.fee, 'fee') };
+  if (t.type === 'transfer') Object.assign(tx, { to: addressOf(t.to, 'recipient'), amount: amountOf(t.amount, 'amount') });
+  else if (t.type === 'pot') Object.assign(tx, { amount: amountOf(t.amount, 'amount'), memo: t.memo === null || t.memo === undefined ? null : hexOf(t.memo, 'memo') });
+  else if (t.type === 'propose') {
+    if (!Array.isArray(t.payments) || !Array.isArray(t.steps) || t.payments.length > MAX_PAYMENTS || t.steps.length > 255) throw new Error("the request's instruction is damaged, or longer than the chain takes");
+    Object.assign(tx, {
+      raise: amountOf(t.raise, 'raise'),
+      mint: amountOf(t.mint, 'stash to mint'),
+      burn: amountOf(t.burn, 'burn'),
+      backing: amountOf(t.backing, 'backing'),
+      memo: t.memo === null || t.memo === undefined ? null : hexOf(t.memo, 'memo'),
+      payments: t.payments.map((p) => ({ to: addressOf(p?.to, 'payment address'), amount: amountOf(p?.amount, 'payment') })),
+      steps: t.steps.map((s) => {
+        if (!STEP_PARAMS.includes(s?.param) || !STEP_DIRECTIONS.includes(s?.direction)) throw new Error("the request's parameter step is unknown");
+        return { param: s.param, direction: s.direction };
+      }),
+    });
+  } else if (t.type === 'back') Object.assign(tx, { proposal: proposalOf(t.proposal), key: hexOf(t.key, 'proposal key'), amount: amountOf(t.amount, 'amount') });
+  else if (t.type === 'bid' || t.type === 'offer') {
+    if (!AUCTIONS.includes(t.auction)) throw new Error("the request's market is unknown");
+    Object.assign(tx, { proposal: proposalOf(t.proposal), key: hexOf(t.key, 'proposal key'), auction: t.auction, stash: amountOf(t.stash, 'stash') });
+  } else throw new Error('the request is for a kind of transaction this signer does not know');
+  return { chain: hexOf(body.chain, 'chain'), from: addressOf(body.from, 'sender'), tx };
+}
+
+const full = (value) => BigInt(value).toLocaleString('en-US');
+
+/** raise / mint as a decimal, to at most six places. */
+function price(raise, mint) {
+  if (mint === 0n) return '?';
+  const scaled = (raise * 1000000n) / mint;
+  const whole = scaled / 1000000n;
+  const fraction = (scaled % 1000000n).toString().padStart(6, '0').replace(/0+$/, '');
+  return fraction ? `${full(whole)}.${fraction}` : full(whole);
+}
+
+/**
+ * What a request does, in words: `does` is one line per thing the transaction does,
+ * `facts` the rest as [label, value]. Everything here comes from the fields that get signed.
+ */
+function describeRequest(request) {
+  const { tx } = request;
+  const does = [];
+  const market = (auction) => (auction === 'mint' ? 'mint' : 'non-mint');
+  if (tx.type === 'transfer') does.push(`Send ${full(tx.amount)} hashes to ${tx.to}`);
+  else if (tx.type === 'pot') does.push(`Pay ${full(tx.amount)} hashes into the pot${tx.memo ? `, with the memo ${tx.memo}` : ''}`);
+  else if (tx.type === 'propose') {
+    does.push(`Enter a proposal: raise ${full(tx.raise)} hashes by minting ${full(tx.mint)} stash, ${price(tx.raise, tx.mint)} hashes per stash`);
+    for (const p of tx.payments) does.push(`If the mint wins, pay ${full(p.amount)} hashes to ${p.to}`);
+    if (tx.burn > 0n) does.push(`If the mint wins, burn ${full(tx.burn)} hashes`);
+    for (const s of tx.steps) does.push(s.direction === 'up' ? `If the mint wins, raise the ${PARAMETER[s.param]} by half` : `If the mint wins, halve the ${PARAMETER[s.param]}`);
+    if (tx.memo) does.push(`Attach the memo ${tx.memo}`);
+    does.push(`Back it with ${full(tx.backing)} hashes`);
+  } else if (tx.type === 'back') does.push(`Back proposal ${tx.proposal} with ${full(tx.amount)} hashes`);
+  else if (tx.type === 'bid') does.push(`Bid for ${full(tx.stash)} stash in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
+  else does.push(`Offer ${full(tx.stash)} stash for sale in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
+  return {
+    does,
+    facts: [
+      ['Fee', `${full(tx.fee)} hashes`],
+      ['From', request.from],
+      ['Transaction number', String(tx.nonce)],
+      ['Chain', request.chain],
+    ],
+  };
+}
+
+/** Signs a request with `key` and returns the answer. Refuses a request written for another address. */
+function signRequest(text, key) {
+  const request = readRequest(text);
+  const mine = encodeAddress(key.id);
+  if (request.from !== mine) throw new Error(`this request is for ${request.from}, and this key belongs to ${mine}`);
+  const fields = { ...request.tx };
+  if (fields.type === 'transfer') fields.to = decodeAddress(fields.to);
+  if (fields.type === 'propose') fields.payments = fields.payments.map((p) => ({ to: decodeAddress(p.to), amount: p.amount }));
+  return SIGNED + signTx(fields, key, request.chain);
+}
+
+/** The signed transaction as hex, from an answer or from bare hex. */
+function readSigned(text) {
+  const clean = String(text).trim().toLowerCase();
+  const hex = clean.startsWith(SIGNED) ? clean.slice(SIGNED.length) : clean;
+  if (!/^([0-9a-f]{2})+$/.test(hex)) throw new Error(`that is not a signed transaction: one starts with ${SIGNED}`);
+  return hex;
+}
+
+return { keyFromPassphrase, makeRequest, readRequest, describeRequest, signRequest, readSigned };
+})(library);
+(({ toHex, fromHex, sha256, sha256d, sha512, generateSeed, keyFromSeed, sign, verify, encodeAddress, decodeAddress, signTx, txId, parseAmount, human, keyFromPassphrase, makeRequest, readRequest, describeRequest, signRequest, readSigned }) => {
+// The cold signer's page. The functions it uses (keyFromPassphrase, encodeAddress,
+// readRequest, describeRequest, signRequest) come from web/lib, which the build puts in
+// the same file. Nothing here reads or writes anything but the page itself.
+const $ = (id) => document.getElementById(id);
+let key = null;
+let pending = null;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** Works out the key and address for what is typed, a moment after the typing stops. */
+function readPhrase() {
+  clearTimeout(pending);
+  pending = setTimeout(() => {
+    const phrase = $('phrase').value;
+    key = phrase ? keyFromPassphrase(phrase) : null;
+    $('address').textContent = key ? encodeAddress(key.id) : '';
+    $('address-box').hidden = !key;
+    review();
+  }, 150);
+}
+
+/** Shows what the pasted request does, or why it cannot be signed. */
+function review() {
+  const box = $('review');
+  const text = $('request').value.trim();
+  box.replaceChildren();
+  $('signed-box').hidden = true;
+  $('sign').disabled = true;
+  if (!text) return;
+  let request;
+  try {
+    request = readRequest(text);
+  } catch (e) {
+    box.append(el('div', 'error', e.message));
+    return;
+  }
+  const { does, facts } = describeRequest(request);
+  for (const line of does) box.append(el('div', 'does', line));
+  for (const [name, value] of facts) {
+    const row = el('div', 'fact');
+    row.append(el('span', '', name), el('span', '', value));
+    box.append(row);
+  }
+  if (!key) return;
+  if (request.from !== encodeAddress(key.id)) {
+    box.append(el('div', 'error', 'This request is for another address than this passphrase gives.'));
+    return;
+  }
+  $('sign').disabled = false;
+}
+
+function sign() {
+  try {
+    $('signed').textContent = signRequest($('request').value, key);
+    $('signed-box').hidden = false;
+  } catch (e) {
+    $('review').append(el('div', 'error', e.message));
+  }
+}
+
+async function copy(button, text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = 'Copied';
+  } catch {
+    // No clipboard here: select the text so it can be copied by hand.
+    const range = document.createRange();
+    range.selectNodeContents(button.previousElementSibling);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    button.textContent = 'Selected';
+  }
+  setTimeout(() => (button.textContent = 'Copy'), 1500);
+}
+
+$('phrase').addEventListener('input', readPhrase);
+$('request').addEventListener('input', review);
+$('sign').addEventListener('click', sign);
+$('show').addEventListener('click', () => {
+  const hidden = $('phrase').type === 'password';
+  $('phrase').type = hidden ? 'text' : 'password';
+  $('show').textContent = hidden ? 'Hide' : 'Show';
+});
+$('copy-address').addEventListener('click', () => copy($('copy-address'), $('address').textContent));
+$('copy-signed').addEventListener('click', () => copy($('copy-signed'), $('signed').textContent));
+
+// Say so when the computer is online: a cold signer is meant to be used offline.
+function connection() {
+  const online = navigator.onLine;
+  $('offline').textContent = online ? 'this computer is online: disconnect it before typing a passphrase' : 'offline: this page cannot connect to anything';
+  $('offline').classList.toggle('bad', online);
+}
+window.addEventListener('online', connection);
+window.addEventListener('offline', connection);
+connection();
+
+})({ ...library, ...offline });</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 // The state commitment: one 32-byte hash that fixes the entire ledger - every account,
 // the proposals competing for consideration and who backs them, the proposal under
 // consideration with every order in its two auctions, and the ledger totals (supply,
-// the rent charged so far, the pot, the governed parameters). Each block's coinbase
+// the rent charged so far, the buyback, the governed parameters). Each block's coinbase
 // carries the root of the state that block produces (see
 // coinbase.js), so anyone holding block headers can check a balance, or the absence of
 // one, from a short proof instead of replaying the chain.
@@ -194,7 +194,7 @@ export function accountValue(record) {
 /** Position of the totals leaf. A balance proof needs it to turn a level into a balance. */
 export const totalsPath = () => keyPath(tag('g'));
 
-/** The totals leaf: supply, counters, who leads the competition, rent, the pot, and the governed parameters. */
+/** The totals leaf: supply, counters, who leads the competition, rent, the buyback, and the governed parameters. */
 export function encodeTotals(state) {
   return Buffer.concat([
     u64(state.height),
@@ -205,7 +205,7 @@ export function encodeTotals(state) {
     u32(state.lead ? state.lead.id : 0),
     u64(state.lead ? state.lead.since : 0),
     big(state.rentTotal),
-    big(state.pot),
+    big(state.buyback),
     ...STEP_PARAMS.flatMap((name) => [u32(state.steps[name].up), u32(state.steps[name].halve)]),
   ]);
 }
@@ -238,7 +238,7 @@ export function decodeTotals(bytes) {
   const leadSince = number(8);
   totals.lead = leadId === 0 ? null : { id: leadId, since: leadSince };
   totals.rentTotal = amount();
-  totals.pot = amount();
+  totals.buyback = amount();
   totals.steps = Object.fromEntries(STEP_PARAMS.map((name) => [name, { up: number(4), halve: number(4) }]));
   if (pos !== bytes.length) throw new Error('the ledger totals have trailing data');
   return totals;
@@ -252,9 +252,9 @@ const LEADER_CODE = { none: 0, mint: 1, nonmint: 2 };
  *   b<proposal>:<account>   hashes an account put behind a competing proposal
  *   c<proposal>             a competing proposal: its terms and total backing
  *   g                       the totals: supply, counters, who leads the competition, the rent
- *                           charged so far, the pot, the governed parameters
+ *                           charged so far, the buyback, the governed parameters
  *   o<account>              an account's orders and locks in the proposal under consideration
- *   p                       the proposal under consideration: terms, fee, leader, book totals
+ *   p                       the proposal under consideration: terms, buyback, leader, book totals
  */
 export const leafName = {
   account: (id) => `a${id}`,
@@ -337,9 +337,9 @@ export function leafOf(state, name) {
               big(p.burn),
               u64(p.created),
               u64(p.takenUp),
-              big(p.fee),
-              big(p.pot),
-              big(p.feeStash),
+              big(p.buyback),
+              big(p.collected),
+              big(p.buybackStash),
               Buffer.from([LEADER_CODE[p.leader]]),
               u64(p.leaderSince),
               big(p.totals.bidMint),

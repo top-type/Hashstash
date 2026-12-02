@@ -16,7 +16,7 @@ import { keyFromSeed } from '../src/keys.js';
 import { sha256, sha256d, toHex } from '../src/util.js';
 
 // 256 expected hashes per block. Rent is 4 hashes per account per block and the minimum
-// fee is 2, so every branch moves the pot and the rent total as well as balances.
+// fee is 2, so every branch moves the buyback and the rent total as well as balances.
 const PARAMS = scaled({
   initialBits: 0x2000ffff,
   targetSpacing: 60,
@@ -24,7 +24,7 @@ const PARAMS = scaled({
   leadPeriod: 1,
   stabilityWindow: 2,
   rentDivisor: 64,
-  txFeeDivisor: 128,
+  minFee: 2n,
 });
 const FAR = () => PARAMS.genesisTime + 10_000_000; // a clock far enough ahead that no block is "from the future"
 const key = (name) => keyFromSeed(sha256(Buffer.from(`seed:${name}`)));
@@ -119,7 +119,7 @@ test('a reorganisation replaces everything the dropped blocks decided, proposal 
   // Proposal 1 is now bob's, with what happened to it on this branch.
   assert.equal(history(a), history(b));
   assert.equal(a.proposal(1).proposer, id('bob'));
-  assert.equal(a.state.pot, b.state.pot);
+  assert.equal(a.state.buyback, b.state.buyback);
   assert.equal(a.state.rentTotal, b.state.rentTotal);
 
   // Alice's proposal is not lost: her transaction waits again and becomes proposal 2 here.

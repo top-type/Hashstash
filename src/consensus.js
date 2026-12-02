@@ -38,9 +38,9 @@
 //     rent, and when released they are credited to the address, which creates the
 //     account again if it is gone.
 //
-// The pot. Every transaction fee is split between the miner of its block and a pot: half
-// each to begin with. All rent goes into the pot, and anyone can pay hashes straight
-// into it with a pot transaction. Miners also keep the block reward. The pot is the
+// The buyback. Every transaction fee is split between the miner of its block and the buyback: half
+// each to begin with. All rent goes into the buyback, and anyone can pay hashes straight
+// into it with a buyback transaction. Miners also keep the block reward. The buyback is the
 // chain's buyback: governance spends it, in step 3 below.
 //
 // Governance runs as a cycle, one proposal at a time:
@@ -62,12 +62,12 @@
 //      wins. If neither fills, nothing happens. A winner locks in only after the
 //      leading outcome has held for a stability window; a flip restarts the clock.
 //
-//   3. The fee. When a proposal is taken up, its backing and everything in the pot
-//      become its fee, and the fee is never returned. It stands as one buyer in BOTH
-//      auctions, and the stash it buys in the auction that settles is burned: a
-//      buy-and-burn paid for by whoever wanted the proposal considered, and by everyone
-//      who held an account or sent a transaction since the last one. Fee hashes that end
-//      up buying nothing are burned as hashes. Nothing goes back to anyone or to the pot.
+//   3. The buyback. When a proposal is taken up, its backing joins the buyback, and none
+//      of it is ever returned. The buyback stands as one buyer in BOTH auctions, and the
+//      stash it buys in the auction that settles is burned: a buy-and-burn paid for by
+//      whoever wanted the proposal considered, and by everyone who held an account or
+//      sent a transaction since the last one. Its hashes that end up buying nothing are
+//      burned as hashes. Nothing goes back to anyone, and the next buyback starts from nothing.
 //
 // The instruction. It pays the raised hashes to addresses and/or burns them. It can also
 // carry steps, "halve X" or "raise X by half", for the rent rate, the minimum fee, the
@@ -83,19 +83,19 @@
 //     the same block after sending a transaction, which is what makes naming the birth
 //     block enough to stop replays.)
 //   * Bids are stated in stash wanted. A bid locks ceil(stash * raise / mint) hashes.
-//   * An auction fills when it has bids and they cover its whole sell side. The fee
+//   * An auction fills when it has bids and they cover its whole sell side. The buyback
 //     counts as a bid, so the non-mint auction is filled unless holders offer more
-//     than the fee and the other bidders will take.
+//     than the buyback and the other bidders will take.
 //   * Backing and orders cannot be withdrawn or cancelled.
 //   * The same hashes (or stash) back a participant's orders in both auctions, because
 //     only one auction can ever settle.
 //   * "Neither auction is filled" is treated like the other two outcomes: once it has
 //     held through the stability window, the proposal closes and nothing happens.
-//     Orders are refunded; the fee is not.
+//     Orders are refunded; the buyback is not.
 //   * The leading outcome is judged once per block, after all its transactions.
 //   * Rounding always favours the system: buyers pay rounded up, sellers are paid
 //     rounded down, and the difference (at most a few hashes) is burned. The miner's
-//     part of a fee is rounded down too, and the odd hash goes to the pot.
+//     part of a fee is rounded down too, and the odd hash goes to the buyback.
 //   * The whole fee of a transaction is split, not only the minimum it has to pay.
 //   * Backing and orders name their proposal by number and by the id of the
 //     transaction that created it, so they can never attach to a different proposal.
@@ -126,8 +126,8 @@ export class TxError extends Error {
 const EMPTY_ACCOUNT = Object.freeze({ hashes: 0n, stash: 0n, nonce: 0, born: 0 });
 const NO_LOCK = Object.freeze({ hashes: 0n, stash: 0n });
 const NO_STEPS = Object.freeze(Object.fromEntries(STEP_PARAMS.map((name) => [name, Object.freeze({ up: 0, halve: 0 })])));
-/** Name under which the proposal's fee takes part in the pro-rata allocation. */
-const FEE = 'fee';
+/** The name under which the buyback takes its place among the bidders when stash is shared out. */
+const BUYBACK = 'buyback';
 
 function copyProposal(p) {
   return {
@@ -193,7 +193,7 @@ export class State {
     this.height = 0; // the block being processed, or the last one processed
     this.accounts = new Map(); // account id (hex) -> { level, stash, nonce, born }
     this.rentTotal = 0n; // all the rent charged to each account so far
-    this.pot = 0n; // the pot's part of fees, and rent, waiting to join the next proposal's fee
+    this.buyback = 0n; // its part of fees, and rent, waiting for the next proposal that is taken up
     this.outOfHashes = 0; // accounts kept for their stash whose hashes have run out: they owe their rent
     this.steps = NO_STEPS; // for each governed parameter, how often it was raised by half and how often halved
     this.candidates = new Map(); // proposals competing for consideration: number -> record
@@ -220,7 +220,7 @@ export class State {
     s.height = this.height;
     s.accounts = new Map(this.accounts);
     s.rentTotal = this.rentTotal;
-    s.pot = this.pot;
+    s.buyback = this.buyback;
     s.outOfHashes = this.outOfHashes;
     s.steps = this.steps;
     s.candidates = new Map(this.candidates);
@@ -280,7 +280,7 @@ export class State {
   /**
    * Sets an account's hashes, stash and nonce. Creating it records the current block as
    * its birth. An account that owes rent has no hashes, so `hashes` is then what it is
-   * being given: that pays what it owes first, into the pot, and only the rest is its
+   * being given: that pays what it owes first, into the buyback, and only the rest is its
    * balance.
    */
   setAccount(id, { hashes, stash, nonce }) {
@@ -292,7 +292,7 @@ export class State {
       this.outOfHashes -= 1; // counted again below if it still owes
       if (hashes > 0n) {
         const owed = this.rentTotal - old.level;
-        this.pot += hashes < owed ? hashes : owed;
+        this.buyback += hashes < owed ? hashes : owed;
         this.changed.add(leafName.globals);
       }
       level = old.level + hashes; // the level never restarts: what was charged stays charged
@@ -401,11 +401,11 @@ export function priceString(p) {
 //
 //   stash      stash a block credits its miner        = block reward / stashDivisor
 //   rent       hashes every account pays per block    = block reward / rentDivisor
-//   fee        smallest fee of a transaction          = block reward / txFeeDivisor
+//   fee        smallest fee of a transaction          = minFee, an amount of hashes
 //   backing    smallest backing of a new proposal     = block reward / minBackingDivisor
 //   lead       blocks a proposal must lead the competition to be taken up
 //   window     blocks a leading outcome must hold to lock in
-//   miners     the miners' part of every transaction fee, against the pot's part
+//   miners     the miners' part of every transaction fee, against the buyback's part
 //   blocktime  seconds between blocks that the difficulty aims for
 //   blocksize  the most bytes a block may have
 //
@@ -417,14 +417,15 @@ export function priceString(p) {
 // anyone likes to any value in its range. Keeping the two counts rather than the number
 // means no rounding is carried from one step to the next.
 //
-// The four amounts are fractions of the block reward, so they keep their meaning as
-// difficulty grows. A starting divisor of 0 means that amount is switched off on this
-// network. No amount is ever less than 1, and none is more than the chain can state as a
+// Three of the four amounts are fractions of the block reward, so they keep their meaning
+// as difficulty grows. The smallest fee is not: it is an amount of hashes in its own right,
+// so that what a transaction costs does not move with the hashrate. A starting divisor of
+// 0, or a starting fee of 0, means that amount is switched off on this network. No amount is ever less than 1, and none is more than the chain can state as a
 // number (2^128 - 1); between those a proposal can take it anywhere. The stash credit
 // starts at the whole block reward, as much stash as hashes, and can go above it as well
 // as below.
 //
-// The fee split is a ratio, miners : pot, starting at the network's feeSplit (1 : 1, half
+// The fee split is a ratio, miners : buyback, starting at the network's feeSplit (1 : 1, half
 // each). Raising `miners` by half makes it 3 : 2, three fifths to miners; halving it
 // makes it 1 : 2, one third. No step cuts a side off.
 //
@@ -433,7 +434,8 @@ export function priceString(p) {
 // one transaction of the largest size need, so that a proposal can always get in, and
 // never rises above the largest block nodes pass around (MAX_BLOCK_BYTES in block.js).
 
-const RATE_BASE = { stash: 'stashDivisor', rent: 'rentDivisor', fee: 'txFeeDivisor', backing: 'minBackingDivisor' };
+const RATE_BASE = { stash: 'stashDivisor', rent: 'rentDivisor', backing: 'minBackingDivisor' };
+const AMOUNTS = ['fee', ...Object.keys(RATE_BASE)];
 const MAX_PERIOD = 2 ** 32 - 1; // a ceiling no chain will reach; it keeps periods exact integers
 // The whole numbers: where each starts, and the range it stays in.
 const WHOLE = {
@@ -455,12 +457,16 @@ const pow3 = (n) => {
 /** What steps have made of a starting value: value x 3^up / 2^(up + halve), rounded down. */
 const stepped = (value, { up, halve }) => (BigInt(value) * pow3(up)) >> BigInt(up + halve);
 
+/** Whether an amount is switched off on this network: nothing can switch it on. */
+const startsOff = (params, name) => (name === 'fee' ? params.minFee === 0n : BigInt(params[RATE_BASE[name]]) === 0n);
+/** An amount after so many steps, before it is held to its range: the fee from its own starting amount, the others from the block reward. */
+const startOf = (params, name, reward, { up, halve }) =>
+  name === 'fee' ? (params.minFee * pow3(up)) >> BigInt(up + halve) : (reward * pow3(up)) / (BigInt(params[RATE_BASE[name]]) << BigInt(up + halve));
+
 /** One of the four amounts for a block with this reward. 0 when it is switched off. */
 function amountOf(state, params, name, reward) {
-  const divisor = BigInt(params[RATE_BASE[name]]);
-  if (divisor === 0n) return 0n;
-  const { up, halve } = state.steps[name];
-  const amount = (reward * pow3(up)) / (divisor << BigInt(up + halve));
+  if (startsOff(params, name)) return 0n;
+  const amount = startOf(params, name, reward, state.steps[name]);
   // Never less than 1, and never more than the chain can state as a number.
   return amount < 1n ? 1n : amount > MAX_U128 ? MAX_U128 : amount;
 }
@@ -486,7 +492,7 @@ export function minimumBacking(state, reward, params) {
 }
 
 /**
- * The two weights a transaction fee is divided by, miners : buyback (the pot). The
+ * The two weights a transaction fee is divided by, miners : buyback. The
  * miner's part of a fee is fee * miners / (miners + buyback).
  */
 export function feeSplit(state, params) {
@@ -494,7 +500,7 @@ export function feeSplit(state, params) {
   return { miners: BigInt(params.feeSplit.miners) * pow3(up), buyback: BigInt(params.feeSplit.buyback) << BigInt(up + halve) };
 }
 
-/** The miner's part of a transaction fee, rounded down. The rest goes to the pot. */
+/** The miner's part of a transaction fee, rounded down. The rest goes to the buyback. */
 export function minersPart(state, fee, params) {
   const { miners, buyback } = feeSplit(state, params);
   return (fee * miners) / (miners + buyback);
@@ -533,11 +539,10 @@ function applySteps(state, steps, reward, params) {
     const after = Object.freeze(direction === 'up' ? { up: now.up + 1, halve: now.halve } : { up: now.up, halve: now.halve + 1 });
     let applied;
     if (after.up > MAX_STEPS || after.halve > MAX_STEPS) applied = false;
-    else if (param in RATE_BASE) {
-      const base = BigInt(params[RATE_BASE[param]]);
-      if (base === 0n) applied = false;
+    else if (AMOUNTS.includes(param)) {
+      if (startsOff(params, param)) applied = false;
       // Raised, an amount has to stay a number the chain can state. Nothing else is in its way.
-      else if (direction === 'up') applied = (reward * pow3(after.up)) / (base << BigInt(after.up + after.halve)) <= MAX_U128;
+      else if (direction === 'up') applied = startOf(params, param, reward, after) <= MAX_U128;
       // An amount already down to one cannot be halved.
       else applied = amountOf(state, params, param, reward) > 1n;
     } else if (param === 'miners') {
@@ -580,15 +585,15 @@ function applyTransfer(state, tx, account) {
 }
 
 /**
- * Pays hashes straight into the pot. The whole amount goes there; the fee is split as
+ * Pays hashes straight into the buyback. The whole amount goes there; the fee is split as
  * for any transaction. A memo, if there is one, stays in the transaction: the ledger
  * does nothing with it.
  */
-function applyPot(state, tx, account) {
+function applyBuyback(state, tx, account) {
   if (tx.amount <= 0n) throw new TxError('amount must be positive');
   if (account.hashes < tx.fee + tx.amount) throw new TxError(shortOfHashes(state, tx.sender));
   state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.amount, nonce: account.nonce + 1 });
-  state.pot += tx.amount;
+  state.buyback += tx.amount;
   state.changed.add(leafName.globals);
 }
 
@@ -724,7 +729,7 @@ function applyOrder(state, tx, account) {
 /**
  * Applies one transaction to `state`. Throws TxError and leaves the state untouched if
  * the transaction is not valid at this point. Its fee is split between the miner and the
- * pot (see feeSplit). Returns the miner's part; the rest has gone to the pot.
+ * buyback (see feeSplit). Returns the miner's part; the rest has gone to the buyback.
  * ctx = { height, params, chainId, reward } where reward is the block's reward
  */
 export function applyTx(state, tx, ctx) {
@@ -739,14 +744,14 @@ export function applyTx(state, tx, ctx) {
   const floor = minimumFee(state, ctx.reward, ctx.params);
   if (tx.fee < floor) throw new TxError(`fee is below the minimum of ${exa(floor)} EH`);
   if (tx.type === 'transfer') applyTransfer(state, tx, account);
-  else if (tx.type === 'pot') applyPot(state, tx, account);
+  else if (tx.type === 'buyback') applyBuyback(state, tx, account);
   else if (tx.type === 'propose') applyPropose(state, tx, account, ctx);
   else if (tx.type === 'back') applyBack(state, tx, account);
   else if (tx.type === 'bid' || tx.type === 'offer') applyOrder(state, tx, account);
   else throw new TxError('unknown transaction type');
   const toMiner = minersPart(state, tx.fee, ctx.params);
   if (tx.fee > toMiner) {
-    state.pot += tx.fee - toMiner;
+    state.buyback += tx.fee - toMiner;
     state.changed.add(leafName.globals);
   }
   return toMiner;
@@ -785,9 +790,9 @@ function takeUp(state, c, height) {
   }
   state.candidates = new Map();
   state.lead = null;
-  // Everything collected since the last proposal was taken up becomes part of this one's fee.
-  const pot = state.pot;
-  state.pot = 0n;
+  // Everything collected since the last proposal was taken up bids for this one, and its backing with it.
+  const collected = state.buyback;
+  state.buyback = 0n;
   const p = {
     id: c.id,
     key: c.key,
@@ -800,9 +805,9 @@ function takeUp(state, c, height) {
     memo: c.memo,
     created: c.created,
     backing: c.backing, // kept as a record of who backed it
-    fee: c.backed + pot, // its backing and the pot are now one fee: one buyer in both auctions
-    pot, // how much of that fee came from the pot
-    feeStash: ((c.backed + pot) * c.mint) / c.raise, // stash the fee can buy at the proposal's price
+    buyback: c.backed + collected, // its backing has joined the buyback: one buyer in both auctions
+    collected, // how much of that was collected before; the rest is the backing
+    buybackStash: ((c.backed + collected) * c.mint) / c.raise, // stash the buyback can buy at the proposal's price
     takenUp: height,
     status: 'open',
     leader: 'none',
@@ -855,16 +860,16 @@ function liquidate(state, p) {
 
 /**
  * Which auctions are filled right now, and the outcome that leads because of it.
- * The fee bids in both auctions alongside everyone else.
+ * The buyback bids in both auctions alongside everyone else.
  */
 export function standing(p) {
   const t = p.totals;
-  const bidMint = t.bidMint + p.feeStash;
-  const bidNonmint = t.bidNonmint + p.feeStash;
+  const bidMint = t.bidMint + p.buybackStash;
+  const bidNonmint = t.bidNonmint + p.buybackStash;
   const mintFilled = bidMint >= p.mint + t.offerMint;
   // With nothing offered there, the non-mint auction is filled whether anyone bids or
   // not: nothing is left unsold. So the status quo leads until holders offer more stash
-  // than is bid for, and a proposal priced so that its own fee cannot buy one stash does
+  // than is bid for, and a proposal priced so that its own buyback cannot buy one stash does
   // not get past it by that.
   const nonmintFilled = bidNonmint >= t.offerNonmint;
   return { mintFilled, nonmintFilled, leader: nonmintFilled ? 'nonmint' : mintFilled ? 'mint' : 'none' };
@@ -918,13 +923,13 @@ function resolve(state, p, outcome, ctx) {
     height,
     stashSold: 0n,
     stashMinted: 0n,
-    stashBurned: 0n, // bought by the fee and destroyed
-    paidByBuyers: 0n, // includes what the fee paid
+    stashBurned: 0n, // bought by the buyback and destroyed
+    paidByBuyers: 0n, // includes what the buyback paid
     paidToSellers: 0n,
     paidByInstruction: 0n,
     burnedByInstruction: 0n,
-    feeSpent: 0n, // fee hashes that bought stash
-    feeBurned: 0n, // fee hashes that bought nothing and were destroyed
+    buybackSpent: 0n, // the buyback's hashes that bought stash
+    buybackBurned: 0n, // the buyback's hashes that bought nothing and were destroyed
     dustBurned: 0n,
     steps: [], // the instruction's parameter steps, and whether each took effect
     allocations: {},
@@ -932,18 +937,18 @@ function resolve(state, p, outcome, ctx) {
 
   if (outcome !== 'none') {
     const offered = outcome === 'mint' ? p.totals.offerMint : p.totals.offerNonmint;
-    const totalBids = (outcome === 'mint' ? p.totals.bidMint : p.totals.bidNonmint) + p.feeStash;
+    const totalBids = (outcome === 'mint' ? p.totals.bidMint : p.totals.bidNonmint) + p.buybackStash;
     const supply = (outcome === 'mint' ? p.mint : 0n) + offered;
     if (supply > 0n) {
       const bids = new Map(p.bids[outcome]);
-      if (p.feeStash > 0n) bids.set(FEE, p.feeStash);
+      if (p.buybackStash > 0n) bids.set(BUYBACK, p.buybackStash);
       for (const [id, stash] of allocate(bids, totalBids, supply)) {
         if (stash === 0n) continue;
         const pay = costOf(p, stash);
         result.paidByBuyers += pay;
-        if (id === FEE) {
-          // Buy and burn: the fee pays like any buyer, and its stash ceases to exist.
-          result.feeSpent = pay;
+        if (id === BUYBACK) {
+          // Buy and burn: the buyback pays like any buyer, and its stash ceases to exist.
+          result.buybackSpent = pay;
           result.stashBurned = stash;
         } else {
           const mine = back.get(id);
@@ -979,11 +984,11 @@ function resolve(state, p, outcome, ctx) {
     if (result.dustBurned < 0n) throw new Error('internal error: buyers paid less than is owed');
     state.burned += result.dustBurned;
   }
-  // The fee is never returned. Whatever it did not spend buying stash is destroyed,
-  // and it makes no difference whether those hashes came from the backing or from the pot.
-  result.feeBurned = p.fee - result.feeSpent;
-  if (result.feeBurned < 0n) throw new Error('internal error: the fee overspent');
-  state.burned += result.feeBurned;
+  // The buyback is never returned. Whatever it did not spend buying stash is destroyed,
+  // and it makes no difference whether those hashes came from the backing or were collected before.
+  result.buybackBurned = p.buyback - result.buybackSpent;
+  if (result.buybackBurned < 0n) throw new Error('internal error: the buyback overspent');
+  state.burned += result.buybackBurned;
   // The rest of the instruction: its parameter steps.
   if (outcome === 'mint') result.steps = applySteps(state, p.steps, ctx.reward, ctx.params);
   // From here the proposal is no longer under consideration and nothing is on offer any
@@ -1038,7 +1043,7 @@ function governance(state, ctx) {
 /**
  * The first thing a block does: charge its rent, and deal with the accounts that cannot
  * pay it. Returns { reward, rent, deleted, collected }: the block's reward, the rent each
- * account paid, how many accounts were deleted, and the hashes that went to the pot.
+ * account paid, how many accounts were deleted, and the hashes that went to the buyback.
  */
 export function startBlock(state, { height, target }, params) {
   if (height !== state.height + 1) throw new Error('block is not the next height');
@@ -1062,7 +1067,7 @@ export function startBlock(state, { height, target }, params) {
     // It ran out before and stayed for its stash: in an earlier block, or a moment ago.
     if (level < before || handled.has(id)) continue;
     handled.add(id);
-    // The account cannot pay this block's rent. The hashes it had left go to the pot.
+    // The account cannot pay this block's rent. The hashes it had left go to the buyback.
     out.collected += level - before;
     if (record.stash > 0n || state.onOffer(id) > 0n) {
       // It holds stash, so it stays. Its level is left where it is: from here on the
@@ -1075,14 +1080,14 @@ export function startBlock(state, { height, target }, params) {
     out.deleted += 1;
   }
   out.collected += rent * BigInt(state.accounts.size - state.outOfHashes); // everyone who could pay
-  state.pot += out.collected;
+  state.buyback += out.collected;
   return out;
 }
 
 /**
  * What crediting `pending` (what a block's miner is owed, in hashes and in stash) does
  * to the miner's account, without doing it: the record afterwards, and how much of the
- * reward goes to the pot because the miner owed rent. A credit always adds to the level,
+ * reward goes to the buyback because the miner owed rent. A credit always adds to the level,
  * whether the account had hashes or owed.
  */
 export function rewardEffect(state, minerId, pending) {
@@ -1106,7 +1111,7 @@ export function rewardEffect(state, minerId, pending) {
  * minted for the reward (fees are hashes that already existed, so they bring no stash).
  * With `minerId` null it is not credited to anyone and is returned instead. That
  * gives the state every miner's block has in common; a particular miner's block differs
- * from it only by `pending` added to that miner's account, and to the pot whatever part
+ * from it only by `pending` added to that miner's account, and to the buyback whatever part
  * of it pays rent the miner owed (see rewardEffect and Chain.template).
  *
  * Returns { reward, stash, fees, resolved, pending } where stash is what the block minted
@@ -1153,15 +1158,15 @@ export function processBlock(state, block, ctx) {
 
 /**
  * Verifies that nothing was created or lost: all hashes and all stash are in an account,
- * backing a proposal, locked in the auctions, or in the pot, and the books add up. Also
+ * backing a proposal, locked in the auctions, or in the buyback, and the books add up. Also
  * checks that no account that has run out is still there unless it holds stash, and
  * that the indexes kept beside the ledger (the state tree, the rent queue) agree with
  * it. Throws on any mismatch.
  */
 export function audit(state) {
-  let hashes = state.pot;
+  let hashes = state.buyback;
   let stash = 0n;
-  if (state.pot < 0n) throw new Error('audit: negative pot');
+  if (state.buyback < 0n) throw new Error('audit: negative buyback');
   let out = 0;
   for (const [id, record] of state.accounts) {
     if (record.stash < 0n || record.nonce < 0) throw new Error('audit: negative balance');
@@ -1192,9 +1197,9 @@ export function audit(state) {
       }
     }
     if (standing(p).leader !== p.leader) throw new Error('audit: the recorded leader is stale');
-    if (costOf(p, p.feeStash) > p.fee) throw new Error('audit: the fee cannot afford its own bid');
-    if (p.pot < 0n || p.pot > p.fee) throw new Error('audit: the pot is more than the fee it is part of');
-    hashes += p.fee;
+    if (costOf(p, p.buybackStash) > p.buyback) throw new Error('audit: the buyback cannot afford its own bid');
+    if (p.collected < 0n || p.collected > p.buyback) throw new Error('audit: more was collected before than the whole buyback holds');
+    hashes += p.buyback;
     for (const [who, lock] of p.locks) {
       const wantHashes = bigMax(costOf(p, p.bids.mint.get(who) ?? 0n), costOf(p, p.bids.nonmint.get(who) ?? 0n));
       const wantStash = bigMax(p.offers.mint.get(who) ?? 0n, p.offers.nonmint.get(who) ?? 0n);
@@ -1240,7 +1245,7 @@ export function digest(state) {
     `height=${state.height} minted=${state.minted} burned=${state.burned} stash=${state.stashSupply}`,
     `next=${state.nextProposalId}`,
     `lead=${state.lead ? `${state.lead.id}@${state.lead.since}` : 'none'}`,
-    `rent=${state.rentTotal} pot=${state.pot} out=${state.outOfHashes} steps=${STEP_PARAMS.map((name) => `${state.steps[name].up}/${state.steps[name].halve}`).join(',')}`,
+    `rent=${state.rentTotal} buyback=${state.buyback} out=${state.outOfHashes} steps=${STEP_PARAMS.map((name) => `${state.steps[name].up}/${state.steps[name].halve}`).join(',')}`,
   ];
   for (const [id, a] of sortedEntries(state.accounts)) lines.push(`${id} ${a.level} ${a.stash} ${a.nonce} ${a.born}`);
   for (const [id, c] of [...state.candidates.entries()].sort(([a], [b]) => a - b)) {
@@ -1251,7 +1256,7 @@ export function digest(state) {
   const p = state.active;
   if (p) {
     lines.push(
-      `p${p.id} ${p.key} ${p.proposer} ${p.raise} ${p.mint} ${p.burn} ${p.created} ${p.takenUp} ${p.fee} ${p.pot} ${p.feeStash} ${p.leader} ${p.leaderSince} ${stepsText(p.steps)}`,
+      `p${p.id} ${p.key} ${p.proposer} ${p.raise} ${p.mint} ${p.burn} ${p.created} ${p.takenUp} ${p.buyback} ${p.collected} ${p.buybackStash} ${p.leader} ${p.leaderSince} ${stepsText(p.steps)}`,
     );
     for (const pay of p.payments) lines.push(` pay ${pay.to} ${pay.amount}`);
     for (const kind of ['bids', 'offers']) {

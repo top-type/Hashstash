@@ -26,10 +26,10 @@ const PARAMS = scaled({
   leadPeriod: 0, // a proposal is taken under consideration in the block that creates it
   stabilityWindow: 2,
   rentDivisor: 0, // no rent and no minimum fee, unless a test is about them
-  txFeeDivisor: 0,
+  minFee: 0n,
 });
 // Out of the 256-hash reward: 16 hashes of rent per account per block, and a minimum fee of 4.
-const RENTED = scaled({ ...PARAMS, rentDivisor: 16, txFeeDivisor: 64 });
+const RENTED = scaled({ ...PARAMS, rentDivisor: 16, minFee: 4n });
 const key = (name) => keyFromSeed(sha256(Buffer.from(`seed:${name}`)));
 const id = (name) => toHex(key(name).id);
 
@@ -382,7 +382,7 @@ test('invalid blocks are rejected and change nothing', () => {
   void send;
 });
 
-test('the mempool feeds blocks, splits their fees between the miner and the pot, and drops what stops being valid', () => {
+test('the mempool feeds blocks, splits their fees between the miner and the buyback, and drops what stops being valid', () => {
   const { chain, mine, send } = setup();
   mine('alice');
   mine('alice');
@@ -406,7 +406,7 @@ test('the mempool feeds blocks, splits their fees between the miner and the pot,
   assert.equal(chain.state.account(id('bob')).hashes, 100n);
   assert.equal(chain.state.account(id('carol')).hashes, 50n);
   assert.equal(chain.state.account(id('dave')).hashes, 256n + 2n);
-  assert.equal(chain.state.pot, 3n);
+  assert.equal(chain.state.buyback, 3n);
   assert.equal(chain.state.account(id('alice')).hashes, 512n - 155n);
   assert.equal(chain.blockSummary(3).transactions, 2);
   assert.equal(parseBlock(chain.rawBlock(3)).txs.length, 2);
@@ -544,13 +544,13 @@ test('a damaged block file stops the node instead of silently losing blocks', ()
   }
 });
 
-test('a waiting transaction is dropped once rising difficulty lifts the minimum fee above what it pays', () => {
-  const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, txFeeDivisor: 8, minBackingDivisor: 4, rentDivisor: 0 });
+test('the minimum fee does not move with difficulty: a waiting transaction that pays it stays good when blocks come faster', () => {
+  const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, minFee: 32n, minBackingDivisor: 4, rentDivisor: 0 });
   assert.equal(new Chain({ params }).minimums().backing, 64n); // a quarter of the reward
   const { chain, mine, t } = setup({ params });
   mine('alice');
   mine('alice');
-  assert.equal(chain.minimums().fee, 32n); // an eighth of the 256-hash reward
+  assert.equal(chain.minimums().fee, 32n); // an amount of its own, not a part of the 256-hash reward
   const transfer = (fee, nonce) => signTx({ type: 'transfer', to: id('bob'), amount: 10n, fee, nonce, born: 1 }, key('alice'), chain.chainId);
   assert.throws(() => chain.addTx(transfer(31n, 0)), said(`fee is below the minimum of ${eh(32)} EH`));
   chain.addTx(transfer(32n, 0));
@@ -562,9 +562,10 @@ test('a waiting transaction is dropped once rising difficulty lifts the minimum 
   const s = solve({ version: x.version, prevHash: x.prevHash, bits: x.bits, time: t.now, height: x.height, minerId: key('carol').id, stateRoot: chain.stateRootAfter([], key('carol').id) });
   chain.addBlock(serializeBlock(s.header, s.coinbase, []));
   assert.ok(chain.next.reward > 256n);
-  assert.ok(chain.minimums().fee > 32n);
-  assert.equal(chain.mempool.length, 0);
-  assert.equal(chain.pendingState().account(id('alice')).nonce, 0);
+  assert.ok(chain.minimums().backing > 64n); // the backing is a part of the reward, and rose with it
+  assert.equal(chain.minimums().fee, 32n); // the fee did not
+  assert.equal(chain.mempool.length, 1);
+  assert.equal(chain.pendingState().account(id('alice')).nonce, 1);
 });
 
 test('each block commits to the state it produces, and balances can be proven from the tip', () => {
@@ -653,7 +654,7 @@ test('rent through real blocks: the mempool, the block template and every miner\
     send('dave', { type: 'transfer', to: id('alice'), amount: 196n, fee: 4n });
     mine('bob'); // 3
     assert.deepEqual(chain.state.account(id('dave')), { hashes: 40n, stash: 256n, nonce: 1, born: 2 });
-    assert.equal(chain.state.pot, 16n + 16n + 16n + 2n); // alice's rent for blocks 2 and 3, dave's for block 3, and half of his fee
+    assert.equal(chain.state.buyback, 16n + 16n + 16n + 2n); // alice's rent for blocks 2 and 3, dave's for block 3, and half of his fee
     send('alice', { type: 'transfer', to: id('erin'), amount: 20n, fee: 4n });
     mine('bob'); // 4: dave has 24 left. erin's account is created with 20 hashes; she mined nothing, so she holds no stash.
     assert.deepEqual(chain.state.account(id('erin')), { hashes: 20n, stash: 0n, nonce: 0, born: 4 });
@@ -683,32 +684,32 @@ test('rent through real blocks: the mempool, the block template and every miner\
     // A miner's root is the state all miners share plus that miner's reward. It has to be
     // right for an account that exists, one that does not, one deleted in this very
     // block, and one that is out of hashes, kept for its stash, and owes rent (the part
-    // of the reward that pays what it owes moves the pot as well).
+    // of the reward that pays what it owes moves the buyback as well).
     const template = chain.template();
     for (const who of ['alice', 'frank', 'erin', 'dave']) {
       assert.equal(toHex(template.stateRootFor(key(who).id)), toHex(chain.stateRootAfter([], key(who).id)), who);
     }
     const supply = chain.state.stashSupply;
-    const pot = chain.state.pot;
+    const buyback = chain.state.buyback;
     const out = mine('dave'); // 6
     assert.deepEqual(out.rent, { perAccount: 16n, collected: 8n + 4n + 16n * 3n, deleted: 1 });
     // The same account as before, never deleted. The reward first pays the 8 he owed; the stash is his whole.
     assert.deepEqual(chain.state.account(id('dave')), { hashes: 256n - 8n, stash: 256n + 256n, nonce: 1, born: 2 });
     assert.equal(chain.state.owed(id('dave')), 0n);
-    assert.equal(chain.state.pot, pot + out.rent.collected + 8n);
+    assert.equal(chain.state.buyback, buyback + out.rent.collected + 8n);
     assert.equal(chain.state.accounts.has(id('erin')), false);
     assert.equal(chain.state.stashSupply, supply + 256n); // nobody's stash was touched; the block credited its miner 256
     assert.equal(chain.blockSummary(6).accountsDeleted, 1);
     assert.equal(chain.blockSummary(6).rent, 16n);
 
-    // All of it comes back from disk: levels, the rent total, the pot.
-    const expected = { state: digest(chain.state), root: toHex(chain.stateRoot), pot: chain.state.pot, total: chain.state.rentTotal };
+    // All of it comes back from disk: levels, the rent total, the buyback.
+    const expected = { state: digest(chain.state), root: toHex(chain.stateRoot), buyback: chain.state.buyback, total: chain.state.rentTotal };
     assert.equal(expected.total, 6n * 16n);
     chain.close();
     const again = new Chain({ params: RENTED, dataDir: dir });
     assert.equal(digest(again.state), expected.state);
     assert.equal(toHex(again.stateRoot), expected.root);
-    assert.equal(again.state.pot, expected.pot);
+    assert.equal(again.state.buyback, expected.buyback);
     audit(again.state);
     again.close();
   } finally {
@@ -726,7 +727,7 @@ test('bytes in a transaction that read like a stored block do not get a cut-off 
     // A memo that reads like the start of a record in the block file: the marker, a
     // length of zero, and the checksum of nothing.
     const memo = Buffer.concat([Buffer.from('BHB1'), Buffer.alloc(4), sha256d(Buffer.alloc(0)).subarray(0, 4), Buffer.alloc(20)]).toString('hex');
-    a.send('alice', { type: 'pot', amount: 1n, memo });
+    a.send('alice', { type: 'buyback', amount: 1n, memo });
     a.mine('alice'); // block 6 carries it
     assert.equal(a.chain.blockSummary(6).transactions, 1);
     a.chain.close();
@@ -823,7 +824,7 @@ test('no transaction is shorter than the shortest one a block will take', () => 
   const head = { fee: 0n, nonce: 0, born: 0 };
   const proposal = '00'.repeat(32);
   const smallest = {
-    pot: { type: 'pot', amount: 1n, memo: null },
+    buyback: { type: 'buyback', amount: 1n, memo: null },
     transfer: { type: 'transfer', to: id('bob'), amount: 1n },
     back: { type: 'back', proposal: 1, key: proposal, amount: 1n },
     bid: { type: 'bid', proposal: 1, key: proposal, auction: 'mint', stash: 1n },
@@ -831,7 +832,7 @@ test('no transaction is shorter than the shortest one a block will take', () => 
     propose: { type: 'propose', raise: 1n, mint: 1n, burn: 1n, backing: 1n, payments: [], steps: [] },
   };
   const sizes = Object.fromEntries(Object.entries(smallest).map(([type, fields]) => [type, signTx({ ...head, ...fields }, key('alice'), chainId).length]));
-  assert.equal(sizes.pot, MIN_TX_BYTES);
+  assert.equal(sizes.buyback, MIN_TX_BYTES);
   for (const [type, size] of Object.entries(sizes)) assert.ok(size >= MIN_TX_BYTES, `${type}: ${size}`);
-  assert.deepEqual(sizes, { pot: 146, transfer: 165, back: 181, bid: 182, offer: 182, propose: 196 });
+  assert.deepEqual(sizes, { buyback: 146, transfer: 165, back: 181, bid: 182, offer: 182, propose: 196 });
 });

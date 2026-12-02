@@ -4,4 +4,6 @@
 import { getParams } from '../src/params.js';
 import { runCli } from '../src/commands.js';
 
-await runCli(process.argv.slice(2), getParams(JSON.parse(process.env.HASHSTASH_TEST_PARAMS ?? '{}')));
+// A number too big for JSON (the smallest fee) arrives as its digits with an n after them.
+const big = (name, value) => (typeof value === 'string' && /^\d+n$/.test(value) ? BigInt(value.slice(0, -1)) : value);
+await runCli(process.argv.slice(2), getParams(JSON.parse(process.env.HASHSTASH_TEST_PARAMS ?? '{}', big)));

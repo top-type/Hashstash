@@ -7,7 +7,7 @@ A proof-of-work chain with two currencies, **hashes** to spend and **stash** to 
 - **Stash is the store of value.** A block credits its miner stash on top of the hashes: the same amount of each to begin with. Governance can scale the stash part down or up from there. Apart from mining, new stash exists only when a proposal wins its mint. Stash cannot be transferred: it changes hands only in a proposal's two markets.
 - **Governance decides one proposal at a time**, in the cycle below.
 - **State pays rent.** Every account is charged a little every block, with no exceptions. One that cannot pay is deleted, unless it holds stash: then it stays and owes the rent.
-- **Fees are split between miners and a buyback.** Half of every transaction fee goes to the miner and half to a pot, to start with. The pot, which also gets all the rent, buys and burns stash through governance.
+- **Fees are split between miners and the buyback.** Half of every transaction fee goes to the miner and half to the buyback, to start with. The buyback, which also gets all the rent, buys and burns stash through governance.
 - **Every block commits to the ledger state** with a Merkle root, so a balance can be proven from a block without replaying the chain.
 - **Nodes form a network.** They pass blocks and transactions to each other, a new node catches up from the others, and all of them follow the branch with the most work.
 - **A node serves the site.** A wallet that signs in the browser, the proposals and their two markets, an explorer, and what to put in a miner. See [The site](#the-site).
@@ -31,16 +31,16 @@ The mechanism says tokens; on this chain they are stash.
 
 An instruction can pay the raised hashes to listed addresses (up to 32 of them), burn them, or both. A proposal can also carry a memo: 32 bytes of its proposer's choosing, such as a few words or the hash of a text kept somewhere else. The chain keeps the memo with the proposal and does nothing with it. It can also halve some of the chain's parameters or raise them by half: see [Parameters a proposal can change](#parameters-a-proposal-can-change).
 
-**3. The fee: buy and burn in both markets.** The winning proposal's backing and everything in the pot (see [The pot](#the-pot)) become its fee, and the fee is never returned. It bids in both the mint and the non-mint market. Whichever market settles, the stash the fee buys there is burned. Fee hashes that end up buying nothing are burned as hashes.
+**3. The buyback: buy and burn in both markets.** The winning proposal's backing joins the buyback (see [The buyback](#the-buyback)), and none of it is ever returned. The buyback bids in both the mint and the non-mint market. Whichever market settles, the stash the buyback gets there is burned. Its hashes that end up buying nothing are burned as hashes.
 
-With nothing offered in the non-mint market, that market is filled, whether anyone bids there or not, and the status quo wins. The mint can win only once holders offer more stash there than the fee and the other bidders will take: stash they would sell at the proposal's price if there were no mint, and that nobody buys.
+With nothing offered in the non-mint market, that market is filled, whether anyone bids there or not, and the status quo wins. The mint can win only once holders offer more stash there than the buyback and the other bidders will take: stash they would sell at the proposal's price if there were no mint, and that nobody buys.
 
 ## Rent
 
 State costs every node something for as long as it exists. So every account is charged for as long as it exists, and nobody is let off. One that cannot pay is deleted, unless it holds stash: then it stays and owes what it could not pay, and at the next proposal just enough of its stash is sold to cover it.
 
 - **Every account pays the same rent every block**, in hashes. The rent is a set fraction of the block reward, so it keeps its meaning as difficulty grows.
-- **An account without stash is deleted in the block its hashes no longer cover the rent.** It is never early and never late. What it had left goes to the pot, and its record leaves the ledger, nonce included.
+- **An account without stash is deleted in the block its hashes no longer cover the rent.** It is never early and never late. What it had left goes to the buyback, and its record leaves the ledger, nonce included.
 - **An account that holds stash is not deleted, and it still owes its rent.** Stash is used in governance and nowhere else, so rent never touches it. When the account's hashes run out it stays, and it goes on being charged like every other account. What it cannot pay, it owes. Hashes it receives, from anyone and for any reason, pay that first, and only what is left over is its balance.
 - **Forced liquidation: at the next proposal, stash is sold to cover what it owes.** When a proposal is taken under consideration, every account that owes rent has stash offered for it in both markets: just enough, at that proposal's price, to bring in what it owes at that moment, or all it has if that is not enough. From there they are offers like any others. What they sell for is paid to the account, where it pays the rent first. Stash that does not sell comes back, and the next proposal tries again.
 - **An account that has sold all its stash and still cannot pay is deleted.** It holds nothing by then. Stash on offer counts as stash the account holds, so it is not deleted while a sale is still open.
@@ -63,16 +63,16 @@ Three things to know as a holder:
 - **Unpaid rent is owed, not forgiven.** It adds up every block and comes out of the first hashes the account receives: a transfer, a mining reward, a refund, or what the forced sale of its stash brings in.
 - **The forced sale is at the price the next proposal names.** At a fair price it takes a little stash. At a very low price, covering the same rent takes a lot, up to all of it. Paying the rent yourself avoids it: an account that owes nothing when a proposal is taken up has nothing offered.
 
-## The pot
+## The buyback
 
-- Every transaction fee is split between the miner of its block and the pot: half each to start with. A proposal can move that split (see the next section).
-- All rent goes into the pot. Miners also keep the block reward.
-- Anyone can pay hashes straight into the pot: `node src/cli.js pot <amount>`. The whole amount goes there, where a fee would be split with the miner. The transaction can carry a memo of exactly 32 bytes (`--memo`, as 64 hex characters). The chain records the memo in the block and does nothing with it.
-- When a proposal is taken under consideration, its backing and the whole pot become its fee. The pot is the chain's buyback.
-- The fee is one buyer with one rule. What it buys is burned, and what it does not spend is burned as hashes. It makes no difference which hashes came from the backing and which from the pot, and nothing goes back.
-- The pot then starts again from nothing, for the next proposal.
+- Every transaction fee is split between the miner of its block and the buyback: half each to start with. A proposal can move that split (see the next section).
+- All rent goes into the buyback. Miners also keep the block reward.
+- Anyone can pay hashes straight into the buyback: `node src/cli.js buyback <amount>`. The whole amount goes there, where a fee would be split with the miner. The transaction can carry a memo of exactly 32 bytes (`--memo`, as 64 hex characters). The chain records the memo in the block and does nothing with it.
+- When a proposal is taken under consideration, its backing is added to the buyback.
+- The buyback is one buyer with one rule. What it buys is burned, and what it does not spend is burned as hashes. It makes no difference which hashes came from the backing and which were there before, and nothing goes back.
+- The buyback then starts again from nothing, for the next proposal.
 
-One effect to know: the bigger the pot, the bigger the fee's bid in the non-mint market, so the more stash holders have to offer there before a mint can win.
+One effect to know: the bigger the buyback, the bigger its bid in the non-mint market, so the more stash holders have to offer there before a mint can win.
 
 ## Parameters a proposal can change
 
@@ -86,7 +86,7 @@ Nine numbers are only starting values. An instruction can carry steps that move 
 | `backing` | minimum backing of a new proposal | 1 hash and up |
 | `lead` | blocks a proposal must lead the competition to be taken up | 1 block and up |
 | `window` | the stability window: blocks a leading outcome must hold to lock in | 1 block and up |
-| `miners` | the miners' part of every transaction fee, against the buyback pot's part | neither side is ever cut off |
+| `miners` | the miners' part of every transaction fee, against the buyback's part | neither side is ever cut off |
 | `blocktime` | seconds between blocks that the difficulty aims for | 1 second and 8,191 seconds |
 | `blocksize` | the most bytes a block may have | 4,499 bytes and 32 MB |
 
@@ -97,7 +97,7 @@ The two kinds of step do not undo each other: half of one and a half is three qu
 - A step that would take a number out of its range changes nothing, and the rest of the proposal stands. The same goes for a parameter that is switched off.
 - The stash credit starts at the whole block reward: as much stash as hashes. From there it goes either way. Raised once, a block credits one and a half stash for every hash it mints; halved once, half a stash. The hashes a block pays are not touched by any of this.
 - The four amounts have no ceiling of their own. "And up" ends only where the chain can no longer state the number, at 2^128 - 1. The limits that are left on the other numbers each have a reason: a period is at least one block, the block time has to fit in the header, and the block size has to leave room for a proposal and stay within what nodes pass around.
-- The fee split is a ratio, miners : pot. It starts at 1 : 1, half each. Raising `miners` by half makes it 3 : 2, three fifths to miners. Halving it makes it 1 : 2, one third.
+- The fee split is a ratio, miners : buyback. It starts at 1 : 1, half each. Raising `miners` by half makes it 3 : 2, three fifths to miners. Halving it makes it 1 : 2, one third.
 - The block time is the gap between blocks that the difficulty steers toward. Each block's header states the block time it was mined for (see [What the hardware insists on](#what-the-hardware-insists-on)), so a chain of headers can be checked without the ledger; the ledger then confirms every header stated the right one. Periods counted in blocks, such as the lead period, get shorter or longer in minutes with it.
 - The block size never falls below what an empty block and one transaction of the largest size need (4,499 bytes), so a proposal can always get into a block and raise it again. Above 32 MB a node refuses a block before looking at it, whatever governance says.
 
@@ -171,7 +171,7 @@ A block's body is matched to its header by the merkle root of its transactions. 
 
 The files in [web](web) are the whole site: no build step and nothing loaded from anywhere else. A node serves them itself, next to its API, so `http://127.0.0.1:8442/` is the site of the node you run.
 
-- **Wallet.** Three ways in: make a new key, open a key you have, or watch an address without any key. It shows the address, its hashes and stash and how long its rent is covered (or what it owes), and sends hashes. Amounts are in exahashes, cut to four digits, with every digit on hover. The rest is behind "More": the balances to the last hash, the rent in full, paying into the pot, and broadcasting a transaction signed elsewhere. A key is created and kept in the browser and signs there; the node only ever receives signed transactions. The site asks before it removes a key or puts anything else in its place. A key from the site and a `wallet.json` from the command line are the same thing, and each opens in the other.
+- **Wallet.** Three ways in: make a new key, open a key you have, or watch an address without any key. It shows the address, its hashes and stash and how long its rent is covered (or what it owes), and sends hashes. Amounts are in exahashes, cut to four digits, with every digit on hover. The rest is behind "More": the balances to the last hash, the rent in full, paying into the buyback, and broadcasting a transaction signed elsewhere. A key is created and kept in the browser and signs there; the node only ever receives signed transactions. The site asks before it removes a key or puts anything else in its place. A key from the site and a `wallet.json` from the command line are the same thing, and each opens in the other.
 - **Governance.** The proposal under consideration with its two markets, the competition, forms to enter a proposal, back one, bid and offer, and what past proposals decided.
 - **Explorer.** Recent blocks, any block with its transactions, any address, and the transactions waiting for a block.
 - **Mine.** The pool address and username to put in a miner, the difficulty and what a block pays.
@@ -184,7 +184,7 @@ For hashes and stash that should never have their key on a computer that is onli
 
 - **The cold signer** is [web/cold.html](web/cold.html), linked from the site as "cold signer". It is one file with everything inside it, it works with no network, and its own policy forbids it any connection. Save it and open the saved file on a computer that is offline.
 - **The key is a passphrase.** The cold signer's key is SHA-256 of the passphrase's UTF-8 text, exactly as typed: capitals, spaces and every character count. Typing the passphrase shows the address. Nothing is stored; the same passphrase gives the same key every time. Anyone who guesses the passphrase has the key, so it has to be long and unguessable.
-- **Watch only.** Give the site's wallet that address under "Watch only". It then shows the balances like any wallet, and everything it can do (send, pay into the pot, propose, back, bid, offer) opens a request instead of signing.
+- **Watch only.** Give the site's wallet that address under "Watch only". It then shows the balances like any wallet, and everything it can do (send, pay into the buyback, propose, back, bid, offer) opens a request instead of signing.
 - **Signing.** Paste the request into the cold signer. It shows in words exactly what the transaction does, and signs only a request written for its own address. Paste the signed transaction back into the site, which broadcasts it. "Broadcast", under "More" in the wallet, takes any signed transaction.
 
 What travels between the two ([web/lib/offline.js](web/lib/offline.js)):
@@ -265,9 +265,9 @@ What has been verified: header hashing against Bitcoin's genesis block and block
 | Role | reference currency, medium of exchange | store of value |
 | Created by | mining: one per expected hash | mining: credited with the block reward, the same amount unless proposals have changed it; and winning mints |
 | Changes hands by | transfers, and the two markets of a proposal | the two markets of a proposal only: holders offer, buyers bid |
-| Destroyed by | instructions that burn, and whatever a proposal's fee does not spend buying stash | the fee: what it buys is burned |
+| Destroyed by | instructions that burn, and whatever the buyback does not spend buying stash | the buyback: what it buys is burned |
 
-Rent and fees destroy nothing by themselves. Rent and the pot's part of every fee collect in the pot, which becomes part of the next proposal's fee.
+Rent and fees destroy nothing by themselves. Rent and the buyback's part of every fee collect in the buyback, where they wait for the next proposal that is taken up.
 
 Amounts are written in exahashes (EH). One exahash is 10^18 hashes, the unit hashrate is counted in: a rig doing 100 TH/s for a day has done 8.64 EH, and earns as much. Stash is written at the same scale and has no prefix: one stash is 10^18 of the units the chain counts, so a block that mints 1 EH credits 1 stash to begin with. The site, the cold signer and the command line all show amounts this way and take them this way: `1.5` is 1.5 EH, or 1.5 stash, and eighteen decimal places reach a single hash. The chain itself counts in single hashes, and so does everything a program reads: a transaction, the API, a proof.
 
@@ -276,7 +276,7 @@ Amounts are written in exahashes (EH). One exahash is 10^18 hashes, the unit has
 The ledger is account-based, not UTXO: each account id maps to its level (which gives its hashes), its stash, a nonce and the block it was created in.
 
 - **Transactions** are committed the way Bitcoin does it: the header's merkle root covers the coinbase and every transaction. That is what miners hash.
-- **State** is committed by a sparse Merkle tree over everything in the ledger: every account, the competing proposals and who backs them, the proposal under consideration with every order in its two markets, and the ledger totals (supply, the rent charged so far, the pot, the governed parameters).
+- **State** is committed by a sparse Merkle tree over everything in the ledger: every account, the competing proposals and who backs them, the proposal under consideration with every order in its two markets, and the ledger totals (supply, the rent charged so far, the buyback, the governed parameters).
 - **Where the root lives:** in a second output of each block's coinbase, the way Bitcoin carries its witness commitment. The 80-byte header keeps Bitcoin's layout.
 - **Which state:** each block carries the root of the state it produces, the miner's own reward included. A block whose root does not match is rejected.
 
@@ -322,26 +322,26 @@ node src/cli.js offer 1 nonmint --stash 10      # sell 10 stash at this price if
 node src/cli.js proposal 1
 ```
 
-`--price` is hashes per stash. The proposal mints `raise / price` stash if its mint wins. `--pay` and `--burn` together must account for the whole raise. `--pay` can be given up to 32 times. `--memo` attaches 32 bytes to the proposal, written as 64 hex characters, as it does to a payment into the pot.
+`--price` is hashes per stash. The proposal mints `raise / price` stash if its mint wins. `--pay` and `--burn` together must account for the whole raise. `--pay` can be given up to 32 times. `--memo` attaches 32 bytes to the proposal, written as 64 hex characters, as it does to a payment into the buyback.
 
 Rules this version adds where the description above is silent. They live in [src/consensus.js](src/consensus.js):
 
 - Bids are stated in stash wanted and lock the hashes needed to pay for it. `--hashes` converts for you.
-- An auction fills when its bids cover its whole sell side. The fee counts as a bid. A sell side with nothing on it is covered by no bids at all, so a non-mint market that holders have offered nothing into is filled.
+- An auction fills when its bids cover its whole sell side. The buyback counts as a bid. A sell side with nothing on it is covered by no bids at all, so a non-mint market that holders have offered nothing into is filled.
 - When the competition is full, the proposal that gives way to a better-backed newcomer is the least backed one, and of several equally backed the newest. It leaves the way every loser of the competition does, with its backing returned in full.
 - The two markets say only what the people trading in them say. A proposer who holds stash can offer some into non-mint, cover the mint alone, and so pass their own proposal if nobody else places an order during the stability window. One order from any holder stops that: an offer into the mint, or a bid in non-mint. And since a flip restarts the window and a proposal has no expiry, one small order per window keeps a proposal open for as long as nobody trades against it. Somebody who holds stash has to be watching.
 - Backing and orders cannot be withdrawn or cancelled. Orders stay locked until the proposal is decided, then everything unused is returned.
 - The same hashes or stash back your orders in both auctions, because only one auction can settle.
-- "Neither market is filled" is treated like the other two outcomes: once it has held through the stability window, the proposal closes and nothing happens. Orders are refunded, and the fee is burned.
+- "Neither market is filled" is treated like the other two outcomes: once it has held through the stability window, the proposal closes and nothing happens. Orders are refunded, and the buyback is burned.
 - On a tie in backing, the current leader keeps the lead.
 - Outcomes are judged once per block. Rounding always goes against the trader by less than one hash per order and the difference is burned.
 - Backing, bids and offers are signed for one specific proposal, so they can never land on a different one. The command line takes care of this.
 - Whether a signature counts is settled by the chain's own rules where Ed25519 libraries differ: the public key and the signature's point must be written in canonical form, neither may be one of the curve's eight points of small order, and the signature's number must be below the order of the group. Nodes on different builds of Node.js therefore agree on every transaction.
-- A transaction must pay at least the minimum fee, or it is not accepted, and a new proposal needs a minimum backing. Like the rent, both are fractions of the block reward. Unless you pass `--fee`, the command line pays twice the minimum fee, and it works that minimum out itself from the latest block: from the work its header shows and the ledger totals it commits to, not from what the node says the minimum is. A minimum above a whole block reward it does not pay unasked: it says what the fee would be and leaves it to `--fee`.
+- A transaction must pay at least the minimum fee, or it is not accepted, and a new proposal needs a minimum backing. The minimum backing is a fraction of the block reward, like the rent. The minimum fee is not: it is an amount of hashes in its own right, 0.03 EH to begin with, which was about one US cent of hashing at what rented hashrate cost when the chain began. It does not move with the hashrate, only when a proposal moves it. Unless you pass `--fee`, the command line pays exactly the minimum fee, and it works that minimum out itself: from its own starting amount and the steps the latest block's ledger totals record, not from what the node says the minimum is. A minimum of more than ten times what the chain started with it does not pay unasked: it says what the fee would be and leaves it to `--fee`.
 - The command line signs for this chain only. It works out the chain's first block from its own parameters and gives a node on any other chain nothing. It does believe its node about what a proposal says and about which of your transactions are waiting, so point `--api` at a node you run or trust.
 - An amount is typed in exahashes, as digits with a point for decimals: `2`, `0.5`, `0.000001`. A comma is refused and not guessed at: read as setting thousands apart, the one in `0,006` would turn six thousandths into six. A letter after the number is refused as well. So is a word or an option a command does not know.
 - The minimum fee is the same for every transaction, whatever its size: a proposal with 32 payments pays no more than a transfer. Size counts in two other places. No transaction may be longer than 4,096 bytes, and a block takes waiting transactions in the order they arrived until it is full.
-- The whole fee of a transaction is split between the miner and the pot, not only the minimum. If it does not divide evenly, the odd hash goes to the pot.
+- The whole fee of a transaction is split between the miner and the buyback, not only the minimum. If it does not divide evenly, the odd hash goes to the buyback.
 - The stash a block credits is counted on its reward only. The miner's part of the fees is hashes that already existed, and brings no stash.
 - Every governed number moves the same way: a proposal halves it or raises it by half, and cannot name a value. The block a step locks in at still runs on the old number; the next block uses the new one.
 - A header that states another block time than the ledger has set is refused when its block is checked, like one that commits to the wrong ledger state.
@@ -365,11 +365,11 @@ Starting values of the nine numbers proposals can halve or raise by half:
 | Block size | at most 100,000 bytes: about 600 transfers a block. That is the room Bitcoin began with, a megabyte per ten minutes, at a block a minute |
 | Stash credited to a block's miner | the whole block reward: as much stash as hashes |
 | Rent per account per block | 1 / 2^30 of a block reward (a year costs about 1/2,000 of one) |
-| Minimum fee per transaction | 1 millionth of a block reward |
+| Minimum fee per transaction | 0.03 EH, whatever the block reward |
 | Minimum backing for a new proposal | 1% of a block reward |
 | Lead period (blocks the best-backed proposal must lead) | 360, about 6 hours |
 | Stability window (shortest the two markets can run) | 360 blocks, about 6 hours |
-| Fee split, miners : buyback pot | 1 : 1 |
+| Fee split, miners : buyback | 1 : 1 |
 
 An amount is never less than 1 hash.
 
@@ -389,7 +389,7 @@ GET  /peers               connected nodes
 GET  /proof/<address>     balances as of the tip (or proof that the address has no account), with the proof
 ```
 
-`/status` includes what the next block credits its miner in hashes and in stash, the rent per block, the fee split, the pot, the block time and block size in force, how many times each parameter has been raised by half and halved, how many nodes are connected, and whether this node is still catching up. `/account` includes the block the account was created in, which a transaction must name, and how many blocks of rent its hashes cover. `/block` lists the block's transactions with their fields; a pot transaction shows its `amount` and its `memo` (64 hex characters, or `null`).
+`/status` includes what the next block credits its miner in hashes and in stash, the rent per block, the fee split, the buyback, the block time and block size in force, how many times each parameter has been raised by half and halved, how many nodes are connected, and whether this node is still catching up. `/account` includes the block the account was created in, which a transaction must name, and how many blocks of rent its hashes cover. `/block` lists the block's transactions with their fields; a buyback transaction shows its `amount` and its `memo` (64 hex characters, or `null`).
 
 A proposal's status is `competing`, `dropped` (lost the competition, backing returned), `open` (under consideration), or `minted` / `rejected` / `unfilled` (neither market filled) once decided.
 
@@ -400,7 +400,7 @@ Blocks are stored in `data/blocks.dat`, one checksummed record per block. Only f
 | File | What it holds |
 |---|---|
 | [src/pow.js](src/pow.js) | Bitcoin header, compact targets, work, difficulty adjustment |
-| [src/consensus.js](src/consensus.js) | balances, block reward and the miner's stash credit, rent and deletion, the fee split and the pot, the competition, the two auctions, the fee, the governed parameters |
+| [src/consensus.js](src/consensus.js) | balances, block reward and the miner's stash credit, rent and deletion, the fee split and the buyback, the competition, the two auctions, the governed parameters |
 | [src/statetree.js](src/statetree.js), [src/proof.js](src/proof.js) | the sparse Merkle state tree, balance proofs and their verification |
 | [src/chain.js](src/chain.js) | the tree of blocks, which branch is the chain, switching branches, block validation, storage, mempool |
 | [src/p2p.js](src/p2p.js) | talking to other nodes: handshake, catching up, passing on blocks and transactions |

@@ -1,5 +1,7 @@
 /* hashstash. Ember orange is hashes (the hexagon), crystal blue is stash (the sphere);
-   green is the mint market, violet the non-mint market. The orange and the blue are taken
+   and they are the only two colours: the mint market is blue, because it makes stash, and
+   the non-mint market orange, because there the hashes stay hashes. What is undecided or
+   neither is grey, and red is kept for errors. The orange and the blue are taken
    from the pictures: the glowing liquid from its bright cells down to its ember, and the
    crystal spheres from their glints down to their sapphire. Each has a light end, the tone
    that text is set in, and a deep end; nothing else in this file names an orange or a blue. */
@@ -17,8 +19,8 @@
   --stash-light: #a8d4ff;
   --stash: #5a9fff;
   --stash-deep: #1f6fe6;
-  --mint: #6fe3bf;
-  --nonmint: #bd9bff;
+  --mint: var(--stash);
+  --nonmint: var(--hash);
   --error: #ff9aa5;
   --radius: 20px;
   --mono: 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace;
@@ -231,7 +233,7 @@ nav a.here {
 
 .dot.live {
   background: var(--mint);
-  box-shadow: 0 0 0 0 rgba(111, 227, 191, 0.6);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--mint) 60%, transparent);
   animation: pulse 2s infinite;
 }
 
@@ -241,11 +243,11 @@ nav a.here {
 
 @keyframes pulse {
   70% {
-    box-shadow: 0 0 0 9px rgba(111, 227, 191, 0);
+    box-shadow: 0 0 0 9px color-mix(in srgb, var(--mint) 0%, transparent);
   }
 
   100% {
-    box-shadow: 0 0 0 0 rgba(111, 227, 191, 0);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--mint) 0%, transparent);
   }
 }
 
@@ -330,6 +332,12 @@ main {
 
 .card.stash {
   --edge: var(--stash-deep);
+}
+
+/* A market's card carries its colour on its edge, heading, bar and pills; what is written in it is plain. */
+.card.mint,
+.card.nonmint {
+  color: var(--text);
 }
 
 .card.mint {
@@ -523,7 +531,7 @@ main {
   counter-reset: step;
   display: grid;
   gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
 }
 
 .steps > div {
@@ -684,6 +692,11 @@ main {
   color: var(--stash);
   border-color: color-mix(in srgb, var(--stash-deep) 60%, transparent);
   background: color-mix(in srgb, var(--stash-deep) 12%, transparent);
+}
+
+.pill.live {
+  color: var(--text);
+  border-color: var(--line-strong);
 }
 
 .pill.mint {
@@ -875,8 +888,8 @@ textarea.mono {
 }
 
 .message.ok {
-  border-color: rgba(111, 227, 191, 0.4);
-  background: rgba(111, 227, 191, 0.08);
+  border-color: color-mix(in srgb, var(--mint) 40%, transparent);
+  background: color-mix(in srgb, var(--mint) 8%, transparent);
   color: var(--mint);
 }
 
@@ -1002,13 +1015,17 @@ dl.facts dd {
 }
 
 .bar.mint > span {
-  background: linear-gradient(90deg, rgba(111, 227, 191, 0.5), var(--mint));
-  box-shadow: 0 0 14px rgba(111, 227, 191, 0.7);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--mint) 50%, transparent), var(--mint));
+  box-shadow: 0 0 14px color-mix(in srgb, var(--mint) 70%, transparent);
 }
 
 .bar.nonmint > span {
-  background: linear-gradient(90deg, rgba(189, 155, 255, 0.5), var(--nonmint));
-  box-shadow: 0 0 14px rgba(189, 155, 255, 0.7);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--nonmint) 50%, transparent), var(--nonmint));
+  box-shadow: 0 0 14px color-mix(in srgb, var(--nonmint) 70%, transparent);
+}
+
+.bar.none > span {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--muted) 45%, transparent), var(--muted));
 }
 
 .bar.hash > span {
@@ -1141,6 +1158,15 @@ details.section > .small {
   }
 }
 
+p.small {
+  font-size: 13px;
+}
+
+.param .label .help,
+.row > .help {
+  margin-left: 0;
+}
+
 /* The question mark beside a name, and the explanation it puts up. */
 .help {
   display: inline-grid;
@@ -1148,6 +1174,8 @@ details.section > .small {
   width: 15px;
   height: 15px;
   flex: none;
+  margin-left: 7px;
+  vertical-align: 0.12em;
   border: 1px solid var(--line-strong);
   border-radius: 50%;
   color: var(--muted);

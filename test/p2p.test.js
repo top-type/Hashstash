@@ -20,7 +20,7 @@ const OVERRIDES = {
   leadPeriod: 1,
   stabilityWindow: 2,
   rentDivisor: 64,
-  txFeeDivisor: 128,
+  minFee: 2n,
 };
 const PARAMS = scaled(OVERRIDES);
 const FAR = () => PARAMS.genesisTime + 10_000_000;

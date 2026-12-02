@@ -1137,7 +1137,7 @@ export class Chain extends EventEmitter {
 function minerRoot(base, pending, id) {
   const { record, repaid } = rewardEffect(base, id, pending);
   let tree = smtUpdate(base.tree, keyPath(accountKey(id)), sha256(accountValue(record)));
-  // A miner who owed rent pays it out of the reward, and that part is in the pot.
-  if (repaid > 0n) tree = smtUpdate(tree, totalsPath(), sha256(encodeTotals({ ...base, pot: base.pot + repaid })));
+  // A miner who owed rent pays it out of the reward, and that part is in the buyback.
+  if (repaid > 0n) tree = smtUpdate(tree, totalsPath(), sha256(encodeTotals({ ...base, buyback: base.buyback + repaid })));
   return hashOf(tree);
 }

@@ -42,7 +42,7 @@ Wallet
                                 behind it, to compare with a second source.
   send ADDR AMOUNT              send hashes. Stash cannot be sent: it changes hands
                                 only in a proposal's two auctions.
-  pot AMOUNT                    pay hashes straight into the buyback pot. All of the
+  buyback AMOUNT                pay hashes straight into the buyback. All of the
                                 amount goes there.
       --memo HEX                attach a memo: exactly 32 bytes, as 64 hex characters.
                                 The chain records it and does nothing with it.
@@ -55,7 +55,7 @@ Governance: the competition
   propose --raise N --price P   enter a proposal (or give --mint STASH instead of --price)
       --pay ADDR:AMOUNT         pay raised hashes to an address (repeatable)
       --burn AMOUNT             burn raised hashes; pay + burn must equal the raise
-      --memo HEX                attach a memo, as on a payment into the pot
+      --memo HEX                attach a memo, as on a payment into the buyback
       --up NAME                 also raise a parameter by half if the mint locks in (repeatable)
       --halve NAME              or halve one. NAME is one of:
                                   rent       rent every account pays per block
@@ -64,13 +64,13 @@ Governance: the competition
                                   lead       blocks a proposal must lead to be taken up
                                   window     blocks a leading outcome must hold to lock in
                                   miners     the miners' part of every transaction fee,
-                                             against the buyback pot's part
+                                             against the buyback's part
                                   stash      stash a block credits its miner; it starts
                                              equal to the reward in hashes
                                   blocktime  seconds between blocks
                                   blocksize  the most bytes a block may have
       --backing N               what you back it with. If it is taken under
-                                consideration, its backing and the pot become its fee.
+                                consideration, its backing joins the buyback for good.
   back ID --hashes N            put more hashes behind a competing proposal
 
 Governance: the proposal under consideration
@@ -94,10 +94,11 @@ Common options
                                 you run or trust: it is believed about what a proposal
                                 says and about which of your transactions are waiting.
   --wallet FILE                 wallet file (default ./wallet.json)
-  --fee N                       transaction fee. Default: twice the smallest fee
-                                the latest block allows, worked out here from that block
-                                and the work behind it, not taken from the node's word.
-                                It is split between the miner and the buyback pot.
+  --fee N                       transaction fee. Default: the smallest fee the latest
+                                block allows, worked out here from what the chain started
+                                with and the steps that block's ledger totals record, not
+                                taken from the node's word. It is split between the miner
+                                and the buyback.
 
 Hashes are written in exahashes (EH). One exahash is 10^18 hashes, the unit hashrate is
 counted in: 100 TH/s for a day is 8.64 EH. Stash is written in stash, at the same scale.
@@ -117,7 +118,7 @@ const COMMANDS = {
   balance: [1, []],
   proof: [1, []],
   send: [2, ['asset']],
-  pot: [1, ['memo']],
+  buyback: [1, ['memo']],
   propose: [0, ['raise', 'price', 'mint', 'pay', 'burn', 'up', 'halve', 'backing', 'memo']],
   back: [1, ['hashes']],
   bid: [2, ['stash', 'hashes']],
@@ -159,6 +160,18 @@ const opt = (name, fallback) => (args.flags.has(name) ? args.flags.get(name).at(
 const opts = (name) => args.flags.get(name) ?? [];
 // An amount as it is printed: in exahashes, to the last hash. "EH" follows hashes, "stash" follows stash.
 const fmt = (value) => exa(value);
+/**
+ * The fee paid when none is named: the smallest the latest block allows. More than ten
+ * times what the chain started with is not paid without being told to. How far proposals
+ * have moved the fee is the node's word: it stands in a ledger nobody here has checked
+ * block by block.
+ */
+export function unaskedFee(least, params) {
+  if (least > 10n * params.minFee) {
+    throw new Error(`the smallest fee the latest block allows works out at ${fmt(least)} EH, more than ten times what the chain started with. To pay it, say so: --fee ${fmt(least)}`);
+  }
+  return least;
+}
 // A number that is not an amount: how many blocks, how many bytes.
 const num = (value) => {
   const n = BigInt(value);
@@ -261,24 +274,15 @@ function main(params) {
     let fee;
     if (opt('fee') !== undefined) fee = parseAmount(opt('fee'));
     else {
-      // Without --fee, pay twice the smallest fee the latest block allowed, so the
-      // transaction stays valid if difficulty (and with it the minimum) rises before the
-      // next block. Whatever is paid is split between the miner and the pot.
-      // The minimum is worked out here, from the block's header and the ledger totals the
-      // block commits to. The smallest fee is a fraction of the block reward, and the
-      // reward is the work the header shows was done: a node cannot talk the fee up
-      // without doing that much work.
+      // Without --fee, pay the smallest fee the latest block allows. Whatever is paid is
+      // split between the miner and the buyback. The minimum is worked out here: it is
+      // the amount this program's own parameters start from, moved by the steps the ledger
+      // totals record, which the block commits to.
       const { verifyBalanceProof } = await import('./proof.js');
       const { minimumFee } = await import('./consensus.js');
       const latest = verifyBalanceProof(await api(`/proof/${address}`), params, address);
       const least = minimumFee({ steps: latest.steps }, latest.work, params);
-      // A minimum of more than a whole block reward is not paid without being told to. The
-      // reward is what the header's work vouches for; how far proposals have moved the fee
-      // is the node's word (it stands in a ledger nobody here has checked block by block).
-      if (least > latest.work) {
-        throw new Error(`the smallest fee the latest block allows works out at ${fmt(least)} EH, more than a block reward. To pay it, say so: --fee ${fmt(least * 2n)}`);
-      }
-      fee = 2n * least;
+      fee = unaskedFee(least, params);
     }
     // A transaction names the block its account was created in: if the account runs out
     // of rent and the address is funded again later, this signature is no use there.
@@ -339,7 +343,7 @@ function main(params) {
       say(`  nodes      listening on ${node.p2p.host}:${node.p2p.port}${opts('peer').length ? `, connecting to ${opts('peer').join(', ')}` : ''}`);
       say(`  reward     ${fmt(chain.next.reward)} EH and ${fmt(chain.stashReward())} stash to the miner of the next block`);
       say(`  governance one proposal at a time: ${leadPeriod(chain.state, params)} blocks in the lead, then at least ${stabilityWindow(chain.state, params)} blocks of trading`);
-      say(`  rent       ${chain.rent() > 0n ? `${fmt(chain.rent())} EH per account per block; the pot holds ${fmt(chain.state.pot)} EH` : 'off'}`);
+      say(`  rent       ${chain.rent() > 0n ? `${fmt(chain.rent())} EH per account per block; the buyback holds ${fmt(chain.state.buyback)} EH` : 'off'}`);
       say('Waiting for miners. Stop with Ctrl+C.');
       chain.on('block', (b) => {
         const notes = [];
@@ -347,7 +351,7 @@ function main(params) {
         const active = chain.state.active;
         if (b.deleted) notes.push(`${b.deleted} account(s) could not pay the rent and were deleted`);
         if (active && active.takenUp === b.height) {
-          notes.push(`proposal ${active.id} taken under consideration, fee ${fmt(active.fee)} EH${active.pot > 0n ? ` (${fmt(active.pot)} EH of it from the pot)` : ''}`);
+          notes.push(`proposal ${active.id} taken under consideration with a buyback of ${fmt(active.buyback)} EH${active.collected > 0n ? ` (${fmt(active.collected)} EH of it collected before, the rest its backing)` : ''}`);
           // Nobody can place an order before the proposal is taken up, so every order in its books right now is a forced sale.
           if (active.locks.size) notes.push(`${fmt(active.totals.offerNonmint)} stash of ${active.locks.size} account(s) that owe rent put up for sale to cover it`);
         }
@@ -475,12 +479,12 @@ function main(params) {
       say(`transaction ${id} (waiting for the next block)`);
     },
 
-    async pot() {
+    async buyback() {
       const [amount] = rest;
-      if (!amount) throw new Error('usage: pot AMOUNT [--memo HEX]');
+      if (!amount) throw new Error('usage: buyback AMOUNT [--memo HEX]');
       const memo = memoOption();
-      const id = await submit({ type: 'pot', amount: parseAmount(amount), memo });
-      say(`paid ${fmt(parseAmount(amount))} EH into the pot${memo ? `, with memo ${memo}` : ''}`);
+      const id = await submit({ type: 'buyback', amount: parseAmount(amount), memo });
+      say(`paid ${fmt(parseAmount(amount))} EH into the buyback${memo ? `, with memo ${memo}` : ''}`);
       say(`transaction ${id} (waiting for the next block)`);
     },
 
@@ -613,13 +617,13 @@ function main(params) {
       say(`minimums    fee ${fmt(s.minimums.fee)} EH per transaction, backing ${fmt(s.minimums.backing)} EH for a new proposal`);
       const weights = [BigInt(s.feeSplit.miners), BigInt(s.feeSplit.buyback)];
       const percent = (weight) => `${Number((weight * 1000n) / (weights[0] + weights[1])) / 10}%`;
-      say(`fee split   miners ${weights[0]} : ${weights[1]} buyback pot (${percent(weights[0])} / ${percent(weights[1])} of every transaction fee)`);
+      say(`fee split   miners ${weights[0]} : ${weights[1]} buyback (${percent(weights[0])} / ${percent(weights[1])} of every transaction fee)`);
       if (BigInt(s.rent.perBlock) > 0n) {
         const owing = s.rent.owing > 0 ? `, ${s.rent.owing} of them out of hashes and owing it` : '';
         say(`rent        ${fmt(s.rent.perBlock)} EH per account per block, ${s.rent.accounts} account(s)${owing}`);
       }
       else say('rent        off');
-      say(`pot         ${fmt(s.pot)} EH of fees and rent: part of the next proposal's fee, to buy and burn stash`);
+      say(`buyback     ${fmt(s.buyback)} EH of fees and rent, waiting for the next proposal: it buys stash and burns it`);
       const moved = Object.entries(s.steps).filter(([, k]) => k.up !== 0 || k.halve !== 0);
       if (moved.length) {
         say(`changed     ${moved.map(([name, k]) => `${PARAMETER[name]} x${stepFactor(k)}`).join(', ')} (by proposals, from the starting values)`);
@@ -637,7 +641,7 @@ function main(params) {
       if (BigInt(b.rent) > 0n) say(`  rent        ${fmt(b.rent)} EH per account${b.accountsDeleted ? `; ${b.accountsDeleted} account(s) could not pay and were deleted` : ''}`);
       if (b.stateRoot) say(`  state root  ${b.stateRoot}`);
       for (const tx of b.txs) {
-        const paid = tx.type === 'pot' ? `: ${fmt(tx.amount)} EH into the pot${tx.memo ? `, memo ${tx.memo}` : ''}` : '';
+        const paid = tx.type === 'buyback' ? `: ${fmt(tx.amount)} EH into the buyback${tx.memo ? `, memo ${tx.memo}` : ''}` : '';
         say(`  tx ${tx.id.slice(0, 16)}... ${tx.type} from ${tx.from}${paid}`);
       }
     },
@@ -670,15 +674,15 @@ function main(params) {
       say(`  backed with ${fmt(p.backing)} EH${p.leading ? `, leading since block ${p.leadingSince}` : ''}`);
       return;
     }
-    const fromPot = BigInt(p.pot) > 0n ? ` (${fmt(p.pot)} EH of it from the pot)` : '';
-    say(`  fee ${fmt(p.fee)} EH${fromPot}: bids for ${fmt(p.feeBidsFor)} stash in both auctions; what it buys is burned, and so is what it does not spend`);
+    const collected = BigInt(p.collected) > 0n ? ` (${fmt(p.collected)} EH of it collected before this proposal)` : '';
+    say(`  buyback ${fmt(p.buyback)} EH${collected}: bids for ${fmt(p.buybackBidsFor)} stash in both auctions; what it buys is burned, and so is what it does not spend`);
     say(`  mint auction      ${fmt(p.mintAuction.bids)} stash bid for ${fmt(p.mintAuction.forSale)} stash on sale (${fmt(p.mintAuction.offeredByHolders)} stash from holders): ${p.mintAuction.filled ? 'filled' : 'not filled'}`);
     say(`  non-mint auction  ${fmt(p.nonmintAuction.bids)} stash bid for ${fmt(p.nonmintAuction.offeredByHolders)} stash offered: ${p.nonmintAuction.filled ? 'filled' : 'not filled'}`);
     if (p.status === 'open') {
       if (p.leader === 'none') say(`  neither market is filled since block ${p.leaderSince}; closes with nothing happening at block ${p.locksInAt} unless that changes`);
       else say(`  ${p.leader === 'mint' ? 'mint' : 'non-mint'} is leading since block ${p.leaderSince}; locks in at block ${p.locksInAt} unless it flips`);
     } else {
-      say(`  resolved at block ${p.resolved}: ${fmt(p.result.stashSold)} stash sold, ${fmt(p.result.stashMinted)} stash minted, ${fmt(p.result.stashBurned)} stash bought by the fee and burned`);
+      say(`  resolved at block ${p.resolved}: ${fmt(p.result.stashSold)} stash sold, ${fmt(p.result.stashMinted)} stash minted, ${fmt(p.result.stashBurned)} stash bought by the buyback and burned`);
       for (const step of p.result.steps) say(`  ${stepText(step)}: ${step.applied ? 'done' : 'not possible, nothing changed'}`);
     }
   }

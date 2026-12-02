@@ -19,8 +19,8 @@ const KEY = '77'.repeat(32);
 
 const SAMPLES = [
   { type: 'transfer', nonce: 0, born: 3, fee: 52n, to: other('bob'), amount: 123456789012345678901234567890n },
-  { type: 'pot', nonce: 1, born: 3, fee: 9n, amount: 1234n, memo: null },
-  { type: 'pot', nonce: 2, born: 3, fee: 9n, amount: 1n, memo: 'ab'.repeat(32) },
+  { type: 'buyback', nonce: 1, born: 3, fee: 9n, amount: 1234n, memo: null },
+  { type: 'buyback', nonce: 2, born: 3, fee: 9n, amount: 1n, memo: 'ab'.repeat(32) },
   {
     type: 'propose',
     nonce: 3,
@@ -97,7 +97,7 @@ test('a request reads back as what was written, and says what it does in words',
   // Hashes are shown in exahashes (EH) and stash in stash, to the last unit: a request
   // carries them as whole numbers of single hashes, and the signer writes them as people read them.
   assert.deepEqual(words(SAMPLES[0]), [`Send 123456789012.34567890123456789 EH to ${encodeAddress('hash', other('bob'))}`]);
-  assert.deepEqual(words(SAMPLES[2]), [`Pay 0.000000000000000001 EH into the pot, with the memo ${'ab'.repeat(32)}`]);
+  assert.deepEqual(words(SAMPLES[2]), [`Pay 0.000000000000000001 EH into the buyback, with the memo ${'ab'.repeat(32)}`]);
   assert.deepEqual(words(SAMPLES[3]), [
     'Enter a proposal: raise 0.0000000000001 EH by minting 0.00000000000005 stash, 2 hashes per stash',
     `If the mint wins, pay ${eh(35000)} EH to ${encodeAddress('hash', other('carol'))}`,

@@ -12,7 +12,7 @@ const SMALL = {
   leadPeriod: 6,
   stabilityWindow: 6,
   rentDivisor: 65_536, // one block reward keeps an account for about 65 thousand blocks
-  txFeeDivisor: 65_536, // a transaction pays at least what an account pays in rent for one block
+  minFee: 1n, // a transaction pays at least one hash, which is what an account pays in rent for one block
   minBackingDivisor: 0, // off: any backing of at least 1 hash will do
   startDifficulty: 0.0001,
 };

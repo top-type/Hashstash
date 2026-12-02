@@ -1,7 +1,7 @@
 // Read-only HTTP JSON API plus one write endpoint (POST /tx) for signed transactions.
 // Amounts are JSON strings because they do not fit in a JavaScript number.
 //
-//   GET  /status              chain, supply, rent, the pot, governance and mining overview
+//   GET  /status              chain, supply, rent, the buyback, governance and mining overview
 //   GET  /account/<address>   balances, rent, next nonce, amounts backing or locked in proposals
 //   GET  /block/<n|latest>    one block (also accepts a block hash)
 //   GET  /blocks              summaries of recent blocks, newest first  ?limit=20  ?before=<height>
@@ -271,11 +271,11 @@ export class ApiServer {
         accounts: state.accounts.size,
         owing: state.outOfHashes, // of those, accounts kept for their stash that are out of hashes and owe their rent
       },
-      // Every transaction fee is divided between the miner and the pot by these two weights.
+      // Every transaction fee is divided between the miner and the buyback by these two weights.
       feeSplit: feeSplit(state, params),
-      // The pot's part of fees, and all rent, collected since the last proposal was taken up.
+      // The buyback's part of fees, and all rent, collected since the last proposal was taken up.
       // It becomes part of the next one's fee: what that buys is burned, and so is the rest.
-      pot: state.pot,
+      buyback: state.buyback,
       // How many times proposals have raised each governed parameter by half, and how many times halved it.
       steps: state.steps,
       stateRoot: toHex(chain.stateRoot), // commitment to the whole ledger as of the tip; the tip block's coinbase carries it
@@ -432,7 +432,7 @@ export class ApiServer {
   txView(tx) {
     const view = { id: toHex(tx.id), type: tx.type, from: this.address(tx.sender), nonce: tx.nonce, born: tx.born, fee: tx.fee };
     if (tx.type === 'transfer') Object.assign(view, { to: this.address(tx.to), amount: tx.amount });
-    else if (tx.type === 'pot') Object.assign(view, { amount: tx.amount, memo: tx.memo }); // memo: 64 hex characters, or null
+    else if (tx.type === 'buyback') Object.assign(view, { amount: tx.amount, memo: tx.memo }); // memo: 64 hex characters, or null
     else if (tx.type === 'propose') {
       Object.assign(view, {
         raise: tx.raise,
@@ -522,21 +522,21 @@ export class ApiServer {
 
     const live = standing(p);
     view.takenUp = p.takenUp;
-    // The fee: the backing it won with plus the pot it took up. It bids in both auctions.
-    // What it buys is burned, and what it does not spend is burned too.
-    view.fee = p.fee;
-    view.pot = p.pot; // how much of the fee came from the pot
-    view.feeBidsFor = p.feeStash; // stash the fee asks for in each auction
+    // The buyback: what had been collected, and the backing the proposal won with. It bids in
+    // both auctions. What it buys is burned, and what it does not spend is burned too.
+    view.buyback = p.buyback;
+    view.collected = p.collected; // how much of it was collected before; the rest is the backing
+    view.buybackBidsFor = p.buybackStash; // stash the buyback asks for in each auction
     view.mintAuction = {
       freshStash: p.mint,
       offeredByHolders: p.totals.offerMint,
       forSale: p.mint + p.totals.offerMint,
-      bids: p.totals.bidMint + p.feeStash,
+      bids: p.totals.bidMint + p.buybackStash,
       filled: live.mintFilled,
     };
     view.nonmintAuction = {
       offeredByHolders: p.totals.offerNonmint,
-      bids: p.totals.bidNonmint + p.feeStash,
+      bids: p.totals.bidNonmint + p.buybackStash,
       filled: live.nonmintFilled,
     };
     if (p.status === 'open') {

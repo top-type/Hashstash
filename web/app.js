@@ -21,12 +21,12 @@ const PARAMETERS = {
 };
 /** What each of them means, for the question mark beside it. */
 const MEANINGS = {
-  rent: 'What every account pays each block for being kept in the ledger. It goes into the pot. An account that cannot pay is deleted, unless it holds stash: then it owes the rent.',
-  fee: 'The least a transaction has to pay. Every fee is shared between the miner of the block and the pot.',
-  backing: 'The fewest hashes a new proposal has to be backed with. The backing of the proposal that is taken up is not returned: with the pot, it buys stash and burns it.',
+  rent: 'What every account pays each block for being kept in the ledger. It goes into the buyback. An account that cannot pay is deleted, unless it holds stash: then it owes the rent.',
+  fee: 'The least a transaction has to pay. Every fee is shared between the miner of the block and the buyback.',
+  backing: 'The fewest hashes a new proposal has to be backed with. The backing of the proposal that is taken up is not returned: it joins the buyback, which buys stash and burns it.',
   lead: 'How many blocks a proposal has to stay the best-backed one before it is taken up.',
   window: "How many blocks one outcome has to keep leading a proposal's two markets before it is final.",
-  miners: 'How every transaction fee is shared: this much to the miner of the block, against this much to the pot.',
+  miners: 'How every transaction fee is shared: this much to the miner of the block, against this much to the buyback.',
   stash: 'The stash a block credits its miner, next to the hashes it mints. This is how stash is first handed out.',
   blocktime: 'The seconds between blocks that the difficulty aims for.',
   blocksize: 'The most bytes a block may hold.',
@@ -97,8 +97,7 @@ const PICTURES = {
   stash: 'Two hands held together around one glowing blue sphere.',
   rig: 'A mining machine with two glowing fans. Glowing liquid pours from under it into a stone bowl.',
   pool: 'Hands pour glowing liquid from a stone bowl into a pool of clear water, and steam rises. In the water lies a row of balls: the first still glowing orange, the next going blue around a glowing heart, the last ones blue. Other hands lift a blue sphere out of the water.',
-  rent: 'Five stone bowls in a row, full of glowing liquid. A drop falls from each into a channel, and the channel pours into one big bowl.',
-  pot: 'A big stone bowl full of glowing liquid. A hand has let go of a blue sphere above it. Two that fell before are cracked and burning with blue flame.',
+  buyback: 'A big stone bowl full of glowing liquid. A hand has let go of a blue sphere above it. Two that fell before are cracked and burning with blue flame.',
 };
 /** One of them. Browsers keep a picture for a day, so the number goes up when pictures are replaced. */
 const picture = (name, wide = false) => h('img', { class: wide ? 'art wide' : 'art', src: `art/${name}.webp?v=7`, alt: PICTURES[name], loading: 'lazy' });
@@ -373,9 +372,9 @@ async function send(fields) {
   const status = await api('status');
   const account = await api(`account/${address}`);
   if (!account.exists) throw new Error('This address holds nothing yet, so there is no account to send from');
-  // Twice the current minimum, so the transaction stays valid if difficulty (and with it
-  // the minimum) rises before the next block.
-  const fee = fields.fee ?? BigInt(status.minimums.fee) * 2n;
+  // The smallest fee the chain takes. It is an amount of its own and does not move from
+  // block to block, so there is nothing to allow for.
+  const fee = fields.fee ?? BigInt(status.minimums.fee);
   const tx = { ...fields, fee, nonce: account.nextNonce, born: account.born };
   if (!app.key) return signElsewhere(makeRequest(tx, address, status.chainId), fee);
   const { id } = await api('tx', { hex: signTx(tx, app.key, status.chainId) });
@@ -451,12 +450,7 @@ function homeView(root) {
           h('div', { class: 'row' }, h('a', { class: 'button', href: '#/governance' }, 'Proposals')),
         ),
       ),
-      h(
-        'div',
-        { class: 'grid two' },
-        h('div', { class: 'card flat' }, picture('rent', true), h('div', { class: 'body' }, h('h2', null, 'Rent'), h('p', { class: 'muted' }, 'Every account pays a little every block.'))),
-        h('div', { class: 'card flat' }, picture('pot', true), h('div', { class: 'body' }, h('h2', null, 'The pot'), h('p', { class: 'muted' }, 'Rent and part of every fee. It buys stash and burns it.'))),
-      ),
+      h('section', { class: 'card flat' }, picture('buyback', true), h('div', { class: 'body' }, h('h2', null, 'The buyback'), h('p', { class: 'muted' }, 'Part of every fee collects here. It buys stash and burns it.'))),
     ),
   );
   return {
@@ -467,7 +461,7 @@ function homeView(root) {
         stats,
         stat('Hashes', hashes(s.hashes.circulating)),
         stat('Stash', stash(s.stash.supply)),
-        stat('Pot', hashes(s.pot)),
+        stat('Buyback', hashes(s.buyback)),
         stat('Proposals', g.underConsideration ? `#${g.underConsideration}` : full(g.competing), g.underConsideration ? 'under consideration' : 'competing'),
       );
     },
@@ -492,7 +486,7 @@ function txLine(tx) {
   const from = addressLink(tx.from);
   let what;
   if (tx.type === 'transfer') what = [from, ' sent ', hashes(tx.amount), ' to ', addressLink(tx.to)];
-  else if (tx.type === 'pot') what = [from, ' paid ', hashes(tx.amount), ' into the pot', tx.memo ? [' · ', h('code', null, memoText(tx.memo))] : null];
+  else if (tx.type === 'buyback') what = [from, ' paid ', hashes(tx.amount), ' into the buyback', tx.memo ? [' · ', h('code', null, memoText(tx.memo))] : null];
   else if (tx.type === 'propose') what = [from, ' proposed: raise ', hashes(tx.raise), ', mint ', stash(tx.mint), ', backed with ', hashes(tx.backing), tx.memo ? [' · ', h('code', null, memoText(tx.memo))] : null];
   else if (tx.type === 'back') what = [from, ' backed ', proposalLink(tx.proposal), ' with ', hashes(tx.amount)];
   else if (tx.type === 'bid') what = [from, ' bid for ', stash(tx.stash), ` in ${marketName(tx.auction)}, `, proposalLink(tx.proposal)];
@@ -729,7 +723,7 @@ const STATUS_TEXT = {
   unfilled: 'neither filled',
 };
 
-const statusPill = (p) => h('span', { class: `pill ${p.status === 'minted' ? 'mint' : p.status === 'rejected' ? 'nonmint' : p.status === 'competing' || p.status === 'open' ? 'hash' : ''}` }, STATUS_TEXT[p.status] ?? p.status);
+const statusPill = (p) => h('span', { class: `pill ${p.status === 'minted' ? 'mint' : p.status === 'rejected' ? 'nonmint' : p.status === 'competing' || p.status === 'open' ? 'live' : ''}` }, STATUS_TEXT[p.status] ?? p.status);
 
 function instructionText(p) {
   const parts = [];
@@ -749,21 +743,38 @@ function proposalTerms(p) {
   ]);
 }
 
+/** What the buyback is, for the question mark beside it. */
+const BUYBACK = 'Everything the buyback had collected from fees and rent, with this proposal’s backing added. It bids for stash in both markets. The stash it gets is burned, and so are the hashes it has left over.';
+
 function marketCard(side, p) {
   const a = side === 'mint' ? p.mintAuction : p.nonmintAuction;
   const forSale = BigInt(side === 'mint' ? a.forSale : a.offeredByHolders);
   const bids = BigInt(a.bids);
   const share = forSale === 0n ? (bids > 0n ? 100 : 0) : Math.min(100, Number((bids * 1000n) / forSale) / 10);
   const leads = p.leader === side;
+  const percent = (part, whole) => `${Number((part * 1000n) / whole) / 10}%`;
+  // What the two totals mean for a buyer, in words: how far the market is from filled, or
+  // what share of a bid would be met if it closed as it stands.
+  const stands =
+    forSale === 0n
+      ? 'Nothing is offered here, so it counts as filled.'
+      : bids >= forSale
+        ? `Buyers want more than there is. As it stands, each bid would get ${percent(forSale, bids)} of what it asked for.`
+        : `Buyers want ${percent(bids, forSale)} of what is for sale.`;
+  const means =
+    side === 'mint'
+      ? 'The stash this proposal would mint is for sale here, with any stash that holders offer. If this is the market that counts, the stash is minted and the raise is paid out as the proposal says.'
+      : 'Only stash that holders offer is for sale here, at the proposal’s price. If buyers want all of it, the status quo wins and nothing is minted. A mint can win only while holders offer more here than buyers take.';
   return h(
     'div',
     { class: `card ${side} stack tight` },
-    h('div', { class: 'row spread' }, h('h2', { class: side }, side === 'mint' ? 'Mint' : 'Non-mint'), h('div', { class: 'row' }, leads ? h('span', { class: `pill ${side}` }, 'leading') : null, h('span', { class: `pill ${a.filled ? side : ''}` }, a.filled ? 'filled' : 'not filled'))),
+    h('div', { class: 'row spread' }, h('h2', { class: side }, side === 'mint' ? 'Mint' : 'Non-mint', help(means)), h('div', { class: 'row' }, leads ? h('span', { class: `pill ${side}` }, 'leading') : null, h('span', { class: `pill ${a.filled ? side : ''}` }, a.filled ? 'filled' : 'not filled'))),
     h('div', { class: `bar ${side}`, title: 'bids against what is for sale' }, h('span', { style: `width:${share}%` })),
     facts([
       ['For sale', side === 'mint' ? [stash(a.forSale), ' · ', amount(a.freshStash, 'stash'), ' fresh, ', amount(a.offeredByHolders, 'stash'), ' offered'] : [stash(a.offeredByHolders), ' offered']],
-      ['Bids', [stash(a.bids), ' · ', amount(p.feeBidsFor, 'stash'), ' from the buyback']],
+      ['Bids', [stash(a.bids), ' · ', amount(p.buybackBidsFor, 'stash'), ' from the buyback']],
     ]),
+    h('p', { class: 'muted small' }, stands),
   );
 }
 
@@ -773,9 +784,9 @@ function openProposal(p, status) {
   const held = Math.min(100, Math.max(0, ((window_ - left) / window_) * 100));
   const leader = p.leader === 'none' ? 'Neither market is filled' : p.leader === 'mint' ? [h('span', { class: 'mint' }, 'Mint'), ' leads'] : [h('span', { class: 'nonmint' }, 'Non-mint'), ' leads'];
   return [
-    h('div', { class: 'card stack' }, h('div', { class: 'row spread' }, h('h2', null, proposalLink(p.id), ' · under consideration'), h('span', { class: 'pill', title: 'its backing and the pot: they bid for stash in both markets, and what they buy is burned' }, `buyback ${exaShort(p.fee)} EH`)), proposalTerms(p)),
+    h('div', { class: 'card stack' }, h('div', { class: 'row spread' }, h('h2', null, proposalLink(p.id), ' · under consideration'), h('span', { class: 'row' }, h('span', { class: 'pill' }, `buyback ${exaShort(p.buyback)} EH`), help(BUYBACK))), proposalTerms(p)),
     h('div', { class: 'grid two' }, marketCard('mint', p), marketCard('nonmint', p)),
-    h('div', { class: 'card stack tight' }, h('div', { class: 'row spread' }, h('div', null, leader, ` · locks in at block ${full(p.locksInAt)}`), h('span', { class: 'muted' }, `${plural(left, 'block')} to go`)), h('div', { class: `bar ${p.leader === 'mint' ? 'mint' : p.leader === 'nonmint' ? 'nonmint' : 'hash'}` }, h('span', { style: `width:${held}%` }))),
+    h('div', { class: 'card stack tight' }, h('div', { class: 'row spread' }, h('div', null, leader, ` · locks in at block ${full(p.locksInAt)}`), h('span', { class: 'muted' }, `${plural(left, 'block')} to go`)), h('div', { class: `bar ${p.leader === 'mint' ? 'mint' : p.leader === 'nonmint' ? 'nonmint' : 'none'}` }, h('span', { style: `width:${held}%` }))),
   ];
 }
 
@@ -872,10 +883,27 @@ function governanceView(root) {
     h(
       'div',
       { class: 'steps' },
-      h('div', null, h('h3', null, 'Competition'), h('p', null, 'Back proposals with hashes. The one that leads for ', lead, ' blocks is taken up.')),
-      h('div', null, h('h3', null, 'Two markets'), h('p', null, h('span', { class: 'mint' }, 'Mint'), ' sells fresh stash at the proposal’s price. ', h('span', { class: 'nonmint' }, 'Non-mint'), ' sells only what holders offer.')),
-      h('div', null, h('h3', null, 'Status quo first'), h('p', null, 'Non-mint wins if it fills. Otherwise mint, if it fills. The leader must hold ', window_, ' blocks.')),
-      h('div', null, h('h3', null, 'Buy and burn'), h('p', null, 'The winning backing and the pot bid in both markets. What they buy is burned.')),
+      h('div', null, h('h3', null, 'The competition'), h('p', null, 'Anyone can enter a proposal and back it with hashes, and anyone can add to the backing of one. The best-backed proposal is taken up once it has stayed in front for ', lead, ' blocks. The others get their backing back.')),
+      h(
+        'div',
+        null,
+        h('h3', null, 'Two markets, one price'),
+        h('p', null, 'A proposal says how many hashes it wants to raise, and at what price it would mint stash for them. When it is taken up, two markets open at that price. In ', h('span', { class: 'mint' }, 'mint'), ' the new stash is for sale, with any stash that holders offer there. In ', h('span', { class: 'nonmint' }, 'non-mint'), ' only stash that holders offer is for sale. Buyers bid in either: they say how much stash they want and set aside the hashes to pay for it.'),
+      ),
+      h(
+        'div',
+        null,
+        h('h3', null, 'Which market counts'),
+        h('p', null, 'A market is filled when buyers want at least all the stash that is for sale in it. If non-mint is filled, the status quo wins and nothing is minted. With nothing on offer there it counts as filled, so the status quo stands until holders offer more than buyers will take. If non-mint is not filled and mint is, the mint wins. Whichever leads has to keep leading for ', window_, ' blocks. Then it is final, and only that market’s trades take place. Orders in the other one are returned.'),
+      ),
+      h('div', null, h('h3', null, 'Sharing it out'), h('p', null, 'In the market that counts, buyers want at least as much stash as there is, so everyone gets the same share of what they bid for. With 100 stash for sale and bids for 400, each buyer gets a quarter of their bid, pays for that quarter, and gets the rest of their hashes back. Sellers are paid for all the stash they offered.')),
+      h('div', null, h('h3', null, 'If the mint wins'), h('p', null, 'The new stash is made and goes to the buyers. The hashes they paid for it are the raise: it is paid out, or burned, exactly as the proposal said. If the proposal also moves a parameter, that takes effect now.')),
+      h(
+        'div',
+        null,
+        h('h3', null, 'The buyback, and what is burned'),
+        h('p', null, 'Part of every fee, and the rent accounts pay, collect in the buyback. When a proposal is taken up, its backing is added, and the whole buyback bids in both markets for as much stash as it can pay for. In the market that counts it gets its share like everyone else, and the hashes it pays go where every buyer’s go: to the holders who sold, and for new stash into the raise. The stash it gets is burned. The hashes it has left over are burned too, so the next buyback starts from nothing. If neither market is filled, it buys nothing and all of it is burned.'),
+      ),
     ),
   );
   root.append(h('div', { class: 'stack' }, banner('governance', 'Governance'), how, top, orders, h('h2', null, 'Competition'), competition, h('h2', null, 'New proposal'), propose, h('h2', null, 'Decided'), decided));
@@ -981,12 +1009,15 @@ function proposalView(root, id) {
               { class: 'card' },
               facts([
                 ['Decided', blockLink(p.resolved)],
-                ['Sold', stash(r.stashSold)],
-                ['Minted', stash(r.stashMinted)],
-                ['Bought and burned', stash(r.stashBurned)],
-                ['Paid out', hashes(r.paidByInstruction)],
-                ['Burned', hashes(r.burnedByInstruction)],
-                ['Buyback', [hashes(p.fee), ' · ', amount(r.feeSpent, 'hashes'), ' bought stash, ', amount(r.feeBurned, 'hashes'), ' burned']],
+                [['Stash sold', help('All the stash that changed hands in the market that counted: new stash, if the mint won, and what holders offered there.')], stash(r.stashSold)],
+                [['Stash minted', help('New stash made by this proposal. None unless the mint won.')], stash(r.stashMinted)],
+                [['Raise paid out', help('Hashes from the raise that went to the addresses the proposal named.')], hashes(r.paidByInstruction)],
+                [['Raise burned', help('Hashes from the raise that the proposal itself said to destroy.')], hashes(r.burnedByInstruction)],
+                [['Buyback', help(BUYBACK)], [hashes(p.buyback), ' · ', amount(r.buybackSpent, 'hashes'), ' paid for the stash it got, ', amount(r.buybackBurned, 'hashes'), ' left over']],
+                [
+                  ['Burned in all', help('Stash: the share the buyback got. Hashes: what the buyback had left over, what the proposal said to burn out of its raise, and a few hashes of rounding. The hashes paid for stash are not burned: they went to whoever sold it.')],
+                  [stash(r.stashBurned), ' and ', hashes(BigInt(r.buybackBurned) + BigInt(r.burnedByInstruction) + BigInt(r.dustBurned ?? 0))],
+                ],
                 r.allocations && r.allocations.length > 0 && ['Buyers', people(r.allocations, stash, 'stash')],
               ]),
             ),
@@ -1136,11 +1167,11 @@ function walletView(root) {
             h(
               'div',
               { class: 'stack tight' },
-              h('h2', null, 'Into the pot'),
+              h('h2', null, 'Into the buyback'),
               actionForm({
                 label: 'Pay',
                 fields: [field('Exahashes', amountInput('amount')), field('Memo', h('input', { name: 'memo', autocomplete: 'off', maxlength: 64, placeholder: 'up to 32 characters' }))],
-                run: async (form) => sent(await send({ type: 'pot', amount: parseAmount(form.amount.value), memo: memoHex(form.memo.value) })),
+                run: async (form) => sent(await send({ type: 'buyback', amount: parseAmount(form.amount.value), memo: memoHex(form.memo.value) })),
               }),
             ),
             h(

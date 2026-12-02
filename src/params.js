@@ -2,7 +2,7 @@
 //
 // Nine of them are only starting values, because a proposal can halve them or raise them by
 // half once the chain runs (see "Governed parameters" in consensus.js): stashDivisor,
-// rentDivisor, txFeeDivisor, minBackingDivisor, leadPeriod, stabilityWindow, feeSplit,
+// rentDivisor, minFee, minBackingDivisor, leadPeriod, stabilityWindow, feeSplit,
 // targetSpacing and maxBlockBytes.
 import { bitsToTarget, BLOCK_TIME_MASK, MAX_BLOCK_TIME } from './pow.js';
 import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
@@ -14,8 +14,8 @@ export const PARAMS = Object.freeze({
   // then; the time is that Bitcoin block's own. Block timing is anchored at block 1, not here.
   // The chain was started again from its first block on 2026-12-02, and these changed with
   // it, so that nothing signed for the chain before is good on this one.
-  genesisTime: 1796204339, // 2026-12-02 09:38:59 UTC
-  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 978451, 000000000000000000007fa249cef71a1cb423e6248432e6274950fdc3ab4880',
+  genesisTime: 1796242931, // 2026-12-02 20:22:11 UTC
+  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 978519, 00000000000000000001a32fe09e92994709313649759e7aa0ecb5809c50694c',
 
   // Mining
   easiestBits: 0x1d00ffff, // Bitcoin difficulty 1: the easiest a block can ever be
@@ -37,7 +37,7 @@ export const PARAMS = Object.freeze({
   startDifficulty: 8192, // first share difficulty offered to a miner; vardiff takes over
 
   // Money
-  // Four amounts are a fraction of the current block reward, so they keep their meaning
+  // Three amounts are a fraction of the current block reward, so they keep their meaning
   // as difficulty grows: amount = reward / divisor, and never less than 1. A divisor of 0
   // switches that amount off, and no proposal can switch it on.
   // A block credits its miner the reward in hashes and, on top, this much stash. At 1 the
@@ -48,9 +48,12 @@ export const PARAMS = Object.freeze({
   // The starting rent is a guess: no way to derive it. A year of an account costs about
   // 1/2,000 of a block reward at this rate. Proposals correct it a factor of two at a time.
   rentDivisor: 2 ** 30, // rent every account pays per block
-  txFeeDivisor: 1_000_000, // smallest fee of any transaction: one block reward pays it a million times
+  // The smallest fee of any transaction is an amount of hashes, not a part of the block
+  // reward: 0.03 EH, about one US cent of hashing at what rented hashrate cost when the chain
+  // began. It stays that many hashes whatever the hashrate does, until a proposal moves it.
+  minFee: 30_000_000_000_000_000n,
   minBackingDivisor: 100, // a new proposal needs backing of at least 1% of a block reward
-  // Every transaction fee is divided between the miner of its block and the buyback pot
+  // Every transaction fee is divided between the miner of its block and the buyback
   // in this ratio: half each. A side set to 0 gets nothing, and no proposal can change that.
   feeSplit: Object.freeze({ miners: 1, buyback: 1 }),
 
@@ -86,9 +89,10 @@ export function getParams(overrides = {}) {
   if (!Number.isInteger(params.stabilityWindow) || params.stabilityWindow < 1) throw new Error('stabilityWindow must be a whole number of at least 1');
   if (!Number.isInteger(params.maxCandidates) || params.maxCandidates < 1) throw new Error('maxCandidates must be a whole number of at least 1');
   if (!Number.isInteger(params.leadPeriod) || params.leadPeriod < 0) throw new Error('leadPeriod must be a whole number and cannot be negative');
-  for (const divisor of ['stashDivisor', 'rentDivisor', 'txFeeDivisor', 'minBackingDivisor']) {
+  for (const divisor of ['stashDivisor', 'rentDivisor', 'minBackingDivisor']) {
     if (!Number.isSafeInteger(params[divisor]) || params[divisor] < 0) throw new Error(`${divisor} must be a whole number, 0 for off`);
   }
+  if (typeof params.minFee !== 'bigint' || params.minFee < 0n) throw new Error('minFee must be a whole number of hashes written as a BigInt, 0n for off');
   const { miners, buyback } = params.feeSplit ?? {};
   if (![miners, buyback].every((weight) => Number.isSafeInteger(weight) && weight >= 0) || miners + buyback === 0) {
     throw new Error('feeSplit needs two whole numbers, miners and buyback, that are not both 0');

@@ -77,9 +77,9 @@ const TRANSACTIONS = {
   back: { type: 'back', proposal: 7, key: PROPOSAL_KEY, amount: 4096n },
   bid: { type: 'bid', proposal: 7, key: PROPOSAL_KEY, auction: 'mint', stash: 33n },
   offer: { type: 'offer', proposal: 0xffffffff, key: PROPOSAL_KEY, auction: 'nonmint', stash: MAX_U128 },
-  'pot without a memo': { type: 'pot', amount: 10n },
-  'pot with the memo given as null': { type: 'pot', amount: 10n, memo: null },
-  'pot with a memo': { type: 'pot', amount: 10n, memo: 'c0ffee'.padEnd(64, '0') },
+  'buyback without a memo': { type: 'buyback', amount: 10n },
+  'buyback with the memo given as null': { type: 'buyback', amount: 10n, memo: null },
+  'buyback with a memo': { type: 'buyback', amount: 10n, memo: 'c0ffee'.padEnd(64, '0') },
 };
 const HEADERS = [
   { nonce: 3, born: 12, fee: 77n },
@@ -531,7 +531,7 @@ test('random transactions of every kind come out the same too', () => {
     back: () => ({ proposal: proposal(), key: key(), amount: amount() }),
     bid: () => ({ proposal: proposal(), key: key(), auction: pick(['mint', 'nonmint']), stash: amount() }),
     offer: () => ({ proposal: proposal(), key: key(), auction: pick(['mint', 'nonmint']), stash: amount() }),
-    pot: () => ({ amount: amount(), memo: crypto.randomInt(2) ? key() : null }),
+    buyback: () => ({ amount: amount(), memo: crypto.randomInt(2) ? key() : null }),
   };
   for (let round = 0; round < 48; round++) {
     const type = Object.keys(makers)[round % 6];
@@ -576,8 +576,8 @@ test("what the node's code refuses to sign, the library refuses in the same word
     'no proposal key': { ...header, ...TRANSACTIONS.bid, key: undefined },
     'an auction that does not exist': { ...header, ...TRANSACTIONS.bid, auction: 'other' },
     'a bid without stash': { ...header, ...TRANSACTIONS.bid, stash: undefined },
-    'a memo of 5 bytes': { ...header, type: 'pot', amount: 1n, memo: '0102030405' },
-    'a memo that is not hex': { ...header, type: 'pot', amount: 1n, memo: 'hello' },
+    'a memo of 5 bytes': { ...header, type: 'buyback', amount: 1n, memo: '0102030405' },
+    'a memo that is not hex': { ...header, type: 'buyback', amount: 1n, memo: 'hello' },
   };
   for (const [what, fields] of Object.entries(refused)) {
     sameRefusal(() => web.signTx(fields, mine, CHAIN_ID), () => signTx(fields, theirs, chainIdOfNode), what);
@@ -654,7 +654,7 @@ test('amounts are read and written as in the node: in exahashes', () => {
 
 test('a running node takes what a page signs, fetched and posted the way a page would', async () => {
   // A 256-hash block reward, no rent, and a smallest fee of 4 hashes.
-  const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, rentDivisor: 0, txFeeDivisor: 64 });
+  const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, rentDivisor: 0, minFee: 4n });
   const node = await startNode({ params, apiPort: 0, stratumPort: 0, p2pPort: 0 });
   const api = `http://127.0.0.1:${node.api.port}`;
   const get = async (pathname) => (await fetch(api + pathname)).json();
@@ -691,18 +691,18 @@ test('a running node takes what a page signs, fetched and posted the way a page 
     const waiting = await get(`/account/${address}`);
     assert.deepEqual([waiting.nonce, waiting.nextNonce, waiting.born], [0, 1, 1]);
     const memo = web.toHex(web.sha256(web.fromHex('c0ffee')));
-    const pot = web.signTx({ type: 'pot', amount: '7', memo, fee: String(fee), nonce: waiting.nextNonce, born: waiting.born }, key, status.chainId);
-    assert.deepEqual(await post(pot), { status: 200, id: web.txId(pot) });
-    assert.deepEqual((await get('/mempool')).map((tx) => tx.id), [web.txId(transfer), web.txId(pot)]);
+    const buyback = web.signTx({ type: 'buyback', amount: '7', memo, fee: String(fee), nonce: waiting.nextNonce, born: waiting.born }, key, status.chainId);
+    assert.deepEqual(await post(buyback), { status: 200, id: web.txId(buyback) });
+    assert.deepEqual((await get('/mempool')).map((tx) => tx.id), [web.txId(transfer), web.txId(buyback)]);
 
     // Signed for the hash as the API prints it, rather than the hash itself: no good.
     const unreversed = web.toHex(web.fromHex(status.chainId).reverse());
-    const wrongChain = web.signTx({ type: 'pot', amount: 1n, fee, nonce: 2, born: 1 }, key, unreversed);
+    const wrongChain = web.signTx({ type: 'buyback', amount: 1n, fee, nonce: 2, born: 1 }, key, unreversed);
     assert.deepEqual(await post(wrongChain), { status: 400, error: 'bad signature' });
 
     mine(Buffer.alloc(20, 1)); // block 2 carries both
     const block = await get('/block/latest');
-    assert.deepEqual(block.txs.map((tx) => [tx.id, tx.type, tx.from]), [[web.txId(transfer), 'transfer', address], [web.txId(pot), 'pot', address]]);
+    assert.deepEqual(block.txs.map((tx) => [tx.id, tx.type, tx.from]), [[web.txId(transfer), 'transfer', address], [web.txId(buyback), 'buyback', address]]);
     assert.equal(block.txs[1].memo, memo);
     assert.equal((await get(`/account/${friend}`)).hashes, '100');
     const after = await get(`/account/${address}`);

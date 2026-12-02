@@ -170,7 +170,7 @@ test('the state root depends on every balance, nonce and total, and not on the o
     changed((s) => (s.height += 1)),
     changed((s) => (s.nextProposalId += 1)),
     changed((s) => (s.rentTotal += 1n)), // every balance is one lower, though no account leaf changed
-    changed((s) => (s.pot += 1n)),
+    changed((s) => (s.buyback += 1n)),
     changed((s) => (s.steps = { ...s.steps, rent: { up: 1, halve: 0 } })),
     changed((s) => (s.steps = { ...s.steps, window: { up: 0, halve: 1 } })),
     changed((s) => (s.steps = { ...s.steps, miners: { up: 1, halve: 1 } })),
@@ -213,7 +213,7 @@ test('an account proof verifies the true balances, and absence for an account th
 });
 
 test('proposals, backing, orders and the leading outcome are all part of the state root', () => {
-  const params = scaled({ leadPeriod: 2, stabilityWindow: 3, rentDivisor: 0, txFeeDivisor: 0 });
+  const params = scaled({ leadPeriod: 2, stabilityWindow: 3, rentDivisor: 0, minFee: 0n });
   const chainId = sha256(Buffer.from('tree-test'));
   const target = bitsToTarget(0x1f00ffff);
   const key = (name) => keyFromSeed(sha256(Buffer.from(`seed:${name}`)));
@@ -261,7 +261,7 @@ test('the ledger totals read back exactly, so a proof can turn an account\'s lev
     nextProposalId: 9,
     lead: { id: 4, since: 70 },
     rentTotal: (1n << 90n) + 5n,
-    pot: 999n,
+    buyback: 999n,
     steps: {
       rent: { up: 0, halve: 3 },
       fee: { up: 2, halve: 0 },
@@ -283,7 +283,7 @@ test('the ledger totals read back exactly, so a proof can turn an account\'s lev
     nextProposalId: 9,
     lead: { id: 4, since: 70 },
     rentTotal: (1n << 90n) + 5n,
-    pot: 999n,
+    buyback: 999n,
     steps: {
       rent: { up: 0, halve: 3 },
       fee: { up: 2, halve: 0 },

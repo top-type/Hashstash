@@ -43,7 +43,7 @@ function fromBase64Url(text) {
 export function makeRequest(tx, from, chain) {
   const out = { type: tx.type, nonce: tx.nonce, born: tx.born, fee: String(tx.fee) };
   if (tx.type === 'transfer') Object.assign(out, { to: encodeAddress(tx.to), amount: String(tx.amount) });
-  else if (tx.type === 'pot') Object.assign(out, { amount: String(tx.amount), memo: tx.memo ?? null });
+  else if (tx.type === 'buyback') Object.assign(out, { amount: String(tx.amount), memo: tx.memo ?? null });
   else if (tx.type === 'propose') {
     Object.assign(out, {
       raise: String(tx.raise),
@@ -111,7 +111,7 @@ export function readRequest(text) {
   const t = body.tx;
   const tx = { type: t.type, nonce: countOf(t.nonce, 'transaction number'), born: countOf(t.born, 'account block'), fee: amountOf(t.fee, 'fee') };
   if (t.type === 'transfer') Object.assign(tx, { to: addressOf(t.to, 'recipient'), amount: amountOf(t.amount, 'amount') });
-  else if (t.type === 'pot') Object.assign(tx, { amount: amountOf(t.amount, 'amount'), memo: t.memo === null || t.memo === undefined ? null : hexOf(t.memo, 'memo') });
+  else if (t.type === 'buyback') Object.assign(tx, { amount: amountOf(t.amount, 'amount'), memo: t.memo === null || t.memo === undefined ? null : hexOf(t.memo, 'memo') });
   else if (t.type === 'propose') {
     if (!Array.isArray(t.payments) || !Array.isArray(t.steps) || t.payments.length > MAX_PAYMENTS || t.steps.length > 255) throw new Error("the request's instruction is damaged, or longer than the chain takes");
     Object.assign(tx, {
@@ -154,7 +154,7 @@ export function describeRequest(request) {
   const does = [];
   const market = (auction) => (auction === 'mint' ? 'mint' : 'non-mint');
   if (tx.type === 'transfer') does.push(`Send ${exa(tx.amount)} EH to ${tx.to}`);
-  else if (tx.type === 'pot') does.push(`Pay ${exa(tx.amount)} EH into the pot${tx.memo ? `, with the memo ${tx.memo}` : ''}`);
+  else if (tx.type === 'buyback') does.push(`Pay ${exa(tx.amount)} EH into the buyback${tx.memo ? `, with the memo ${tx.memo}` : ''}`);
   else if (tx.type === 'propose') {
     does.push(`Enter a proposal: raise ${exa(tx.raise)} EH by minting ${exa(tx.mint)} stash, ${price(tx.raise, tx.mint)} hashes per stash`);
     for (const p of tx.payments) does.push(`If the mint wins, pay ${exa(p.amount)} EH to ${p.to}`);

@@ -467,7 +467,7 @@ export function decodeAddress(text, hrp = 'hash') {
 const AUCTIONS = ['mint', 'nonmint'];
 const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize'];
 const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
-const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, pot: 6 };
+const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, buyback: 6 };
 const SIGNING_DOMAIN = Uint8Array.from('hashstash-tx:', (c) => c.charCodeAt(0));
 
 /** Append-only binary writer. */
@@ -525,12 +525,12 @@ function encodeUnsigned(tx) {
       if (direction < 0) throw new Error(`a step is "halve" or "up", not ${s.direction}`);
       w.u8(param).u8(direction);
     }
-    // A memo, as on a payment into the pot: one byte says whether it is there, then its 32 bytes.
+    // A memo, as on a payment into the buyback: one byte says whether it is there, then its 32 bytes.
     if (tx.memo === undefined || tx.memo === null) w.u8(0);
     else w.u8(1).bytes(fromHex(tx.memo, 32));
   } else if (tx.type === 'back') {
     w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u128(tx.amount);
-  } else if (tx.type === 'pot') {
+  } else if (tx.type === 'buyback') {
     // The memo is optional: one byte says whether it is there, then its 32 bytes.
     w.u128(tx.amount);
     if (tx.memo === undefined || tx.memo === null) w.u8(0);

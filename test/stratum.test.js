@@ -356,7 +356,7 @@ test('waiting transactions are sent to miners in a new job and get mined', async
   }
   assert.equal(parseBlock(chain.rawBlock(2)).txs.length, 1);
   assert.equal(chain.state.account(toHex(key('rig').id)).hashes >= 256n + 3n, true); // the reward, and the miner's half of the 6-hash fee
-  assert.equal(chain.state.pot, 3n);
+  assert.equal(chain.state.buyback, 3n);
   audit(chain.state);
 });
 

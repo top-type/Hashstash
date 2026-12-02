@@ -8,7 +8,7 @@
 //   bid       commit to buy stash in the mint or non-mint auction of the proposal
 //             under consideration
 //   offer     offer stash for sale in one of those two auctions
-//   pot       pay hashes straight into the pot. It can carry a memo too
+//   buyback       pay hashes straight into the buyback. It can carry a memo too
 //
 // A memo is 32 bytes of the sender's choosing, which the chain records and never reads: a
 // few words, or the hash of a text kept somewhere else.
@@ -34,13 +34,13 @@ export const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners'
 export const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
 export const MAX_TX_BYTES = 4096;
 /**
- * The shortest a transaction can be: a payment into the pot without a memo. One byte of
+ * The shortest a transaction can be: a payment into the buyback without a memo. One byte of
  * type, 32 of public key, 8 of nonce, 8 for the account's birth block, 16 of fee, 16 of
  * amount, one byte saying there is no memo, and 64 of signature.
  */
 export const MIN_TX_BYTES = 146;
 
-const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, pot: 6 };
+const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, buyback: 6 };
 const TYPE_NAMES = Object.fromEntries(Object.entries(TYPE_CODES).map(([name, code]) => [code, name]));
 const SIGNING_DOMAIN = Buffer.from('hashstash-tx:');
 
@@ -65,12 +65,12 @@ function encodeUnsigned(tx) {
       if (direction < 0) throw new Error(`a step is "halve" or "up", not ${s.direction}`);
       w.u8(param).u8(direction);
     }
-    // A memo, as on a payment into the pot: one byte says whether it is there, then its 32 bytes.
+    // A memo, as on a payment into the buyback: one byte says whether it is there, then its 32 bytes.
     if (tx.memo === undefined || tx.memo === null) w.u8(0);
     else w.u8(1).bytes(fromHex(tx.memo, 32));
   } else if (tx.type === 'back') {
     w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u128(tx.amount);
-  } else if (tx.type === 'pot') {
+  } else if (tx.type === 'buyback') {
     // The memo is optional: one byte says whether it is there, then its 32 bytes.
     w.u128(tx.amount);
     if (tx.memo === undefined || tx.memo === null) w.u8(0);
@@ -116,7 +116,7 @@ export function decodeTx(raw) {
     tx.proposal = r.u32();
     tx.key = toHex(r.bytes(32));
     tx.amount = r.u128();
-  } else if (type === 'pot') {
+  } else if (type === 'buyback') {
     tx.amount = r.u128();
     const hasMemo = r.u8();
     if (hasMemo > 1) throw new Error('a memo is either there or not');

@@ -5,10 +5,10 @@
 //   2. every block credits its miner stash too, as much as hashes; sending hashes on gives nobody stash
 //   3. every account pays rent each block; one that runs out is deleted
 //   4. proposals compete on hash backing; the best-backed one is taken under consideration,
-//      and its backing and the pot (all the rent, half of every transaction fee) become its fee
-//   5. its two conditional auctions run; mint wins, the fee buys and burns its share,
+//      and its backing joins the buyback (all the rent, half of every transaction fee)
+//   5. its two conditional auctions run; mint wins, the buyback buys and burns its share,
 //      and the instruction halves the rent
-//   6. next round: nothing beats the status quo, and the fee buys and burns from holders
+//   6. next round: nothing beats the status quo, and the buyback buys and burns from holders
 //
 // Run with: npm run demo
 import { getParams } from '../src/params.js';
@@ -51,7 +51,7 @@ const params = getParams({
   leadPeriod: 3,
   stabilityWindow: 4,
   rentDivisor: 2000, // every account pays 1/2000 of the block reward per block
-  txFeeDivisor: 10_000, // and a transaction at least 1/10,000 of it
+  minFee: BigInt(Math.max(Math.round((hashrate * 0.4) / 10_000), 1)), // and a transaction at least about 1/10,000 of the first block's reward
   startDifficulty: 0.0001,
 });
 
@@ -79,9 +79,8 @@ async function until(condition, what) {
 async function transact(name, fields) {
   const person = people[name];
   const account = chain.pendingState().account(person.id);
-  // Twice the minimum fee, in case difficulty rises before the next block. A transaction
-  // also names the block its account was created in.
-  const raw = signTx({ fee: chain.minimums().fee * 2n, nonce: account.nonce, born: account.born, ...fields }, person.key, chain.chainId);
+  // The minimum fee. A transaction also names the block its account was created in.
+  const raw = signTx({ fee: chain.minimums().fee, nonce: account.nonce, born: account.born, ...fields }, person.key, chain.chainId);
   const response = await fetch(`${api}/tx`, { method: 'POST', body: JSON.stringify({ hex: toHex(raw) }) });
   const body = await response.json();
   if (!response.ok) throw new Error(`${name}'s transaction was refused: ${body.error}`);
@@ -147,7 +146,7 @@ try {
   say();
   const rentNow = () => chain.rent();
   say(`3. Rent. Every account pays 1/${params.rentDivisor} of the block reward each block: ${eh(rentNow())} right now.`);
-  say(`   It collects in a pot together with half of every transaction fee; the other half goes to the miner. The pot holds ${eh(chain.state.pot)}.`);
+  say(`   It collects in the buyback together with half of every transaction fee; the other half goes to the miner. The buyback holds ${eh(chain.state.buyback)}.`);
   const forErin = rentNow() * 3n + rentNow() / 2n;
   await transact('Alice', { type: 'transfer', to: people.Erin.id, amount: forErin });
   const erinBorn = balance('Erin').born;
@@ -155,7 +154,7 @@ try {
   await until(() => !chain.state.accounts.has(people.Erin.id), "Erin's account to run out");
   const last = chain.tip.height;
   say(`   Block ${last}: Erin's hashes no longer cover the rent, so her account is deleted. It lasted ${last - erinBorn - 1} blocks after the one that created it.`);
-  say('   What she had left went to the pot. If her address is funded again it is a new account.');
+  say('   What she had left went to the buyback. If her address is funded again it is a new account.');
   if (chain.blockSummary(last).accountsDeleted !== 1) throw new Error('demo check failed: exactly one account should have been deleted');
 
   // ------------------------------------------------------------------ round 1
@@ -181,13 +180,13 @@ try {
   const carolBefore = balance('Carol').hashes;
   const p1 = await consider(first);
   say(`   Block ${p1.takenUp}: proposal ${first} held the lead for ${params.leadPeriod} blocks and is taken under consideration.`);
-  say(`   Its backing of ${eh(p1.fee - p1.pot)} and the pot's ${eh(p1.pot)} are now one fee of ${eh(p1.fee)}.`);
+  say(`   Its backing of ${eh(p1.buyback - p1.collected)} joins the ${eh(p1.collected)} the buyback held: a buyback of ${eh(p1.buyback)} in all.`);
   say(`   Proposal ${rival} is out, and Carol has her backing back.`);
-  if (balance('Carol').hashes <= carolBefore || p1.pot === 0n) throw new Error('demo check failed: the rival should be refunded and the pot should join the fee');
+  if (balance('Carol').hashes <= carolBefore || p1.buyback === 0n) throw new Error('demo check failed: the rival should be refunded and what the buyback held should be part of it');
 
   say();
   say('5. Under consideration: two conditional auctions at 2 hashes per stash.');
-  say(`   The fee bids for ${asStash(p1.feeStash)} in both. With nothing offered, non-mint is filled and leads: the status quo is the default.`);
+  say(`   The buyback bids for ${asStash(p1.buybackStash)} in both. With nothing offered, non-mint is filled and leads: the status quo is the default.`);
   const before1 = { carol: balance('Carol'), dave: balance('Dave').hashes, burned: chain.state.burned, supply: chain.state.stashSupply, height: chain.tip.height };
   /** Stash the blocks after `height` credited their miners. */
   const creditedSince = (height) => {
@@ -196,17 +195,17 @@ try {
     return total;
   };
   const rentShare = () => params.rentDivisor * 2 ** chain.state.steps.rent.halve; // the rent is the block reward divided by this
-  const offered = p1.feeStash * 2n;
+  const offered = p1.buybackStash * 2n;
   await transact('Alice', { type: 'offer', proposal: first, key: p1.key, auction: 'nonmint', stash: offered });
   say(`   Alice offers ${asStash(offered)} in the non-mint auction: more than is bid for there, so it is no longer filled.`);
   await transact('Carol', { type: 'bid', proposal: first, key: p1.key, auction: 'mint', stash: mint });
-  say(`   Carol bids for ${asStash(mint)} in the mint auction. With the fee's bid it is filled, and mint leads.`);
+  say(`   Carol bids for ${asStash(mint)} in the mint auction. With the buyback's bid it is filled, and mint leads.`);
   const shareBefore = rentShare();
   const done1 = await decided(first);
   say(`   Block ${done1.resolved}: proposal ${first} is ${done1.status}.`);
   say(`   ${asStash(done1.result.stashMinted)} minted. Carol got ${asStash(balance('Carol').stash - before1.carol.stash)} of it.`);
-  say(`   The fee bought the other ${asStash(done1.result.stashBurned)} for ${eh(done1.result.feeSpent)}, and that stash was burned.`);
-  say(`   The ${eh(done1.result.feeBurned)} of the fee that bought nothing was burned too.`);
+  say(`   The buyback bought the other ${asStash(done1.result.stashBurned)} for ${eh(done1.result.buybackSpent)}, and that stash was burned.`);
+  say(`   The ${eh(done1.result.buybackBurned)} of the buyback that bought nothing was burned too.`);
   say(`   Dave was paid ${eh(done1.result.paidByInstruction)}. Stash supply: ${asStash(before1.supply)} -> ${asStash(chain.state.stashSupply)}, of which ${asStash(creditedSince(before1.height))} is what the blocks since credited their miner.`);
   if (chain.state.stashSupply !== before1.supply + creditedSince(before1.height) + done1.result.stashMinted - done1.result.stashBurned) {
     throw new Error('demo check failed: the stash supply should be what was credited and minted, less what was burned');
@@ -225,15 +224,15 @@ try {
   const second = await enter('Carol', { raise, mint, burn: raise, payments: [], steps: [], backing: backing2 });
   say(`   Proposal ${second} (Carol): raise ${eh(raise)} at 2 hashes per stash and burn it. Backed with ${eh(backing2)}.`);
   const p2 = await consider(second);
-  say(`   Block ${p2.takenUp}: it is taken under consideration. Its fee of ${eh(p2.fee)}, ${eh(p2.pot)} of it from the pot, bids for ${asStash(p2.feeStash)} in both auctions.`);
+  say(`   Block ${p2.takenUp}: it is taken under consideration. Its buyback of ${eh(p2.buyback)}, ${eh(p2.collected)} of it collected before, bids for ${asStash(p2.buybackStash)} in both auctions.`);
   const before2 = { supply: chain.state.stashSupply, burned: chain.state.burned, height: chain.tip.height };
-  const selling = p2.feeStash / 2n;
+  const selling = p2.buybackStash / 2n;
   await transact('Alice', { type: 'offer', proposal: second, key: p2.key, auction: 'nonmint', stash: selling });
   say(`   Alice offers ${asStash(selling)} in the non-mint auction. That is within what is bid there, so non-mint stays filled.`);
   const done2 = await decided(second);
   say(`   Block ${done2.resolved}: proposal ${second} is ${done2.status}. Nothing is minted and no instruction runs.`);
-  say(`   The fee bought Alice's ${asStash(done2.result.stashBurned)} for ${eh(done2.result.feeSpent)} and burned it.`);
-  say(`   Stash supply: ${asStash(before2.supply)} -> ${asStash(chain.state.stashSupply)}: ${asStash(creditedSince(before2.height))} credited by the blocks since, ${asStash(selling)} burned. The rest of the fee, ${eh(done2.result.feeBurned)}, was burned.`);
+  say(`   The buyback bought Alice's ${asStash(done2.result.stashBurned)} for ${eh(done2.result.buybackSpent)} and burned it.`);
+  say(`   Stash supply: ${asStash(before2.supply)} -> ${asStash(chain.state.stashSupply)}: ${asStash(creditedSince(before2.height))} credited by the blocks since, ${asStash(selling)} burned. The rest of the buyback, ${eh(done2.result.buybackBurned)}, was burned.`);
   if (done2.status !== 'rejected' || chain.state.stashSupply !== before2.supply + creditedSince(before2.height) - selling) {
     throw new Error('demo check failed: the second proposal should have lost to the status quo');
   }
@@ -245,7 +244,7 @@ try {
   for (let h = 1; h <= chain.tip.height; h++) totalWork += work(bitsToTarget(chain.index[h].bits));
   audit(chain.state);
   say(`   Hashes mined: ${eh(chain.state.minted)} = the work all ${chain.tip.height} blocks were expected to take: ${chain.state.minted === totalWork ? 'yes' : 'NO'}.`);
-  say(`   All hashes and all stash are accounted for (mined ${eh(chain.state.minted)}, burned ${eh(chain.state.burned)}, ${eh(chain.state.pot)} in the pot).`);
+  say(`   All hashes and all stash are accounted for (mined ${eh(chain.state.minted)}, burned ${eh(chain.state.burned)}, ${eh(chain.state.buyback)} in the buyback).`);
   if (chain.state.minted !== totalWork) throw new Error('demo check failed: supply does not equal total work');
 } finally {
   miner.stop();

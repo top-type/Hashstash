@@ -416,7 +416,7 @@ Blocks are stored in `data/blocks.dat`, one checksummed record per block. Only f
 
 ## Not in this version
 
-- The network layer is a first version, tested between nodes on one machine only:
+- The network layer is a first version. It has been tested between nodes on one machine, and tried once across the internet with two nodes: a new one caught up with the first node's chain and followed its next block. What it lacks:
   - A node knows only the peers it is told about. There is no peer discovery.
   - A peer that misbehaves is disconnected but not banned, so it can connect again.
   - A node that joins does not get the transactions already waiting on other nodes, only the ones sent after it connected. Transactions that return to waiting after a switch of branches are not announced again either.

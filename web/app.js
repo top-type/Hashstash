@@ -337,7 +337,7 @@ function homeView(root) {
         'div',
         { class: 'grid three' },
         artCard('hashes', 'Hashes', 'grad-hash', 'One for every hash of work.'),
-        artCard('stash', 'Stash', 'grad-stash', 'Mined with them, or bought when a proposal is decided. It cannot be sent.'),
+        artCard('stash', 'Stash', 'grad-stash', 'Bought when a proposal is decided. It cannot be sent. Miners get the first of it.'),
         artCard('mining', 'Mining', '', 'Point a Bitcoin ASIC at it.'),
       ),
       h(
@@ -965,7 +965,8 @@ function walletView(root) {
     const raw = h('textarea', { class: 'mono', rows: 3, placeholder: 'hashstash:signed:…', spellcheck: 'false' });
     fill(
       box,
-      banner('wallet', 'Wallet', h('span', { class: `pill ${built === 'key' ? 'hash' : 'stash'}` }, built === 'key' ? 'signs here' : 'watch only')),
+      // A wallet with its key needs no label. One that only watches says so.
+      banner('wallet', 'Wallet', built === 'watch' ? h('span', { class: 'pill stash' }, 'watch only') : null),
       copyBox(address),
       balances,
       h(
@@ -1085,7 +1086,7 @@ function mineView(root) {
         label('Username: the address to pay'),
         me() ? copyBox(me()) : h('div', null, h('a', { class: 'button small hash', href: '#/wallet' }, 'Get an address')),
         label('Password: anything · d=65536 asks for that share difficulty'),
-        h('p', { class: 'muted' }, 'Solo mining over Stratum v1, with version rolling. A block pays its finder one hash for every hash it was expected to take, and credits stash on top: as much as hashes, unless proposals have changed it.'),
+        h('p', { class: 'muted' }, 'Solo mining over Stratum v1, with version rolling. A block pays its finder one hash for every hash it was expected to take. It also credits stash, as much as hashes unless proposals have changed it: that is how stash is first handed out.'),
       );
       const speed = hashrateOf(blocks);
       fill(

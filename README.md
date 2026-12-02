@@ -16,7 +16,7 @@ This is a first version, written from scratch in Node.js with no dependencies.
 
 ## The governance cycle
 
-**1. Competition.** Anyone can enter a proposal and anyone can back any proposal with hashes. Once nothing else is under consideration, the proposal that has held the lead in backing for a set period is taken under consideration. Every other proposal is refunded and dropped. The competition has room for 1,000 proposals. When it is full, a new one gets in only with more backing than the least-backed one there, and that one is refunded and dropped.
+**1. Competition.** Anyone can enter a proposal and anyone can back any proposal with hashes. Once nothing else is under consideration, the proposal that has held the lead in backing for a set period is taken under consideration. Every other proposal is refunded and dropped. The competition has room for 10 proposals. When it is full, a new one gets in only with more backing than the least-backed one there, and that one is refunded and dropped.
 
 **2. Consideration.** The proposal that was taken up gets two conditional markets, as in the mechanism:
 
@@ -354,7 +354,7 @@ All in [src/params.js](src/params.js). There is one network, and these are its n
 |---|---|
 | First block | as hard as 100 TH/s needs for one block a minute: difficulty about 1.4 million |
 | Easiest block | Bitcoin difficulty 1 |
-| Proposals competing at once | 1,000. When it is full, more backing than the least-backed one has gets a new one in |
+| Proposals competing at once | 10. When it is full, more backing than the least-backed one has gets a new one in |
 | Stratum port / API port / port for other nodes | 3333 / 8442 / 8443 |
 
 Starting values of the nine numbers proposals can halve or raise by half:

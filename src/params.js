@@ -14,8 +14,8 @@ export const PARAMS = Object.freeze({
   // then; the time is that Bitcoin block's own. Block timing is anchored at block 1, not here.
   // The chain was started again from its first block on 2026-12-02, and these changed with
   // it, so that nothing signed for the chain before is good on this one.
-  genesisTime: 1796242931, // 2026-12-02 20:22:11 UTC
-  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 978519, 00000000000000000001a32fe09e92994709313649759e7aa0ecb5809c50694c',
+  genesisTime: 1796244536, // 2026-12-02 20:48:56 UTC
+  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 978520, 0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214',
 
   // Mining
   easiestBits: 0x1d00ffff, // Bitcoin difficulty 1: the easiest a block can ever be
@@ -62,8 +62,9 @@ export const PARAMS = Object.freeze({
   stabilityWindow: 360, // blocks a leading outcome must hold before it locks in (~6 hours)
   maxPayments: 32, // most payment lines a proposal's instruction may carry
   // Proposals that can compete for consideration at the same time. When it is full, a new
-  // one gets in with more backing than the least-backed one there, which leaves.
-  maxCandidates: 1000,
+  // one gets in with more backing than the least-backed one there, which leaves. A few
+  // places are enough for that: only the best-backed one is ever taken up.
+  maxCandidates: 10,
 
   // Where a node listens
   apiPort: 8442,

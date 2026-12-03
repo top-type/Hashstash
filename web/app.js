@@ -31,6 +31,9 @@ const MEANINGS = {
   blocktime: 'The seconds between blocks that the difficulty aims for.',
   blocksize: 'The most bytes a block may hold.',
 };
+/** A price in words: "1 hash per stash", "2 hashes per stash". */
+const perStash = (price) => `${price} ${String(price) === '1' ? 'hash' : 'hashes'} per stash`;
+const atPrice = (price) => `at ${perStash(price)}`;
 const stepText = (step) => (step.direction === 'up' ? `raise the ${PARAMETERS[step.param]} by half` : `halve the ${PARAMETERS[step.param]}`);
 
 const app = { status: null, online: null, view: null, mounted: 0, key: null, watch: null };
@@ -446,7 +449,7 @@ function homeView(root) {
           'div',
           { class: 'body stack' },
           h('h2', null, 'One proposal at a time'),
-          h('p', { class: 'muted' }, 'Proposals compete for backing. The leader is put to the market, and passes only if buyers take the stash it mints at its price.'),
+          h('p', { class: 'muted' }, 'Proposals compete for backing. The leader is put to the market at its own price. It passes only if buyers will pay that price for stash with the proposal, and will not without it.'),
           h('div', { class: 'row' }, h('a', { class: 'button', href: '#/governance' }, 'Proposals')),
         ),
       ),
@@ -803,7 +806,7 @@ function orderForms(p) {
       actionForm({
         label: 'Buy stash',
         kind: 'hash',
-        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash', `at ${p.price} hashes per stash`))),
+        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash', atPrice(p.price)))),
         run: async (form) => sent(await send({ type: 'bid', proposal: p.id, key: p.key, auction: form.auction.value, stash: parseAmount(form.stash.value) })),
       }),
     ),
@@ -814,7 +817,7 @@ function orderForms(p) {
       actionForm({
         label: 'Sell stash',
         kind: 'stash',
-        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash', `at ${p.price} hashes per stash`))),
+        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash', atPrice(p.price)))),
         run: async (form) => sent(await send({ type: 'offer', proposal: p.id, key: p.key, auction: form.auction.value, stash: parseAmount(form.stash.value) })),
       }),
     ),
@@ -934,7 +937,7 @@ function governanceView(root) {
                 'div',
                 { class: 'card stack tight' },
                 h('div', { class: 'row spread' }, h('div', { class: 'row' }, h('h2', null, proposalLink(p.id)), p.leading ? h('span', { class: 'pill hash' }, `leading since ${full(p.leadingSince)}`) : null), h('div', { class: 'big', style: 'font-size:26px' }, hashes(p.backing))),
-                h('div', null, 'raise ', hashes(p.raise), ' for ', stash(p.mint), ` · ${p.price} hashes per stash`),
+                h('div', null, 'raise ', hashes(p.raise), ' for ', stash(p.mint), ` · ${perStash(p.price)}`),
                 h('div', { class: 'muted' }, instructionText(p)),
                 mode !== 'none'
                   ? h(

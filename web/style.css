@@ -43,21 +43,21 @@ body {
   color: var(--text);
   font: 16px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
-  background:
-    radial-gradient(1100px 700px at -10% -10%, color-mix(in srgb, var(--hash-deep) 17%, transparent), transparent 60%),
-    radial-gradient(1100px 800px at 110% 110%, color-mix(in srgb, var(--stash-deep) 17%, transparent), transparent 60%),
-    var(--bg);
-  background-attachment: fixed;
 }
 
-/* A faint honeycomb over everything. */
+/* Two glows behind the page: warm from the top left corner of the window, cool from the
+   bottom right. They are sized by the window, up to what a wide screen had before, so a
+   phone gets the whole picture and not one corner of it spread over the screen. They sit
+   on a layer fixed to the window, because phones do not hold a page background still. */
 body::before {
   content: '';
   position: fixed;
   inset: 0;
   z-index: -1;
-  opacity: 0.045;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='100' viewBox='0 0 56 100'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100' fill='none' stroke='%23fff'/%3E%3Cpath d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34' fill='none' stroke='%23fff'/%3E%3C/svg%3E");
+  pointer-events: none;
+  background:
+    radial-gradient(min(1100px, 86vw) min(700px, 78vh) at -10% -10%, color-mix(in srgb, var(--hash-deep) 17%, transparent), transparent 60%),
+    radial-gradient(min(1100px, 86vw) min(800px, 89vh) at 110% 110%, color-mix(in srgb, var(--stash-deep) 17%, transparent), transparent 60%);
 }
 
 a {
@@ -260,6 +260,9 @@ main {
 
 .stack {
   display: grid;
+  /* One column that may be narrower than what is in it, so that a wide table scrolls
+     inside its own box and does not make the whole page wider than a phone. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
 }
 
@@ -600,6 +603,7 @@ main {
 .stat .note {
   color: var(--muted);
   font-size: 13px;
+  overflow-wrap: anywhere; /* a long amount breaks rather than sticks out of its tile */
 }
 
 .big {

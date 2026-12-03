@@ -1,5 +1,5 @@
 // A walkthrough of the rules on a throwaway in-memory chain. The numbers are scaled down
-// (blocks this computer finds in a second or two, periods of a few blocks) so that it
+// (blocks this computer finds in a second or two, periods of a few seconds) so that it
 // finishes in about a minute; the rules are the network's own.
 //   1. a miner connects over Stratum and mines hashes, one coin per expected hash
 //   2. every block credits its miner stash too, as much as hashes; sending hashes on gives nobody stash
@@ -179,7 +179,7 @@ try {
   say(`   Alice backs proposal ${first} with ${eh(raise / 10n)} more: it now leads with ${eh(chain.proposal(first).backed)}.`);
   const carolBefore = balance('Carol').hashes;
   const p1 = await consider(first);
-  say(`   Block ${p1.takenUp}: proposal ${first} held the lead for ${params.leadPeriod} blocks and is taken under consideration.`);
+  say(`   Block ${p1.takenUp}: proposal ${first} held the lead for ${params.leadPeriod * params.targetSpacing} seconds and is taken under consideration.`);
   say(`   Its backing of ${eh(p1.buyback - p1.collected)} joins the ${eh(p1.collected)} the buyback held: a buyback of ${eh(p1.buyback)} in all.`);
   say(`   Proposal ${rival} is out, and Carol has her backing back.`);
   if (balance('Carol').hashes <= carolBefore || p1.buyback === 0n) throw new Error('demo check failed: the rival should be refunded and what the buyback held should be part of it');

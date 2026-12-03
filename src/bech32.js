@@ -53,6 +53,8 @@ export function bech32Encode(hrp, words) {
 
 export function bech32Decode(input) {
   let text = String(input);
+  // Plain characters only. Some others turn into letters when lower-cased (the Kelvin sign into k).
+  if (!/^[\x21-\x7e]*$/.test(text)) throw new Error('address has a character that is not a plain letter or digit');
   if (text !== text.toLowerCase() && text !== text.toUpperCase()) throw new Error('address mixes upper and lower case');
   text = text.toLowerCase();
   const pos = text.lastIndexOf('1');

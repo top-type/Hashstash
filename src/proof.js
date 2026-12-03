@@ -24,7 +24,7 @@ import { rootFromBranch } from './merkle.js';
 import { smtRootFromProof, accountLeaf, totalsPath, decodeTotals } from './statetree.js';
 import { decodeAddress } from './keys.js';
 
-const MAX_AMOUNT_DIGITS = 39; // 2^128 has 39 digits
+const MAX_AMOUNT_DIGITS = 615; // the state tree states an amount in up to 255 bytes, and 2^2040 has 615 digits
 
 /** An amount as the API writes it: a string of digits. Nothing else is read as one. */
 function amountOf(value, what) {
@@ -68,6 +68,12 @@ export function verifyBalanceProof(proof, params, address) {
   if (!smtRootFromProof(where, totalsProof).equals(stateRoot)) throw new Error('the ledger totals do not lead to the state root');
   const totals = decodeTotals(totalsBytes);
   if (totals.height !== asOfBlock) throw new Error('the ledger totals are not from the block the proof is for');
+  // A proposal moves a number one step, and no chain has decided more proposals than it
+  // has blocks. Counts beyond that are not this chain's ledger, and they are not worked
+  // with: the fee is computed from them, and a made-up count of billions would be too.
+  for (const [name, { up, halve }] of Object.entries(totals.steps)) {
+    if (up > asOfBlock || halve > asOfBlock) throw new Error(`the ledger totals count more steps of "${name}" than the chain has blocks`);
+  }
 
   // The account, or its absence.
   const { exists } = proof;
@@ -124,6 +130,7 @@ export function verifyBalanceProof(proof, params, address) {
     born: exists ? record.born : null,
     committedInBlock: coinbase.height,
     blockHash: displayHash(hash),
+    time: header.time, // the date the block states: the node picks the block, so this says how old its answer is
     // What stands behind all of the above: the work of this one header. It is also the
     // block's reward, since a block mints as many hashes as it is expected to take.
     work: work(target),

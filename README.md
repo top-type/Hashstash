@@ -80,13 +80,13 @@ Nine numbers are only starting values. An instruction can carry steps that move 
 
 | Name | What it is | Stays between |
 |---|---|---|
-| `stash` | stash a block credits its miner, on top of the block reward in hashes | 1 stash and up |
+| `stash` | stash a block credits its miner, on top of the block reward in hashes | the smallest amount of stash (10^-18) and up |
 | `rent` | hashes every account pays per block | 1 hash and up |
 | `fee` | minimum fee of a transaction | 1 hash and up |
 | `backing` | minimum backing of a new proposal | 1 hash and up |
-| `lead` | blocks a proposal must lead the competition to be taken up | 1 block and up |
-| `window` | the stability window: blocks a leading outcome must hold to lock in | 1 block and up |
-| `miners` | the miners' part of every transaction fee, against the buyback's part | neither side is ever cut off |
+| `lead` | the lead period: how long a proposal must lead the competition to be taken up, in block times | 1 block time and up |
+| `window` | the stability window: how long a leading outcome must hold to lock in, in block times | 1 block time and up |
+| `miners` | the miners' part of every transaction fee, against the buyback's part | from 2^128 : 1 to 1 : 2^128 |
 | `blocktime` | seconds between blocks that the difficulty aims for | 1 second and 8,191 seconds |
 | `blocksize` | the most bytes a block may have | 4,499 bytes and 32 MB |
 
@@ -96,9 +96,9 @@ The two kinds of step do not undo each other: half of one and a half is three qu
 - One step per parameter per proposal.
 - A step that would take a number out of its range changes nothing, and the rest of the proposal stands. The same goes for a parameter that is switched off.
 - The stash credit starts at the whole block reward: as much stash as hashes. From there it goes either way. Raised once, a block credits one and a half stash for every hash it mints; halved once, half a stash. The hashes a block pays are not touched by any of this.
-- The four amounts have no ceiling of their own. "And up" ends only where the chain can no longer state the number, at 2^128 - 1. The limits that are left on the other numbers each have a reason: a period is at least one block, the block time has to fit in the header, and the block size has to leave room for a proposal and stay within what nodes pass around.
-- The fee split is a ratio, miners : buyback. It starts at 1 : 1, half each. Raising `miners` by half makes it 3 : 2, three fifths to miners. Halving it makes it 1 : 2, one third.
-- The block time is the gap between blocks that the difficulty steers toward. Each block's header states the block time it was mined for (see [What the hardware insists on](#what-the-hardware-insists-on)), so a chain of headers can be checked without the ledger; the ledger then confirms every header stated the right one. Periods counted in blocks, such as the lead period, get shorter or longer in minutes with it.
+- The four amounts have no ceiling of their own. "And up" ends only where the chain can no longer state the number, at 2^128 - 1. The limits that are left on the other numbers each have a reason: a period is at least one block time, the block time has to fit in the header, and the block size has to leave room for a proposal and stay within what nodes pass around.
+- The fee split is a ratio, miners : buyback. It starts at 1 : 1, half each. Raising `miners` by half makes it 3 : 2, three fifths to miners. Halving it makes it 1 : 2, one third. No step sets a side to nothing, but the miner's part is rounded down, so far enough to one side it comes to nothing all the same: halved 55 times, the miners' part of a 0.03 EH fee is less than one hash.
+- The block time is the gap between blocks that the difficulty steers toward. Each block's header states the block time it was mined for (see [What the hardware insists on](#what-the-hardware-insists-on)), so a chain of headers can be checked without the ledger; the ledger then confirms every header stated the right one. The lead period and the stability window are each so many block times, so they get shorter or longer in minutes with it.
 - The block size never falls below what an empty block and one transaction of the largest size need (4,499 bytes), so a proposal can always get into a block and raise it again. Above 32 MB a node refuses a block before looking at it, whatever governance says.
 
 The starting rent is a guess: there is no way to derive it. This is what corrects it. If dust accounts pile up, the rent is too low; if real holders keep getting deleted, it is too high.
@@ -153,7 +153,7 @@ node src/cli.js node --data data-second --api-port 8452 --stratum-port 3343 --p2
 
 How nodes agree:
 
-- **The chain is the branch with the most work.** A node keeps every block it has checked, on whatever branch, and follows the one with the most total work. To take over, another branch has to be ahead by more than half the work of the chain's newest block; short of that the node stays with the branch it saw first. The reason is that a block's difficulty follows from the date of the block before it: a branch whose blocks are dated early has slightly harder blocks, and two of them outweigh two honest ones. Without the margin, someone withholding blocks would only have to match the chain's length to replace it. With it they have to bring a block more, as on Bitcoin. This is how a node chooses, not a rule a block can break.
+- **The chain is the branch with the most work.** A node keeps every block it has checked, on whatever branch, and follows the one with the most total work. To take over, another branch has to be ahead by more than half a block's work (half the work of the last block of either branch, whichever is the lighter); short of that the node stays with the branch it saw first. The reason is that a block's difficulty follows from the date of the block before it: a branch whose blocks are dated early has slightly harder blocks, and two of them outweigh two honest ones. Without the margin, someone withholding blocks would only have to match the chain's length to replace it. With it they have to bring a block more, as on Bitcoin. This is how a node chooses, not a rule a block can break.
 - **Switching branches.** When another branch gets ahead, the node switches to it. Its ledger becomes exactly what running that branch from the first block gives, and what the dropped blocks decided (proposals and all) is replaced by what the new ones decided. Transactions from the dropped blocks wait for a block again. Connected miners are told to drop their work and start on the new tip.
 - **Headers first.** A header is small and proves the work behind it. A node that is behind asks for headers, then for the blocks of the header chain with the most work, a few at a time and never more than fit in one answer. It never downloads or runs blocks for a branch that could not win. It asks a peer from the last header that peer gave it, and goes on until an answer brings nothing, so it finds its way along a chain that is not its own. Headers are only ever an answer to that question.
 - **New blocks are passed on at once**, whole to nodes that have the block before, as a header (a `tip` message) to nodes further behind. Transactions are passed on as they arrive.
@@ -333,6 +333,8 @@ Rules this version adds where the description above is silent. They live in [src
 - Backing and orders cannot be withdrawn or cancelled. Orders stay locked until the proposal is decided, then everything unused is returned.
 - The same hashes or stash back your orders in both auctions, because only one auction can settle.
 - "Neither market is filled" is treated like the other two outcomes: once it has held through the stability window, the proposal closes and nothing happens. Orders are refunded, and the buyback is burned.
+- The lead period and the stability window are lengths of time, and they are measured on a clock the ledger keeps. The clock counts time only while blocks are coming. Each block adds the time that passed before it, and never more than ten block times. Counted in blocks, a period could be rushed: after mining has stood still, the blocks that are owed come within seconds. Counted in plain time, it would run out while the chain stands still and nobody can place an order. On this clock a stop of any length counts as ten block times, and blocks that come fast count as the seconds they take.
+- The time before a block is read off the dates of the blocks before it: it is how far the median date of the last eleven blocks moved with the block before. A block's own date does not count for it, so the ledger a block commits to does not depend on a date its miner is still choosing. A miner who finds a few of the blocks cannot move the clock, because the median of eleven dates is not theirs to set. Dates set ahead by a miner who finds most of them move it by no more than a block may be dated ahead, two hours, and that time is taken back: the clock stands still until the dates of honest blocks have caught up. Such a miner can hold the clock back by dating blocks early, and pays for it in difficulty, which goes by the same dates and doubles for every six hours held back. On a chain younger than eleven blocks the median is over the blocks there are, and moves on with every other block.
 - On a tie in backing, the current leader keeps the lead.
 - Outcomes are judged once per block. Rounding always goes against the trader by less than one hash per order and the difference is burned.
 - Backing, bids and offers are signed for one specific proposal, so they can never land on a different one. The command line takes care of this.
@@ -367,8 +369,8 @@ Starting values of the nine numbers proposals can halve or raise by half:
 | Rent per account per block | 1 / 2^30 of a block reward (a year costs about 1/2,000 of one) |
 | Minimum fee per transaction | 0.03 EH, whatever the block reward |
 | Minimum backing for a new proposal | 1% of a block reward |
-| Lead period (blocks the best-backed proposal must lead) | 360, about 6 hours |
-| Stability window (shortest the two markets can run) | 360 blocks, about 6 hours |
+| Lead period (how long the best-backed proposal must lead) | 360 block times: 6 hours |
+| Stability window (shortest the two markets can run) | 360 block times: 6 hours |
 | Fee split, miners : buyback | 1 : 1 |
 
 An amount is never less than 1 hash.
@@ -393,7 +395,7 @@ GET  /proof/<address>     balances as of the tip (or proof that the address has 
 
 A proposal's status is `competing`, `dropped` (lost the competition, backing returned), `open` (under consideration), or `minted` / `rejected` / `unfilled` (neither market filled) once decided.
 
-Blocks are stored in `data/blocks.dat`, one checksummed record per block. Only fully checked blocks are written, and blocks of branches that lost stay in the file: on start the node chooses among the stored branches the way it chose while it ran, going through the blocks in the order they were stored, so it comes back on the branch it was on, and runs that branch again from the first block. If the file is damaged anywhere but its very end, the node refuses to start rather than drop blocks.
+Blocks are stored in `data/blocks.dat`, one checksummed record per block. Only fully checked blocks are written, and blocks of branches that lost stay in the file: on start the node chooses among the stored branches the way it chose while it ran, going through the blocks in the order they were stored, so it comes back on the branch it was on, and runs that branch again from the first block. If the file is damaged anywhere but its very end, the node refuses to start rather than drop blocks. A block that was being written when the node stopped is told from damage by its own layout: it runs past the end of the file. One node uses a data folder at a time: a second one started on the same folder refuses to start, because two would write over each other's blocks.
 
 ## Code
 
@@ -421,6 +423,8 @@ Blocks are stored in `data/blocks.dat`, one checksummed record per block. Only f
   - A peer that misbehaves is disconnected but not banned, so it can connect again.
   - A node that joins does not get the transactions already waiting on other nodes, only the ones sent after it connected. Transactions that return to waiting after a switch of branches are not announced again either.
   - Switching to a branch that forked more than 16 blocks back is slow: the ledger at the fork is rebuilt by replaying blocks from the start, and that branch's blocks are run twice.
+  - A node asks for blocks only along the header chain with the most work. If the node that showed it those headers goes away and no connected node has that branch, it stays where the branches part until a chain it can get outweighs those headers, or until it is restarted.
+  - When a connection is replaced (the other node restarted, or one of two connections between the same pair was closed), blocks can be asked of a node that does not have them, and catching up then waits twenty seconds for every sixteen blocks. After the node it was catching up from restarts, a node asks again only at its next five-second check.
   - The limit on headers of other branches is a number, not a proof. It holds memory down, and it relies on a cheap header having little work behind it; a flood of them costs a node time to look at and throw away.
   - Two connections with the same address at the other end (two nodes behind one router) are told apart by the number each node sends in its hello. Someone at that same address can repeat the number and end the other connection.
 - The index of blocks is kept in memory, about 2 KB per block: about a gigabyte for a year of one-minute blocks.

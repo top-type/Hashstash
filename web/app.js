@@ -24,8 +24,8 @@ const MEANINGS = {
   rent: 'What every account pays each block for being kept in the ledger. It goes into the buyback. An account that cannot pay is deleted, unless it holds stash: then it owes the rent.',
   fee: 'The least a transaction has to pay. Every fee is shared between the miner of the block and the buyback.',
   backing: 'The fewest hashes a new proposal has to be backed with. The backing of the proposal that is taken up is not returned: it joins the buyback, which buys stash and burns it.',
-  lead: 'How many blocks a proposal has to stay the best-backed one before it is taken up.',
-  window: "How many blocks one outcome has to keep leading a proposal's two markets before it is final.",
+  lead: 'How long a proposal has to stay the best-backed one before it is taken up: so many block times. The time is counted only while blocks are coming.',
+  window: "How long one outcome has to keep leading a proposal's two markets before it is final: so many block times. The time is counted only while blocks are coming.",
   miners: 'How every transaction fee is shared: this much to the miner of the block, against this much to the buyback.',
   stash: 'The stash a block credits its miner, next to the hashes it mints. This is how stash is first handed out.',
   blocktime: 'The seconds between blocks that the difficulty aims for.',
@@ -218,13 +218,12 @@ function help(text) {
  */
 function parameters(s) {
   hideTip(); // the cells are made anew, and an explanation would be left behind without its mark
-  const lasts = (blocks) => `about ${ago(blocks * s.nextBlock.blockTime)}`;
   const cards = {
     rent: [hashes(s.rent.perBlock), 'each account, each block'],
     fee: [hashes(s.minimums.fee), 'each transaction'],
     backing: [hashes(s.minimums.backing), 'to enter a proposal'],
-    lead: [plural(s.governance.leadPeriod, 'block'), `${lasts(s.governance.leadPeriod)} in the lead`],
-    window: [plural(s.governance.stabilityWindow, 'block'), `${lasts(s.governance.stabilityWindow)} of one outcome leading`],
+    lead: [ago(s.governance.leadSeconds), `in the lead · ${plural(s.governance.leadPeriod, 'block time')}`],
+    window: [ago(s.governance.windowSeconds), `of one outcome leading · ${plural(s.governance.stabilityWindow, 'block time')}`],
     miners: [`${s.feeSplit.miners} : ${s.feeSplit.buyback}`, 'miners to buyback'],
     stash: [stash(s.nextBlock.stash), `with ${exaShort(s.nextBlock.reward)} EH mined`],
     blocktime: [`${full(s.nextBlock.blockTime)} s`, 'between blocks'],
@@ -782,14 +781,15 @@ function marketCard(side, p) {
 }
 
 function openProposal(p, status) {
-  const left = Math.max(p.locksInAt - status.height, 0);
-  const window_ = status.governance.stabilityWindow;
-  const held = Math.min(100, Math.max(0, ((window_ - left) / window_) * 100));
+  // How long the leading outcome has to hold, and how much of that is still to come: both
+  // in seconds, counted while blocks are coming.
+  const window_ = status.governance.windowSeconds;
+  const held = Math.min(100, Math.max(0, (1 - p.locksInAfter / window_) * 100));
   const leader = p.leader === 'none' ? 'Neither market is filled' : p.leader === 'mint' ? [h('span', { class: 'mint' }, 'Mint'), ' leads'] : [h('span', { class: 'nonmint' }, 'Non-mint'), ' leads'];
   return [
     h('div', { class: 'card stack' }, h('div', { class: 'row spread' }, h('h2', null, proposalLink(p.id), ' · under consideration'), h('span', { class: 'row' }, h('span', { class: 'pill' }, `buyback ${exaShort(p.buyback)} EH`), help(BUYBACK))), proposalTerms(p)),
     h('div', { class: 'grid two' }, marketCard('mint', p), marketCard('nonmint', p)),
-    h('div', { class: 'card stack tight' }, h('div', { class: 'row spread' }, h('div', null, leader, ` · locks in at block ${full(p.locksInAt)}`), h('span', { class: 'muted' }, `${plural(left, 'block')} to go`)), h('div', { class: `bar ${p.leader === 'mint' ? 'mint' : p.leader === 'nonmint' ? 'nonmint' : 'none'}` }, h('span', { style: `width:${held}%` }))),
+    h('div', { class: 'card stack tight' }, h('div', { class: 'row spread' }, h('div', null, leader, ` · locks in after ${ago(window_)}`), h('span', { class: 'muted' }, `${ago(p.locksInAfter)} to go`)), h('div', { class: `bar ${p.leader === 'mint' ? 'mint' : p.leader === 'nonmint' ? 'nonmint' : 'none'}` }, h('span', { style: `width:${held}%` }))),
   ];
 }
 
@@ -886,7 +886,7 @@ function governanceView(root) {
     h(
       'div',
       { class: 'steps' },
-      h('div', null, h('h3', null, 'The competition'), h('p', null, 'Anyone can enter a proposal and back it with hashes, and anyone can add to the backing of one. The best-backed proposal is taken up once it has stayed in front for ', lead, ' blocks. The others get their backing back.')),
+      h('div', null, h('h3', null, 'The competition'), h('p', null, 'Anyone can enter a proposal and back it with hashes, and anyone can add to the backing of one. The best-backed proposal is taken up once it has stayed in front for ', lead, '. The others get their backing back.')),
       h(
         'div',
         null,
@@ -897,7 +897,7 @@ function governanceView(root) {
         'div',
         null,
         h('h3', null, 'Which market counts'),
-        h('p', null, 'A market is filled when buyers want at least all the stash that is for sale in it. If non-mint is filled, the status quo wins and nothing is minted. With nothing on offer there it counts as filled, so the status quo stands until holders offer more than buyers will take. If non-mint is not filled and mint is, the mint wins. Whichever leads has to keep leading for ', window_, ' blocks. Then it is final, and only that market’s trades take place. Orders in the other one are returned.'),
+        h('p', null, 'A market is filled when buyers want at least all the stash that is for sale in it. If non-mint is filled, the status quo wins and nothing is minted. With nothing on offer there it counts as filled, so the status quo stands until holders offer more than buyers will take. If non-mint is not filled and mint is, the mint wins. Whichever leads has to keep leading for ', window_, '. Then it is final, and only that market’s trades take place. Orders in the other one are returned. Both waits are counted only while blocks are coming: if mining stops, they stop with it.'),
       ),
       h('div', null, h('h3', null, 'Sharing it out'), h('p', null, 'In the market that counts, buyers want at least as much stash as there is, so everyone gets the same share of what they bid for. With 100 stash for sale and bids for 400, each buyer gets a quarter of their bid, pays for that quarter, and gets the rest of their hashes back. Sellers are paid for all the stash they offered.')),
       h('div', null, h('h3', null, 'If the mint wins'), h('p', null, 'The new stash is made and goes to the buyers. The hashes they paid for it are the raise: it is paid out, or burned, exactly as the proposal said. If the proposal also moves a parameter, that takes effect now.')),
@@ -916,11 +916,11 @@ function governanceView(root) {
       const [open, competing, closed] = await Promise.all([api('proposals?status=open'), api('proposals?status=competing&limit=50'), api('proposals?status=closed&limit=20')]);
       if (!alive()) return;
       const g = s.governance;
-      lead.textContent = g.leadPeriod;
-      window_.textContent = g.stabilityWindow;
+      lead.textContent = ago(g.leadSeconds);
+      window_.textContent = ago(g.windowSeconds);
       fill(
         top,
-        open.length ? openProposal(open[0], s) : g.leader ? h('div', { class: 'card' }, proposalLink(g.leader.proposal), ' leads with ', hashes(g.leader.backing), ` · taken up at block ${full(g.leader.since + g.leadPeriod)}`) : null,
+        open.length ? openProposal(open[0], s) : g.leader ? h('div', { class: 'card' }, proposalLink(g.leader.proposal), ' leads with ', hashes(g.leader.backing), ` · taken up after leading for ${ago(g.leadSeconds)} · ${ago(g.leadSeconds - g.leader.ledFor)} to go`) : null,
       );
       // Forms are rebuilt only when what they act on changes, so typing is not lost to a new block.
       const mode = walletMode();
@@ -936,7 +936,7 @@ function governanceView(root) {
               h(
                 'div',
                 { class: 'card stack tight' },
-                h('div', { class: 'row spread' }, h('div', { class: 'row' }, h('h2', null, proposalLink(p.id)), p.leading ? h('span', { class: 'pill hash' }, `leading since ${full(p.leadingSince)}`) : null), h('div', { class: 'big', style: 'font-size:26px' }, hashes(p.backing))),
+                h('div', { class: 'row spread' }, h('div', { class: 'row' }, h('h2', null, proposalLink(p.id)), p.leading ? h('span', { class: 'pill hash' }, `leading for ${ago(p.ledFor)}`) : null), h('div', { class: 'big', style: 'font-size:26px' }, hashes(p.backing))),
                 h('div', null, 'raise ', hashes(p.raise), ' for ', stash(p.mint), ` · ${perStash(p.price)}`),
                 h('div', { class: 'muted' }, instructionText(p)),
                 mode !== 'none'
@@ -1002,7 +1002,7 @@ function proposalView(root, id) {
       if (p.status === 'open') parts.push(...openProposal(p, app.status));
       else parts.push(h('div', { class: 'card' }, proposalTerms(p)));
       if (p.status === 'competing' || p.status === 'dropped') {
-        parts.push(h('div', { class: 'card' }, facts([['Backing', hashes(p.backing)], p.leading && ['Leading since', blockLink(p.leadingSince)], p.resolved && ['Dropped', blockLink(p.resolved)], p.backers && ['Backers', people(p.backers, hashes)]])));
+        parts.push(h('div', { class: 'card' }, facts([['Backing', hashes(p.backing)], p.leading && ['Leading since', [blockLink(p.leadingSince), ` · for ${ago(p.ledFor)}`]], p.resolved && ['Dropped', blockLink(p.resolved)], p.backers && ['Backers', people(p.backers, hashes)]])));
       } else {
         if (p.result) {
           const r = p.result;

@@ -429,16 +429,147 @@ test('a proposal runs to a mint through real blocks', () => {
   send('bob', { type: 'offer', proposal: 1, key, auction: 'nonmint', stash: 20n });
   mine(); // height 7: mint leads
   assert.equal(chain.proposal(1).leader, 'mint');
+  // It has to lead for the stability window: two block times, 120 seconds on the ledger's
+  // clock. The clock goes by the median date of the last eleven blocks, and on a chain as
+  // short as this one that median moves on only with every other block: 60 seconds with
+  // block 8, none with block 9, 60 with block 10.
+  mine();
   mine();
   assert.equal(chain.proposal(1).status, 'open');
-  mine(); // height 9 = 7 + 2
+  mine(); // height 10
   const p = chain.proposal(1);
   assert.equal(chain.state.active, null); // a decided proposal leaves the ledger state and becomes history
   assert.equal(p.status, 'minted');
   assert.deepEqual(chain.state.account(id('carol')), { hashes: 512n - 300n, stash: 512n + 100n, nonce: 1, born: 4 });
   assert.equal(chain.state.account(id('dave')).hashes, 200n);
   assert.equal(chain.state.burned, 100n + 2n); // the instruction's burn, plus the fee that bought nothing
-  assert.equal(chain.state.stashSupply, 9n * 256n + 100n); // nine blocks' credits, and the mint
+  assert.equal(chain.state.stashSupply, 10n * 256n + 100n); // ten blocks' credits, and the mint
+});
+
+/** A chain whose blocks are dated as the test says. `at(date)` mines one and returns the seconds it added to the clock of governance. */
+function dated(options) {
+  const { chain, t } = setup(options);
+  const at = (date) => {
+    const before = chain.state.clock;
+    chain.addBlock(mineBlock(chain, { minerId: key('miner').id, time: date }));
+    audit(chain.state);
+    return chain.state.clock - before;
+  };
+  /** Mines `count` blocks, `step` seconds apart, dated by the clock on the wall. */
+  const run = (count, step = PARAMS.targetSpacing) => Array.from({ length: count }, () => at((t.now += step)));
+  return { chain, t, at, run };
+}
+
+test('the clock the periods are counted on goes by the median date of the last eleven blocks', () => {
+  const { chain, run } = dated();
+  // A block a minute, the first one 1060 seconds after the date of the genesis block.
+  //   Block 1 adds nothing: the clock reads the blocks before a block, and there is one.
+  //   Block 2 adds the time between the genesis block and block 1, which counts as a stop: ten block times.
+  //   Up to block 11 the median is over the blocks there are, and moves on with every other one.
+  //   From block 12 it moves on with every block, by the minute between two blocks.
+  assert.deepEqual(run(20), [0, 600, 0, 60, 0, 60, 0, 60, 0, 60, 0, 60, 60, 60, 60, 60, 60, 60, 60, 60]);
+  assert.equal(chain.state.clock, 1380);
+
+  // Mining stands still for three days, and then blocks come four seconds apart. The median
+  // date is the date of the sixth-newest block. So the first six blocks count the last six
+  // minutes before the stop, the seventh counts the stop, as ten block times, and from
+  // then on a block counts the four seconds it took.
+  assert.deepEqual([...run(1, 3 * 86_400), ...run(12, 4)], [60, 60, 60, 60, 60, 60, 600, 4, 4, 4, 4, 4, 4]);
+});
+
+test('after mining has stood still, the blocks that are owed do not carry a proposal through its stability window', () => {
+  // A stability window of 30 block times: half an hour.
+  const { chain, mine, send } = setup({ params: scaled({ ...PARAMS, stabilityWindow: 30 }) });
+  mine('alice');
+  mine('bob');
+  mine('carol');
+  mine('carol');
+  for (let i = 0; i < 16; i++) mine(); // height 20
+  send('alice', { type: 'propose', raise: 300n, mint: 100n, burn: 100n, payments: [{ to: id('dave'), amount: 200n }], backing: 2n });
+  mine(); // 21: taken up
+  const proposal = chain.proposal(1);
+  send('carol', { type: 'bid', proposal: 1, key: proposal.key, auction: 'mint', stash: 150n });
+  send('bob', { type: 'offer', proposal: 1, key: proposal.key, auction: 'nonmint', stash: 20n });
+  mine(); // 22: mint leads
+  assert.equal(chain.proposal(1).leader, 'mint');
+  const since = chain.state.clock;
+
+  // Mining stops for three days. When it is back the difficulty is as low as it goes and
+  // blocks come four seconds apart: forty of them here, blocks 23 to 62.
+  mine('miner', 3 * 86_400);
+  for (let i = 0; i < 39; i++) mine('miner', 4);
+  // Counted in blocks, the window of 30 would be over. On the clock it is 18 minutes and 12
+  // seconds: the six minutes before the stop that the median date had still to cover, ten
+  // for the stop, and four seconds for each of the 33 blocks since.
+  assert.equal(chain.proposal(1).status, 'open');
+  assert.equal(chain.state.clock - since, 6 * 60 + 600 + 33 * 4);
+
+  // It locks in when the clock has counted the half hour, and not a block sooner.
+  while (chain.state.clock - since < 1800 - 4) mine('miner', 4);
+  assert.equal(chain.proposal(1).status, 'open');
+  mine('miner', 4);
+  assert.equal(chain.state.clock - since, 1800);
+  assert.equal(chain.proposal(1).status, 'minted');
+});
+
+test('dates set ahead only borrow time on the clock, a few blocks dated wrongly hardly move it, and holding it back costs difficulty', () => {
+  const AHEAD = PARAMS.maxFutureTime; // how far ahead of the clock on the wall a block may be dated: two hours
+  /** How far the clock of governance has run ahead of the clock on the wall since block 20. */
+  const started = ({ chain, t, run }) => {
+    run(20);
+    const from = { clock: chain.state.clock, now: t.now };
+    return () => chain.state.clock - from.clock - (t.now - from.now);
+  };
+  /** A date as an honest miner sets it: the clock on the wall, and later than the median as every date must be. */
+  const honest = ({ chain, t }) => Math.max(t.now, chain.medianTimePast() + 1);
+
+  // One miner finds every block and dates each as far ahead as gets it the most: eleven
+  // minutes after the last one, up to the two hours a date may be ahead.
+  const a = dated();
+  const gained = started(a);
+  let date = a.t.now;
+  let most = 0;
+  for (let i = 0; i < 40; i++) {
+    a.t.now += 60;
+    date = Math.min(date + 660, a.t.now + AHEAD);
+    assert.ok(a.at(date) <= 600, 'no block adds more than ten block times');
+    most = Math.max(most, gained());
+  }
+  assert.equal(most, 6480); // the clock got 108 minutes ahead: never more than the two hours
+  assert.ok(most <= AHEAD);
+  // Honest dates again. The median date is ahead of the clock on the wall, so the clock of
+  // governance all but stands still until that has caught up: the time was borrowed.
+  for (let i = 0; i < 140; i++) {
+    a.t.now += 60;
+    a.at(honest(a));
+  }
+  assert.ok(gained() <= 0, `ahead by ${gained()} seconds in the end`);
+
+  // A miner who finds every fourth block and dates it two hours ahead, or as early as a
+  // date may be. The median of eleven is not moved by three of them: after 200 blocks the
+  // clock is within two block times of where it would be.
+  for (const wrong of [({ t }) => t.now + AHEAD, ({ chain }) => chain.medianTimePast() + 1]) {
+    const b = dated();
+    const off = started(b);
+    for (let i = 0; i < 200; i++) {
+      b.t.now += 60;
+      b.at(i % 4 === 0 ? wrong(b) : honest(b));
+    }
+    assert.ok(Math.abs(off()) <= 2 * 60, `off by ${off()} seconds`);
+  }
+
+  // A miner who finds every block can hold the clock back, by dating each a second after
+  // the median. The difficulty goes by the same dates: it takes them for blocks that come
+  // far too fast, and here it has risen more than thirtyfold after an hour of this.
+  const c = dated();
+  const behind = started(c);
+  const before = work(bitsToTarget(c.chain.nextBits()));
+  for (let i = 0; i < 60; i++) {
+    c.t.now += 60;
+    c.at(c.chain.medianTimePast() + 1);
+  }
+  assert.ok(behind() < -3400, `behind by ${-behind()} seconds`); // the clock counted about a minute of the hour
+  assert.ok(work(bitsToTarget(c.chain.nextBits())) > 32n * before);
 });
 
 test('the chain reloads from disk into exactly the same state', () => {
@@ -679,7 +810,7 @@ test('rent through real blocks: the mempool, the block template and every miner\
     assert.equal(chain.pendingState().owed(id('dave')), 8n);
     assert.equal(chain.pendingState().accounts.has(id('erin')), false);
     assert.throws(() => send('dave', { type: 'transfer', to: id('alice'), amount: 1n, fee: 4n }), said(`not enough hashes: the account owes ${eh(8)} EH of rent`));
-    assert.throws(() => send('erin', { type: 'transfer', to: id('alice'), amount: 1n, fee: 4n }), /holds nothing/);
+    assert.throws(() => send('erin', { type: 'transfer', to: id('alice'), amount: 1n, fee: 4n }), /cannot pay the next block's rent, so it will be gone/); // erin still shows a balance in the block before
 
     // A miner's root is the state all miners share plus that miner's reward. It has to be
     // right for an account that exists, one that does not, one deleted in this very

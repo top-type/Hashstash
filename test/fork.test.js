@@ -13,7 +13,7 @@ import { hashHeader, parentLink } from '../src/pow.js';
 import { audit, digest } from '../src/consensus.js';
 import { signTx } from '../src/tx.js';
 import { keyFromSeed } from '../src/keys.js';
-import { sha256, sha256d, toHex } from '../src/util.js';
+import { sha256, sha256d, toHex, leToBigInt } from '../src/util.js';
 
 // 256 expected hashes per block. Rent is 4 hashes per account per block and the minimum
 // fee is 2, so every branch moves the buyback and the rent total as well as balances.
@@ -97,18 +97,20 @@ test('a block on another branch is checked and kept, and the branch with more wo
 test('a reorganisation replaces everything the dropped blocks decided, proposal history included', () => {
   const a = newChain();
   const b = newChain();
-  for (let i = 0; i < 4; i++) b.receive(mine(a, i < 2 ? 'alice' : 'bob')); // both hold stash from their blocks
+  // Eleven blocks first. Both hold stash from their blocks, and from here on the median date
+  // of the last eleven blocks, which the periods are counted by, moves on with every block.
+  for (let i = 0; i < 11; i++) b.receive(mine(a, i < 2 ? 'alice' : 'bob'));
 
   // On a, alice's proposal is taken up and decided: its fee keeps non-mint filled, nobody offers, so it is rejected.
   send(a, 'alice', { type: 'propose', raise: 100n, mint: 100n, burn: 100n, payments: [], steps: [], backing: 20n });
-  for (let i = 0; i < 4; i++) mine(a, 'alice'); // 5: it leads. 6: taken up. 8: decided.
+  for (let i = 0; i < 4; i++) mine(a, 'alice'); // 12: it leads. 13: taken up. 15: decided.
   assert.equal(a.proposal(1).status, 'rejected');
   assert.equal(a.proposal(1).proposer, id('alice'));
 
   // On b, a different proposal runs, on a branch that ends up longer.
   send(b, 'bob', { type: 'propose', raise: 60n, mint: 30n, burn: 60n, payments: [], steps: [], backing: 30n });
   const branch = [];
-  for (let i = 0; i < 6; i++) branch.push(mine(b, 'carol')); // heights 5 to 10
+  for (let i = 0; i < 6; i++) branch.push(mine(b, 'carol')); // heights 12 to 17
   assert.equal(b.proposal(1).proposer, id('bob'));
   assert.notEqual(history(a), history(b));
 
@@ -291,6 +293,98 @@ test('a restart comes back on the branch the node was on, though a stored branch
     assert.equal(toHex(again.tip.hash), blockHash(h2));
     assert.equal(again.entries.get(blockHash(e2)).status, 'valid'); // kept, and still not the chain
     again.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('after mining has stood still, a node on one of two first blocks follows the other branch as soon as it is a block longer', () => {
+  // The first block after a long stop is as hard as the blocks before it, and the next
+  // ones are far easier. Half of such a hard block is dozens of easy ones: measured by
+  // that, a node would stay on its own first block while the other branch grew and grew.
+  const params = scaled({ initialBits: 0x2000ffff, easiestBits: 0x207fffff, targetSpacing: 60, asertHalflife: 6 * 3600 });
+  const t = { now: params.genesisTime + 60 };
+  const make = () => new Chain({ params, clock: () => t.now });
+  const [watcher, miners, lone] = [make(), make(), make()];
+  const mineOn = (chain, name) => {
+    const raw = mineBlock(chain, { minerId: key(name).id, time: t.now });
+    chain.addBlock(raw);
+    return raw;
+  };
+  for (let i = 0; i < 12; i++) {
+    t.now += 60;
+    const raw = mineOn(miners, 'alice');
+    watcher.receive(raw);
+    lone.receive(raw);
+  }
+  t.now += 36 * 3600; // a day and a half without a block
+  const x13 = mineOn(lone, 'bob');
+  t.now += 1;
+  const y13 = mineOn(miners, 'carol');
+  const hard = lone.tip.work - lone.tip.prev.work;
+  assert.equal(watcher.receive(x13).status, 'tip');
+  assert.equal(watcher.receive(y13).status, 'side'); // as much work as its own: first seen stays
+  t.now += 60;
+  const y14 = mineOn(miners, 'carol');
+  assert.ok((miners.tip.work - miners.tip.prev.work) * 16n < hard); // block 14 is far easier than block 13
+  assert.equal(watcher.receive(y14).status, 'tip'); // one block more, easy as it is
+  assert.equal(toHex(watcher.tip.hash), blockHash(y14));
+});
+
+test('a block record spelled inside a transaction does not keep a cut-off block file from starting', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-fork-'));
+  try {
+    const a = newChain({ dataDir: dir });
+    for (let i = 0; i < 5; i++) mine(a, 'alice');
+    // The payments of a proposal are 36 bytes each that their sender chooses. Four of them
+    // spell a whole record of the block file: its marker, a length, a checksum, and a
+    // block made of block 1's own header and an empty coinbase.
+    const made = Buffer.concat([a.index[1].header, Buffer.from([1, 0])]);
+    const head = Buffer.alloc(12);
+    Buffer.from('BHB1').copy(head, 0);
+    head.writeUInt32LE(made.length, 4);
+    sha256d(made).copy(head, 8, 0, 4);
+    const record = Buffer.concat([head, made]);
+    const stream = Buffer.alloc(4 * 36, 0x11);
+    record.copy(stream, 30);
+    stream.fill(0, 128);
+    stream[128] = 1;
+    const payments = [];
+    let raise = 0n;
+    for (let i = 0; i < 4; i++) {
+      const amount = leToBigInt(stream.subarray(i * 36 + 20, i * 36 + 36));
+      payments.push({ to: toHex(stream.subarray(i * 36, i * 36 + 20)), amount });
+      raise += amount;
+    }
+    send(a, 'alice', { type: 'propose', raise, mint: 1n, burn: 0n, payments, steps: [], backing: 5n });
+    const before = toHex(a.tip.hash);
+    mine(a, 'alice'); // block 6 carries it, and is a block like any other
+    const last = a.index[6];
+    assert.ok(a.rawOf(last).includes(record));
+    a.close();
+
+    // A node that stops while writing block 6 leaves the file cut somewhere inside that
+    // record. Wherever the cut falls, also behind the made-up record, the unfinished
+    // block is dropped and the node starts on block 5.
+    const file = path.join(dir, 'blocks.dat');
+    const whole = fs.readFileSync(file);
+    const start = last.offset - 12;
+    const where = whole.subarray(last.offset).indexOf(record) + last.offset;
+    const cuts = new Set([start + 1, start + 12, where, where + record.length, where + record.length + 1, whole.length - 1]);
+    for (let cut = start + 5; cut < whole.length; cut += 23) cuts.add(cut);
+    for (const cut of cuts) {
+      fs.writeFileSync(file, whole.subarray(0, cut));
+      const again = newChain({ dataDir: dir });
+      assert.equal(toHex(again.tip.hash), before, `cut at ${cut}`);
+      assert.equal(fs.statSync(file).size, start, `cut at ${cut}`);
+      again.close();
+    }
+    // Damage in the middle of the file is still not trimmed away: with block 3's record
+    // broken and whole blocks after it, the node says so and does not start.
+    const broken = Buffer.from(whole);
+    broken[a.index[3].offset + 81] ^= 0xff;
+    fs.writeFileSync(file, broken);
+    assert.throws(() => newChain({ dataDir: dir }), /is damaged at byte \d+ .* and has intact blocks after that point/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

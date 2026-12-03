@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { toJson, toHex, fromHex } from './util.js';
 import { difficulty, displayHash } from './pow.js';
 import { encodeAddress, decodeAddress } from './keys.js';
-import { standing, priceString, rentPerBlock, leadPeriod, stabilityWindow, feeSplit, TxError } from './consensus.js';
+import { standing, priceString, rentPerBlock, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
 import { parseBlock } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { decodeTx } from './tx.js';
@@ -288,13 +288,21 @@ export class ApiServer {
         supply: state.stashSupply,
       },
       governance: {
+        // The lead period and the stability window are lengths of time: so many block times.
         leadPeriod: leadPeriod(state, params),
         stabilityWindow: stabilityWindow(state, params),
+        leadSeconds: leadSeconds(state, params),
+        windowSeconds: windowSeconds(state, params),
+        // The clock they are measured on: the seconds that passed while blocks were coming,
+        // going by the dates of the blocks. No block adds more than longestGap seconds to it,
+        // so a stop of any length counts as that much.
+        clock: state.clock,
+        longestGap: MAX_GAP_BLOCK_TIMES * chain.blockTime(),
         underConsideration: state.active ? state.active.id : null,
         competing: state.candidates.size,
-        leader: leader ? { proposal: leader.id, backing: leader.backed, since: state.lead.since } : null,
-        // The leader is taken up once it has led for leadPeriod blocks and nothing else
-        // is under consideration.
+        // The leader is taken up once it has led for the lead period and nothing else is
+        // under consideration. ledFor: the seconds it has led, on that clock.
+        leader: leader ? { proposal: leader.id, backing: leader.backed, since: state.lead.since, ledFor: state.clock - state.lead.at } : null,
         total: state.nextProposalId - 1,
       },
       mempool: chain.mempool.length,
@@ -335,6 +343,7 @@ export class ApiServer {
       });
     }
     const rent = this.chain.rent();
+    const pending = this.chain.pendingState();
     return {
       address,
       exists: state.accounts.has(id), // false: the address holds nothing, so there is no account
@@ -348,7 +357,9 @@ export class ApiServer {
       rentCoversBlocks: rent > 0n ? account.hashes / rent : null,
       // Rent charged that the account could not pay. Hashes it receives pay this first.
       rentOwed: state.owed(id),
-      nextNonce: this.chain.pendingState().account(id).nonce, // counts transactions still waiting
+      // Counts transactions still waiting. An account that cannot pay the next block's
+      // rent is gone before anything it sends could be mined: its number stays as it is.
+      nextNonce: pending.accounts.has(id) ? pending.account(id).nonce : account.nonce,
       backing, // hashes behind proposals still competing (returned if another one is taken up)
       locked, // orders in the auctions of the proposal under consideration
     };
@@ -455,6 +466,7 @@ export class ApiServer {
       throw new HttpError(400, 'status must be competing, open, closed or all');
     }
     const limit = Math.min(Math.max(numberIn(query, 'limit') ?? 50, 1), MAX_LIST);
+    const before = numberIn(query, 'before'); // read here, so that it is checked whichever list is asked for
     const { state } = this.chain;
     if (filter === 'open') return state.active ? [this.proposalView(state.active, false)] : [];
     if (filter === 'competing') {
@@ -465,7 +477,6 @@ export class ApiServer {
         .map((c) => this.proposalView(c, false));
     }
     const newest = state.nextProposalId - 1;
-    const before = numberIn(query, 'before');
     const out = [];
     let id = before !== null ? Math.min(before - 1, newest) : newest;
     for (let scanned = 0; id >= 1 && out.length < limit && scanned < MAX_SCAN; id--, scanned++) {
@@ -512,7 +523,10 @@ export class ApiServer {
       view.backing = p.backed;
       if (p.status === 'competing') {
         view.leading = state.lead !== null && state.lead.id === p.id;
-        if (view.leading) view.leadingSince = state.lead.since;
+        if (view.leading) {
+          view.leadingSince = state.lead.since; // the block it took the lead in
+          view.ledFor = state.clock - state.lead.at; // the seconds it has led, on the ledger's clock
+        }
       } else {
         view.resolved = p.resolved;
       }
@@ -541,9 +555,12 @@ export class ApiServer {
     };
     if (p.status === 'open') {
       view.leader = p.leader;
-      view.leaderSince = p.leaderSince;
-      // What leads now (mint, nonmint, or none = neither auction filled) locks in at this block unless it changes.
-      view.locksInAt = p.leaderSince + stabilityWindow(state, params);
+      view.leaderSince = p.leaderSince; // the block it took the lead in
+      // What leads now (mint, nonmint, or none = neither auction filled) locks in once it has
+      // led for the stability window, unless it changes. Both in seconds on the ledger's clock:
+      // how long it has led, and how much of the window is still to come.
+      view.heldFor = state.clock - p.leaderAt;
+      view.locksInAfter = Math.max(0, windowSeconds(state, params) - view.heldFor);
     } else {
       view.resolved = p.resolved;
       const { allocations, ...totals } = p.result;

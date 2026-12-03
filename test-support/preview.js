@@ -5,7 +5,7 @@
 //
 // It mines with one CPU core to a fixed key, printed below, which the site's wallet can
 // open. Blocks come every few seconds, each crediting that key hashes and as much stash,
-// and a proposal is taken up after leading for 3 blocks.
+// and a proposal is taken up after leading for 3 block times.
 //
 // The key is SHA-256 of the word "preview", so the cold signer opens the same address with
 // the passphrase preview: watch the address on the site and sign its requests there to

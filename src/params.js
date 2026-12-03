@@ -14,8 +14,8 @@ export const PARAMS = Object.freeze({
   // then; the time is that Bitcoin block's own. Block timing is anchored at block 1, not here.
   // The chain was started again from its first block on 2026-12-02, and these changed with
   // it, so that nothing signed for the chain before is good on this one.
-  genesisTime: 1796244536, // 2026-12-02 20:48:56 UTC
-  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 978520, 0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214',
+  genesisTime: 1796308476, // 2026-12-03 14:34:36 UTC
+  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 978628, 00000000000000000000745c97280e988e6c8415de8be14a129a1a859df9b051',
 
   // Mining
   easiestBits: 0x1d00ffff, // Bitcoin difficulty 1: the easiest a block can ever be

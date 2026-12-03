@@ -44,6 +44,28 @@ export function parseBlock(raw) {
 }
 
 /**
+ * How long the block is that starts at the beginning of `bytes`, going by its own layout:
+ * its length in bytes, or null when the bytes run out before the block does. Throws when
+ * what is there cannot be the start of a block.
+ */
+export function blockLength(bytes) {
+  const r = new Reader(bytes);
+  try {
+    r.bytes(80);
+    const count = r.varint();
+    if (count < 1) throw new Error('a block needs a coinbase');
+    r.varbytes(1000);
+    for (let i = 1; i < count; i++) {
+      if (r.varbytes(MAX_TX_BYTES).length < MIN_TX_BYTES) throw new Error('a transaction in it is shorter than any transaction can be');
+    }
+  } catch (e) {
+    if (e.message === 'unexpected end of data') return null;
+    throw e;
+  }
+  return r.pos;
+}
+
+/**
  * The genesis block is fixed by the network parameters. It carries no coins and needs
  * no proof of work; its hash identifies the chain.
  */

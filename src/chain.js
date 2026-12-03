@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sha256, sha256d, toHex, leToBigInt } from './util.js';
 import { bitsToTarget, targetToBits, work, asertTarget, hashHeader, parseHeader, parentLink, headerBlockTime, difficulty } from './pow.js';
-import { parseBlock, genesis, MAX_BLOCK_BYTES, BLOCK_OVERHEAD_BYTES } from './block.js';
+import { parseBlock, blockLength, genesis, MAX_BLOCK_BYTES, BLOCK_OVERHEAD_BYTES } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { merkleRoot, coinbaseBranch } from './merkle.js';
 import { smtUpdate, smtProve, hashOf, keyPath, accountKey, accountValue, totalsPath, encodeTotals } from './statetree.js';
@@ -166,7 +166,10 @@ export class Chain extends EventEmitter {
       if (problem !== null) {
         // A crash can leave one unfinished record at the very end, which is safe to
         // trim. Damage with intact blocks after it is not: stop instead of dropping them.
-        if (this.findRecordAfter(fd, pos + 1, size)) {
+        // "After it" starts where the broken record ends. What lies inside it is its own
+        // content, and a transaction in it can spell a whole record that looks intact.
+        const from = this.endOfBrokenRecord(fd, pos, size);
+        if (from < size && this.findRecordAfter(fd, from, size)) {
           throw new Error(
             `${file} is damaged at byte ${pos} (${problem}) and has intact blocks after that point. ` +
               'Restore the file from a backup, or remove it to start the chain over.',
@@ -212,6 +215,37 @@ export class Chain extends EventEmitter {
     readFully(fd, raw, pos + RECORD_HEAD);
     if (!sha256d(raw).subarray(0, 4).equals(head.subarray(8, 12))) return 'checksum mismatch';
     return raw;
+  }
+
+  /**
+   * Where the record that starts at `pos` and cannot be read ends: the first place a
+   * later record could start. `size` (the end of the file) when the record is cut off.
+   *
+   * The record's own length cannot simply be believed, since it may be what is damaged.
+   * A block says how long it is by its layout, so that is asked as well:
+   *   - the block runs past the end of the file: it was being written when the node
+   *     stopped, and nothing comes after it;
+   *   - a whole block is there: the record ends where the block ends, whatever length
+   *     the record states;
+   *   - what is there is no block at all: the end is not known, and everything after
+   *     the record's first byte is looked at, as it always was.
+   */
+  endOfBrokenRecord(fd, pos, size) {
+    if (size - pos < RECORD_HEAD) return size; // not even a whole record head: cut off
+    const head = Buffer.alloc(RECORD_HEAD);
+    readFully(fd, head, pos);
+    if (!head.subarray(0, 4).equals(RECORD_MAGIC)) return pos + 1;
+    const start = pos + RECORD_HEAD;
+    const bytes = Buffer.alloc(Math.min(size - start, MAX_BLOCK_BYTES));
+    readFully(fd, bytes, start);
+    let length;
+    try {
+      length = blockLength(bytes);
+    } catch {
+      return pos + 1;
+    }
+    if (length === null) return start + bytes.length === size ? size : pos + 1;
+    return start + length;
   }
 
   /** True if an intact block record starts anywhere at or after `from`. */
@@ -313,6 +347,19 @@ export class Chain extends EventEmitter {
     return times[Math.floor(times.length / 2)];
   }
 
+  /**
+   * The seconds the block after `parent` adds to the ledger's clock, before the ledger's
+   * cap: how far the median date of recent blocks moved with `parent`. The median, because
+   * one block can be dated up to two hours ahead and the median takes most of the last
+   * eleven to move. And read off blocks that are already there, never off the new block's
+   * own date: a miner sets that date while mining, and the ledger a block commits to must
+   * not change with it.
+   */
+  elapsedBefore(parent) {
+    if (!parent.prev) return 0;
+    return Math.max(0, this.medianTimePast(parent) - this.medianTimePast(parent.prev));
+  }
+
   /** Compact target the block after `prev` must carry. The schedule is anchored at block 1 of its branch. */
   bitsAfter(prev) {
     if (prev.height === 0) return this.params.initialBits;
@@ -355,7 +402,8 @@ export class Chain extends EventEmitter {
    * `current` as the chain.
    *
    * A branch that builds on `current` does, as soon as it has more work. Any other has
-   * to be ahead by more than half the work of `current`'s last block.
+   * to be ahead by more than half a block's work: half the work of the last block of
+   * either branch, whichever is the lighter.
    *
    * Why not simply "more work": a block's difficulty follows from the timestamp of the
    * block before it, so whoever makes a branch decides, by dating its blocks early, that
@@ -366,14 +414,20 @@ export class Chain extends EventEmitter {
    * one more block always adds most of a block's work. Half a block lies between the two,
    * so a branch still has to bring a block more than the chain has.
    *
+   * The lighter of the two last blocks, because blocks are not always alike: the first
+   * block after mining has stood still is as hard as the ones before the stop, and the
+   * next ones are far easier. Measured by such a hard block at its own tip, a node would
+   * not follow a branch that is dozens of easy blocks ahead.
+   *
    * This is how a node chooses, not a rule a block can break: every block stays as valid
    * as it was.
    */
   displaces(candidate, current = this.tip) {
     if (candidate.work <= current.work) return false;
     if (this.ancestor(candidate, current.height) === current) return true;
-    const lastBlock = current.work - (current.prev ? current.prev.work : 0n);
-    return candidate.work - current.work > lastBlock / 2n;
+    const lastBlock = (entry) => entry.work - (entry.prev ? entry.prev.work : 0n);
+    const lighter = lastBlock(candidate) < lastBlock(current) ? lastBlock(candidate) : lastBlock(current);
+    return candidate.work - current.work > lighter / 2n;
   }
 
   /**
@@ -632,7 +686,7 @@ export class Chain extends EventEmitter {
     const state = base.clone();
     let outcome;
     try {
-      outcome = processBlock(state, { height: entry.height, minerId, target: bitsToTarget(entry.bits), txs }, { params: this.params, chainId: this.chainId });
+      outcome = processBlock(state, { height: entry.height, minerId, target: bitsToTarget(entry.bits), txs, elapsed: this.elapsedBefore(entry.prev) }, { params: this.params, chainId: this.chainId });
     } catch (e) {
       if (e instanceof TxError) throw new BlockError('bad-tx', `invalid transaction: ${e.message}`);
       throw e;
@@ -975,7 +1029,7 @@ export class Chain extends EventEmitter {
   /** The tip state with the next block begun: its rent charged, and the accounts that cannot pay it gone. */
   nextState() {
     const scratch = this.state.clone();
-    startBlock(scratch, { height: this.tip.height + 1, target: this.next.target }, this.params);
+    startBlock(scratch, { height: this.tip.height + 1, target: this.next.target, elapsed: this.elapsedBefore(this.tip) }, this.params);
     return scratch;
   }
 
@@ -1026,7 +1080,14 @@ export class Chain extends EventEmitter {
     const idHex = toHex(tx.id);
     if (this.mempool.some((entry) => entry.idHex === idHex)) throw new TxError('transaction is already waiting');
     if (this.mempool.length >= MAX_MEMPOOL) throw new TxError('the node has too many waiting transactions');
-    applyTx(this.pendingState(), tx, this.txContext());
+    const pending = this.pendingState();
+    // The next block charges rent before it takes transactions. An account that cannot pay
+    // that is gone by then, and saying "holds nothing" of an account that shows a balance
+    // would only puzzle its owner.
+    if (!pending.accounts.has(tx.sender) && this.state.accounts.has(tx.sender)) {
+      throw new TxError("the sending address cannot pay the next block's rent, so it will be gone before this could be mined");
+    }
+    applyTx(pending, tx, this.txContext());
     this.mempool.push({ raw: tx.raw, tx, idHex });
     this.emit('tx', tx, source);
     return idHex;
@@ -1090,7 +1151,7 @@ export class Chain extends EventEmitter {
   stateRootAfter(rawTxs, minerId) {
     const next = this.state.clone();
     const txs = rawTxs.map((raw) => decodeTx(raw));
-    processBlock(next, { height: this.tip.height + 1, minerId: toHex(minerId), target: this.next.target, txs }, { params: this.params, chainId: this.chainId });
+    processBlock(next, { height: this.tip.height + 1, minerId: toHex(minerId), target: this.next.target, txs, elapsed: this.elapsedBefore(this.tip) }, { params: this.params, chainId: this.chainId });
     return next.root();
   }
 

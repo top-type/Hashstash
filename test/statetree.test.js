@@ -255,11 +255,12 @@ test('the ledger totals read back exactly, so a proof can turn an account\'s lev
   const s = new State();
   Object.assign(s, {
     height: 77,
+    clock: 4500,
     minted: 10n ** 30n,
     burned: 12345n,
     stashSupply: 7n ** 20n,
     nextProposalId: 9,
-    lead: { id: 4, since: 70 },
+    lead: { id: 4, since: 70, at: 4120 },
     rentTotal: (1n << 90n) + 5n,
     buyback: 999n,
     steps: {
@@ -277,11 +278,12 @@ test('the ledger totals read back exactly, so a proof can turn an account\'s lev
   const bytes = encodeTotals(s);
   assert.deepEqual(decodeTotals(bytes), {
     height: 77,
+    clock: 4500,
     minted: 10n ** 30n,
     burned: 12345n,
     stashSupply: 7n ** 20n,
     nextProposalId: 9,
-    lead: { id: 4, since: 70 },
+    lead: { id: 4, since: 70, at: 4120 },
     rentTotal: (1n << 90n) + 5n,
     buyback: 999n,
     steps: {

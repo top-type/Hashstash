@@ -124,6 +124,15 @@ test('ASERT keeps the target on schedule, doubles it one halflife late, halves i
   assert.equal(asertTarget({ ...base, parentHeight: 100000, parentTime: 1000 }), 1n);
 });
 
+test('an address is plain letters and digits: a look-alike character is refused, not read as the letter it resembles', () => {
+  const address = encodeAddress('hash', Buffer.alloc(20, 7));
+  assert.deepEqual(decodeAddress('hash', address.toUpperCase()), Buffer.alloc(20, 7)); // all capitals is one way to write it
+  // The Kelvin sign becomes a k when lower-cased. In an address written in capitals it used to pass for one.
+  const withKelvin = `${address.toUpperCase().slice(0, 8)}K${address.toUpperCase().slice(9)}`;
+  assert.throws(() => decodeAddress('hash', withKelvin), /not a plain letter or digit/);
+  assert.throws(() => decodeAddress('hash', `${address} `), /not a plain letter or digit/);
+});
+
 test('bech32 matches the BIP 173 reference address', () => {
   const program = fromHex('751e76e8199196d454941c45d1b3a323f1433bd6');
   const encoded = bech32Encode('bc', [0, ...convertBits(program, 8, 5, true)]);

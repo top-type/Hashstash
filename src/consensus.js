@@ -93,6 +93,15 @@
 //     held through the stability window, the proposal closes and nothing happens.
 //     Orders are refunded; the buyback is not.
 //   * The leading outcome is judged once per block, after all its transactions.
+//   * The lead period and the stability window are lengths of time, not counts of blocks:
+//     so many block times. They are measured on a clock the ledger keeps, which counts
+//     time only while blocks are coming. Each block adds the time that passed before it,
+//     going by the dates of the blocks, and never more than ten block times. Counted in
+//     blocks, a period could be rushed: after mining has stood still the blocks owed come
+//     within seconds, and a miner far stronger than the rest can make blocks faster than
+//     the difficulty follows. Counted in plain time, a period would run out while the
+//     chain stands still and nobody can place an order. On this clock a stop of days
+//     counts as ten block times, and blocks that come fast count as the seconds they took.
 //   * Rounding always favours the system: buyers pay rounded up, sellers are paid
 //     rounded down, and the difference (at most a few hashes) is burned. The miner's
 //     part of a fee is rounded down too, and the odd hash goes to the buyback.
@@ -193,11 +202,12 @@ export class State {
     this.height = 0; // the block being processed, or the last one processed
     this.accounts = new Map(); // account id (hex) -> { level, stash, nonce, born }
     this.rentTotal = 0n; // all the rent charged to each account so far
+    this.clock = 0; // seconds of time while blocks were coming: what the periods of governance are counted on
     this.buyback = 0n; // its part of fees, and rent, waiting for the next proposal that is taken up
     this.outOfHashes = 0; // accounts kept for their stash whose hashes have run out: they owe their rent
     this.steps = NO_STEPS; // for each governed parameter, how often it was raised by half and how often halved
     this.candidates = new Map(); // proposals competing for consideration: number -> record
-    this.lead = null; // { id, since }: the best-backed candidate and the block it took the lead
+    this.lead = null; // { id, since, at }: the best-backed candidate, the block it took the lead in, and the clock's reading then
     this.active = null; // the one proposal under consideration, if any
     this.nextProposalId = 1;
     this.minted = 0n; // hashes ever created by mining
@@ -220,6 +230,7 @@ export class State {
     s.height = this.height;
     s.accounts = new Map(this.accounts);
     s.rentTotal = this.rentTotal;
+    s.clock = this.clock;
     s.buyback = this.buyback;
     s.outOfHashes = this.outOfHashes;
     s.steps = this.steps;
@@ -437,6 +448,8 @@ export function priceString(p) {
 const RATE_BASE = { stash: 'stashDivisor', rent: 'rentDivisor', backing: 'minBackingDivisor' };
 const AMOUNTS = ['fee', ...Object.keys(RATE_BASE)];
 const MAX_PERIOD = 2 ** 32 - 1; // a ceiling no chain will reach; it keeps periods exact integers
+/** The most one block adds to the clock of governance, in block times. */
+export const MAX_GAP_BLOCK_TIMES = 10;
 // The whole numbers: where each starts, and the range it stays in.
 const WHOLE = {
   lead: { base: 'leadPeriod', least: 1, most: MAX_PERIOD },
@@ -449,11 +462,8 @@ const WHOLE = {
 const MAX_SPLIT_BITS = 128n;
 const MAX_STEPS = 2 ** 32 - 1; // each count is stored in four bytes
 
-const POWERS_OF_3 = [1n];
-const pow3 = (n) => {
-  while (POWERS_OF_3.length <= n) POWERS_OF_3.push(POWERS_OF_3[POWERS_OF_3.length - 1] * 3n);
-  return POWERS_OF_3[n];
-};
+/** 3 to the power n, worked out when asked for. (A table of every power grew with the step counts, without end.) */
+const pow3 = (n) => 3n ** BigInt(n);
 /** What steps have made of a starting value: value x 3^up / 2^(up + halve), rounded down. */
 const stepped = (value, { up, halve }) => (BigInt(value) * pow3(up)) >> BigInt(up + halve);
 
@@ -508,14 +518,24 @@ export function minersPart(state, fee, params) {
 
 const wholeOf = (state, params, name) => Number(stepped(params[WHOLE[name].base], state.steps[name]));
 
-/** Blocks the best-backed proposal must hold the lead to be taken under consideration. */
+/** How long the best-backed proposal must hold the lead to be taken under consideration, in block times. */
 export function leadPeriod(state, params) {
   return wholeOf(state, params, 'lead');
 }
 
-/** Blocks a leading outcome must hold before it locks in. */
+/** How long a leading outcome must hold before it locks in, in block times. */
 export function stabilityWindow(state, params) {
   return wholeOf(state, params, 'window');
+}
+
+/** The lead period as the length of time it is, in seconds: so many block times. */
+export function leadSeconds(state, params) {
+  return leadPeriod(state, params) * blockTime(state, params);
+}
+
+/** The stability window as the length of time it is, in seconds. */
+export function windowSeconds(state, params) {
+  return stabilityWindow(state, params) * blockTime(state, params);
 }
 
 /** Seconds between blocks that the difficulty aims for. The next block's header must state exactly this. */
@@ -812,6 +832,7 @@ function takeUp(state, c, height) {
     status: 'open',
     leader: 'none',
     leaderSince: height,
+    leaderAt: state.clock, // the clock's reading then: the stability window is counted from here
     bids: { mint: new Map(), nonmint: new Map() }, // account -> stash wanted
     offers: { mint: new Map(), nonmint: new Map() }, // account -> stash offered
     totals: { bidMint: 0n, offerMint: 0n, bidNonmint: 0n, offerNonmint: 0n },
@@ -1014,6 +1035,10 @@ function resolve(state, p, outcome, ctx) {
  */
 function governance(state, ctx) {
   const { height, params } = ctx;
+  // Both periods in seconds, as they stood before this block. A step that locks in below
+  // counts from the next block on, like every other governed number.
+  const lead = leadSeconds(state, params);
+  const window = windowSeconds(state, params);
   if (state.active) {
     let p = state.active;
     const { leader } = standing(p);
@@ -1021,18 +1046,19 @@ function governance(state, ctx) {
       p = state.writableActive();
       p.leader = leader;
       p.leaderSince = height;
+      p.leaderAt = state.clock;
       state.changed.add(leafName.proposal);
     }
     // Whatever is leading, including "neither auction is filled", locks in once it has
-    // held through the stability window.
-    if (height - p.leaderSince >= stabilityWindow(state, params)) resolve(state, p, leader, ctx);
+    // held through the stability window, as the clock counts it.
+    if (state.clock - p.leaderAt >= window) resolve(state, p, leader, ctx);
   }
 
   const best = bestBacked(state);
   if (!best) state.lead = null;
-  else if (!state.lead || state.lead.id !== best.id) state.lead = { id: best.id, since: height };
+  else if (!state.lead || state.lead.id !== best.id) state.lead = { id: best.id, since: height, at: state.clock };
 
-  if (!state.active && state.lead && height - state.lead.since >= leadPeriod(state, params)) {
+  if (!state.active && state.lead && state.clock - state.lead.at >= lead) {
     takeUp(state, state.candidates.get(state.lead.id), height);
   }
 }
@@ -1045,9 +1071,17 @@ function governance(state, ctx) {
  * pay it. Returns { reward, rent, deleted, collected }: the block's reward, the rent each
  * account paid, how many accounts were deleted, and the hashes that went to the buyback.
  */
-export function startBlock(state, { height, target }, params) {
+export function startBlock(state, { height, target, elapsed }, params) {
   if (height !== state.height + 1) throw new Error('block is not the next height');
   state.height = height;
+  // The clock of governance moves on by the time that passed before this block, and by
+  // ten block times at most. `elapsed` is that time in seconds, as the chain reads it off
+  // the dates of the blocks (see Chain.elapsedBefore). Left out, the block counts as
+  // having come on schedule, which is how the ledger is run on its own.
+  const spacing = blockTime(state, params);
+  const passed = elapsed === undefined ? spacing : elapsed;
+  if (!Number.isSafeInteger(passed) || passed < 0) throw new Error('the time before a block is a whole number of seconds');
+  state.clock += Math.min(passed, MAX_GAP_BLOCK_TIMES * spacing);
   state.resolved = [];
   state.changed.add(leafName.globals);
   const reward = work(target);
@@ -1186,9 +1220,14 @@ export function audit(state) {
     hashes += sum;
   }
   if (state.lead && !state.candidates.has(state.lead.id)) throw new Error('audit: the lead names a missing candidate');
+  // The clock of governance only moves forward, and nothing was taken or led at a time it has not reached.
+  const reached = (at) => Number.isSafeInteger(at) && at >= 0 && at <= state.clock;
+  if (!reached(state.clock)) throw new Error('audit: the clock of governance is not a count of seconds');
+  if (state.lead && !reached(state.lead.at)) throw new Error('audit: the lead was taken at a time the clock has not reached');
   const p = state.active;
   if (p) {
     if (p.status !== 'open') throw new Error('audit: the active proposal is not open');
+    if (!reached(p.leaderAt)) throw new Error('audit: the leading outcome dates from a time the clock has not reached');
     for (const kind of ['bid', 'offer']) {
       for (const auction of ['mint', 'nonmint']) {
         let sum = 0n;
@@ -1244,7 +1283,7 @@ export function digest(state) {
   const lines = [
     `height=${state.height} minted=${state.minted} burned=${state.burned} stash=${state.stashSupply}`,
     `next=${state.nextProposalId}`,
-    `lead=${state.lead ? `${state.lead.id}@${state.lead.since}` : 'none'}`,
+    `lead=${state.lead ? `${state.lead.id}@${state.lead.since}/${state.lead.at}` : 'none'} clock=${state.clock}`,
     `rent=${state.rentTotal} buyback=${state.buyback} out=${state.outOfHashes} steps=${STEP_PARAMS.map((name) => `${state.steps[name].up}/${state.steps[name].halve}`).join(',')}`,
   ];
   for (const [id, a] of sortedEntries(state.accounts)) lines.push(`${id} ${a.level} ${a.stash} ${a.nonce} ${a.born}`);
@@ -1256,7 +1295,7 @@ export function digest(state) {
   const p = state.active;
   if (p) {
     lines.push(
-      `p${p.id} ${p.key} ${p.proposer} ${p.raise} ${p.mint} ${p.burn} ${p.created} ${p.takenUp} ${p.buyback} ${p.collected} ${p.buybackStash} ${p.leader} ${p.leaderSince} ${stepsText(p.steps)}`,
+      `p${p.id} ${p.key} ${p.proposer} ${p.raise} ${p.mint} ${p.burn} ${p.created} ${p.takenUp} ${p.buyback} ${p.collected} ${p.buybackStash} ${p.leader} ${p.leaderSince} ${p.leaderAt} ${stepsText(p.steps)}`,
     );
     for (const pay of p.payments) lines.push(` pay ${pay.to} ${pay.amount}`);
     for (const kind of ['bids', 'offers']) {

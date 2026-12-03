@@ -138,15 +138,17 @@ test('two nodes that mined apart end up on the branch with more work, with the s
   await withNetworks(async (start) => {
     const a = newChain();
     const b = newChain();
-    for (let i = 0; i < 4; i++) b.receive(mine(a, i < 2 ? 'alice' : 'bob'));
+    // Eleven blocks together first: from there the median date of the last eleven blocks,
+    // which the periods are counted by, moves on with every block.
+    for (let i = 0; i < 11; i++) b.receive(mine(a, i < 2 ? 'alice' : 'bob'));
 
     // Apart: a decides a proposal and makes a transfer; b mines a longer branch with a proposal of its own.
     send(a, 'alice', { type: 'propose', raise: 100n, mint: 100n, burn: 100n, payments: [], steps: [], backing: 20n });
     send(a, 'alice', { type: 'transfer', to: id('erin'), amount: 70n });
-    for (let i = 0; i < 4; i++) mine(a, 'alice'); // heights 5 to 8
+    for (let i = 0; i < 4; i++) mine(a, 'alice'); // heights 12 to 15
     assert.equal(a.proposal(1).status, 'rejected');
     send(b, 'bob', { type: 'propose', raise: 60n, mint: 30n, burn: 60n, payments: [], steps: [], backing: 30n });
-    for (let i = 0; i < 6; i++) mine(b, 'carol'); // heights 5 to 10
+    for (let i = 0; i < 6; i++) mine(b, 'carol'); // heights 12 to 17
     const reorgs = [];
     a.on('reorg', (r) => reorgs.push([r.fork, r.dropped, r.added]));
     b.on('reorg', (r) => reorgs.push('b should not move'));
@@ -154,9 +156,9 @@ test('two nodes that mined apart end up on the branch with more work, with the s
     const netA = await start(a);
     await start(b, { peers: [at(netA)] });
     await until(() => sameTip(a, b), 'the two to agree');
-    assert.equal(a.tip.height, 10);
+    assert.equal(a.tip.height, 17);
     assert.equal(reorgs.length, 1);
-    assert.deepEqual(reorgs[0].slice(0, 2), [4, 4]); // back to block 4, four blocks dropped
+    assert.deepEqual(reorgs[0].slice(0, 2), [11, 4]); // back to block 11, four blocks dropped
     assert.equal(digest(a.state), digest(b.state));
     audit(a.state);
     assert.equal(history(a), history(b));
@@ -166,7 +168,7 @@ test('two nodes that mined apart end up on the branch with more work, with the s
     // What a's dropped blocks carried waits again on a, and goes into the next block there.
     assert.equal(a.mempool.length, 2);
     mine(a, 'alice');
-    await until(() => b.tip.height === 11, 'the next block');
+    await until(() => b.tip.height === 18, 'the next block');
     assert.equal(b.state.account(id('erin')).hashes, 70n);
     assert.equal(b.state.proposal(2).proposer, id('alice'));
     assert.equal(digest(a.state), digest(b.state));

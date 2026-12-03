@@ -61,8 +61,8 @@ Governance: the competition
                                   rent       rent every account pays per block
                                   fee        minimum transaction fee
                                   backing    minimum backing of a new proposal
-                                  lead       blocks a proposal must lead to be taken up
-                                  window     blocks a leading outcome must hold to lock in
+                                  lead       how long a proposal must lead to be taken up
+                                  window     how long a leading outcome must hold to lock in
                                   miners     the miners' part of every transaction fee,
                                              against the buyback's part
                                   stash      stash a block credits its miner; it starts
@@ -171,6 +171,24 @@ export function unaskedFee(least, params) {
     throw new Error(`the smallest fee the latest block allows works out at ${fmt(least)} EH, more than ten times what the chain started with. To pay it, say so: --fee ${fmt(least)}`);
   }
   return least;
+}
+/**
+ * A length of time in words, to its two largest parts: "45 seconds", "6 hours",
+ * "2 hours 10 minutes". The lead period and the stability window are lengths of time.
+ */
+export function span(seconds) {
+  let left = Math.round(Number(seconds));
+  if (!Number.isSafeInteger(left) || left < 0) return 'an unknown time';
+  const sizes = [['day', 86400], ['hour', 3600], ['minute', 60], ['second', 1]];
+  const first = sizes.findIndex(([, size]) => left >= size);
+  if (first === -1) return '0 seconds';
+  const parts = [];
+  for (const [name, size] of sizes.slice(first, first + 2)) {
+    const n = Math.floor(left / size);
+    left -= n * size;
+    if (n > 0) parts.push(`${n} ${name}${n === 1 ? '' : 's'}`);
+  }
+  return parts.join(' ');
 }
 // A number that is not an amount: how many blocks, how many bytes.
 const num = (value) => {
@@ -317,10 +335,14 @@ function main(params) {
   const commands = {
     async node() {
       const { startNode } = await import('./node.js');
-      const { leadPeriod, stabilityWindow } = await import('./consensus.js');
+      const { leadSeconds, windowSeconds } = await import('./consensus.js');
       const dataDir = path.resolve(opt('data', 'data'));
       const stamp = () => new Date().toISOString().slice(11, 19);
       const startDifficulty = opt('start-difficulty') === undefined ? undefined : Number(opt('start-difficulty'));
+      // Checked here: a share difficulty that is no number would only show once a miner connects, and then it gets no work.
+      if (startDifficulty !== undefined && !(startDifficulty > 0 && Number.isFinite(startDifficulty))) {
+        throw new Error('--start-difficulty takes a number greater than zero');
+      }
       const node = await startNode({
         params,
         dataDir,
@@ -342,7 +364,7 @@ function main(params) {
       say(`  Stratum    stratum+tcp://${node.stratum.host}:${node.stratum.port}   username = your ${params.hrp}1... address`);
       say(`  nodes      listening on ${node.p2p.host}:${node.p2p.port}${opts('peer').length ? `, connecting to ${opts('peer').join(', ')}` : ''}`);
       say(`  reward     ${fmt(chain.next.reward)} EH and ${fmt(chain.stashReward())} stash to the miner of the next block`);
-      say(`  governance one proposal at a time: ${leadPeriod(chain.state, params)} blocks in the lead, then at least ${stabilityWindow(chain.state, params)} blocks of trading`);
+      say(`  governance one proposal at a time: ${span(leadSeconds(chain.state, params))} in the lead, then at least ${span(windowSeconds(chain.state, params))} of trading`);
       say(`  rent       ${chain.rent() > 0n ? `${fmt(chain.rent())} EH per account per block; the buyback holds ${fmt(chain.state.buyback)} EH` : 'off'}`);
       say('Waiting for miners. Stop with Ctrl+C.');
       chain.on('block', (b) => {
@@ -432,6 +454,7 @@ function main(params) {
 
     async balance() {
       const address = rest[0] ?? myAddress();
+      decodeAddress(params.hrp, address); // a typed word that is no address of this chain stops here and is not sent to the node
       const a = await api(`/account/${address}`);
       say(`address  ${a.address}`);
       say(`hashes   ${fmt(a.hashes)} EH`);
@@ -455,10 +478,12 @@ function main(params) {
     async proof() {
       const { verifyBalanceProof } = await import('./proof.js');
       const address = rest[0] ?? myAddress();
+      decodeAddress(params.hrp, address);
       const proof = await api(`/proof/${address}`);
       const checked = verifyBalanceProof(proof, params, address);
       say(`address  ${address}`);
-      say(`as of    block ${checked.asOfBlock}`);
+      // The node picks the block. Its date is said, so that an old one does not pass for now.
+      say(`as of    block ${checked.asOfBlock}, dated ${new Date(checked.time * 1000).toISOString().replace('T', ' ').slice(0, 19)} UTC`);
       say(`hashes   ${fmt(checked.hashes)} EH`);
       say(`stash    ${fmt(checked.stash)} stash`);
       if (checked.rentOwed > 0n) say(`owes     ${fmt(checked.rentOwed)} EH of rent`);
@@ -494,6 +519,7 @@ function main(params) {
       }
       const raise = parseAmount(opt('raise'));
       let mint;
+      if (opt('mint') !== undefined && opt('price') !== undefined) throw new Error('give the price with --price, or the stash to mint with --mint, not both');
       if (opt('mint') !== undefined) mint = parseAmount(opt('mint'));
       else if (opt('price') !== undefined) {
         const m = /^(\d+)(?:\.(\d+))?$/.exec(String(opt('price')));
@@ -579,7 +605,7 @@ function main(params) {
       const g = status.governance;
       if (competing.length === 0) say('no proposals are competing');
       else {
-        say(`competing for consideration (the leader is taken up after leading ${g.leadPeriod} blocks, once nothing else is under consideration):`);
+        say(`competing for consideration (the leader is taken up after leading for ${span(g.leadSeconds)}, once nothing else is under consideration):`);
         for (const p of competing) printProposal(p);
       }
       if (opt('all')) {
@@ -610,8 +636,9 @@ function main(params) {
       say(`hashes      ${fmt(s.hashes.circulating)} EH circulating (${fmt(s.hashes.minted)} EH mined, ${fmt(s.hashes.burned)} EH burned)`);
       say(`stash       ${fmt(s.stash.supply)} stash in existence`);
       say(`governance  ${g.underConsideration === null ? 'nothing under consideration' : `proposal ${g.underConsideration} under consideration`}, ${g.competing} competing`);
-      if (g.leader) say(`            proposal ${g.leader.proposal} leads with ${fmt(g.leader.backing)} EH since block ${g.leader.since}`);
-      say(`            lead period ${g.leadPeriod} blocks, stability window ${g.stabilityWindow} blocks`);
+      if (g.leader) say(`            proposal ${g.leader.proposal} leads with ${fmt(g.leader.backing)} EH since block ${g.leader.since}, for ${span(g.leader.ledFor)}`);
+      say(`            lead period ${span(g.leadSeconds)}, stability window ${span(g.windowSeconds)} (${g.leadPeriod} and ${g.stabilityWindow} block times)`);
+      say(`            both are counted while blocks come: a stop of any length counts as ${span(g.longestGap)}`);
       say(`mempool     ${s.mempool} waiting`);
       say(`nodes       ${s.peers} connected${s.sync.behind ? `; catching up: at block ${s.sync.blocks}, headers up to ${s.sync.headers}` : ''}`);
       say(`minimums    fee ${fmt(s.minimums.fee)} EH per transaction, backing ${fmt(s.minimums.backing)} EH for a new proposal`);
@@ -632,6 +659,7 @@ function main(params) {
     },
 
     async block() {
+      if (rest[0] !== undefined && rest[0] !== 'latest' && !/^\d{1,15}$/.test(rest[0])) throw new Error('usage: block [NUMBER|latest]');
       const b = await api(`/block/${rest[0] ?? 'latest'}`);
       say(`block ${b.height}  ${b.hash}`);
       say(`  time        ${new Date(b.time * 1000).toISOString()}`);
@@ -671,7 +699,7 @@ function main(params) {
     say(`  instruction: ${pays.join('; ')}`);
     if (p.memo) say(`  memo ${p.memo}`);
     if (p.status === 'competing' || p.status === 'dropped') {
-      say(`  backed with ${fmt(p.backing)} EH${p.leading ? `, leading since block ${p.leadingSince}` : ''}`);
+      say(`  backed with ${fmt(p.backing)} EH${p.leading ? `, leading since block ${p.leadingSince}, for ${span(p.ledFor)}` : ''}`);
       return;
     }
     const collected = BigInt(p.collected) > 0n ? ` (${fmt(p.collected)} EH of it collected before this proposal)` : '';
@@ -679,8 +707,8 @@ function main(params) {
     say(`  mint auction      ${fmt(p.mintAuction.bids)} stash bid for ${fmt(p.mintAuction.forSale)} stash on sale (${fmt(p.mintAuction.offeredByHolders)} stash from holders): ${p.mintAuction.filled ? 'filled' : 'not filled'}`);
     say(`  non-mint auction  ${fmt(p.nonmintAuction.bids)} stash bid for ${fmt(p.nonmintAuction.offeredByHolders)} stash offered: ${p.nonmintAuction.filled ? 'filled' : 'not filled'}`);
     if (p.status === 'open') {
-      if (p.leader === 'none') say(`  neither market is filled since block ${p.leaderSince}; closes with nothing happening at block ${p.locksInAt} unless that changes`);
-      else say(`  ${p.leader === 'mint' ? 'mint' : 'non-mint'} is leading since block ${p.leaderSince}; locks in at block ${p.locksInAt} unless it flips`);
+      if (p.leader === 'none') say(`  neither market is filled since block ${p.leaderSince}, for ${span(p.heldFor)}; closes with nothing happening after ${span(p.locksInAfter)} more unless that changes`);
+      else say(`  ${p.leader === 'mint' ? 'mint' : 'non-mint'} is leading since block ${p.leaderSince}, for ${span(p.heldFor)}; locks in after ${span(p.locksInAfter)} more unless it flips`);
     } else {
       say(`  resolved at block ${p.resolved}: ${fmt(p.result.stashSold)} stash sold, ${fmt(p.result.stashMinted)} stash minted, ${fmt(p.result.stashBurned)} stash bought by the buyback and burned`);
       for (const step of p.result.steps) say(`  ${stepText(step)}: ${step.applied ? 'done' : 'not possible, nothing changed'}`);

@@ -23,6 +23,9 @@ import {
   stashPerBlock,
   leadPeriod,
   stabilityWindow,
+  leadSeconds,
+  windowSeconds,
+  MAX_GAP_BLOCK_TIMES,
   blockTime,
   blockBytes,
   feeSplit,
@@ -99,9 +102,10 @@ function world({ stashBlocks = 2, ...overrides } = {}) {
       assert.throws(() => applyTx(s, tx, ctx()), (e) => e instanceof TxError && pattern.test(e.message), String(pattern));
       assert.equal(digest(s), before, 'a rejected transaction must not change the state');
     },
-    block(txs = [], miner = 'miner') {
+    /** The next block. `elapsed` is the seconds that passed before it; left out, it came on schedule. */
+    block(txs = [], miner = 'miner', elapsed) {
       const next = state.clone();
-      const out = processBlock(next, { height: state.height + 1, minerId: id(miner), target: TARGET, txs }, { params: paramsAt(state.height + 1), chainId });
+      const out = processBlock(next, { height: state.height + 1, minerId: id(miner), target: TARGET, txs, elapsed }, { params: paramsAt(state.height + 1), chainId });
       audit(next);
       state = next;
       for (const p of out.resolved) closed.set(p.id, p);
@@ -348,12 +352,12 @@ test('the best-backed proposal is taken under consideration once it has held the
     w.tx('bob', { type: 'propose', raise: 500n, mint: 100n, burn: 500n, payments: [], backing: 150n }), // proposal 2
   ]); // height 5
   assert.equal(w.proposal(1).status, 'competing');
-  assert.deepEqual(w.state.lead, { id: 2, since: 5 });
+  assert.deepEqual(w.state.lead, { id: 2, since: 5, at: 5 * 5 });
   assert.equal(w.account('bob').hashes, REWARD - 150n); // backing leaves the backer's balance
 
   w.block([back(w, 'carol', 100n, 1)]); // height 6: anyone can back; proposal 1 now has 200
   assert.equal(w.proposal(1).backed, 200n);
-  assert.deepEqual(w.state.lead, { id: 1, since: 6 });
+  assert.deepEqual(w.state.lead, { id: 1, since: 6, at: 6 * 5 });
   w.blocks(2); // heights 7, 8: leading, but not for long enough yet
   assert.equal(w.state.active, null);
   assert.equal(w.proposal(1).status, 'competing');
@@ -383,7 +387,7 @@ test('one proposal is under consideration at a time; the next is taken up when i
 
   w.block([w.tx('bob', { type: 'propose', raise: 500n, mint: 100n, burn: 500n, payments: [], backing: 50n })]); // height 6
   assert.equal(w.proposal(2).status, 'competing');
-  assert.deepEqual(w.state.lead, { id: 2, since: 6 });
+  assert.deepEqual(w.state.lead, { id: 2, since: 6, at: 6 * 5 });
   // The auctions belong to the proposal under consideration; the competition to the others.
   w.rejects('carol', { type: 'bid', proposal: 2, key: w.key(2), auction: 'mint', stash: 1n }, /not under consideration/);
   w.rejects('bob', { type: 'offer', proposal: 2, key: w.key(2), auction: 'nonmint', stash: 1n }, /not under consideration/);
@@ -401,15 +405,15 @@ test('one proposal is under consideration at a time; the next is taken up when i
 test('a tie does not take the lead away', () => {
   const w = governed({ leadPeriod: 50 });
   w.block([propose(w, { backing: 100n })]); // height 5
-  assert.deepEqual(w.state.lead, { id: 1, since: 5 });
+  assert.deepEqual(w.state.lead, { id: 1, since: 5, at: 5 * 5 });
   w.block([w.tx('bob', { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], backing: 100n })]); // height 6: equal backing
-  assert.deepEqual(w.state.lead, { id: 1, since: 5 });
+  assert.deepEqual(w.state.lead, { id: 1, since: 5, at: 5 * 5 });
   w.block([back(w, 'bob', 1n, 2)]); // height 7: now ahead
-  assert.deepEqual(w.state.lead, { id: 2, since: 7 });
+  assert.deepEqual(w.state.lead, { id: 2, since: 7, at: 7 * 5 });
   w.block([back(w, 'alice', 1n, 1)]); // height 8: level again, the leader stays
-  assert.deepEqual(w.state.lead, { id: 2, since: 7 });
+  assert.deepEqual(w.state.lead, { id: 2, since: 7, at: 7 * 5 });
   w.block([back(w, 'alice', 1n, 1)]); // height 9
-  assert.deepEqual(w.state.lead, { id: 1, since: 9 });
+  assert.deepEqual(w.state.lead, { id: 1, since: 9, at: 9 * 5 });
 });
 
 test('a new proposal needs a minimum backing, and backing is checked for what it is', () => {
@@ -434,7 +438,7 @@ test('when the competition is full, a new proposal gets in by bringing more back
   const w = governed({ maxCandidates: 2, leadPeriod: 50 });
   const tiny = { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [] };
   w.block([w.tx('alice', { ...tiny, backing: 600n }), w.tx('bob', { ...tiny, backing: 700n })]); // 5: proposals 1 and 2
-  assert.deepEqual(w.state.lead, { id: 2, since: 5 });
+  assert.deepEqual(w.state.lead, { id: 2, since: 5, at: 5 * 5 });
 
   // Both places are taken. As much backing as the least-backed one has is not enough.
   w.rejects('carol', { ...tiny, backing: 600n }, said(`the competition is full: a new proposal needs more backing than the least-backed one there, which has ${eh(600)} EH`));
@@ -445,7 +449,7 @@ test('when the competition is full, a new proposal gets in by bringing more back
   assert.deepEqual(out.resolved.map((p) => [p.id, p.status, p.resolved]), [[1, 'dropped', 6]]);
   assert.equal(w.proposal(1).status, 'dropped');
   assert.equal(w.account('alice').hashes, alices + 600n);
-  assert.deepEqual(w.state.lead, { id: 2, since: 5 }); // the lead is not touched by it
+  assert.deepEqual(w.state.lead, { id: 2, since: 5, at: 5 * 5 }); // the lead is not touched by it
   // Backing a proposal that is no longer there is refused, as always.
   w.rejects('alice', { type: 'back', proposal: 1, key: w.key(1), amount: 5n }, /not competing/);
 
@@ -456,7 +460,7 @@ test('when the competition is full, a new proposal gets in by bringing more back
   assert.deepEqual([...w.state.candidates.keys()], [2, 4]);
   assert.deepEqual(out.resolved.map((p) => [p.id, p.status]), [[3, 'dropped']]);
   assert.equal(w.account('carol').hashes, carols + 700n);
-  assert.deepEqual(w.state.lead, { id: 4, since: 8 }); // and the best backed leads, from this block
+  assert.deepEqual(w.state.lead, { id: 4, since: 8, at: 8 * 5 }); // and the best backed leads, from this block
 
   // The one that gives way may be the newcomer's own: its backing comes back on top of what the new one cost.
   w.block([back(w, 'bob', 300n, 2)]); // 9: bob's has 1000, so alice's 701 is the least
@@ -464,16 +468,16 @@ test('when the competition is full, a new proposal gets in by bringing more back
   out = w.block([w.tx('alice', { ...tiny, backing: 702n })]); // 10: proposal 5
   assert.deepEqual([...w.state.candidates.keys()], [2, 5]);
   assert.equal(w.account('alice').hashes, before - 702n + 701n);
-  assert.deepEqual(w.state.lead, { id: 2, since: 9 });
+  assert.deepEqual(w.state.lead, { id: 2, since: 9, at: 9 * 5 });
 
   // With room for one, the one that leaves is the leader, and the newcomer leads from that block.
   const one = governed({ maxCandidates: 1, leadPeriod: 50 });
   one.block([one.tx('alice', { ...tiny, backing: 10n })]); // 5
-  assert.deepEqual(one.state.lead, { id: 1, since: 5 });
+  assert.deepEqual(one.state.lead, { id: 1, since: 5, at: 5 * 5 });
   one.rejects('bob', { ...tiny, backing: 10n }, /the competition is full/);
   one.block([one.tx('bob', { ...tiny, backing: 11n })]); // 6
   assert.deepEqual([...one.state.candidates.keys()], [2]);
-  assert.deepEqual(one.state.lead, { id: 2, since: 6 });
+  assert.deepEqual(one.state.lead, { id: 2, since: 6, at: 6 * 5 });
   assert.equal(one.account('alice').hashes, REWARD);
 });
 
@@ -495,6 +499,66 @@ test('backing and orders can only attach to the proposal they were signed for', 
   applyTx(scratch, aimed, w.ctx());
   assert.equal(scratch.candidates.get(2).backed, 110n);
   assert.equal(scratch.account(w.id('carol')).hashes, 2n * REWARD - 100n);
+});
+
+// ---------------------------------------------------------------------------
+// The clock the periods are counted on
+
+test('a period is a length of time: blocks that come fast do not rush it, and a stop counts as ten block times', () => {
+  // A block every 5 seconds on these numbers, so a lead period of 20 block times is 100 seconds.
+  const w = governed({ leadPeriod: 20 });
+  assert.equal(leadSeconds(w.state, w.params), 100);
+  assert.equal(w.state.clock, 4 * 5); // four blocks so far, each counted as on schedule
+  w.block([propose(w, { backing: 100n })]); // height 5
+  assert.deepEqual(w.state.lead, { id: 1, since: 5, at: 25 });
+
+  // Thirty blocks that came a second apart are thirty seconds. Counted in blocks, the lead
+  // period would have been over with the twentieth.
+  for (let i = 0; i < 30; i++) w.block([], 'miner', 1);
+  assert.equal(w.state.clock, 25 + 30);
+  assert.equal(w.proposal(1).status, 'competing');
+  // Blocks that carry no later date than the ones before them add nothing.
+  for (let i = 0; i < 5; i++) w.block([], 'miner', 0);
+  assert.equal(w.state.clock, 55);
+
+  // Mining stands still for a week. The block that follows counts as ten block times.
+  w.block([], 'miner', 7 * 86_400);
+  assert.equal(w.state.clock, 55 + MAX_GAP_BLOCK_TIMES * 5);
+  assert.equal(w.proposal(1).status, 'competing'); // it has led for 80 of the 100 seconds
+
+  w.blocks(3); // on schedule: 95 seconds
+  assert.equal(w.proposal(1).status, 'competing');
+  w.block(); // 100
+  assert.equal(w.state.active.id, 1);
+
+  // The stability window is counted the same way, from the clock's reading when the
+  // outcome took the lead. Here that is non-mint, at the moment the proposal was taken up.
+  assert.deepEqual([w.state.active.leader, w.state.active.leaderAt], ['nonmint', w.state.clock]);
+  assert.equal(windowSeconds(w.state, w.params), 3 * 5);
+  for (let i = 0; i < 10; i++) w.block([], 'miner', 1);
+  assert.equal(w.proposal(1).status, 'open'); // ten of the fifteen seconds
+  w.block([], 'miner', 2);
+  w.block([], 'miner', 2);
+  assert.equal(w.proposal(1).status, 'open'); // fourteen
+  w.block([], 'miner', 1);
+  assert.equal(w.proposal(1).status, 'rejected');
+});
+
+test('no block adds more to the clock than ten of the block times in force, and the time before a block is a whole number of seconds', () => {
+  const w = world({ targetSpacing: 60 });
+  w.block([], 'miner', 599);
+  assert.equal(w.state.clock, 599);
+  w.block([], 'miner', 601);
+  assert.equal(w.state.clock, 599 + 600);
+  w.block(); // on schedule
+  assert.equal(w.state.clock, 599 + 600 + 60);
+  for (const elapsed of [-1, 1.5, NaN, Infinity, 2 ** 53, '60', null]) {
+    assert.throws(() => startBlock(w.state.clone(), { height: w.state.height + 1, target: TARGET, elapsed }, w.params), /whole number of seconds/, String(elapsed));
+  }
+  // The clock is part of what a block commits to: two ledgers that differ only in it differ.
+  const other = w.state.clone();
+  other.clock += 1;
+  assert.notEqual(digest(other), digest(w.state));
 });
 
 // ---------------------------------------------------------------------------
@@ -936,6 +1000,38 @@ test('an account that holds stash is never deleted: out of hashes it stays, and 
 // Forced liquidation: an account that owes rent sells stash to cover it at the next proposal
 
 /** Bob gives away all his hashes but 100 in block 5, and three blocks later he owes 95. */
+test('a step on the lead period counts from the block after the one it locks in at', () => {
+  // Proposal 1 halves the lead period (4 to 2) and its mint locks in at a known block.
+  // Proposal 2 has by then led the competition for `led` blocks. In the lock-in block
+  // the old period still holds, so it is not taken up there unless it has led for 4.
+  const scene = (direction, led) => {
+    const w = world({ leadPeriod: 4, stabilityWindow: 9 });
+    for (const name of ['alice', 'bob', 'carol', 'carol']) w.block([], name);
+    w.block([w.tx('alice', { type: 'propose', raise: 1000n, mint: 500n, burn: 1000n, payments: [], steps: [{ param: 'lead', direction }], backing: 10n })]);
+    while (!w.state.active) w.block();
+    const first = w.state.active;
+    w.block([offer(w, 'alice', 'nonmint', first.buybackStash + 1n, first.id), bid(w, 'carol', 'mint', 500n, first.id)]);
+    const locksIn = w.state.active.leaderSince + 9;
+    w.until(locksIn - led - 1);
+    w.block([w.tx('bob', { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], steps: [], backing: 10n })]);
+    const second = w.state.nextProposalId - 1;
+    assert.equal(locksIn - w.state.lead.since, led);
+    w.until(locksIn);
+    assert.equal(w.proposal(first.id).status, 'minted');
+    assert.equal(w.proposal(first.id).resolved, locksIn);
+    return { takenUpAtLockIn: w.state.active?.id === second, w, second };
+  };
+  // Halved: the new period (2) would take a proposal that has led 2 or 3 blocks at once. The old one (4) does not.
+  for (const led of [2, 3]) {
+    const { takenUpAtLockIn, w, second } = scene('halve', led);
+    assert.equal(takenUpAtLockIn, false, `led ${led}`);
+    w.block(); // the next block runs on the new period
+    assert.equal(w.state.active?.id, second);
+  }
+  // Raised: the new period (6) would make a proposal that has led 4 or 5 blocks wait. The old one takes it up.
+  for (const led of [4, 5]) assert.equal(scene('up', led).takenUpAtLockIn, true, `led ${led}`);
+});
+
 function bobOwes(w) {
   const bobs = w.scratch().account(w.id('bob')).hashes;
   w.block([w.tx('bob', { type: 'transfer', to: w.id('alice'), amount: bobs - 100n })]); // 5: 100 left

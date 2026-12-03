@@ -198,12 +198,14 @@ export const totalsPath = () => keyPath(tag('g'));
 export function encodeTotals(state) {
   return Buffer.concat([
     u64(state.height),
+    u64(state.clock),
     big(state.minted),
     big(state.burned),
     big(state.stashSupply),
     u32(state.nextProposalId),
     u32(state.lead ? state.lead.id : 0),
     u64(state.lead ? state.lead.since : 0),
+    u64(state.lead ? state.lead.at : 0),
     big(state.rentTotal),
     big(state.buyback),
     ...STEP_PARAMS.flatMap((name) => [u32(state.steps[name].up), u32(state.steps[name].halve)]),
@@ -229,6 +231,7 @@ export function decodeTotals(bytes) {
   };
   const totals = {
     height: number(8),
+    clock: number(8),
     minted: amount(),
     burned: amount(),
     stashSupply: amount(),
@@ -236,7 +239,8 @@ export function decodeTotals(bytes) {
   };
   const leadId = number(4);
   const leadSince = number(8);
-  totals.lead = leadId === 0 ? null : { id: leadId, since: leadSince };
+  const leadAt = number(8);
+  totals.lead = leadId === 0 ? null : { id: leadId, since: leadSince, at: leadAt };
   totals.rentTotal = amount();
   totals.buyback = amount();
   totals.steps = Object.fromEntries(STEP_PARAMS.map((name) => [name, { up: number(4), halve: number(4) }]));
@@ -342,6 +346,7 @@ export function leafOf(state, name) {
               big(p.buybackStash),
               Buffer.from([LEADER_CODE[p.leader]]),
               u64(p.leaderSince),
+              u64(p.leaderAt),
               big(p.totals.bidMint),
               big(p.totals.offerMint),
               big(p.totals.bidNonmint),

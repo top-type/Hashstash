@@ -454,6 +454,7 @@ test("addresses are the node's, and so are the refusals", () => {
     [
       'address checksum does not match',
       'address contains an invalid character',
+      'address has a character that is not a plain letter or digit',
       'address has the wrong length',
       'address mixes upper and lower case',
       'invalid padding',

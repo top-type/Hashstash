@@ -5,7 +5,8 @@
 // that points at the block before it and carries the total work of its branch. The
 // active chain is the branch with the most work among the blocks that have been fully
 // checked. When another branch overtakes it, the node switches to that branch: a
-// reorganisation.
+// reorganisation. Overtaking takes more than a hair's breadth of work: the other branch
+// has to be ahead by half a block (see displaces).
 //
 // What is checked when:
 //   * A header is checked as soon as it arrives: its proof of work, the difficulty its
@@ -174,11 +175,14 @@ export class Chain extends EventEmitter {
         fs.ftruncateSync(fd, pos);
       }
       this.fileEnd = pos;
-      // The stored branch with the most work is the chain. Its ledger is rebuilt by
+      // The chain is chosen again the way it was chosen while the node ran: the stored
+      // blocks are gone through in the order they were checked, and a branch takes the
+      // place of the one chosen so far on the same terms as then (see displaces). So a
+      // restart comes back on the branch the node was on. Its ledger is rebuilt by
       // running every block on it, which also checks each of them again.
       let best = this.tip;
       for (const entry of this.entries.values()) {
-        if (entry.status === 'valid' && entry.work > best.work) best = entry;
+        if (entry.status === 'valid' && this.displaces(entry, best)) best = entry;
       }
       if (best !== this.tip) {
         try {
@@ -347,6 +351,32 @@ export class Chain extends EventEmitter {
   }
 
   /**
+   * Whether the branch ending in `candidate` takes the place of the one ending in
+   * `current` as the chain.
+   *
+   * A branch that builds on `current` does, as soon as it has more work. Any other has
+   * to be ahead by more than half the work of `current`'s last block.
+   *
+   * Why not simply "more work": a block's difficulty follows from the timestamp of the
+   * block before it, so whoever makes a branch decides, by dating its blocks early, that
+   * its later blocks are a little harder and count for a little more. Two such blocks
+   * outweigh two blocks dated honestly, and with "more work" a branch of the same length
+   * would win: someone withholding blocks would only have to match the chain, not pass
+   * it. Dates move a block's work by a few hundredths at most over a short branch, while
+   * one more block always adds most of a block's work. Half a block lies between the two,
+   * so a branch still has to bring a block more than the chain has.
+   *
+   * This is how a node chooses, not a rule a block can break: every block stays as valid
+   * as it was.
+   */
+  displaces(candidate, current = this.tip) {
+    if (candidate.work <= current.work) return false;
+    if (this.ancestor(candidate, current.height) === current) return true;
+    const lastBlock = current.work - (current.prev ? current.prev.work : 0n);
+    return candidate.work - current.work > lastBlock / 2n;
+  }
+
+  /**
    * Checks an 80-byte header and adds it to the tree. Returns its entry (the existing
    * one if the header is already known). Throws BlockError: 'orphan' when the block
    * before it is unknown, otherwise the rule it breaks.
@@ -486,7 +516,7 @@ export class Chain extends EventEmitter {
   /**
    * Takes in a block from anywhere. Returns { status, entry } where status is:
    *   'tip'     checked, and it is now the tip of the active chain
-   *   'side'    checked and stored, on a branch that does not have the most work
+   *   'side'    checked and stored, on a branch that has not overtaken the chain
    *   'known'   already had it
    *   'held'    kept until the block before it has been checked
    *   'header'  only its header was taken: checking the body now would mean replaying
@@ -557,7 +587,7 @@ export class Chain extends EventEmitter {
       if (e instanceof BlockError) this.invalidate(entry); // this is the real body, and it breaks a rule
       throw e;
     }
-    // The block is valid: store it, and make it the tip if its branch now has the most work.
+    // The block is valid: store it, and make it the tip if its branch now overtakes the chain.
     if (this.fd !== null) entry.offset = this.store(raw);
     else entry.raw = Buffer.from(raw);
     entry.length = raw.length;
@@ -565,7 +595,7 @@ export class Chain extends EventEmitter {
     this.describe(entry, step);
     this.remember(entry, step.state);
     const result = { status: 'side', entry, height: entry.height, hash: entry.hash, ...step.outcome };
-    if (entry.work > this.tip.work) {
+    if (this.displaces(entry)) {
       this.activate(entry, { live, source, fresh: step });
       result.status = 'tip';
     }

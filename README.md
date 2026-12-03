@@ -153,7 +153,7 @@ node src/cli.js node --data data-second --api-port 8452 --stratum-port 3343 --p2
 
 How nodes agree:
 
-- **The chain is the branch with the most work.** A node keeps every block it has checked, on whatever branch, and follows the one with the most total work. On a tie it stays with the branch it saw first.
+- **The chain is the branch with the most work.** A node keeps every block it has checked, on whatever branch, and follows the one with the most total work. To take over, another branch has to be ahead by more than half the work of the chain's newest block; short of that the node stays with the branch it saw first. The reason is that a block's difficulty follows from the date of the block before it: a branch whose blocks are dated early has slightly harder blocks, and two of them outweigh two honest ones. Without the margin, someone withholding blocks would only have to match the chain's length to replace it. With it they have to bring a block more, as on Bitcoin. This is how a node chooses, not a rule a block can break.
 - **Switching branches.** When another branch gets ahead, the node switches to it. Its ledger becomes exactly what running that branch from the first block gives, and what the dropped blocks decided (proposals and all) is replaced by what the new ones decided. Transactions from the dropped blocks wait for a block again. Connected miners are told to drop their work and start on the new tip.
 - **Headers first.** A header is small and proves the work behind it. A node that is behind asks for headers, then for the blocks of the header chain with the most work, a few at a time and never more than fit in one answer. It never downloads or runs blocks for a branch that could not win. It asks a peer from the last header that peer gave it, and goes on until an answer brings nothing, so it finds its way along a chain that is not its own. Headers are only ever an answer to that question.
 - **New blocks are passed on at once**, whole to nodes that have the block before, as a header (a `tip` message) to nodes further behind. Transactions are passed on as they arrive.
@@ -393,7 +393,7 @@ GET  /proof/<address>     balances as of the tip (or proof that the address has 
 
 A proposal's status is `competing`, `dropped` (lost the competition, backing returned), `open` (under consideration), or `minted` / `rejected` / `unfilled` (neither market filled) once decided.
 
-Blocks are stored in `data/blocks.dat`, one checksummed record per block. Only fully checked blocks are written, and blocks of branches that lost stay in the file: on start the node takes the stored branch with the most work and runs it again from the first block. If the file is damaged anywhere but its very end, the node refuses to start rather than drop blocks.
+Blocks are stored in `data/blocks.dat`, one checksummed record per block. Only fully checked blocks are written, and blocks of branches that lost stay in the file: on start the node chooses among the stored branches the way it chose while it ran, going through the blocks in the order they were stored, so it comes back on the branch it was on, and runs that branch again from the first block. If the file is damaged anywhere but its very end, the node refuses to start rather than drop blocks.
 
 ## Code
 

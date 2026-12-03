@@ -222,6 +222,80 @@ test('the block file keeps the blocks of other branches, and a restart comes bac
   }
 });
 
+// The network's own block spacing and half-life, where dating a block early moves the
+// next block's difficulty by about a hundredth.
+const AS_ON_THE_NETWORK = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 6 * 3600 });
+const FAR_AHEAD = () => AS_ON_THE_NETWORK.genesisTime + 10_000_000;
+
+/**
+ * Three chains with twelve blocks in common. One then gets two blocks dated on schedule,
+ * another two blocks dated as early as a block may be: its second block is harder for
+ * that, so its two weigh a little more than the other two.
+ */
+function twoBranchesOfTheSameLength(watcherOptions = {}) {
+  const make = (options = {}) => new Chain({ params: AS_ON_THE_NETWORK, clock: FAR_AHEAD, ...options });
+  const [honest, early, watcher] = [make(), make(), make(watcherOptions)];
+  const onSchedule = (chain) => {
+    const raw = mineBlock(chain, { minerId: key('alice').id, time: chain.tip.time + 60 });
+    chain.addBlock(raw);
+    return raw;
+  };
+  const datedEarly = () => {
+    const raw = mineBlock(early, { minerId: key('mallory').id, time: early.medianTimePast() + 1 });
+    early.addBlock(raw);
+    return raw;
+  };
+  for (let i = 0; i < 12; i++) {
+    const raw = onSchedule(honest);
+    early.receive(raw);
+    watcher.receive(raw);
+  }
+  const blocks = { h1: onSchedule(honest), h2: onSchedule(honest), e1: datedEarly(), e2: datedEarly() };
+  assert.equal(early.tip.height, honest.tip.height);
+  assert.ok(early.tip.work > honest.tip.work); // by about a hundredth of a block
+  assert.ok(early.tip.time < honest.tip.time);
+  return { honest, early, watcher, datedEarly, ...blocks };
+}
+
+test('a branch of the same length does not take over by dating its blocks early, and one block more does', () => {
+  const { watcher, datedEarly, h1, h2, e1, e2 } = twoBranchesOfTheSameLength();
+  assert.equal(watcher.receive(h1).status, 'tip');
+  assert.equal(watcher.receive(h2).status, 'tip');
+  assert.equal(watcher.receive(e1).status, 'side');
+  assert.equal(watcher.receive(e2).status, 'side'); // more work, but not by half a block
+  assert.equal(toHex(watcher.tip.hash), blockHash(h2));
+  const e3 = datedEarly();
+  assert.equal(watcher.receive(e3).status, 'tip'); // a block more than the chain has
+  assert.equal(toHex(watcher.tip.hash), blockHash(e3));
+
+  // Seen the other way round, the early pair is the chain and the pair dated on schedule does not take over either.
+  const other = twoBranchesOfTheSameLength();
+  other.watcher.receive(other.e1);
+  other.watcher.receive(other.e2);
+  assert.equal(other.watcher.receive(other.h1).status, 'side');
+  assert.equal(other.watcher.receive(other.h2).status, 'side');
+  assert.equal(toHex(other.watcher.tip.hash), blockHash(other.e2));
+});
+
+test('a restart comes back on the branch the node was on, though a stored branch of the same length weighs a little more', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-fork-'));
+  try {
+    const { watcher, h1, h2, e1, e2 } = twoBranchesOfTheSameLength({ dataDir: dir });
+    for (const raw of [h1, h2, e1, e2]) watcher.receive(raw);
+    assert.equal(toHex(watcher.tip.hash), blockHash(h2));
+    assert.equal(watcher.stored, 16);
+    watcher.close();
+
+    const again = new Chain({ params: AS_ON_THE_NETWORK, clock: FAR_AHEAD, dataDir: dir });
+    assert.equal(again.stored, 16);
+    assert.equal(toHex(again.tip.hash), blockHash(h2));
+    assert.equal(again.entries.get(blockHash(e2)).status, 'valid'); // kept, and still not the chain
+    again.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a block that breaks the rules is refused for good, but a tampered copy does not spoil the real one', () => {
   const a = newChain();
   const b = newChain();

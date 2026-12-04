@@ -1,8 +1,8 @@
 // The hashstash site. It reads the chain from this server's node (under api/) and signs
 // transactions here in the browser: the key never leaves this page. A wallet that only
 // watches an address signs nothing: it writes a request for the cold signer instead.
-import { generateSeed, keyFromSeed, encodeAddress, decodeAddress, signTx, parseAmount, exa, exaShort, human, toHex, fromHex } from './lib/hashstash.js';
-import { makeRequest, readSigned } from './lib/offline.js';
+import { keyFromSeed, encodeAddress, decodeAddress, signTx, parseAmount, exa, exaShort, human, toHex, fromHex } from './lib/hashstash.js';
+import { keyFromPassphrase, makeRequest, readSigned } from './lib/offline.js';
 
 const POLL_MS = 5000;
 const STORE_KEY = 'hashstash-wallet'; // a key this browser signs with
@@ -306,7 +306,7 @@ function setWallet({ key = null, watch = null } = {}) {
     // Storage is off: the only key there can be is the one in this page.
   }
   if (held && (!key || toHex(key.seed) !== held)) {
-    if (!confirm('Remove the key from this browser? Without a copy of it, what the address holds is lost.')) return false;
+    if (!confirm('Remove the key from this browser? Without its passphrase, or a copy of the key, what the address holds is lost.')) return false;
   }
   app.key = key;
   app.watch = watch;
@@ -1072,18 +1072,30 @@ function walletView(root) {
   }
 
   function buildEmpty() {
-    const keyNote = h('div');
+    const phraseNote = h('div');
     const watchNote = h('div');
-    const keyText = h('input', { class: 'mono', placeholder: '64-character key, or wallet.json', autocomplete: 'off', spellcheck: 'false' });
+    // A wallet is a passphrase, as in the cold signer: the same one opens the same address in both.
+    const phrase = h('input', { type: 'password', placeholder: 'your passphrase', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+    const gives = h('div', { class: 'gives mono' }); // the address that what is typed so far stands for
     const watchText = h('input', { class: 'mono', placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' });
-    const openKey = () => {
+    let pending = null;
+    phrase.addEventListener('input', () => {
+      clearTimeout(pending);
+      fill(phraseNote, null);
+      pending = setTimeout(() => (gives.textContent = phrase.value ? encodeAddress(keyFromPassphrase(phrase.value).id) : ''), 150);
+    });
+    const show = h('button', { type: 'button', class: 'small' }, 'Show');
+    show.addEventListener('click', () => {
+      const hidden = phrase.type === 'password';
+      phrase.type = hidden ? 'text' : 'password';
+      show.textContent = hidden ? 'Hide' : 'Show';
+    });
+    const openPhrase = (event) => {
+      event.preventDefault();
       try {
-        let seed = keyText.value.trim();
-        if (seed.startsWith('{')) seed = String(JSON.parse(seed).seed ?? '');
-        if (!/^[0-9a-fA-F]{64}$/.test(seed)) throw new Error('A key is 64 characters, each 0-9 or a-f');
-        open({ key: keyFromSeed(seed.toLowerCase()) });
+        open({ key: keyFromPassphrase(phrase.value) });
       } catch (e) {
-        fill(keyNote, message('error', sentence(e.message)));
+        fill(phraseNote, message('error', sentence(e.message)));
       }
     };
     const openWatch = () => {
@@ -1098,9 +1110,8 @@ function walletView(root) {
       banner('wallet', 'Wallet'),
       h(
         'div',
-        { class: 'grid three' },
-        h('div', { class: 'card hash stack' }, h('h2', null, 'New'), h('p', { class: 'muted' }, 'A fresh key, made and kept in this browser.'), h('div', null, h('button', { class: 'hash', type: 'button', onclick: () => open({ key: keyFromSeed(generateSeed()) }) }, 'Create'))),
-        h('div', { class: 'card stack' }, h('h2', null, 'Key'), keyText, h('div', null, h('button', { type: 'button', onclick: openKey }, 'Open')), keyNote),
+        { class: 'grid two' },
+        h('form', { class: 'card hash stack', onsubmit: openPhrase }, h('h2', null, 'Passphrase'), phrase, h('div', { class: 'row' }, h('button', { class: 'hash', type: 'submit' }, 'Open'), show), h('p', { class: 'muted small' }, 'The key is SHA-256 of the passphrase, exactly as typed.'), gives, phraseNote),
         h('div', { class: 'card stash stack' }, h('h2', null, 'Watch only'), watchText, h('div', { class: 'row' }, h('button', { class: 'stash', type: 'button', onclick: openWatch }, 'Watch'), h('a', { class: 'button small', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold signer')), watchNote),
       ),
     );

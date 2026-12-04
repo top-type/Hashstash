@@ -294,6 +294,17 @@ main {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
 }
 
+/* Under a passphrase box: the address that what is typed stands for. */
+.gives {
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.gives:empty {
+  display: none;
+}
+
 .grid.stats {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
   gap: 12px;

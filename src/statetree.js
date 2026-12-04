@@ -387,16 +387,21 @@ export function allLeafNames(state) {
   return names;
 }
 
+/** The whole tree of `state`, built from scratch over everything in it. */
+export function buildTree(state) {
+  const leaves = allLeafNames(state).map((name) => {
+    const { key, value } = leafOf(state, name);
+    return { path: keyPath(key), valueHash: sha256(value) };
+  });
+  return smtBuild(leaves);
+}
+
 /**
  * The state root computed from scratch over everything in `state`, without using the
  * incrementally maintained tree. Used to check that tree.
  */
 export function referenceRoot(state) {
-  const leaves = allLeafNames(state).map((name) => {
-    const { key, value } = leafOf(state, name);
-    return { path: keyPath(key), valueHash: sha256(value) };
-  });
-  return hashOf(smtBuild(leaves));
+  return hashOf(buildTree(state));
 }
 
 /**

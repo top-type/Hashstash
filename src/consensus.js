@@ -122,7 +122,7 @@ import { work, MAX_BLOCK_TIME } from './pow.js';
 import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
 import { verifyTx, STEP_PARAMS } from './tx.js';
 import { sha256, toHex, bigMax, exa, MAX_U128 } from './util.js';
-import { syncTree, hashOf, referenceRoot, leafName } from './statetree.js';
+import { syncTree, hashOf, referenceRoot, buildTree, leafName } from './statetree.js';
 
 /** A transaction that breaks a rule. Anything else thrown from here is a bug. */
 export class TxError extends Error {
@@ -253,6 +253,35 @@ export class State {
   reindex() {
     this.queue = buildQueue(this.accounts, this.rentTotal);
     this.queued = this.accounts.size - this.outOfHashes;
+  }
+
+  /**
+   * A state put together from ledger data that was written down (see ledgerfile.js: a
+   * change to what a State holds needs its format number raised). The data is taken as it
+   * is given. What a State keeps beside it is worked out here: the state tree, the rent
+   * queue, and the count of accounts that owe rent. Whoever calls this checks the result
+   * against a block's state root before building on it.
+   */
+  static restore(data) {
+    const s = new State();
+    s.height = data.height;
+    s.accounts = data.accounts;
+    s.rentTotal = data.rentTotal;
+    s.clock = data.clock;
+    s.buyback = data.buyback;
+    s.steps = Object.fromEntries(STEP_PARAMS.map((name) => [name, { up: data.steps[name].up, halve: data.steps[name].halve }]));
+    s.candidates = data.candidates;
+    s.lead = data.lead;
+    s.active = data.active;
+    s.nextProposalId = data.nextProposalId;
+    s.minted = data.minted;
+    s.burned = data.burned;
+    s.stashSupply = data.stashSupply;
+    for (const record of s.accounts.values()) if (record.level < s.rentTotal) s.outOfHashes += 1;
+    s.tree = buildTree(s);
+    s.changed = new Set();
+    s.reindex();
+    return s;
   }
 
   /**
@@ -1195,9 +1224,10 @@ export function processBlock(state, block, ctx) {
  * backing a proposal, locked in the auctions, or in the buyback, and the books add up. Also
  * checks that no account that has run out is still there unless it holds stash, and
  * that the indexes kept beside the ledger (the state tree, the rent queue) agree with
- * it. Throws on any mismatch.
+ * it. Throws on any mismatch. `tree: false` leaves out the comparison of the state tree
+ * with one built from scratch, for a state whose tree was built that way a moment ago.
  */
-export function audit(state) {
+export function audit(state, { tree = true } = {}) {
   let hashes = state.buyback;
   let stash = 0n;
   if (state.buyback < 0n) throw new Error('audit: negative buyback');
@@ -1271,7 +1301,7 @@ export function audit(state) {
     if (record.level >= state.rentTotal && !entries.has(`${id}@${record.level}`)) throw new Error(`audit: account ${id} is missing from the rent queue`);
   }
   // The incrementally maintained state tree must equal one built from scratch.
-  if (!state.root().equals(referenceRoot(state))) throw new Error('audit: the state tree is out of step with the state');
+  if (tree && !state.root().equals(referenceRoot(state))) throw new Error('audit: the state tree is out of step with the state');
   return { hashes, stash };
 }
 

@@ -18,6 +18,11 @@
 //     with the most proven work.
 //   * Only blocks that passed both are written to disk, so every stored block is valid
 //     on its own branch.
+//
+// Beside the blocks a node with a data folder writes down the ledger after some of them,
+// and what each block did (see ledgerfile.js). On start it takes the chain up from the
+// newest of those ledgers and runs only the blocks after it, and a switch to a branch
+// that parted long ago starts from the ledger nearest before the fork.
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,7 +33,8 @@ import { parseCoinbase } from './coinbase.js';
 import { merkleRoot, coinbaseBranch } from './merkle.js';
 import { smtUpdate, smtProve, hashOf, keyPath, accountKey, accountValue, totalsPath, encodeTotals } from './statetree.js';
 import { decodeTx } from './tx.js';
-import { State, processBlock, startBlock, finishBlock, rewardEffect, applyTx, minimumFee, minimumBacking, rentPerBlock, stashPerBlock, blockTime, blockBytes, TxError } from './consensus.js';
+import { State, processBlock, startBlock, finishBlock, rewardEffect, applyTx, minimumFee, minimumBacking, rentPerBlock, stashPerBlock, blockTime, blockBytes, audit, TxError } from './consensus.js';
+import { LEDGER_EVERY, ledgerHeights, listLedgers, writeLedger, readLedger, openOutcomes } from './ledgerfile.js';
 
 /** A block that breaks a rule. `code` is a short machine-readable reason. */
 export class BlockError extends Error {
@@ -75,11 +81,13 @@ export class Chain extends EventEmitter {
    * params   network parameters
    * dataDir  where blocks are stored; omit to keep everything in memory
    * clock    returns the current unix time in seconds
+   * log      is told, in a line of text, what a person running the node may want to know
    */
-  constructor({ params, dataDir = null, clock = () => Math.floor(Date.now() / 1000), maxLooseHeaders = MAX_LOOSE_HEADERS }) {
+  constructor({ params, dataDir = null, clock = () => Math.floor(Date.now() / 1000), maxLooseHeaders = MAX_LOOSE_HEADERS, log = () => {} }) {
     super();
     this.params = params;
     this.clock = clock;
+    this.log = log;
     this.maxLoose = maxLooseHeaders;
     this.pruneAt = maxLooseHeaders; // how many blocks and headers are known when prune next looks
     const g = genesis(params);
@@ -131,6 +139,8 @@ export class Chain extends EventEmitter {
     this.fd = null;
     this.fileEnd = 0;
     this.stored = 0; // blocks in the block file
+    this.ledgers = new Map(); // ledgers on disk: block hash -> { height, file }
+    this.outcomeLog = null; // where it is written down what each block did
     this.dataDir = dataDir;
     this.refreshNext();
     if (dataDir) this.load();
@@ -178,15 +188,36 @@ export class Chain extends EventEmitter {
         fs.ftruncateSync(fd, pos);
       }
       this.fileEnd = pos;
+      // What was written down beside the blocks: what each of them did, and the ledger
+      // after some of them. With no block stored the chain starts over, and so do these.
+      this.outcomeLog = openOutcomes(this.dataDir, { chainId: toHex(this.chainId), fresh: this.stored === 0 });
+      const { outcomes } = this.outcomeLog;
+      for (const hex of outcomes.keys()) {
+        const entry = this.entries.get(hex);
+        if (entry !== undefined) entry.logged = true;
+      }
+      const onDisk = new Map();
+      for (const found of listLedgers(this.dataDir)) onDisk.set(`${found.height}:${found.start}`, found.file);
+      for (const entry of this.entries.values()) {
+        if (onDisk.size === 0) break;
+        if (entry.height % LEDGER_EVERY !== 0 || entry.status !== 'valid') continue;
+        const name = `${entry.height}:${entry.hex.slice(0, 16)}`;
+        if (!onDisk.has(name)) continue;
+        this.ledgers.set(entry.hex, { height: entry.height, file: onDisk.get(name) });
+        onDisk.delete(name);
+      }
+      for (const file of onDisk.values()) fs.rmSync(file, { force: true }); // ledgers of blocks that are not stored here
       // The chain is chosen again the way it was chosen while the node ran: the stored
       // blocks are gone through in the order they were checked, and a branch takes the
       // place of the one chosen so far on the same terms as then (see displaces). So a
-      // restart comes back on the branch the node was on. Its ledger is rebuilt by
-      // running every block on it, which also checks each of them again.
+      // restart comes back on the branch the node was on. Its ledger is taken from disk
+      // as far up the branch as one is kept, and the blocks after that are run, which
+      // also checks each of them again. With no ledger on disk that is every block.
       let best = this.tip;
       for (const entry of this.entries.values()) {
         if (entry.status === 'valid' && this.displaces(entry, best)) best = entry;
       }
+      if (best !== this.tip) this.resume(best, outcomes);
       if (best !== this.tip) {
         try {
           this.activate(best, { live: false });
@@ -195,10 +226,113 @@ export class Chain extends EventEmitter {
           throw new Error(`stored block ${e.entry ? e.entry.ordinal : '?'} in ${file} is invalid: ${e.message}`);
         }
       }
+      outcomes.clear(); // every block of the chain has what it did on its entry now
     } catch (e) {
-      fs.closeSync(fd);
-      this.fd = null;
+      this.close();
       throw e;
+    }
+  }
+
+  /**
+   * On start, before any block is run: takes the chain up from the newest ledger on disk
+   * that belongs to the branch ending in `best`, so that only the blocks after it are left
+   * to run. The blocks up to it are filled in from what they were written down to have
+   * done. Does nothing when no ledger on disk can be used: then the whole branch is run,
+   * as it is by a node that has none of these files.
+   */
+  resume(best, outcomes) {
+    const branch = [];
+    for (let e = best; e.height > 0; e = e.prev) branch.push(e);
+    branch.reverse(); // block 1 first
+    // How far up the branch it is on record what every block did. From the first gap on,
+    // the blocks have to be run to know.
+    let known = 0;
+    while (known < branch.length && outcomes.has(branch[known].hex)) known += 1;
+    for (let height = known - (known % LEDGER_EVERY); height >= LEDGER_EVERY; height -= LEDGER_EVERY) {
+      const entry = branch[height - 1];
+      const state = this.ledgerOnDisk(entry);
+      if (state === null) continue;
+      for (let i = 0; i < height; i++) {
+        const below = branch[i];
+        const did = outcomes.get(below.hex);
+        this.index.push(below);
+        this.heightOf.set(below.hex, below.height);
+        below.minerId = did.minerId;
+        below.reward = did.reward;
+        below.stash = did.stash;
+        below.fees = did.fees;
+        below.rent = did.rent;
+        below.deleted = did.deleted;
+        below.txCount = did.txCount;
+        below.decided = did.resolved.map((record) => record.id);
+        for (const record of did.resolved) this.archive(record);
+      }
+      this.tip = entry;
+      this.state = state;
+      this.stateRoot = state.root();
+      this.remember(entry, state);
+      this.refreshNext();
+      this.log(`the ledger of block ${height} was read from disk; ${branch.length - height} block(s) after it are run`);
+      return;
+    }
+  }
+
+  /** Writes down what a block did, once. `sync` waits until that is on disk. Returns whether a line was written. */
+  record(entry, resolved, sync) {
+    if (this.outcomeLog === null || entry.logged) return false;
+    try {
+      this.outcomeLog.add(entry, resolved);
+      if (sync) this.outcomeLog.sync();
+    } catch (e) {
+      this.log(`could not write down what block ${entry.height} did: ${e.message}`);
+      return false;
+    }
+    entry.logged = true;
+    return true;
+  }
+
+  /** Writes the ledger after `entry` to disk, if it is one of those kept for a chain `tipHeight` blocks long. */
+  keepLedger(entry, state, tipHeight) {
+    if (this.outcomeLog === null || entry.height % LEDGER_EVERY !== 0 || this.ledgers.has(entry.hex)) return;
+    if (!ledgerHeights(tipHeight).has(entry.height)) return;
+    try {
+      const file = writeLedger(this.dataDir, { chainId: toHex(this.chainId), height: entry.height, hex: entry.hex }, state);
+      this.ledgers.set(entry.hex, { height: entry.height, file });
+    } catch (e) {
+      this.log(`could not write the ledger of block ${entry.height} to disk: ${e.message}`);
+    }
+  }
+
+  /** Removes the ledgers on disk that are no longer among those kept: closer together than their age calls for, or of blocks the chain has left. */
+  pruneLedgers() {
+    if (this.ledgers.size === 0) return;
+    const keep = ledgerHeights(this.tip.height);
+    for (const [hex, { height, file }] of this.ledgers) {
+      if (keep.has(height) && this.index[height] !== undefined && this.index[height].hex === hex) continue;
+      this.ledgers.delete(hex);
+      fs.rmSync(file, { force: true });
+    }
+  }
+
+  /**
+   * The ledger after `entry` as it was written to disk, or null when there is none that
+   * can be used. One is used only if it has the state root its block commits to: a file
+   * that is damaged, or that somebody else wrote, does not, and is removed.
+   */
+  ledgerOnDisk(entry) {
+    const known = this.ledgers.get(entry.hex);
+    if (known === undefined) return null;
+    try {
+      const state = readLedger(known.file, { chainId: toHex(this.chainId), height: entry.height, hex: entry.hex });
+      const committed = parseCoinbase(parseBlock(this.rawOf(entry)).coinbase).stateRoot;
+      if (!state.root().equals(committed)) throw new Error('it does not have the state root its block commits to');
+      audit(state, { tree: false }); // its tree was built from this very data a moment ago
+      return state;
+    } catch (e) {
+      this.log(`the ledger of block ${entry.height} on disk is not used: ${e.message}`);
+      this.ledgers.delete(entry.hex);
+      fs.rmSync(known.file, { force: true });
+      return null;
     }
   }
 
@@ -325,6 +459,10 @@ export class Chain extends EventEmitter {
     if (this.fd !== null) {
       fs.closeSync(this.fd);
       this.fd = null;
+    }
+    if (this.outcomeLog !== null) {
+      this.outcomeLog.close();
+      this.outcomeLog = null;
     }
   }
 
@@ -647,6 +785,7 @@ export class Chain extends EventEmitter {
     entry.length = raw.length;
     entry.status = 'valid';
     this.describe(entry, step);
+    this.record(entry, step.outcome.resolved, true);
     this.remember(entry, step.state);
     const result = { status: 'side', entry, height: entry.height, hash: entry.hash, ...step.outcome };
     if (this.displaces(entry)) {
@@ -723,15 +862,19 @@ export class Chain extends EventEmitter {
     }
   }
 
-  /** The ledger after a checked block, rebuilt from the nearest one at hand by running the blocks in between. */
+  /**
+   * The ledger after a checked block, rebuilt from the nearest one before it that is at
+   * hand, in memory or on disk, by running the blocks in between.
+   */
   replay(entry) {
     const path = [];
     let e = entry;
-    while (this.stateOf(e) === null) {
+    let state = this.stateOf(e) ?? this.ledgerOnDisk(e);
+    while (state === null) {
       path.push(e);
       e = e.prev;
+      state = this.stateOf(e) ?? this.ledgerOnDisk(e);
     }
-    let state = this.stateOf(e);
     for (const step of path.reverse()) state = this.run(state, step, parseBlock(this.rawOf(step))).state;
     this.remember(entry, state);
     return state;
@@ -865,22 +1008,28 @@ export class Chain extends EventEmitter {
     this.index.length = fork.height + 1;
 
     let state = null;
+    let written = false;
     for (const step of steps ?? this.walk(fork, path, null)) {
       const { entry, outcome } = step;
       this.index.push(entry);
       this.heightOf.set(entry.hex, entry.height);
       this.describe(entry, step);
+      // Written down already unless the block came from disk without it (the line was lost, or the file is new).
+      if (this.record(entry, outcome.resolved, false)) written = true;
       entry.decided = outcome.resolved.map((record) => record.id);
       for (const record of outcome.resolved) this.archive(record);
       if (step.state !== null) {
         this.remember(entry, step.state);
+        this.keepLedger(entry, step.state, target.height);
         state = step.state;
       }
     }
+    if (written) this.outcomeLog.sync();
     this.tip = target;
     this.state = state;
     this.stateRoot = state.root();
     this.refreshNext();
+    this.pruneLedgers();
     if (!live) return;
 
     const included = new Set();

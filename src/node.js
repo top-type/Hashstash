@@ -92,7 +92,7 @@ export async function startNode({
   let stratum;
   let api;
   try {
-    chain = new Chain({ params, dataDir });
+    chain = new Chain({ params, dataDir, log });
     p2p = new PeerNetwork({ chain, host: p2pHost, port: p2pPort, peers, log });
     stratum = new StratumServer({ chain, host: stratumHost, port: stratumPort, startDifficulty, log });
     api = new ApiServer({ chain, stratum, p2p, host: apiHost, port: apiPort });

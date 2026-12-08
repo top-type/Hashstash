@@ -248,17 +248,25 @@ const label = (text) => h('div', { class: 'label' }, text);
 function copyBox(text, tall = false) {
   const button = h('button', { class: 'small', type: 'button' }, 'Copy');
   button.addEventListener('click', async () => {
+    let copied = false;
     try {
       await navigator.clipboard.writeText(text);
-      button.textContent = 'Copied';
+      copied = true;
     } catch {
-      // No clipboard on plain http: select the text so it can be copied by hand.
+      // A page on plain http is given no clipboard. The older way still works there:
+      // select the text and have the page copy what is selected.
       const range = document.createRange();
       range.selectNodeContents(button.previousSibling);
       getSelection().removeAllRanges();
       getSelection().addRange(range);
-      button.textContent = 'Selected';
+      try {
+        copied = document.execCommand('copy');
+      } catch {
+        // Not that either. The text stays selected, to be copied by hand.
+      }
+      if (copied) getSelection().removeAllRanges();
     }
+    button.textContent = copied ? 'Copied' : 'Selected';
     setTimeout(() => (button.textContent = 'Copy'), 1500);
   });
   return h('div', { class: `copybox${tall ? ' tall' : ''}` }, h('span', null, text), button);
@@ -294,7 +302,7 @@ function loadWallet() {
 
 /**
  * Changes what the wallet is. A key this browser holds is never dropped or swapped for
- * something else without asking first: with no copy of it, what its address holds is
+ * something else without asking first: without its passphrase, what its address holds is
  * lost. That goes for a key another tab stored after this one was opened, too. Returns
  * false, and changes nothing, if the answer was no.
  */
@@ -306,7 +314,7 @@ function setWallet({ key = null, watch = null } = {}) {
     // Storage is off: the only key there can be is the one in this page.
   }
   if (held && (!key || toHex(key.seed) !== held)) {
-    if (!confirm('Remove the key from this browser? Without its passphrase, or a copy of the key, what the address holds is lost.')) return false;
+    if (!confirm('Remove the key from this browser? Only its passphrase opens the wallet again.')) return false;
   }
   app.key = key;
   app.watch = watch;
@@ -1121,7 +1129,6 @@ function walletView(root) {
     built = walletMode();
     if (built === 'none') return buildEmpty();
     const address = me();
-    const secret = h('div');
     const raw = h('textarea', { class: 'mono', rows: 3, placeholder: 'hashstash:signed:…', spellcheck: 'false' });
     fill(
       box,
@@ -1131,40 +1138,14 @@ function walletView(root) {
       balances,
       h(
         'div',
-        { class: 'grid two' },
-        h(
-          'div',
-          { class: 'card stack tight' },
-          h('h2', null, 'Send'),
-          actionForm({
-            label: 'Send',
-            kind: 'hash',
-            fields: [field('To', h('input', { name: 'to', class: 'mono', required: true, placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' })), field('Exahashes', amountInput('amount'))],
-            run: async (form) => sent(await send({ type: 'transfer', to: decodeAddress(form.to.value.trim()), amount: parseAmount(form.amount.value) })),
-          }),
-        ),
-        built === 'key'
-          ? h(
-              'div',
-              { class: 'card stack tight' },
-              h('h2', null, 'Key'),
-              h('p', { class: 'muted' }, 'Kept in this browser as plain text. Save a copy.'),
-              h(
-                'div',
-                { class: 'row' },
-                h('button', { type: 'button', onclick: () => fill(secret, secret.firstChild ? null : copyBox(toHex(app.key.seed))) }, 'Show'),
-                h('button', { type: 'button', onclick: () => saveWallet(address) }, 'Save wallet.json'),
-                h('button', { type: 'button', class: 'link', onclick: () => open() }, 'Remove'),
-              ),
-              secret,
-            )
-          : h(
-              'div',
-              { class: 'card stash stack tight' },
-              h('h2', null, 'Watch only'),
-              h('p', { class: 'muted' }, 'No key here. Whatever you send opens a request for the cold signer.'),
-              h('div', { class: 'row' }, h('a', { class: 'button stash', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold signer'), h('button', { type: 'button', class: 'link', onclick: () => open() }, 'Stop watching')),
-            ),
+        { class: 'card stack tight' },
+        h('h2', null, 'Send'),
+        actionForm({
+          label: 'Send',
+          kind: 'hash',
+          fields: [field('To', h('input', { name: 'to', class: 'mono', required: true, placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' })), field('Exahashes', amountInput('amount'))],
+          run: async (form) => sent(await send({ type: 'transfer', to: decodeAddress(form.to.value.trim()), amount: parseAmount(form.amount.value) })),
+        }),
       ),
       // What few come for: closed until asked for.
       h(
@@ -1199,18 +1180,16 @@ function walletView(root) {
               }),
             ),
           ),
+          // Letting go of the wallet: the key this browser keeps, or the address it watches.
+          h(
+            'div',
+            { class: 'row spread' },
+            h('p', { class: 'muted small' }, built === 'key' ? 'The key is kept in this browser as plain text.' : 'No key here: whatever you send opens a request for the cold signer.'),
+            h('button', { type: 'button', class: 'link', onclick: () => open() }, built === 'key' ? 'Remove' : 'Stop watching'),
+          ),
         ),
       ),
     );
-  }
-
-  function saveWallet(address) {
-    const blob = new Blob([`${JSON.stringify({ seed: toHex(app.key.seed), address }, null, 2)}\n`], { type: 'application/json' });
-    const link = h('a', { href: URL.createObjectURL(blob), download: 'wallet.json' });
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
 
   build();

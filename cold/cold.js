@@ -64,17 +64,25 @@ function sign() {
 }
 
 async function copy(button, text) {
+  let copied = false;
   try {
     await navigator.clipboard.writeText(text);
-    button.textContent = 'Copied';
+    copied = true;
   } catch {
-    // No clipboard here: select the text so it can be copied by hand.
+    // No clipboard here (a page on plain http is given none). The older way still works:
+    // select the text and have the page copy what is selected.
     const range = document.createRange();
     range.selectNodeContents(button.previousElementSibling);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
-    button.textContent = 'Selected';
+    try {
+      copied = document.execCommand('copy');
+    } catch {
+      // Not that either. The text stays selected, to be copied by hand.
+    }
+    if (copied) getSelection().removeAllRanges();
   }
+  button.textContent = copied ? 'Copied' : 'Selected';
   setTimeout(() => (button.textContent = 'Copy'), 1500);
 }
 

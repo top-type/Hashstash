@@ -1,4 +1,4 @@
-// The network's own numbers are far too big for a unit test: its first block takes sixty
+// The network's own numbers are far too big for a unit test: its first block takes six
 // million billion hashes and a proposal needs half a day. The tests run the same rules on small numbers, so a
 // block takes a moment and every amount can be checked by hand. This is not another
 // network: it is the one set of rules with different inputs.

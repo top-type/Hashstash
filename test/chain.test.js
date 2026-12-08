@@ -242,7 +242,7 @@ test('a block may be as big as the block size governance has set, and no bigger'
   assert.equal(chain.state.account(id('bob')).hashes, 40n);
 });
 
-test('total supply always equals the total work in the chain', () => {
+test('the hashes ever mined always equal the total work in the chain', () => {
   const { chain, mine } = setup();
   let totalWork = 0n;
   for (let i = 0; i < 40; i++) {

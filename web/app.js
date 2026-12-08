@@ -315,6 +315,11 @@ function setWallet({ watch = null } = {}) {
 const me = () => app.watch;
 const walletMode = () => (app.watch ? 'watch' : 'none');
 
+// The cold wallet is a file to keep and to use offline, so the button saves it. The same
+// file is in the repository, where it comes over https and can be compared.
+const COLD_ON_GITHUB = 'https://github.com/top-type/Hashstash/blob/main/web/cold.html';
+const coldWalletButton = () => h('a', { class: 'button small', href: 'cold.html', download: 'hashstash-cold-wallet.html' }, 'Download cold wallet');
+
 /**
  * Asks for a signature made somewhere else: shows the request for the cold wallet, takes
  * the signed transaction back and broadcasts it. Resolves like a transaction sent from here.
@@ -343,7 +348,7 @@ function signElsewhere(request, fee) {
       h(
         'div',
         { class: 'stack' },
-        h('div', { class: 'row spread' }, h('h2', null, 'Sign it offline'), h('a', { class: 'button small', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold wallet')),
+        h('div', { class: 'row spread' }, h('h2', null, 'Sign it offline'), coldWalletButton()),
         h('div', { class: 'stack tight' }, label('1 · Request'), copyBox(request, true)),
         h('div', { class: 'stack tight' }, label('2 · Signed transaction'), answer),
         note,
@@ -1119,8 +1124,14 @@ function walletView(root) {
         { class: 'card stash stack', onsubmit: watch },
         h('h2', null, 'Your address'),
         address,
-        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch'), h('a', { class: 'button small', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold wallet')),
-        h('p', { class: 'muted small' }, 'The site holds no key. Your wallet is made in the cold wallet: a passphrase there gives you your address, and signs what you send from here.'),
+        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch'), coldWalletButton()),
+        h(
+          'p',
+          { class: 'muted small' },
+          'The site holds no key. Your wallet is made in the cold wallet: a passphrase there gives you your address, and signs what you send from here. The same file is ',
+          h('a', { href: COLD_ON_GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'on GitHub'),
+          '.',
+        ),
         note,
       ),
     );

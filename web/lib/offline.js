@@ -5,10 +5,10 @@
 //   request   hashstash:tx:<base64url of JSON>   { chain, from, tx }
 //   answer    hashstash:signed:<the signed transaction as hex>
 //
-// A request names addresses and whole-number amounts, never ready-made bytes. The signer
-// builds the bytes itself from the same fields it shows the person, so what gets signed
-// is what was read. It also puts in its own public key, which is why an address is all a
-// watching wallet needs to know.
+// A request names addresses and whole-number amounts, never the transaction's bytes ready
+// made. The signer builds those itself from the same fields it shows the person, so what
+// gets signed is what was read. It also puts in its own public key, which is why an
+// address is all a watching wallet needs to know.
 import { shake256, keyFromSeed, encodeAddress, decodeAddress, signTx, senderOf, fromHex, exa, SEED_BYTES } from './hashstash.js';
 
 const REQUEST = 'hashstash:tx:';

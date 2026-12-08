@@ -497,11 +497,11 @@ export class Chain extends EventEmitter {
   }
 
   /**
-   * The one thing in a ledger that its state root does not cover is a proposal's memo: no
-   * rule looks at a memo, and the ledger carries it only for whoever reads the proposal.
-   * So a ledger from disk, the one after `entry`, is held against the blocks for it: every
-   * open proposal must carry the memo of the transaction that entered it. Throws where
-   * one does not.
+   * No leaf of the state tree holds a proposal's memo: no rule looks at a memo, and the
+   * ledger carries it only for whoever reads the proposal. So a ledger from disk, the one
+   * after `entry`, is held against the blocks for it: every open proposal must carry the
+   * memo of the transaction that entered it. Throws where one does not. (The list of who
+   * backed the proposal under consideration is in no leaf either, and is not checked.)
    */
   checkMemos(state, entry) {
     const open = [...state.candidates.values()];

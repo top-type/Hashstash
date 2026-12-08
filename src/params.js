@@ -12,8 +12,8 @@ export const PARAMS = Object.freeze({
   // The first block of all is fixed by these two. The message names a Bitcoin block mined
   // minutes before it was written, which shows the chain cannot have been started before
   // then; the time is that Bitcoin block's own. Block timing is anchored at block 1, not here.
-  // The chain was started again from its first block on 2026-12-02, and these changed with
-  // it, so that nothing signed for the chain before is good on this one.
+  // Each time the chain was started again from its first block, last on 2026-12-08, these
+  // changed with it, so that nothing signed for a chain before is good on this one.
   genesisTime: 1796732436, // 2026-12-08 12:20:36 UTC
   genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 979276, 000000000000000000016788784b69e7966ca5b37bc3bebb25fe73e04520e437',
 
@@ -27,7 +27,7 @@ export const PARAMS = Object.freeze({
   targetSpacing: 60, // seconds between blocks to begin with: one a minute
   asertHalflife: 6 * 3600, // difficulty doubles/halves per this much schedule drift
   maxFutureTime: 7200, // a block's timestamp may be at most this far ahead of the node's clock
-  // The most bytes a block may have, to begin with: room for about 600 transfers. It is
+  // The most bytes a block may have, to begin with: room for about 400 transfers. It is
   // the room Bitcoin began with, a megabyte per ten minutes, at this chain's block a minute.
   maxBlockBytes: 100_000,
   extranonce1Size: 4, // chosen by the node per mining connection
@@ -60,8 +60,8 @@ export const PARAMS = Object.freeze({
   feeSplit: Object.freeze({ miners: 1, buyback: 1 }),
 
   // Governance
-  leadPeriod: 360, // blocks the best-backed proposal must hold the lead to be taken up (~6 hours)
-  stabilityWindow: 360, // blocks a leading outcome must hold before it locks in (~6 hours)
+  leadPeriod: 360, // block times the best-backed proposal must hold the lead to be taken up (~6 hours)
+  stabilityWindow: 360, // block times a leading outcome must hold before it locks in (~6 hours)
   maxPayments: 32, // most payment lines a proposal's instruction may carry
   // Proposals that can compete for consideration at the same time. When it is full, a new
   // one gets in with more backing than the least-backed one there, which leaves. A few

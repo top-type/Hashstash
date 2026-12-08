@@ -70,6 +70,34 @@ function terahashes(h) {
   return Number(h.hash) * scale;
 }
 
+/** How many of each unit of hashrate make one PH/s. A rig's price is per day for one of the unit its owner chose, so two prices compare only through this. */
+const PER_PH = { hash: 1e15, h: 1e15, kh: 1e12, mh: 1e9, gh: 1e6, th: 1e3, ph: 1, eh: 1e-3 };
+
+/**
+ * Every rig of `min` to `max` TH/s that is free right now and can be rented for `hours`,
+ * cheapest per hash first. `list` shows these and `rent` takes the first good one, so the
+ * two can never disagree about which rig is cheapest.
+ */
+async function freeRigs(min, max, hours) {
+  const found = [];
+  for (const market of MARKETS) {
+    for (let offset = 0; offset < 2000; offset += 100) {
+      const page = await mrr(`/rig?type=${market}&count=100&offset=${offset}&hash.min=${min}&hash.max=${max}&hash.type=th`);
+      for (const rig of page.records ?? []) {
+        const speed = terahashes(rig.hashrate.advertised);
+        const price = rig.price?.BTC;
+        if (rig.status?.status !== 'available' || !price?.enabled || !(speed >= min && speed <= max)) continue;
+        if (Number(rig.minhours) > hours || Number(rig.maxhours) < hours) continue;
+        const perPhDay = Number(price.price) * PER_PH[String(rig.price.type).toLowerCase()];
+        if (!(perPhDay > 0)) continue; // a price in a unit not known here cannot be compared
+        found.push({ id: rig.id, market, speed, perPhDay, cost: (perPhDay * speed * hours) / 1000 / 24, rpi: rig.rpi, region: rig.region, minhours: rig.minhours, maxhours: rig.maxhours, name: String(rig.name).slice(0, 40), last: terahashes(rig.hashrate.last_30min) });
+      }
+      if ((page.records ?? []).length < 100) break;
+    }
+  }
+  return found.sort((a, b) => a.perPhDay - b.perPhDay || Number(b.rpi) - Number(a.rpi));
+}
+
 const commands = {
   async balance() {
     const balance = await mrr('/account/balance');
@@ -80,22 +108,7 @@ const commands = {
     const min = Number(flag('min', 50));
     const max = Number(flag('max', 500));
     const hours = Number(flag('hours', 24));
-    const found = [];
-    for (const market of MARKETS) {
-      for (let offset = 0; offset < 2000; offset += 100) {
-        const page = await mrr(`/rig?type=${market}&count=100&offset=${offset}&hash.min=${min}&hash.max=${max}&hash.type=th`);
-        for (const rig of page.records ?? []) {
-          const speed = terahashes(rig.hashrate.advertised);
-          const price = rig.price?.BTC;
-          if (rig.status?.status !== 'available' || !price?.enabled || !(speed >= min && speed <= max)) continue;
-          if (Number(rig.minhours) > hours || Number(rig.maxhours) < hours) continue;
-          const perPhDay = Number(price.price) * ({ th: 1e3, ph: 1, eh: 1e-3, gh: 1e6 }[String(rig.price.type).toLowerCase()] ?? 1);
-          found.push({ id: rig.id, market, speed, perPhDay, cost: (perPhDay * speed * hours) / 1000 / 24, rpi: rig.rpi, region: rig.region, minhours: rig.minhours, maxhours: rig.maxhours, name: String(rig.name).slice(0, 40), last: terahashes(rig.hashrate.last_30min) });
-        }
-        if ((page.records ?? []).length < 100) break;
-      }
-    }
-    found.sort((a, b) => a.perPhDay - b.perPhDay);
+    const found = await freeRigs(min, max, hours);
     console.log(`free rigs of ${min} to ${max} TH/s that can be rented for ${hours} hours, cheapest per hash first:\n`);
     console.log('rig      market    TH/s   BTC per PH/day   BTC for the rental   score   hours     region       name');
     for (const r of found.slice(0, Number(flag('show', 25)))) {
@@ -158,22 +171,12 @@ const commands = {
     if (!(hours > 0)) throw new Error('--hours must be a number of hours');
     const ip = serverIp();
 
-    // Which rig: the one named, or the cheapest good one that is free right now.
+    // Which rig: the one named, or the cheapest per hash of the good ones that are free right now.
     let rigId = /^\d+$/.test(rest[0] ?? '') ? rest[0] : null;
     if (!rigId) {
       const min = Number(flag('min', 95));
       const max = Number(flag('max', 125));
-      const free = [];
-      for (const market of MARKETS) {
-        const page = await mrr(`/rig?type=${market}&count=100&hash.min=${min}&hash.max=${max}&hash.type=th`);
-        for (const r of page.records ?? []) {
-          const speed = terahashes(r.hashrate.advertised);
-          if (r.status?.status !== 'available' || !r.price?.BTC?.enabled || !(speed >= min && speed <= max)) continue;
-          if (Number(r.minhours) > hours || Number(r.maxhours) < hours || !(Number(r.rpi) >= 95)) continue;
-          free.push({ id: r.id, price: Number(r.price.BTC.price), score: Number(r.rpi) });
-        }
-      }
-      free.sort((a, b) => a.price - b.price || b.score - a.score);
+      const free = (await freeRigs(min, max, hours)).filter((r) => Number(r.rpi) >= 95);
       if (!free.length) throw new Error(`no rig of ${min} to ${max} TH/s with a score of 95 or more is free for ${hours} hours right now. Try again in a while, or widen --min and --max.`);
       rigId = free[0].id;
     }

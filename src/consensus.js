@@ -83,9 +83,9 @@
 //     the same block after sending a transaction, which is what makes naming the birth
 //     block enough to stop replays.)
 //   * Bids are stated in stash wanted. A bid locks ceil(stash * raise / mint) hashes.
-//   * An auction fills when it has bids and they cover its whole sell side. The buyback
-//     counts as a bid, so the non-mint auction is filled unless holders offer more
-//     than the buyback and the other bidders will take.
+//   * An auction fills when its bids cover its whole sell side: one with nothing for sale
+//     is filled with no bids at all. The buyback counts as a bid, so the non-mint auction
+//     is filled unless holders offer more than the buyback and the other bidders will take.
 //   * Backing and orders cannot be withdrawn or cancelled.
 //   * The same hashes (or stash) back a participant's orders in both auctions, because
 //     only one auction can ever settle.
@@ -211,7 +211,7 @@ export class State {
     this.active = null; // the one proposal under consideration, if any
     this.nextProposalId = 1;
     this.minted = 0n; // hashes ever created by mining
-    this.burned = 0n; // hashes destroyed by fees, instructions and rounding
+    this.burned = 0n; // hashes destroyed: by instructions, by what the buyback did not spend, and by rounding
     this.stashSupply = 0n;
     // Bookkeeping, not part of the ledger itself:
     this.resolved = []; // proposals that left the ledger in the block being processed
@@ -443,8 +443,8 @@ export function priceString(p) {
 //   rent       hashes every account pays per block    = block reward / rentDivisor
 //   fee        smallest fee for a byte of transaction = minFee, an amount of hashes
 //   backing    smallest backing of a new proposal     = block reward / minBackingDivisor
-//   lead       blocks a proposal must lead the competition to be taken up
-//   window     blocks a leading outcome must hold to lock in
+//   lead       block times a proposal must lead the competition to be taken up
+//   window     block times a leading outcome must hold to lock in
 //   miners     the miners' part of every transaction fee, against the buyback's part
 //   blocktime  seconds between blocks that the difficulty aims for
 //   blocksize  the most bytes a block may have

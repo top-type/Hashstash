@@ -3,7 +3,7 @@
 A proof-of-work chain with two currencies, **hashes** to spend and **stash** to hold, built around the "simple (mint)futarchy" governance mechanism.
 
 - **Mining is Bitcoin's.** Double SHA-256 over the same 80-byte block header, handed to miners over Stratum v1. A Bitcoin ASIC mines this chain by changing its pool URL. Two fields are filled in differently. A header names the block before it by that block's hash with the top 64 bits set to zero, because mining hardware refuses anything else at this difficulty. And the low bits of its version state the block time it was mined for. See [What the hardware insists on](#what-the-hardware-insists-on).
-- **Hashes are the currency.** A block mints exactly the expected number of hashes needed to find it: 10 expected hashes of work, 10 hashes. Total supply always equals the total work in the chain. Hashes are the reference currency and medium of exchange.
+- **Hashes are the currency.** They are minted according to effort: a block mints exactly the expected number of hashes needed to find it, so 10 expected hashes of work make 10 hashes. The hashes ever mined equal the total work in the chain, and the supply is that less what has been burned (see [Money](#money)). Hashes are the reference currency and medium of exchange.
 - **Stash is the store of value.** A block credits its miner stash on top of the hashes: the same amount of each to begin with. Governance can scale the stash part down or up from there. Apart from mining, new stash exists only when a proposal wins its mint. Stash cannot be transferred: it changes hands only in a proposal's two markets.
 - **Governance decides one proposal at a time**, in the cycle below.
 - **State pays rent.** Every account is charged a little every block, with no exceptions. One that cannot pay is deleted, unless it holds stash: then it stays and owes the rent.
@@ -45,7 +45,7 @@ State costs every node something for as long as it exists. So every account is c
 - **Forced liquidation: at the next proposal, stash is sold to cover what it owes.** When a proposal is taken under consideration, every account that owes rent has stash offered for it in both markets: just enough, at that proposal's price, to bring in what it owes at that moment, or all it has if that is not enough. From there they are offers like any others. What they sell for is paid to the account, where it pays the rent first. Stash that does not sell comes back, and the next proposal tries again.
 - **An account that has sold all its stash and still cannot pay is deleted.** It holds nothing by then. Stash on offer counts as stash the account holds, so it is not deleted while a sale is still open.
 - **Hashes backing a proposal or locked in an order pay no rent.** They are not in an account. When they are released they are credited to the address, which creates the account again if it is gone.
-- **An address can be funded again later.** That is a new account. A transaction names the block its account was created in, so nothing signed for the address's earlier life can be replayed.
+- **An address can be funded again later.** That is a new account. Every transaction carries the number of the block in which its sender's account was created, so nothing signed for the address's earlier life can be replayed. That number stays the same for as long as the account lives, so it sets no deadline for a signed transaction.
 
 How it is done without touching every account every block:
 
@@ -65,7 +65,7 @@ Three things to know as a holder:
 
 ## The buyback
 
-- Every transaction fee is split between the miner of its block and the buyback: half each to start with. A proposal can move that split (see the next section).
+- Every transaction fee is split between the miner of its block and the buyback: half each to start with. A proposal can move that split (see [Parameters a proposal can change](#parameters-a-proposal-can-change)).
 - All rent goes into the buyback. Miners also keep the block reward.
 - Anyone can pay hashes straight into the buyback: `node src/cli.js buyback <amount>`. The whole amount goes there, where a fee would be split with the miner.
 - When a proposal is taken under consideration, its backing is added to the buyback.
@@ -79,9 +79,9 @@ One effect to know: the bigger the buyback, the bigger its bid in the non-mint m
 - **A fee is paid on the length of a transaction.** The chain names the least a transaction pays for each of its bytes: 0.000125 EH to begin with. A plain transfer is 241 bytes, so it pays at least 0.030125 EH, which was about one US cent of hashing at what rented hashrate cost when the chain began. The amount for a byte does not move with the hashrate, only when a proposal moves it.
 - **Any transaction can carry a memo**: bytes of its sender's choosing. It is part of what is signed, and each of its bytes pays the fee like any other byte of the transaction.
 - **A memo can be as long as a block has room for.** No transaction is too long as such. With blocks of 100,000 bytes a transfer can carry a memo of 99,350 bytes, and a node refuses a longer one with the number that fits.
-- **The chain records a memo and does nothing with it.** It is in the block that carries its transaction, and nowhere in the ledger: no balance, no proposal and no state root depends on it.
+- **The chain records a memo and does nothing with it.** It is in the block that carries its transaction, and no rule reads it: no balance and no decision depends on what it says. One kind is also kept in the ledger: a proposal's own memo stays beside the proposal for as long as it competes or is under consideration, for whoever reads it. The state root covers a proposal by the id of the transaction that entered it, and that id covers the memo; no other memo touches a state root.
 
-On the command line, anything that sends a transaction takes `--memo-text <words>`, `--memo <hex>` or `--memo-file <file>`. On the site, the forms have a memo field: the words typed, without the blanks and line ends before and after them, or `0x` and hex for bytes. Wherever a memo is shown it stands as words in quotes if its bytes read as words, and as hex if they do not. They read as words when they are text and every character of it is one a reader sees: a memo holding anything else (a control character, one that changes the direction of writing, one a screen leaves out) is shown as hex, so that a memo shown as words shows all there is of it.
+On the command line, anything that sends a transaction takes `--memo-text <words>`, `--memo <hex>` or `--memo-file <file>`. On the site, the forms that send hashes, pay into the buyback and enter a proposal have a memo field: the words typed, without the blanks and line ends before and after them, or `0x` and hex for bytes. Wherever a memo is shown it stands as words in quotes if its bytes read as words, and as hex if they do not. They read as words when they are text and every character of it is one a reader sees: a memo holding anything else (a control character, one that changes the direction of writing, one a screen leaves out) is shown as hex, so that a memo shown as words shows all there is of it. A line end inside the words is the one exception: the site and the cold wallet show such a memo as words, with its lines, and the command line, which prints a memo on one line, shows it as hex.
 
 How long a transaction is:
 
@@ -106,8 +106,8 @@ Nine numbers are only starting values. An instruction can carry steps that move 
 | `rent` | hashes every account pays per block | 1 hash and up |
 | `fee` | minimum fee for each byte of a transaction | 1 hash and up |
 | `backing` | minimum backing of a new proposal | 1 hash and up |
-| `lead` | the lead period: how long a proposal must lead the competition to be taken up, in block times | 1 block time and up |
-| `window` | the stability window: how long a leading outcome must hold to lock in, in block times | 1 block time and up |
+| `lead` | the lead period: how long a proposal must lead the competition to be taken up, in block times | 1 block time and 2^32 - 1 block times |
+| `window` | the stability window: how long a leading outcome must hold to lock in, in block times | 1 block time and 2^32 - 1 block times |
 | `miners` | the miners' part of every transaction fee, against the buyback's part | from 2^128 : 1 to 1 : 2^128 |
 | `blocktime` | seconds between blocks that the difficulty aims for | 1 second and 8,191 seconds |
 | `blocksize` | the most bytes a block may have | 4,499 bytes and 32 MB |
@@ -118,7 +118,7 @@ The two kinds of step do not undo each other: half of one and a half is three qu
 - One step per parameter per proposal.
 - A step that would take a number out of its range changes nothing, and the rest of the proposal stands. The same goes for a parameter that is switched off.
 - The stash credit starts at the whole block reward: as much stash as hashes. From there it goes either way. Raised once, a block credits one and a half stash for every hash it mints; halved once, half a stash. The hashes a block pays are not touched by any of this.
-- The four amounts have no ceiling of their own. "And up" ends only where the chain can no longer state the number, at 2^128 - 1. The limits that are left on the other numbers each have a reason: a period is at least one block time, the block time has to fit in the header, and the block size has to leave room for a proposal and stay within what nodes pass around.
+- The four amounts have no ceiling of their own. "And up" ends only where the chain can no longer state the number, at 2^128 - 1. The limits that are left on the other numbers each have a reason: a period is at least one block time and stays a whole number of them (its ceiling of 2^32 - 1 is one no chain will reach), the block time has to fit in the header, and the block size has to leave room for a proposal and stay within what nodes pass around. The chain counts a number's raises and its halvings up to 2^32 - 1 each; a step past that changes nothing.
 - The fee split is a ratio, miners : buyback. It starts at 1 : 1, half each. Raising `miners` by half makes it 3 : 2, three fifths to miners. Halving it makes it 1 : 2, one third. No step sets a side to nothing, but the miner's part is rounded down, so far enough to one side it comes to nothing all the same: halved 55 times, the miners' part of a 0.03 EH fee is less than one hash.
 - The block time is the gap between blocks that the difficulty steers toward. Each block's header states the block time it was mined for (see [What the hardware insists on](#what-the-hardware-insists-on)), so a chain of headers can be checked without the ledger; the ledger then confirms every header stated the right one. The lead period and the stability window are each so many block times, so they get shorter or longer in minutes with it.
 - The block size never falls below 4,499 bytes. The fullest proposal there can be without a memo, with 32 payment lines and a step on each of the nine numbers, is 1,441 bytes, so a proposal can always get into a block and raise it again. Above 32 MB a node refuses a block before looking at it, whatever governance says.
@@ -145,7 +145,7 @@ node src/cli.js balance
 
 Two numbers decide how soon anything happens:
 
-- **A block a minute to begin with, and the first one takes 6 × 10^15 hashes.** The chain starts on rented hashrate, so it starts as hard as a 100 TH/s miner needs for one block every minute (difficulty about 1.4 million). From there the difficulty follows the hashrate block by block, and it can fall as far as Bitcoin's difficulty 1, the easiest a block can be. Mining takes an ASIC: see [Pointing an ASIC at it](#pointing-an-asic-at-it). `node src/cli.js mine` uses one CPU core and is for trying the rules on small numbers.
+- **A block a minute to begin with, and the first one takes 6 × 10^15 hashes.** The chain starts on rented hashrate, so it starts as hard as a 100 TH/s miner needs for one block every minute (difficulty about 1.4 million). From there the difficulty follows the hashrate block by block, and it can fall as far as Bitcoin's difficulty 1, the easiest a block can be. Mining takes an ASIC: see [Pointing an ASIC at it](#pointing-an-asic-at-it). `node src/cli.js mine` uses one CPU core, which is enough only on small numbers: the tests and the preview mine with it.
 - **Stash starts with the first block**, credited to whoever mines it, and proposals can be entered as soon as someone holds hashes to back one.
 
 To check the code without waiting for blocks:
@@ -181,19 +181,19 @@ How nodes agree:
 - **New blocks are passed on at once**, whole to nodes that have the block before, as a header (a `tip` message) to nodes further behind. Transactions are passed on as they arrive.
 - **A block is asked of everyone who may have it.** First of whoever showed its header, then of each peer whose chain has that much work, each in turn before anyone is asked twice. A peer that keeps sending what it was asked for is waited on; one that announced a block and sends nothing is let go.
 - **Nothing a peer sends is trusted.** Proof of work is checked before anything else: a block's header is looked at before its body is read, and a body cannot list more transactions than it has bytes for. Message sizes are capped, a new block may be no bigger than the block size in force, and nothing is waited for from a peer that has not said hello. A peer that sends an invalid block or header, or headers nobody asked for, or does not send what it announced, is disconnected.
-- **A node's memory is not a peer's to fill.** A message has a minute and a half to arrive in full. Answers a peer does not read are queued up to a little over eight megabytes (one answer and two blocks of the size in force), and then the peer is let go. Of the headers that have no block and are not on the way to the header with the most work, a node keeps 50,000: the ones with the most work behind them. One address gets at most a quarter of the places for incoming connections.
+- **A node's memory is not a peer's to fill.** A message has a minute and a half to arrive in full. Answers a peer does not read are queued up to a little over eight megabytes (one answer and two blocks of the size in force), and then the peer is let go. Of the headers that have no block and are not on the way to the header with the most work, a node keeps 50,000 or so: the ones with the most work behind them. One address gets at most a quarter of the places for incoming connections.
 
-A block's body is checked by running it on the ledger its parent produced. The node keeps the ledgers of its 16 most recent blocks at hand for that. A branch that forked further back needs the ledger rebuilt by replaying blocks, which the node only does once that branch has shown more work than its own chain.
+A block's body is checked by running it on the ledger its parent produced. The node keeps the ledgers of the 16 blocks it checked last at hand for that, on whatever branch they are. A block whose parent's ledger is not among them needs it rebuilt by replaying blocks, which the node only does once that block's branch has shown more work than its own chain.
 
-The same test decides whether a block that a peer sends unasked is looked at. One that builds on the tip, or on a branch close behind (more work than the chain had 16 blocks ago), is run and stored at once. Any other is kept as a header until its branch has the most work. The reason is that a branch sets its own dates, and the difficulty schedule counts from each branch's own first block: a branch that claims to have stood still since the chain began can make its later blocks for almost nothing. Such blocks are valid, and they never add up to more work than the real chain, so a node does not run them or write them to disk.
+The same test decides whether a block that a peer sends unasked is looked at. One that builds on the tip, or on a branch close behind (more work than the chain had 16 blocks ago, and the ledger before the block still at hand), is run and stored at once. Any other is kept as a header until its branch has the most work. The reason is that a branch sets its own dates, and the difficulty schedule counts from each branch's own first block: a branch that claims to have stood still since the chain began can make its later blocks for almost nothing. Such blocks are valid, and they never add up to more work than the real chain, so a node does not run them or write them to disk.
 
 A block's body is matched to its header by the merkle root of its transactions. Two bodies can have the same root: one that repeats a transaction, or one that passes off two transaction ids side by side (64 bytes) as a transaction. Neither is the block's body. A node refuses both without holding it against the block, so a tampered copy cannot turn a node against the real one.
 
 ## The site
 
-The files in [web](web) are the whole site: no build step and nothing loaded from anywhere else. A node serves them itself, next to its API, so `http://127.0.0.1:8442/` is the site of the node you run.
+The files in [web](web) are the whole site: they are served as they are, and nothing is loaded from anywhere else. Only the cold wallet among them is made by a script (see below), and it is kept there ready made. A node serves them itself, next to its API, so `http://127.0.0.1:8442/` is the site of the node you run.
 
-- **Wallet.** It watches an address and holds no key. Give it an address, and it shows its hashes and stash and how long its rent is covered (or what it owes). Sending hashes, like everything else that needs a signature, opens a request for the cold wallet (see below) and broadcasts what it answers. Amounts are in exahashes, cut to four digits, with every digit on hover. The rest is behind "More": the balances to the last hash, the rent in full, paying into the buyback, broadcasting a signed transaction, and no longer watching the address. The node only ever receives signed transactions. The command line keeps a wallet file of its own and signs with that; the site can watch its address too.
+- **Wallet.** It watches an address and holds no key. Give it an address, and it shows its hashes and stash and how long its rent is covered (or what it owes). Sending hashes, like everything else that needs a signature, opens a request for the cold wallet (see below) and broadcasts what it answers. Amounts are in exahashes, cut to four digits, with every digit on hover. The rest is behind "More": the balances to the last hash, the rent in full, paying into the buyback and broadcasting a signed transaction. "Remove", beside the address, stops watching it. The node only ever receives signed transactions. The command line keeps a wallet file of its own and signs with that; the site can watch its address too.
 - **Governance.** The proposal under consideration with its two markets, the competition, forms to enter a proposal, back one, bid and offer, and what past proposals decided.
 - **Explorer.** Recent blocks, any block with its transactions, any address, and the transactions waiting for a block.
 - **Mine.** The pool address and username to put in a miner, the difficulty and what a block pays.
@@ -204,7 +204,7 @@ The signing code is [web/lib/hashstash.js](web/lib/hashstash.js): SHA-256, SHAKE
 
 The site signs nothing, so a key is never on a computer that is online unless its owner puts it there:
 
-- **The cold wallet** is [web/cold.html](web/cold.html), linked from the site as "cold wallet". It is where a wallet is made and where what it sends is signed. It is one file with everything inside it, it works with no network, and its own policy forbids it any connection. Save it and open the saved file on a computer that is offline.
+- **The cold wallet** is [web/cold.html](web/cold.html). The site saves it with the button "Download cold wallet", which is on the Wallet page before an address is given and on every request for a signature, and "cold wallet" at the foot of every page opens it. The same file is in this repository, where it comes over https, so a copy saved from a site served over plain http can be compared with it. It is where a wallet is made and where what it sends is signed. It is one file with everything inside it, it works with no network, and its own policy forbids it any connection. Save it and open the saved file on a computer that is offline.
 - **The wallet is a passphrase.** Its key is SHAKE256 of the passphrase's UTF-8 text, exactly as typed: capitals, spaces and every character count. The first 57 bytes of it are the seed of an Ed448 key. Typing the passphrase shows the address, so a new passphrase is a new wallet. Nothing is stored; the same passphrase gives the same key every time. Anyone who guesses the passphrase has the key, so it has to be long and unguessable.
 - **The site watches.** Give the site's Wallet page that address. It shows the balances, and everything it can do (send, pay into the buyback, propose, back, bid, offer) opens a request.
 - **Signing.** Paste the request into the cold wallet. It shows in words exactly what the transaction does, and signs only a request written for its own address. A memo is shown whole, in a box of its own below the lines: it is the one part of a transaction its sender words freely, and inside the box nothing it says can pass for a line of the cold wallet's. Paste the signed transaction back into the site, which broadcasts it if it is the answer to the request it wrote. "Broadcast", under "More" on the Wallet page, takes any signed transaction.
@@ -216,9 +216,9 @@ request   hashstash:tx:<base64url of JSON: the chain, the address that is to sig
 answer    hashstash:signed:<the signed transaction as hex>
 ```
 
-A request names addresses and whole-number amounts, never ready-made bytes: the cold wallet builds the bytes itself from the same fields it shows, so what is signed is what was read. It also puts in its own public key, which is why the site needs only the address.
+A request names addresses and whole-number amounts, never the transaction's bytes ready made: the cold wallet builds those itself from the same fields it shows, so what is signed is what was read. It also puts in its own public key, which is why the site needs only the address.
 
-The cold wallet is built from [cold](cold) and the site's own key and transaction code by `node scripts/build-cold.js`. A test fails if `web/cold.html` is not what the sources build, and another runs the page's script and requires its signatures to equal the node's.
+The cold wallet is built from [cold](cold) and the site's own key and transaction code by `node scripts/build-cold.js`. A test fails if `web/cold.html` is not what the sources build; the same test runs the page's script and requires its signatures to equal the node's.
 
 To look at the site without waiting for real blocks:
 
@@ -240,9 +240,9 @@ node deploy/deploy.mjs status
 node deploy/deploy.mjs logs
 ```
 
-On the server the node runs as a service under its own user, with its blocks in `/var/lib/hashstash`. Miners reach it on port 3333 and other nodes on 8443, once `open` has let them in: until then only the site can be reached, so nobody mines a block before the operator means the chain to start. nginx serves the site on port 80 and passes `/api/` on to the node; the two calls that list miners and peers with their addresses are not published: nginx refuses them, and the node itself answers them only to a request addressed to its own machine. Only `src`, `web` and the `deploy` files go up: no wallet, no chain data and no keys.
+On the server the node runs as a service under its own user, with its blocks in `/var/lib/hashstash`. Miners reach it on port 3333 and other nodes on 8443, once `open` has let them in: until then the firewall lets in only the site and ssh, so nobody mines a block before the operator means the chain to start. nginx serves the site on port 80 and passes `/api/` on to the node; the two calls that list miners and peers with their addresses are not published: nginx refuses them, and the node itself answers them only to a request addressed to its own machine. What goes up is `src`, `web`, the three files in `deploy` that the server uses, `package.json` and this file: no wallet, no chain data and no keys.
 
-On any other Ubuntu server, copy the folders `src`, `web` and `deploy` and the file `package.json` to `/opt/hashstash` and run `bash /opt/hashstash/deploy/install.sh` as root. Leave your wallet and any file of keys at home: everything in that folder can be read by every user of the server, and the script stops if it finds one.
+On any other Ubuntu server (x64), copy the folders `src`, `web` and `deploy` and the file `package.json` to `/opt/hashstash` and run `bash /opt/hashstash/deploy/install.sh` as root. Leave your wallet and any file of keys at home: everything in that folder can be read by every user of the server. The script stops if it finds `wallet.json` or a key file of this project's own tools there; any other it cannot know.
 
 ## Pointing an ASIC at it
 
@@ -251,7 +251,7 @@ On any other Ubuntu server, copy the folders `src`, `web` and `deploy` and the f
    - URL: `stratum+tcp://<node address>:3333`
    - Worker / username: your address, optionally followed by `.rigname`
    - Password: anything
-3. Each share that is also a block pays that block's expected hashes to the address. This is solo mining: there is no pool that splits rewards.
+3. Each share that is also a block pays that block's whole reward to the address: its expected hashes, the stash that comes with them and the miner's part of the fees. This is solo mining: there is no pool that splits rewards.
 
 The server supports version rolling (ASICBoost), variable share difficulty, `mining.suggest_difficulty`, and `d=<difficulty>` in the password. The share difficulty it sends is always a whole number of at least 1, and never harder than a block. A rented rig arrives through the rental market's proxy, which may pass on the rig's rolled version bits without asking for version rolling itself; those shares are accepted too.
 
@@ -281,7 +281,7 @@ There is one set of saved settings for a server, and `rent` uses it. `profile` r
 
 The market judges a rig by its shares and wants one every 10 to 60 seconds. The server aims for one every 20 seconds by itself; `--difficulty` is where a rig starts, and about 4,650 times its TH/s is right (524288 for a rig of around 100 TH/s).
 
-What has been verified: header hashing against Bitcoin's genesis block and block 1; job and share encoding against the example in the original Stratum documentation; the full connect-mine-submit path over TCP with the included CPU miner; and, on the live server, MiningRigRentals' own pool test from its servers in Europe and the United States (connect, subscribe, authorise, difficulty, work). On 2026-11-29 a rented Whatsminer (btminer 4.9.2, about 98 TH/s, arriving through MiningRigRentals' proxy) mined block 1 on the live server and went on to the job built on it. Before that the same rig was sent the job shape at heights 1, 2, 127, 128, 300, 40,000 and 70,000 from a test endpoint and worked on every one. On 2026-12-02 the chain was started again from its first block under the rules described here, and the same rig found the new block 1 two minutes after the node came up: it works on jobs whose version states the block time in its low bits. Other makes of miner have not been tried.
+What has been verified: header hashing against Bitcoin's genesis block and block 1; job and share encoding against the example in the original Stratum documentation; the full connect-mine-submit path over TCP with the included CPU miner; and, on the live server, MiningRigRentals' own pool test from its servers in Europe and the United States (connect, subscribe, authorise, difficulty, work). On 2026-11-29 a rented Whatsminer (btminer 4.9.2, about 98 TH/s, arriving through MiningRigRentals' proxy) mined block 1 on the live server and went on to the job built on it. Before that the same rig was sent the job shape at heights 1, 2, 127, 128, 300, 40,000 and 70,000 from a test endpoint and worked on every one. On 2026-12-02 the chain was started again from its first block with the block time stated in the header, and the same rig found the new block 1 two minutes after the node came up: it works on jobs whose version states the block time in its low bits. The chain has been started again since, the last time on 2026-12-08 with the rules described here. Those restarts changed nothing in the job a miner is sent. A rig last mined on 2026-12-03, and as of 2026-12-08 none has mined under the present rules. Other makes of miner have not been tried.
 
 ## Money
 
@@ -290,18 +290,18 @@ What has been verified: header hashing against Bitcoin's genesis block and block
 | Role | reference currency, medium of exchange | store of value |
 | Created by | mining: one per expected hash | mining: credited with the block reward, the same amount unless proposals have changed it; and winning mints |
 | Changes hands by | transfers, and the two markets of a proposal | the two markets of a proposal only: holders offer, buyers bid |
-| Destroyed by | instructions that burn, and whatever the buyback does not spend buying stash | the buyback: what it buys is burned |
+| Destroyed by | instructions that burn, whatever the buyback does not spend buying stash, and the rounding when a market settles (less than one hash for each order) | the buyback: what it buys is burned |
 
 Rent and fees destroy nothing by themselves. Rent and the buyback's part of every fee collect in the buyback, where they wait for the next proposal that is taken up.
 
-Amounts are written in exahashes (EH). One exahash is 10^18 hashes, the unit hashrate is counted in: a rig doing 100 TH/s for a day has done 8.64 EH, and earns as much. Stash is written at the same scale and has no prefix: one stash is 10^18 of the units the chain counts, so a block that mints 1 EH credits 1 stash to begin with. The site, the cold wallet and the command line all show amounts this way and take them this way: `1.5` is 1.5 EH, or 1.5 stash, and eighteen decimal places reach a single hash. The chain itself counts in single hashes, and so does everything a program reads: a transaction, the API, a proof.
+Amounts are written in exahashes (EH). One exahash is 10^18 hashes, the unit hashrate is counted in: a rig doing 100 TH/s for a day has done 8.64 EH, and earns as much. Stash is written at the same scale and has no prefix: one stash is 10^18 of the units the chain counts, so a block that mints 1 EH credits 1 stash to begin with. The site, the cold wallet and the command line all show amounts this way, and the site and the command line take them this way: `1.5` is 1.5 EH, or 1.5 stash, and eighteen decimal places reach a single hash. The chain itself counts in single hashes, and so does everything a program reads: a transaction, the API, a proof.
 
 ## Ledger and state commitment
 
 The ledger is account-based, not UTXO: each account id maps to its level (which gives its hashes), its stash, a nonce and the block it was created in.
 
 - **Transactions** are committed the way Bitcoin does it: the header's merkle root covers the coinbase and every transaction. That is what miners hash.
-- **State** is committed by a sparse Merkle tree over everything in the ledger: every account, the competing proposals and who backs them, the proposal under consideration with every order in its two markets, and the ledger totals (supply, the rent charged so far, the buyback, the governed parameters).
+- **State** is committed by a sparse Merkle tree over everything in the ledger that a rule reads: every account, the competing proposals and who backs them, the proposal under consideration with every order in its two markets, and the ledger totals (supply, the rent charged so far, the buyback, the governed parameters). Two things are in the ledger only to be shown, and no leaf holds them: a proposal's memo, and the list of who backed the proposal under consideration.
 - **Where the root lives:** in a second output of each block's coinbase, the way Bitcoin carries its witness commitment. The 80-byte header keeps Bitcoin's layout.
 - **Which state:** each block carries the root of the state it produces, the miner's own reward included. A block whose root does not match is rejected.
 
@@ -310,7 +310,7 @@ How the tree works:
 - **Every leaf has a fixed place**, given by the bits of SHA-256 of its key: 0 goes left, 1 goes right. An empty branch has a fixed hash, and a branch holding one leaf is just that leaf, so the tree is only as deep as the number of leaves demands. Its shape depends only on what is in it, never on the order things happened.
 - **A block rehashes only what it touches.** Changing a leaf changes the hashes between it and the root; every other branch is reused. Rent touches no account leaf at all: it moves the one total. Measured with 100,000 accounts: charging rent to all of them takes under a tenth of a millisecond, a block touching 50 accounts rehashes in about 1.5 ms, and a block in which 1,000 accounts run out and are deleted takes about 20 ms. Rebuilding the tree from every leaf takes about 750 ms.
 - **Old versions stay valid.** Nodes are never modified; a new root points at the untouched branches of the old one.
-- **Every miner gets its own root cheaply.** The node works out the state all miners share once per job, and each miner's reward moves a single leaf.
+- **Every miner gets its own root cheaply.** The node works out the state all miners share once per job, and each miner's reward moves a single leaf (and the totals with it, when the miner owed rent and the reward pays it).
 
 To check a balance against the latest block:
 
@@ -321,7 +321,7 @@ node src/cli.js proof <address>  # anyone's, including proof that an address has
 
 The command line fetches the account, its Merkle proof, the ledger totals with their own Merkle proof, and the tip block's header and coinbase. It verifies all of it itself, including the block's proof of work, and it refuses a header that asks for less work than the easiest block the chain allows, and a proof for another address than the one it asked about.
 
-What that shows is that a block with that much work behind it commits to those balances. It does not show that the block is on the chain with the most work, because the node picks the block. So the command prints the block's hash and the work its header carries, which is what making the answer up would cost, for you to compare with a second source. The totals are needed because an account stores a level: its hashes are that level minus the rent charged so far. Once the rent charged has passed the level it has none, and the difference is the rent it owes. At 100,000 accounts the two proofs are 18 and 17 hashes.
+What that shows is that a block with that much work behind it commits to those balances. It does not show that the block is on the chain with the most work, because the node picks the block. So the command prints the block's hash and the work its header carries, which is what making the answer up would cost, for you to compare with a second source. The totals are needed because an account stores a level: its hashes are that level minus the rent charged so far. Once the rent charged has passed the level it has none, and the difference is the rent it owes. At 100,000 accounts each of the two proofs is about 17 hashes long, a few more or fewer by where its leaf sits.
 
 The tests rebuild the tree from scratch after every block and require it to equal the incrementally updated one. There is no separate light-client program yet, only the proof and its verification.
 
@@ -349,16 +349,16 @@ node src/cli.js proposal 1
 
 `--price` is hashes per stash. The proposal mints `raise / price` stash if its mint wins. `--pay` and `--burn` together must account for the whole raise. `--pay` can be given up to 32 times. A memo goes on a proposal as on any transaction: `--memo-text`, `--memo` or `--memo-file`.
 
-Rules this version adds where the description above is silent. They live in [src/consensus.js](src/consensus.js):
+Rules this version adds where the description above is silent. Most of them live in [src/consensus.js](src/consensus.js):
 
 - Bids are stated in stash wanted and lock the hashes needed to pay for it. `--hashes` converts for you.
 - An auction fills when its bids cover its whole sell side. The buyback counts as a bid. A sell side with nothing on it is covered by no bids at all, so a non-mint market that holders have offered nothing into is filled.
 - When the competition is full, the proposal that gives way to a better-backed newcomer is the least backed one, and of several equally backed the newest. It leaves the way every loser of the competition does, with its backing returned in full.
-- The two markets say only what the people trading in them say. A proposer who holds stash can offer some into non-mint, cover the mint alone, and so pass their own proposal if nobody else places an order during the stability window. One order from any holder stops that: an offer into the mint, or a bid in non-mint. And since a flip restarts the window and a proposal has no expiry, one small order per window keeps a proposal open for as long as nobody trades against it. Somebody who holds stash has to be watching.
+- The two markets say only what the people trading in them say. A proposer who holds stash can offer some into non-mint, cover the mint alone, and so pass their own proposal if nobody else places an order during the stability window. One order from any holder stops that, if it is bigger than the margin the proposer left: an offer into the mint, or a bid in non-mint. And since a flip restarts the window and a proposal has no expiry, one small order per window keeps a proposal open for as long as nobody trades against it. Somebody who holds stash has to be watching.
 - Backing and orders cannot be withdrawn or cancelled. Orders stay locked until the proposal is decided, then everything unused is returned.
 - The same hashes or stash back your orders in both auctions, because only one auction can settle.
 - "Neither market is filled" is treated like the other two outcomes: once it has held through the stability window, the proposal closes and nothing happens. Orders are refunded, and the buyback is burned.
-- The lead period and the stability window are lengths of time, and they are measured on a clock the ledger keeps. The clock counts time only while blocks are coming. Each block adds the time that passed before it, and never more than ten block times. Counted in blocks, a period could be rushed: after mining has stood still, the blocks that are owed come within seconds. Counted in plain time, it would run out while the chain stands still and nobody can place an order. On this clock a stop of any length counts as ten block times, and blocks that come fast count as the seconds they take.
+- The lead period and the stability window are lengths of time, and they are measured on a clock the ledger keeps. The clock counts time only while blocks are coming. Each block adds the time that passed before it, and never more than ten block times. Counted in blocks, a period could be rushed: after mining has stood still, the blocks that are owed come within seconds. Counted in plain time, it would run out while the chain stands still and nobody can place an order. On this clock a stop counts as ten block times at most, however long it was, and blocks that come fast count as the seconds they take.
 - The time before a block is read off the dates of the blocks before it: it is how far the median date of the last eleven blocks moved with the block before. A block's own date does not count for it, so the ledger a block commits to does not depend on a date its miner is still choosing. A miner who finds a few of the blocks cannot move the clock, because the median of eleven dates is not theirs to set. Dates set ahead by a miner who finds most of them move it by no more than a block may be dated ahead, two hours, and that time is taken back: the clock stands still until the dates of honest blocks have caught up. Such a miner can hold the clock back by dating blocks early, and pays for it in difficulty, which goes by the same dates and doubles for every six hours held back. On a chain younger than eleven blocks the median is over the blocks there are, and moves on with every other block.
 - On a tie in backing, the current leader keeps the lead.
 - Outcomes are judged once per block. Rounding always goes against the trader by less than one hash per order and the difference is burned.
@@ -400,13 +400,13 @@ Starting values of the nine numbers proposals can halve or raise by half:
 | Stability window (shortest the two markets can run) | 360 block times: 6 hours |
 | Fee split, miners : buyback | 1 : 1 |
 
-An amount is never less than 1 hash.
+An amount is never less than 1 hash, and the stash credit never less than the smallest amount of stash.
 
 Difficulty adjusts every block (ASERT, anchored at block 1 and its difficulty), and never goes below the easiest block. Because the reward equals the difficulty, a miner earns the same per hash whatever the difficulty is.
 
 ## HTTP API
 
-Served on `127.0.0.1` by default. Amounts are JSON strings. Every call also answers under `/api` (`/api/status` and so on), which is how the site reaches it; any other path is a file of the site. A call answers to one spelling of its path: with a doubled slash, a backslash, a dot segment or a slash at the end it is not found. A number in a query is written in digits or the call is refused. `/miners` and `/peers` answer only when the request names this machine (`localhost` or `127.0.0.1`) as its host.
+Served on `127.0.0.1` by default. Amounts are JSON strings. Every call also answers under `/api` (`/api/status` and so on), which is how the site reaches it, and `/api` alone, with or without a slash after it, answers with the status; any other path is a file of the site. A call answers to one spelling of its path only: written any other way (a doubled slash, a backslash, a dot segment, a slash at the end) the path does not reach it. A number in a query is written in digits or the call is refused. `/miners` and `/peers` answer only when the request names this machine (`localhost`, `127.0.0.1` or `[::1]`) as its host.
 
 ```
 GET  /status              GET  /proposals?status=competing|open|closed|all&limit=50&before=<number>
@@ -418,19 +418,21 @@ GET  /peers               connected nodes
 GET  /proof/<address>     balances as of the tip (or proof that the address has no account), with the proof
 ```
 
-`/status` includes what the next block credits its miner in hashes and in stash, the rent per block, the fee split, the buyback, the block time and block size in force, how many times each parameter has been raised by half and halved, how many nodes are connected, and whether this node is still catching up. `/account` includes the block the account was created in, which a transaction must name, and how many blocks of rent its hashes cover. Its `minimums` are the fee for each byte of a transaction (`feePerByte`) and the backing of a new proposal. `/block` lists the block's transactions with their fields. Each has its `size` in bytes, its `fee`, and its `memo` as hex (or `null`) with `memoBytes`, the memo's length. `/block` and `/proposal` give a memo whole. `/mempool` and `/proposals`, which list many at once, give the first 256 bytes of a longer one, and `memoBytes` still says how long it is. A posted transaction can be as long as a block has room for.
+`/status` includes what the next block credits its miner in hashes and in stash, the rent per block, the fee split, the buyback, the block time and block size in force, how many times each parameter has been raised by half and halved, how many nodes are connected, and whether this node is still catching up. Its `minimums` are the fee for each byte of a transaction (`feePerByte`) and the backing of a new proposal. `/account` includes the block the account was created in, which a transaction must name, and how many blocks of rent its hashes cover. `/block` takes a height, a block's hash or `latest`, and lists the block's transactions with their fields. Each has its `size` in bytes, its `fee`, and its `memo` as hex (or `null`) with `memoBytes`, the memo's length. `/block` gives a memo whole, and so does `/proposal` for a proposal that is not yet decided and for the 500 that closed last. `/mempool` and `/proposals`, which list many at once, give the first 256 bytes of a longer one, and `memoBytes` still says how long it is. A posted transaction can be as long as a block has room for.
 
 A proposal's status is `competing`, `dropped` (lost the competition, backing returned), `open` (under consideration), or `minted` / `rejected` / `unfilled` (neither market filled) once decided.
 
 Blocks are stored in `data/blocks.dat`, one checksummed record per block. Only fully checked blocks are written, and blocks of branches that lost stay in the file: on start the node chooses among the stored branches the way it chose while it ran, going through the blocks in the order they were stored, so it comes back on the branch it was on. If the file is damaged anywhere but its very end, the node refuses to start rather than drop blocks. A block that was being written when the node stopped is told from damage by its own layout: it runs past the end of the file. One node uses a data folder at a time: a second one started on the same folder refuses to start, because two would write over each other's blocks.
 
-Beside the blocks the node writes down the ledger, so that it does not have to run the chain from its first block to know it. Every 64 blocks the ledger after that block goes to `data/ledger-<height>-<hash>.json`. Of these files the two newest are kept, and the two newest at every doubling of that distance (every 128 blocks, 256, 512 and so on): they are close together near the tip and few further back, 14 of them after a year. On start the node reads the newest one and runs only the blocks after it. A switch to a branch that parted from the chain more than 16 blocks back starts from the ledger nearest before the fork. A ledger from disk is used only if it has the state root its block commits to, so a file that is damaged, or that somebody else wrote, is found out, and the blocks are run instead. A proposal's memo is under no state root, so the memo of each open proposal in the file is held against the transaction that entered it. `data/outcomes.log` has a line for every block that says what it did: what it credited its miner, the rent it charged, the proposals it decided. That is what the explorer shows for a block, and a ledger does not hold it. A running node keeps little of it in memory: what a block credited and charged is read from its line when the block is asked about, and a stored block's header is read from `blocks.dat` the same way. `blocks.dat` alone is a whole data folder: a node that finds nothing else runs every block once and writes the rest down again. Measured on a chain of 10,000 blocks: a start takes 0.4 seconds with the ledger on disk and 2.6 seconds running every block, and a ledger of 100,000 accounts is 9 MB and is read back in 2 seconds.
+Beside the blocks the node writes down the ledger, so that it does not have to run the chain from its first block to know it. Every 64 blocks the ledger after that block goes to `data/ledger-<height>-<hash>.json`. Of these files the two newest are kept, and the two newest at every doubling of that distance (every 128 blocks, 256, 512 and so on): they are close together near the tip and few further back, 14 of them after a year. On start the node reads the newest one and runs only the blocks after it. A switch to another branch starts from the ledger at the fork if that is still at hand, and otherwise from the file nearest before the fork. A ledger from disk is used only if it has the state root its block commits to, so a file that is damaged, or that somebody else wrote, is found out, and the blocks are run instead. No leaf of the state tree holds a proposal's memo, so the memo of each open proposal in the file is held against the transaction that entered it. The list of who backed the proposal under consideration is in no leaf either, and nothing checks it: no rule reads it, and a node only shows it. `data/outcomes.log` has a line for every block that says what it did: what it credited its miner, the rent it charged, the proposals it decided. That is what the explorer shows for a block, and a ledger does not hold it. A running node keeps little of it in memory: what a block credited and charged is read from its line when the block is asked about, and a stored block's header is read from `blocks.dat` the same way. `blocks.dat` alone is a whole data folder: a node that finds nothing else runs every block once and writes the rest down again. Measured on a chain of 10,000 blocks: a start takes 0.4 seconds with the ledger on disk and 2.6 seconds running every block, and a ledger of 100,000 accounts is 9 MB and is read back in 2 seconds.
 
 ## Code
 
 | File | What it holds |
 |---|---|
+| [src/params.js](src/params.js) | the network's numbers |
 | [src/pow.js](src/pow.js) | Bitcoin header, compact targets, work, difficulty adjustment |
+| [src/block.js](src/block.js) | a block's layout, and the limits on its size |
 | [src/consensus.js](src/consensus.js) | balances, block reward and the miner's stash credit, rent and deletion, the fee split and the buyback, the competition, the two auctions, the governed parameters |
 | [src/statetree.js](src/statetree.js), [src/proof.js](src/proof.js) | the sparse Merkle state tree, balance proofs and their verification |
 | [src/chain.js](src/chain.js) | the tree of blocks, which branch is the chain, switching branches, block validation, storage, mempool |
@@ -440,11 +442,16 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
 | [src/coinbase.js](src/coinbase.js), [src/merkle.js](src/merkle.js) | Bitcoin-format coinbase and merkle tree |
 | [src/tx.js](src/tx.js), [src/keys.js](src/keys.js) | transactions, Ed448 keys, `hash1...` addresses |
 | [src/api.js](src/api.js) | HTTP API, and the site's files |
+| [src/node.js](src/node.js) | a node put together: the chain, the network, the mining server and the API, on one data folder |
 | [src/cli.js](src/cli.js), [src/commands.js](src/commands.js) | the command line: where it starts, and its commands |
 | [src/miner.js](src/miner.js) | CPU miner that speaks Stratum |
+| [src/mining.js](src/mining.js) | solving a block inside the program, for the tests and the demo |
+| [src/util.js](src/util.js), [src/bech32.js](src/bech32.js) | hashing, bytes and amounts; the Bech32 writing of addresses |
 | [web](web) | the site: [web/app.js](web/app.js) the pages, [web/lib/hashstash.js](web/lib/hashstash.js) keys and signing in the browser, [web/lib/offline.js](web/lib/offline.js) requests for a signer elsewhere, [web/cold.html](web/cold.html) the cold wallet, [web/art](web/art) the pictures |
 | [cold](cold), [scripts/build-cold.js](scripts/build-cold.js) | the cold wallet's page, and the script that puts it and its code into one file |
-| [deploy](deploy) | the server: creating it, the install script, the service and the nginx site |
+| [deploy](deploy) | the server: creating it, the install script, the service and the nginx site; and [deploy/rigs.mjs](deploy/rigs.mjs), renting hashrate |
+| [scripts/demo.js](scripts/demo.js) | the demo: the rules on small numbers, from a first block to two governance rounds |
+| [test](test), [test-support](test-support) | the tests, and what they share: the small numbers, the preview node |
 
 ## Not in this version
 
@@ -452,7 +459,7 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
   - A node knows only the peers it is told about. There is no peer discovery.
   - A peer that misbehaves is disconnected but not banned, so it can connect again.
   - A node that joins does not get the transactions already waiting on other nodes, only the ones sent after it connected. Transactions that return to waiting after a switch of branches are not announced again either.
-  - Switching to a branch that forked more than 16 blocks back runs that branch's blocks twice, and before them the blocks between the nearest ledger on disk and the fork.
+  - Switching branches does work twice. Every block of the branch that wins is run again at the switch, all but its newest, however short the branch. And the ledgers at hand are those of the 16 blocks checked last on any branch, so a branch's own blocks push the chain's out: once the blocks on the two sides of the fork come to more than 15 (a branch of nine against eight of the chain's), the ledger at the fork is gone, and the blocks between the nearest ledger file and the fork are run again as well. For a fork 16 blocks back or more they are run twice.
   - A node asks for blocks only along the header chain with the most work. If the node that showed it those headers goes away and no connected node has that branch, it stays where the branches part until a chain it can get outweighs those headers, or until it is restarted.
   - When a connection is replaced (the other node restarted, or one of two connections between the same pair was closed), blocks can be asked of a node that does not have them, and catching up then waits twenty seconds for every sixteen blocks. After the node it was catching up from restarts, a node asks again only at its next five-second check.
   - The limit on headers of other branches is a number, not a proof. It holds memory down, and it relies on a cheap header having little work behind it; a flood of them costs a node time to look at and throw away.

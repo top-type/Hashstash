@@ -3,8 +3,9 @@
 //
 //   node deploy/rigs.mjs balance
 //   node deploy/rigs.mjs list [--min 50] [--max 500] [--hours 24]   rigs free right now, cheapest first (TH/s)
-//   node deploy/rigs.mjs profile --host HOST --address hash1...     save this chain's pool as a profile in the account
-//                        [--port 3333] [--difficulty N] [--name NAME]
+//   node deploy/rigs.mjs profile                                    what is saved for this chain's server, and the address it pays
+//   node deploy/rigs.mjs profile --host HOST --address hash1...     save this chain's pool as a profile in the account;
+//                        [--port 3333] [--difficulty N] [--name NAME]   saved again, it changes the address that is paid
 //   node deploy/rigs.mjs rent [RIG] [--hours 96] [--min 95] [--max 125]
 //                                                                   rent a rig for this chain's server and pay for it
 //   node deploy/rigs.mjs watch                                      rentals that are running, and what they deliver
@@ -56,6 +57,13 @@ async function mrr(pathname, { method = 'GET', body } = {}) {
   return json.data;
 }
 
+/** The address of this chain's server, as `deploy.mjs` wrote it down when it made the server. */
+function serverIp() {
+  const file = path.join(ROOT, 'deploy', 'server.json');
+  if (!fs.existsSync(file)) throw new Error('no server yet: deploy/server.json is missing');
+  return JSON.parse(fs.readFileSync(file, 'utf8')).ip;
+}
+
 /** A hashrate as the site gives it ({ hash, type }) in TH/s. */
 function terahashes(h) {
   const scale = { h: 1e-12, kh: 1e-9, mh: 1e-6, gh: 1e-3, th: 1, ph: 1e3, eh: 1e6 }[String(h.type ?? h.unit).toLowerCase()] ?? 1;
@@ -99,30 +107,56 @@ const commands = {
   async profile() {
     const host = flag('host');
     const address = flag('address');
-    if (!host || !address) throw new Error('usage: profile --host HOST --address hash1... [--port 3333] [--difficulty N] [--name NAME]');
+    const pools = (await mrr('/account/pool')) ?? [];
+    const profiles = (await mrr('/account/profile')) ?? [];
+    const line = (p) => `${p.algo?.name}: profile ${p.id} "${p.name}" -> stratum+tcp://${p.pools[0].host}:${p.pools[0].port} as ${p.pools[0].user}`;
+
+    // Asked nothing: what is saved for this chain's server, which is where `rent` sends a rig and whom it pays.
+    if (!host && !address) {
+      const ip = serverIp();
+      const saved = profiles.filter((p) => MARKETS.includes(p.algo?.name) && p.pools?.[0]?.host === ip);
+      console.log(saved.length ? saved.map(line).join('\n') : `no saved pool profile points at ${ip}`);
+      return;
+    }
+    if (!host || !address) throw new Error('usage: profile [--host HOST --address hash1... [--port 3333] [--difficulty N] [--name NAME]]');
     const port = flag('port', '3333');
     const difficulty = flag('difficulty');
     const name = flag('name', `hashstash ${host}`);
-    const made = [];
+    const user = `${address}.rental`;
+    const saved = [];
     for (const market of MARKETS) {
-      const pool = await mrr('/account/pool', {
-        method: 'PUT',
-        body: { type: market, name: `${name} (${market})`, host, port: Number(port), user: `${address}.rental`, pass: difficulty ? `d=${difficulty}` : 'x', notes: 'hashstash: solo mining, the username is the address that is paid' },
-      });
-      const profile = await mrr('/account/profile', { method: 'PUT', body: { name: `${name} (${market})`, algo: market } });
-      const profileId = profile.id ?? profile.pid;
-      await mrr(`/account/profile/${profileId}`, { method: 'PUT', body: { poolid: pool.id, priority: 0 } });
-      made.push(`${market}: profile ${profileId} "${name} (${market})" -> stratum+tcp://${host}:${port} as ${address}.rental`);
+      // One pool and one profile for a server and a kind of rig. Saved again with another
+      // address, they are changed where they are: `rent` takes the profile it finds for the
+      // server, and that must never be one left over with an address of before.
+      let pool = pools.find((p) => p.type === market && p.host === host && String(p.port) === String(port));
+      if (pool) {
+        await mrr(`/account/pool/${pool.id}`, { method: 'PUT', body: difficulty ? { user, pass: `d=${difficulty}` } : { user } });
+      } else {
+        pool = await mrr('/account/pool', {
+          method: 'PUT',
+          body: { type: market, name: `${name} (${market})`, host, port: Number(port), user, pass: difficulty ? `d=${difficulty}` : 'x', notes: 'hashstash: solo mining, the username is the address that is paid' },
+        });
+      }
+      const profile = profiles.find((p) => p.algo?.name === market && p.pools?.[0]?.host === host);
+      let profileId = profile?.id;
+      if (!profileId) {
+        const made = await mrr('/account/profile', { method: 'PUT', body: { name: `${name} (${market})`, algo: market } });
+        profileId = made.id ?? made.pid;
+      }
+      if (String(profile?.pools?.[0]?.id) !== String(pool.id)) await mrr(`/account/profile/${profileId}`, { method: 'PUT', body: { poolid: pool.id, priority: 0 } });
+      // Read back, because a rental pays whoever the profile names, whatever was sent here.
+      const read = await mrr(`/account/profile/${profileId}`);
+      const now = Array.isArray(read) ? read[0] : read;
+      if (now?.pools?.[0]?.user !== user) throw new Error(`profile ${profileId} names ${now?.pools?.[0]?.user ?? 'no pool'}, not ${user}. Set it on the site, under Pool Profiles, before renting.`);
+      saved.push(line(now));
     }
-    console.log(made.join('\n'));
+    console.log(saved.join('\n'));
   },
 
   async rent() {
     const hours = Number(flag('hours', 96));
     if (!(hours > 0)) throw new Error('--hours must be a number of hours');
-    const serverFile = path.join(ROOT, 'deploy', 'server.json');
-    if (!fs.existsSync(serverFile)) throw new Error('no server yet: deploy/server.json is missing');
-    const { ip } = JSON.parse(fs.readFileSync(serverFile, 'utf8'));
+    const ip = serverIp();
 
     // Which rig: the one named, or the cheapest good one that is free right now.
     let rigId = /^\d+$/.test(rest[0] ?? '') ? rest[0] : null;
@@ -203,7 +237,7 @@ const commands = {
 };
 
 if (!commands[command]) {
-  console.log('usage: node deploy/rigs.mjs balance | list [--min TH] [--max TH] [--hours N] | profile --host HOST --address ADDR | rent [RIG] [--hours N] | watch');
+  console.log('usage: node deploy/rigs.mjs balance | list [--min TH] [--max TH] [--hours N] | profile [--host HOST --address ADDR] | rent [RIG] [--hours N] | watch');
   process.exit(command ? 1 : 0);
 }
 try {

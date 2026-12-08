@@ -270,9 +270,12 @@ For hashrate rented at MiningRigRentals, [deploy/rigs.mjs](deploy/rigs.mjs) find
 ```
 node deploy/rigs.mjs list --min 50 --max 300 --hours 24            # rigs free right now, cheapest per hash first
 node deploy/rigs.mjs profile --host <server> --address <hash1...> --difficulty 524288   # save this chain's pool settings in the rental account
+node deploy/rigs.mjs profile                                       # what is saved for the server: where a rental mines, and the address it pays
 node deploy/rigs.mjs rent --hours 96                               # rent the cheapest good rig of about 100 TH/s that is free right now
 node deploy/rigs.mjs watch                                         # rentals that are running, and what they deliver
 ```
+
+There is one set of saved settings for a server, and `rent` uses it. `profile` run again with another address changes the address that set pays; it does not add a second set.
 
 `rent` spends bitcoin from the rental account's balance. It shows the rig, the length, the price and what will be left, and it pays only when it runs in a terminal and the word RENT is typed there; run any other way it shows the same and stops. A rig number after `rent` takes that rig instead of the cheapest.
 

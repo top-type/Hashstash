@@ -28,12 +28,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sha256, sha256d, toHex, leToBigInt } from './util.js';
 import { bitsToTarget, targetToBits, work, asertTarget, hashHeader, parseHeader, parentLink, headerBlockTime, difficulty } from './pow.js';
-import { parseBlock, blockLength, genesis, MAX_BLOCK_BYTES, BLOCK_OVERHEAD_BYTES } from './block.js';
+import { parseBlock, blockLength, genesis, listedBytes, longestListed, MAX_BLOCK_BYTES, BLOCK_OVERHEAD_BYTES } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { merkleRoot, coinbaseBranch } from './merkle.js';
 import { smtUpdate, smtProve, hashOf, keyPath, accountKey, accountValue, totalsPath, encodeTotals } from './statetree.js';
 import { decodeTx } from './tx.js';
-import { State, processBlock, startBlock, finishBlock, rewardEffect, applyTx, minimumFee, minimumBacking, rentPerBlock, stashPerBlock, blockTime, blockBytes, audit, TxError } from './consensus.js';
+import { State, processBlock, startBlock, finishBlock, rewardEffect, applyTx, feePerByte, minimumBacking, rentPerBlock, stashPerBlock, blockTime, blockBytes, audit, TxError } from './consensus.js';
 import { LEDGER_EVERY, ledgerHeights, listLedgers, writeLedger, readLedger, openOutcomes } from './ledgerfile.js';
 
 /** A block that breaks a rule. `code` is a short machine-readable reason. */
@@ -46,6 +46,9 @@ export class BlockError extends Error {
 }
 
 const MAX_MEMPOOL = 5000;
+// Bytes of transactions kept waiting, all together. A transaction may be as long as a block,
+// so their number alone would not hold down what the node keeps in memory.
+const MAX_MEMPOOL_BYTES = 16 * 1024 * 1024;
 const MEDIAN_SPAN = 11;
 const FULL_HISTORY = 500; // closed proposals kept with their full order books and backers
 const MAX_HISTORY = 100_000; // closed proposals remembered at all; older ones are forgotten
@@ -1122,7 +1125,11 @@ export class Chain extends EventEmitter {
   // -------------------------------------------------------------------------
   // Proposals
 
-  /** Keeps a proposal that left the ledger (decided or dropped) as history. Old ones lose their per-account detail. */
+  /**
+   * Keeps a proposal that left the ledger (decided or dropped) as history. Old ones lose
+   * their per-account detail and their memo, which can be as long as a block: the block
+   * that holds the proposal's transaction still has both.
+   */
   archive(record) {
     this.closed.set(record.id, record);
     this.recentClosed.push(record.id);
@@ -1130,7 +1137,7 @@ export class Chain extends EventEmitter {
       const id = this.recentClosed.shift();
       const old = this.closed.get(id);
       if (old) {
-        const trimmed = { ...old, backing: new Map(), trimmed: true };
+        const trimmed = { ...old, backing: new Map(), memo: null, trimmed: true };
         if (old.result) {
           trimmed.bids = { mint: new Map(), nonmint: new Map() };
           trimmed.offers = { mint: new Map(), nonmint: new Map() };
@@ -1147,10 +1154,10 @@ export class Chain extends EventEmitter {
     return this.state.proposal(id) ?? this.closed.get(id) ?? null;
   }
 
-  /** Minimums that apply to transactions in the next block. */
+  /** Minimums that apply to transactions in the next block: the fee for each byte of one, and the backing of a new proposal. */
   minimums() {
     return {
-      fee: minimumFee(this.state, this.next.reward, this.params),
+      feePerByte: feePerByte(this.state, this.next.reward, this.params),
       backing: minimumBacking(this.state, this.next.reward, this.params),
     };
   }
@@ -1194,19 +1201,29 @@ export class Chain extends EventEmitter {
     return this.pending;
   }
 
+  /** The longest transaction the next block has room for. */
+  longestTx() {
+    return longestListed(this.blockBytes() - BLOCK_OVERHEAD_BYTES);
+  }
+
   /** Drops transactions that were just included or are no longer valid. */
   refreshMempool(included) {
     const scratch = this.nextState();
     const ctx = this.txContext();
     const kept = [];
+    const longest = this.longestTx();
+    let bytes = 0;
     for (const entry of this.mempool) {
       if (included.has(entry.idHex)) continue;
       // A switch of branches puts the dropped blocks' transactions back at the front, and
       // that can make more than the node keeps. The newest of what was waiting gives way.
-      if (kept.length >= MAX_MEMPOOL) break;
+      if (kept.length >= MAX_MEMPOOL || bytes + entry.raw.length > MAX_MEMPOOL_BYTES) break;
+      // The block size can be governed down. What no block has room for any more would wait for ever.
+      if (entry.raw.length > longest) continue;
       try {
         applyTx(scratch, entry.tx, ctx);
         kept.push(entry);
+        bytes += entry.raw.length;
       } catch (e) {
         if (!(e instanceof TxError)) throw e;
       }
@@ -1229,6 +1246,10 @@ export class Chain extends EventEmitter {
     const idHex = toHex(tx.id);
     if (this.mempool.some((entry) => entry.idHex === idHex)) throw new TxError('transaction is already waiting');
     if (this.mempool.length >= MAX_MEMPOOL) throw new TxError('the node has too many waiting transactions');
+    // One that no block has room for would wait for ever.
+    const longest = this.longestTx();
+    if (tx.size > longest) throw new TxError(`the transaction is ${tx.size} bytes, and a block has room for one of ${longest} at most`);
+    if (this.mempool.reduce((sum, entry) => sum + entry.raw.length, 0) + tx.size > MAX_MEMPOOL_BYTES) throw new TxError('the node has too many bytes of waiting transactions');
     const pending = this.pendingState();
     // The next block charges rent before it takes transactions. An account that cannot pay
     // that is gone by then, and saying "holds nothing" of an account that shows a balance
@@ -1255,7 +1276,7 @@ export class Chain extends EventEmitter {
     const limit = blockBytes(this.state, this.params);
     let size = BLOCK_OVERHEAD_BYTES;
     for (const entry of this.mempool) {
-      if (size + entry.raw.length + 3 > limit) continue;
+      if (size + listedBytes(entry.raw.length) > limit) continue;
       try {
         fees += applyTx(scratch, entry.tx, ctx);
       } catch (e) {
@@ -1264,7 +1285,7 @@ export class Chain extends EventEmitter {
       }
       txs.push(entry.raw);
       txids.push(entry.tx.id);
-      size += entry.raw.length + 3;
+      size += listedBytes(entry.raw.length);
     }
     // Finish the block for nobody in particular: this is the state every miner's block
     // shares. A given miner's block adds the reward to that miner's account, which moves

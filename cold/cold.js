@@ -39,8 +39,9 @@ function review() {
     box.append(el('div', 'error', e.message));
     return;
   }
-  const { does, facts } = describeRequest(request);
+  const { does, memo, facts } = describeRequest(request);
   for (const line of does) box.append(el('div', 'does', line));
+  if (memo) box.append(el('pre', 'memo', memo)); // a long memo, all of it: it scrolls in a box of its own
   for (const [name, value] of facts) {
     const row = el('div', 'fact');
     row.append(el('span', '', name), el('span', '', value));

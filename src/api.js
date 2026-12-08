@@ -3,13 +3,16 @@
 //
 //   GET  /status              chain, supply, rent, the buyback, governance and mining overview
 //   GET  /account/<address>   balances, rent, next nonce, amounts backing or locked in proposals
-//   GET  /block/<n|latest>    one block (also accepts a block hash)
+//   GET  /block/<n|latest>    one block (also accepts a block hash), with its transactions and their memos whole
 //   GET  /blocks              summaries of recent blocks, newest first  ?limit=20  ?before=<height>
 //   GET  /proposals           proposals, newest first
 //                             ?status=competing|open|closed|all (default all)  ?limit=50  ?before=<number>
-//   GET  /proposal/<number>   one proposal with its backers and order books
+//   GET  /proposal/<number>   one proposal with its backers and order books, and its memo whole
 //   GET  /proof/<address>     the account's balances (or absence) with a proof against the tip block
 //   GET  /mempool             transactions waiting for a block
+//
+// A memo can be as long as a block has room for. The two lists, /proposals and /mempool,
+// give the first 256 bytes of one that is longer; memoBytes always says how long it is.
 //   GET  /miners              connected Stratum miners
 //   GET  /peers               connected nodes
 //   POST /tx  {"hex": "..."}  submit a signed transaction
@@ -28,10 +31,12 @@ import { parseBlock } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { decodeTx } from './tx.js';
 
-const MAX_BODY = 64 * 1024;
+// A transaction is posted as hex inside a little JSON: twice its bytes, and a bit. One can be as long as a block has room for.
+const bodyLimit = (chain) => 2 * chain.blockBytes() + 1024;
 const MAX_LIST = 200; // most proposals returned by one request
 const MAX_SCAN = 20_000; // most proposal numbers examined by one request
 const MAX_DETAIL = 1000; // most backers or orders listed for one proposal
+const MEMO_IN_LIST = 256; // bytes of a memo given where many proposals or transactions are listed at once
 const MAX_BLOCKS = 100; // most block summaries returned by one request
 const MAX_KEPT = 16 * 1024 * 1024; // characters of ready-made answers kept
 const TAKES_ARGUMENT = new Set(['account', 'block', 'proposal', 'proof']); // the routes with something after their name
@@ -42,6 +47,13 @@ function numberIn(query, name) {
   if (text === null) return null;
   if (!/^\d{1,15}$/.test(text)) throw new HttpError(400, `${name} must be a whole number`);
   return Number(text);
+}
+
+/** A memo as an answer gives it: its hex, cut to its start in a list if it is long, and how many bytes it has in all. */
+function memoView(memo, whole) {
+  if (!memo) return { memo: null, memoBytes: 0 };
+  const memoBytes = memo.length / 2;
+  return { memo: whole || memoBytes <= MEMO_IN_LIST ? memo : memo.slice(0, 2 * MEMO_IN_LIST), memoBytes };
 }
 
 /**
@@ -71,7 +83,7 @@ const WEB_TYPES = {
   '.ico': 'image/x-icon',
 };
 // The site's pages run only their own scripts and talk only to this node. A page that
-// holds a wallet key should not be able to load anything else.
+// writes what people go on to sign should not be able to load anything else.
 const WEB_POLICY = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 
 class HttpError extends Error {
@@ -239,7 +251,7 @@ export class ApiServer {
   mempool() {
     const list = this.chain.mempool;
     const made = `${toHex(this.chain.tip.hash)} ${list.length} ${list[0]?.idHex} ${list.at(-1)?.idHex}`;
-    if (this.waiting?.made !== made) this.waiting = { made, answer: new Ready(toJson(list.map((entry) => this.txView(entry.tx)), 2)) };
+    if (this.waiting?.made !== made) this.waiting = { made, answer: new Ready(toJson(list.map((entry) => this.txView(entry.tx, false)), 2)) };
     return this.waiting.answer;
   }
 
@@ -265,7 +277,7 @@ export class ApiServer {
         blockTime: chain.blockTime(), // seconds between blocks the difficulty aims for
         maxBytes: chain.blockBytes(), // the most bytes it may have
       },
-      minimums: chain.minimums(), // transaction fee and new-proposal backing, for the next block
+      minimums: chain.minimums(), // for the next block: the fee for each byte of a transaction, and the backing of a new proposal
       rent: {
         perBlock: chain.rent(), // hashes every account is charged in the next block
         accounts: state.accounts.size,
@@ -440,10 +452,12 @@ export class ApiServer {
     };
   }
 
-  txView(tx) {
-    const view = { id: toHex(tx.id), type: tx.type, from: this.address(tx.sender), nonce: tx.nonce, born: tx.born, fee: tx.fee };
+  /** A transaction. `whole`: with all of its memo, however long, as a block's own answer gives it. */
+  txView(tx, whole = true) {
+    // size: its bytes, which the fee is counted on. memo: what its sender attached, as hex, or null.
+    const view = { id: toHex(tx.id), type: tx.type, from: this.address(tx.sender), nonce: tx.nonce, born: tx.born, fee: tx.fee, size: tx.size, ...memoView(tx.memo, whole) };
     if (tx.type === 'transfer') Object.assign(view, { to: this.address(tx.to), amount: tx.amount });
-    else if (tx.type === 'buyback') Object.assign(view, { amount: tx.amount, memo: tx.memo }); // memo: 64 hex characters, or null
+    else if (tx.type === 'buyback') Object.assign(view, { amount: tx.amount });
     else if (tx.type === 'propose') {
       Object.assign(view, {
         raise: tx.raise,
@@ -452,7 +466,6 @@ export class ApiServer {
         burn: tx.burn,
         steps: tx.steps,
         backing: tx.backing,
-        memo: tx.memo, // 64 hex characters, or null
       });
     } else if (tx.type === 'back') Object.assign(view, { proposal: tx.proposal, key: tx.key, amount: tx.amount });
     else Object.assign(view, { proposal: tx.proposal, key: tx.key, auction: tx.auction, stash: tx.stash });
@@ -514,10 +527,10 @@ export class ApiServer {
         burn: p.burn,
         steps: p.steps, // parameters it halves or raises by half if its mint locks in
       },
-      memo: p.memo ?? null, // 32 bytes its proposer attached, as 64 hex characters; the chain does nothing with them
+      ...memoView(p.memo, detailed), // what its proposer attached, as hex; the chain does nothing with it
       created: p.created,
     };
-    if (p.trimmed) view.detailTrimmed = true; // old proposals keep totals but not per-account detail
+    if (p.trimmed) view.detailTrimmed = true; // old proposals keep totals, but not per-account detail or their memo
 
     if (p.status === 'competing' || p.status === 'dropped') {
       view.backing = p.backed;
@@ -582,13 +595,14 @@ export class ApiServer {
 
   async postTx(req) {
     // A body that says up front it is too long is refused unread.
-    if (Number(req.headers['content-length'] ?? 0) > MAX_BODY) throw new HttpError(413, 'request too large');
+    const most = bodyLimit(this.chain);
+    if (Number(req.headers['content-length'] ?? 0) > most) throw new HttpError(413, 'request too large');
     const chunks = [];
     let size = 0;
     try {
       for await (const chunk of req) {
         size += chunk.length;
-        if (size > MAX_BODY) throw new HttpError(413, 'request too large');
+        if (size > most) throw new HttpError(413, 'request too large');
         chunks.push(chunk);
       }
     } catch (e) {

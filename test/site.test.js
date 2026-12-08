@@ -5,11 +5,11 @@ import { scaled } from '../test-support/scaled.js';
 import { Chain } from '../src/chain.js';
 import { ApiServer } from '../src/api.js';
 import { mineBlock } from '../src/mining.js';
-import { keyFromSeed, encodeAddress } from '../src/keys.js';
+import { keyFromSeed, seedFromPassphrase, encodeAddress } from '../src/keys.js';
 import { sha256 } from '../src/util.js';
 
 const PARAMS = scaled({ initialBits: 0x2000ffff, rentDivisor: 0 });
-const miner = keyFromSeed(sha256(Buffer.from('seed:site')));
+const miner = keyFromSeed(seedFromPassphrase('seed:site'));
 
 async function withSite(run, options = {}) {
   const chain = new Chain({ params: PARAMS });

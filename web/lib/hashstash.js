@@ -3,7 +3,7 @@
 // src/bech32.js, src/tx.js, src/util.js); test/web.test.js holds the two side by side.
 //
 // A page served over plain http is not given the browser's crypto.subtle, so SHA-256,
-// SHA-512 and Ed25519 are written out here. The one thing asked of the platform is
+// SHAKE256 and Ed448 are written out here. The one thing asked of the platform is
 // random numbers for a new seed. The same file runs in Node.
 //
 // Bytes are Uint8Array. Account ids, proposal keys, transaction ids and signed
@@ -14,8 +14,10 @@
 //   const status = await (await fetch('/status')).json();
 //   const account = await (await fetch(`/account/${encodeAddress(key.id)}`)).json();
 //   // account.exists is false, and account.born is null, for an address that holds nothing
-//   const hex = signTx({ type: 'transfer', to: decodeAddress(address), amount: parseAmount('1.5'), // 1.5 EH
-//     fee: BigInt(status.minimums.fee) * 2n, nonce: account.nextNonce, born: account.born }, key, status.chainId);
+//   const fields = { type: 'transfer', to: decodeAddress(address), amount: parseAmount('1.5'), // 1.5 EH
+//     nonce: account.nextNonce, born: account.born };
+//   // a transaction pays for its length: at least so much for each of its bytes
+//   const hex = signTx({ ...fields, fee: BigInt(status.minimums.feePerByte) * BigInt(txSize(fields)) }, key, status.chainId);
 //   await fetch('/tx', { method: 'POST', body: JSON.stringify({ hex }) }); // answers { id }, which is txId(hex)
 
 const MAX_U128 = (1n << 128n) - 1n;
@@ -71,12 +73,11 @@ function bigIntToLE(value, size) {
   return fromHex(hex.padStart(size * 2, '0')).reverse();
 }
 
-// --- SHA-256 and SHA-512.
+// --- SHA-256.
 //
-// Their constants are the first bits after the point of the square roots (the starting
-// state) and the cube roots (one per round) of the first primes: 64 bits each for
-// SHA-512, and the top 32 of the same for SHA-256. They are worked out here, exactly,
-// which keeps 88 long numbers that nobody can check by eye out of this file.
+// Its constants are the first 32 bits after the point of the square roots (the starting
+// state) and the cube roots (one per round) of the first primes. They are worked out
+// here, exactly, which keeps 72 long numbers that nobody can check by eye out of this file.
 
 /** Largest whole number whose k-th power is at most n: Newton's method, coming down from above. */
 function wholeRoot(n, k) {
@@ -89,19 +90,16 @@ function wholeRoot(n, k) {
 }
 
 const PRIMES = [];
-for (let n = 2; PRIMES.length < 80; n++) if (PRIMES.every((p) => n % p !== 0)) PRIMES.push(n);
+for (let n = 2; PRIMES.length < 64; n++) if (PRIMES.every((p) => n % p !== 0)) PRIMES.push(n);
 
 const rootBits = (n, k) => wholeRoot(BigInt(n) << (64n * k), k) & 0xffffffffffffffffn;
 const highHalves = (words) => Int32Array.from(words, (word) => Number(word >> 32n));
-const lowHalves = (words) => Int32Array.from(words, (word) => Number(word & 0xffffffffn));
 const START = PRIMES.slice(0, 8).map((p) => rootBits(p, 2n));
 const ROUND = PRIMES.map((p) => rootBits(p, 3n));
 const START_HIGH = highHalves(START);
-const START_LOW = lowHalves(START);
 const ROUND_HIGH = highHalves(ROUND);
-const ROUND_LOW = lowHalves(ROUND);
 
-/** A copy of the message with the padding both hashes add: a 1 bit, zeros, then the length in bits. */
+/** A copy of the message with the padding the hash adds: a 1 bit, zeros, then the length in bits. */
 function padded(bytes, blockSize) {
   needBytes(bytes);
   const out = new Uint8Array(Math.ceil((bytes.length + 1 + blockSize / 8) / blockSize) * blockSize);
@@ -155,87 +153,91 @@ export function sha256d(bytes) {
   return sha256(sha256(bytes));
 }
 
-// SHA-512 works on 64-bit words. JavaScript's fast integers are 32 bits wide, so every
-// word is kept as two halves, high and low.
+// --- SHAKE256 (FIPS 202).
+//
+// The state is 25 words of 64 bits. How far each word is turned, and the constant each of
+// the 24 rounds adds, are worked out here the way the standard defines them, which keeps
+// two more tables nobody can check by eye out of this file.
 
-/** High half of the word (high, low) turned right by n bits. With the halves swapped it gives the low half. */
-const rotate64 = (high, low, n) => (n < 32 ? (high >>> n) | (low << (32 - n)) : (low >>> (n - 32)) | (high << (64 - n)));
-/** What a sum of low halves carries into the high halves. */
-const carry = (sum) => Math.floor(sum / 0x100000000);
-
-export function sha512(bytes) {
-  const data = padded(bytes, 128);
-  const high = Int32Array.from(START_HIGH);
-  const low = Int32Array.from(START_LOW);
-  const wh = new Int32Array(80);
-  const wl = new Int32Array(80);
-  for (let offset = 0; offset < data.byteLength; offset += 128) {
-    for (let i = 0; i < 16; i++) {
-      wh[i] = data.getInt32(offset + 8 * i);
-      wl[i] = data.getInt32(offset + 8 * i + 4);
-    }
-    for (let i = 16; i < 80; i++) {
-      const xh = wh[i - 15];
-      const xl = wl[i - 15];
-      const yh = wh[i - 2];
-      const yl = wl[i - 2];
-      const s0h = rotate64(xh, xl, 1) ^ rotate64(xh, xl, 8) ^ (xh >>> 7);
-      const s0l = rotate64(xl, xh, 1) ^ rotate64(xl, xh, 8) ^ ((xl >>> 7) | (xh << 25));
-      const s1h = rotate64(yh, yl, 19) ^ rotate64(yh, yl, 61) ^ (yh >>> 6);
-      const s1l = rotate64(yl, yh, 19) ^ rotate64(yl, yh, 61) ^ ((yl >>> 6) | (yh << 26));
-      const sum = (wl[i - 16] >>> 0) + (s0l >>> 0) + (wl[i - 7] >>> 0) + (s1l >>> 0);
-      wl[i] = sum;
-      wh[i] = wh[i - 16] + s0h + wh[i - 7] + s1h + carry(sum);
-    }
-    let [ah, bh, ch, dh, eh, fh, gh, hh] = high;
-    let [al, bl, cl, dl, el, fl, gl, hl] = low;
-    for (let i = 0; i < 80; i++) {
-      // t1 = h + S1(e) + choose(e, f, g) + the round's constant + its word
-      const s1h = rotate64(eh, el, 14) ^ rotate64(eh, el, 18) ^ rotate64(eh, el, 41);
-      const s1l = rotate64(el, eh, 14) ^ rotate64(el, eh, 18) ^ rotate64(el, eh, 41);
-      const t1 = (hl >>> 0) + (s1l >>> 0) + (((el & fl) ^ (~el & gl)) >>> 0) + (ROUND_LOW[i] >>> 0) + (wl[i] >>> 0);
-      const t1h = (hh + s1h + ((eh & fh) ^ (~eh & gh)) + ROUND_HIGH[i] + wh[i] + carry(t1)) | 0;
-      // t2 = S0(a) + majority(a, b, c)
-      const s0h = rotate64(ah, al, 28) ^ rotate64(ah, al, 34) ^ rotate64(ah, al, 39);
-      const s0l = rotate64(al, ah, 28) ^ rotate64(al, ah, 34) ^ rotate64(al, ah, 39);
-      const t2 = (s0l >>> 0) + (((al & bl) ^ (al & cl) ^ (bl & cl)) >>> 0);
-      const t2h = (s0h + ((ah & bh) ^ (ah & ch) ^ (bh & ch)) + carry(t2)) | 0;
-      const e = (dl >>> 0) + (t1 >>> 0);
-      const a = (t1 >>> 0) + (t2 >>> 0);
-      hh = gh;
-      hl = gl;
-      gh = fh;
-      gl = fl;
-      fh = eh;
-      fl = el;
-      eh = (dh + t1h + carry(e)) | 0;
-      el = e | 0;
-      dh = ch;
-      dl = cl;
-      ch = bh;
-      cl = bl;
-      bh = ah;
-      bl = al;
-      ah = (t1h + t2h + carry(a)) | 0;
-      al = a | 0;
-    }
-    const highs = [ah, bh, ch, dh, eh, fh, gh, hh];
-    [al, bl, cl, dl, el, fl, gl, hl].forEach((word, i) => {
-      const sum = (low[i] >>> 0) + (word >>> 0);
-      low[i] = sum;
-      high[i] += highs[i] + carry(sum);
-    });
+const WORD = (1n << 64n) - 1n;
+const TURNS = new Array(25).fill(0n);
+const ROUNDS = [];
+{
+  let x = 1;
+  let y = 0;
+  for (let t = 0; t < 24; t++) {
+    TURNS[x + 5 * y] = BigInt((((t + 1) * (t + 2)) / 2) % 64);
+    [x, y] = [y, (2 * x + 3 * y) % 5];
   }
-  const out = new DataView(new ArrayBuffer(64));
-  high.forEach((word, i) => out.setInt32(8 * i, word));
-  low.forEach((word, i) => out.setInt32(8 * i + 4, word));
-  return new Uint8Array(out.buffer);
+  let register = 1;
+  for (let round = 0; round < 24; round++) {
+    let constant = 0n;
+    for (let j = 0; j < 7; j++) {
+      register = ((register << 1) ^ ((register >> 7) * 0x71)) % 256;
+      if (register & 2) constant ^= 1n << ((1n << BigInt(j)) - 1n);
+    }
+    ROUNDS.push(constant);
+  }
+}
+const turn = (word, by) => (by === 0n ? word : ((word << by) | (word >> (64n - by))) & WORD);
+
+/** Keccak-f[1600]: stirs the 25 words in place. A word's place is x + 5y. */
+function stir(a) {
+  const column = new Array(5);
+  const moved = new Array(25);
+  for (let round = 0; round < 24; round++) {
+    for (let x = 0; x < 5; x++) column[x] = a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20];
+    for (let x = 0; x < 5; x++) {
+      const mix = column[(x + 4) % 5] ^ turn(column[(x + 1) % 5], 1n);
+      for (let y = 0; y < 25; y += 5) a[x + y] ^= mix;
+    }
+    for (let x = 0; x < 5; x++) for (let y = 0; y < 5; y++) moved[y + 5 * ((2 * x + 3 * y) % 5)] = turn(a[x + 5 * y], TURNS[x + 5 * y]);
+    for (let y = 0; y < 25; y += 5) for (let x = 0; x < 5; x++) a[x + y] = moved[x + y] ^ (~moved[((x + 1) % 5) + y] & WORD & moved[((x + 2) % 5) + y]);
+    a[0] ^= ROUNDS[round];
+  }
 }
 
-// --- Ed25519 (RFC 8032), on whole numbers.
+/** SHAKE256 of `bytes`: `length` bytes of it. */
+export function shake256(bytes, length) {
+  needBytes(bytes);
+  const rate = 136; // bytes taken in, and given out, between two stirrings
+  const state = new Array(25).fill(0n);
+  const block = new Uint8Array(rate);
+  const takeIn = () => {
+    for (let i = 0; i < rate / 8; i++) state[i] ^= leToBigInt(block.subarray(8 * i, 8 * i + 8));
+    stir(state);
+  };
+  let at = 0;
+  for (; at + rate <= bytes.length; at += rate) {
+    block.set(bytes.subarray(at, at + rate));
+    takeIn();
+  }
+  block.fill(0);
+  block.set(bytes.subarray(at));
+  block[bytes.length - at] ^= 0x1f; // where the message ends, and that this is SHAKE
+  block[rate - 1] ^= 0x80;
+  takeIn();
+  const out = new Uint8Array(length);
+  for (let done = 0; done < length; ) {
+    const part = concat(...state.slice(0, rate / 8).map((word) => bigIntToLE(word, 8)));
+    const take = Math.min(rate, length - done);
+    out.set(part.subarray(0, take), done);
+    done += take;
+    if (done < length) stir(state);
+  }
+  return out;
+}
 
-const P = 2n ** 255n - 19n; // the field the curve's coordinates live in
-const L = 2n ** 252n + 27742317777372353535851937790883648493n; // how many points the base point generates
+// --- Ed448 (RFC 8032, section 5.2), on whole numbers.
+
+/** How many bytes a key seed, a public key and a signature take. */
+export const SEED_BYTES = 57;
+export const PUBLIC_KEY_BYTES = 57;
+export const SIGNATURE_BYTES = 114;
+
+const P = 2n ** 448n - 2n ** 224n - 1n; // the field the curve's coordinates live in
+const L = 2n ** 446n - 13818066809895115352007386748515426880336692474882178609894547503885n; // how many points the base point generates
+const D = P - 39081n; // the curve is x^2 + y^2 = 1 + D x^2 y^2, with D = -39081
 
 function mod(x, m = P) {
   const r = x % m;
@@ -254,26 +256,26 @@ function pow(base, exponent) {
 }
 
 const invert = (x) => pow(x, P - 2n);
-const D = mod(-121665n * invert(121666n)); // the curve is -x^2 + y^2 = 1 + D x^2 y^2
-const SQRT_MINUS_1 = pow(2n, (P - 1n) / 4n);
 
-// A point is [X, Y, Z, T] with x = X/Z, y = Y/Z and x*y = T/Z, so that adding needs no
-// division. This one formula (RFC 8032, section 5.1.4) adds any two points of the curve,
-// a point to itself included.
+// A point is [X, Y, Z] with x = X/Z and y = Y/Z, so that adding needs no division. This
+// one formula (RFC 8032, section 5.2.4) adds any two points of the curve, a point to
+// itself included.
 function add(p, q) {
-  const a = (p[1] - p[0]) * (q[1] - q[0]);
-  const b = (p[1] + p[0]) * (q[1] + q[0]);
-  const c = mod(2n * p[3] * q[3] * D);
-  const d = mod(2n * p[2] * q[2]);
-  const e = mod(b - a);
-  const f = d - c;
-  const g = d + c;
-  const h = mod(b + a);
-  return [mod(e * f), mod(g * h), mod(f * g), mod(e * h)];
+  const a = mod(p[2] * q[2]);
+  const b = mod(a * a);
+  const c = mod(p[0] * q[0]);
+  const d = mod(p[1] * q[1]);
+  const e = mod(D * c * d);
+  const f = b - e;
+  const g = b + e;
+  const h = (p[0] + p[1]) * (q[0] + q[1]);
+  return [mod(a * f * (h - c - d)), mod(a * g * (d - c)), mod(f * g)];
 }
 
+const NOTHING = [0n, 1n, 1n]; // the point that adds nothing
+
 function multiply(scalar, point) {
-  let sum = [0n, 1n, 1n, 0n]; // the point that adds nothing
+  let sum = NOTHING;
   let doubled = point;
   for (let s = scalar; s > 0n; s >>= 1n) {
     if (s & 1n) sum = add(sum, doubled);
@@ -282,64 +284,75 @@ function multiply(scalar, point) {
   return sum;
 }
 
+const negate = (point) => [mod(-point[0]), point[1], point[2]];
+/** True for a point that comes to nothing when taken 4 times: one of the curve's four points of small order. */
+const smallOrder = (point) => {
+  const fourfold = multiply(4n, point);
+  return fourfold[0] === 0n && fourfold[1] === fourfold[2];
+};
+
 /** The x for a y, or null if the curve has no point there. `odd` (0n or 1n) picks one of the two. */
 function recoverX(y, odd) {
-  const xx = mod((y * y - 1n) * invert(D * y * y + 1n));
-  let x = pow(xx, (P + 3n) / 8n);
-  if (mod(x * x - xx) !== 0n) x = mod(x * SQRT_MINUS_1);
+  const xx = mod((y * y - 1n) * invert(D * y * y - 1n));
+  let x = pow(xx, (P + 1n) / 4n);
   if (mod(x * x - xx) !== 0n) return null;
-  return (x & 1n) === odd ? x : mod(-x);
+  if (x === 0n && odd === 1n) return null;
+  if ((x & 1n) !== odd) x = mod(-x);
+  return x;
 }
 
-const BASE_Y = mod(4n * invert(5n));
-const BASE_X = recoverX(BASE_Y, 0n);
-const BASE = [BASE_X, BASE_Y, 1n, mod(BASE_X * BASE_Y)];
+const BASE = [
+  224580040295924300187604334099896036246789641632564134246125461686950415467406032909029192869357953282578032075146446173674602635247710n,
+  298819210078481492676017930443930673437544040154080242095928241372331506189835876003536878655418784733982303233503462500531545062832660n,
+  1n,
+];
 
-/** A point as 32 bytes: y, with the top bit saying whether x is odd. */
+/** A point as 57 bytes: y in the first 56, and in the top bit of the last whether x is odd. */
 function compress(point) {
   const zInverse = invert(point[2]);
   const x = mod(point[0] * zInverse);
   const y = mod(point[1] * zInverse);
-  return bigIntToLE(y | ((x & 1n) << 255n), 32);
+  const out = bigIntToLE(y, 57);
+  out[56] |= Number(x & 1n) << 7;
+  return out;
 }
 
-// The point 32 bytes stand for, or null. OpenSSL, which the node checks signatures with,
-// reads a public key more loosely than RFC 8032 asks: a y of P or more is taken as its
-// remainder, and x = 0 may be marked odd. It is read the same way here.
+// The point 57 bytes stand for, or null. Only the one way of writing a point is read: y
+// below P, and nothing but the sign of x in the last byte. The node asks the same before
+// it hands a signature to OpenSSL (src/keys.js).
 function decompress(bytes) {
-  const n = leToBigInt(bytes);
-  const y = mod(n & ((1n << 255n) - 1n));
-  const x = recoverX(y, n >> 255n);
-  return x === null ? null : [x, y, 1n, mod(x * y)];
-}
-
-/** True for the eight points that come to nothing when taken 8 times. A signature that leans on one proves nothing. */
-function smallOrder(point) {
-  const eightfold = multiply(8n, point);
-  return eightfold[0] === 0n && eightfold[1] === eightfold[2];
+  if (bytes.length !== 57 || (bytes[56] & 0x7f) !== 0) return null;
+  const y = leToBigInt(bytes.subarray(0, 56));
+  if (y >= P) return null;
+  const x = recoverX(y, BigInt(bytes[56] >> 7));
+  return x === null ? null : [x, y, 1n];
 }
 
 /** The secret number and the nonce prefix a seed stands for. */
 function expandSeed(seed) {
-  if (!(seed instanceof Uint8Array) || seed.length !== 32) throw new Error('a key seed is 32 bytes');
-  const hash = sha512(seed);
-  const secret = (leToBigInt(hash.subarray(0, 32)) & ((1n << 254n) - 8n)) | (1n << 254n);
-  return { secret, prefix: hash.subarray(32) };
+  if (!(seed instanceof Uint8Array) || seed.length !== SEED_BYTES) throw new Error(`a key seed is ${SEED_BYTES} bytes`);
+  const hash = shake256(seed, 114);
+  const half = hash.slice(0, 57);
+  half[0] &= 0xfc;
+  half[55] |= 0x80;
+  half[56] = 0;
+  return { secret: leToBigInt(half), prefix: hash.subarray(57) };
 }
 
-const hashToScalar = (...parts) => mod(leToBigInt(sha512(concat(...parts))), L);
+const DOMAIN = Uint8Array.from([...'SigEd448'].map((c) => c.charCodeAt(0)).concat(0, 0)); // plain Ed448, with no context
+const hashToScalar = (...parts) => mod(leToBigInt(shake256(concat(DOMAIN, ...parts), 114)), L);
 
 export function generateSeed() {
   const source = globalThis.crypto;
   if (!source || typeof source.getRandomValues !== 'function') {
     throw new Error('no crypto.getRandomValues here, so no safe way to make a new seed');
   }
-  return source.getRandomValues(new Uint8Array(32));
+  return source.getRandomValues(new Uint8Array(SEED_BYTES));
 }
 
-/** `seed` is 32 bytes, or the same as 64 hex characters. `id` is the account id in hex. */
+/** `seed` is 57 bytes, or the same as 114 hex characters. `id` is the account id in hex. */
 export function keyFromSeed(seed) {
-  const bytes = typeof seed === 'string' ? fromHex(seed, 32) : seed;
+  const bytes = typeof seed === 'string' ? fromHex(seed, SEED_BYTES) : seed;
   const publicKey = compress(multiply(expandSeed(bytes).secret, BASE));
   return { seed: new Uint8Array(bytes), publicKey, id: toHex(sha256(publicKey).subarray(0, 20)) };
 }
@@ -356,23 +369,25 @@ export function sign(key, message) {
   const r = hashToScalar(prefix, message);
   const R = compress(multiply(r, BASE));
   const k = hashToScalar(R, publicKey, message);
-  return concat(R, bigIntToLE(mod(r + k * secret, L), 32));
+  return concat(R, bigIntToLE(mod(r + k * secret, L), 57));
 }
 
 /**
- * True only for a signature the node takes too. Like the node, this asks for the plain
- * equation s*B = R + k*A, with R matching byte for byte, and turns down a public key or
- * an R of small order. Anything malformed is simply not valid.
+ * True only for a signature the node takes too. Like the node, this reads a public key
+ * and an R in their one spelling only, turns down either if it is of small order, asks
+ * for an s below the order of the group, and then that s*B - k*A - R comes to nothing
+ * once it is taken 4 times, which is how OpenSSL checks Ed448. Anything malformed is
+ * simply not valid.
  */
 export function verify(publicKey, message, signature) {
   if (![publicKey, message, signature].every((value) => value instanceof Uint8Array)) return false;
-  if (publicKey.length !== 32 || signature.length !== 64) return false;
+  if (publicKey.length !== PUBLIC_KEY_BYTES || signature.length !== SIGNATURE_BYTES) return false;
   const A = decompress(publicKey);
-  const s = leToBigInt(signature.subarray(32));
-  if (A === null || smallOrder(A) || s >= L) return false;
-  const k = hashToScalar(signature.subarray(0, 32), publicKey, message);
-  const R = add(multiply(s, BASE), multiply(k, [mod(-A[0]), A[1], A[2], mod(-A[3])]));
-  return !smallOrder(R) && toHex(compress(R)) === toHex(signature.subarray(0, 32));
+  const R = decompress(signature.subarray(0, 57));
+  const s = leToBigInt(signature.subarray(57));
+  if (A === null || R === null || smallOrder(A) || smallOrder(R) || s >= L) return false;
+  const k = hashToScalar(signature.subarray(0, 57), publicKey, message);
+  return smallOrder(add(add(multiply(s, BASE), multiply(k, negate(A))), negate(R)));
 }
 
 // --- Addresses: bech32 (BIP 173), so that typos are caught by a checksum.
@@ -501,15 +516,33 @@ class Writer {
     this.parts.push(b);
     return this;
   }
+  /** Bitcoin's CompactSize integer. */
+  varint(n) {
+    if (!Number.isSafeInteger(n) || n < 0) throw new RangeError('varint out of range');
+    if (n < 0xfd) return this.u8(n);
+    if (n <= 0xffff) return this.u8(0xfd).bytes(bigIntToLE(BigInt(n), 2));
+    if (n <= 0xffffffff) return this.u8(0xfe).bytes(bigIntToLE(BigInt(n), 4));
+    return this.u8(0xff).bytes(bigIntToLE(BigInt(n), 8));
+  }
+  varbytes(b) {
+    return this.varint(b.length).bytes(b);
+  }
   done() {
     return concat(...this.parts);
   }
 }
 
+/** A memo as the bytes a transaction carries: none for no memo, otherwise what its hex says. */
+function memoBytes(memo) {
+  if (memo === undefined || memo === null) return new Uint8Array(0);
+  if (typeof memo !== 'string' || memo.length % 2 !== 0 || !/^[0-9a-f]*$/.test(memo)) throw new Error('a memo is written in hex: two characters, 0-9 or a-f, for every byte');
+  return fromHex(memo);
+}
+
 function encodeUnsigned(tx) {
   const code = TYPE_CODES[tx.type];
   if (!code) throw new Error(`unknown transaction type: ${tx.type}`);
-  if (!(tx.publicKey instanceof Uint8Array) || tx.publicKey.length !== 32) throw new Error('public key must be 32 bytes');
+  if (!(tx.publicKey instanceof Uint8Array) || tx.publicKey.length !== PUBLIC_KEY_BYTES) throw new Error(`public key must be ${PUBLIC_KEY_BYTES} bytes`);
   const w = new Writer().u8(code).bytes(tx.publicKey).u64(tx.nonce).u64(tx.born).u128(tx.fee);
   if (tx.type === 'transfer') {
     if (tx.asset !== undefined && tx.asset !== 'hashes') throw new Error('only hashes can be transferred');
@@ -527,22 +560,26 @@ function encodeUnsigned(tx) {
       if (direction < 0) throw new Error(`a step is "halve" or "up", not ${s.direction}`);
       w.u8(param).u8(direction);
     }
-    // A memo, as on a payment into the buyback: one byte says whether it is there, then its 32 bytes.
-    if (tx.memo === undefined || tx.memo === null) w.u8(0);
-    else w.u8(1).bytes(fromHex(tx.memo, 32));
   } else if (tx.type === 'back') {
     w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u128(tx.amount);
   } else if (tx.type === 'buyback') {
-    // The memo is optional: one byte says whether it is there, then its 32 bytes.
     w.u128(tx.amount);
-    if (tx.memo === undefined || tx.memo === null) w.u8(0);
-    else w.u8(1).bytes(fromHex(tx.memo, 32));
   } else {
     const auction = AUCTIONS.indexOf(tx.auction);
     if (auction < 0) throw new Error(`unknown auction: ${tx.auction}`);
     w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u8(auction).u128(tx.stash);
   }
-  return w.done();
+  // The memo comes last in every kind of transaction: its length, then its bytes. No memo is a length of 0.
+  return w.varbytes(memoBytes(tx.memo)).done();
+}
+
+/**
+ * How many bytes the signed transaction with these fields takes. The fee is counted on
+ * this. It does not depend on the fee itself, nor on the nonce or the account's birth
+ * block: each of those takes the same room whatever it is, so they can be left out here.
+ */
+export function txSize(fields) {
+  return encodeUnsigned({ fee: 0n, nonce: 0, born: 0, ...fields, publicKey: new Uint8Array(PUBLIC_KEY_BYTES) }).length + SIGNATURE_BYTES;
 }
 
 /**

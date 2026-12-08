@@ -22,7 +22,10 @@ import {
 import { bech32Encode, bech32Decode, convertBits } from '../src/bech32.js';
 import { merkleRoot, coinbaseBranch, rootFromBranch } from '../src/merkle.js';
 import { buildCoinbase, coinbaseParts, parseCoinbase, encodeHeight } from '../src/coinbase.js';
-import { keyFromSeed, signMessage, verifyMessage, soundPoint, encodeAddress, decodeAddress } from '../src/keys.js';
+import { createHash } from 'node:crypto';
+import { keyFromSeed, generateSeed, seedFromPassphrase, signMessage, verifyMessage, soundPoint, encodeAddress, decodeAddress, SEED_BYTES, PUBLIC_KEY_BYTES, SIGNATURE_BYTES } from '../src/keys.js';
+import { ED448_VECTORS } from '../test-support/ed448-vectors.js';
+import * as reference from '../test-support/ed448-reference.js';
 
 const GENESIS_HASH = '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f';
 const GENESIS_MERKLE = '4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
@@ -153,93 +156,179 @@ test('addresses round trip and reject typos and addresses of other chains', () =
   assert.throws(() => decodeAddress('hash', typo));
 });
 
-test('Ed25519 keys match the RFC 8032 test vector', () => {
-  const key = keyFromSeed(fromHex('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60'));
-  assert.equal(toHex(key.publicKey), 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a');
-  const signature = signMessage(key, Buffer.alloc(0));
+test('Ed448 keys and signatures match the test vectors of RFC 8032, byte for byte', () => {
+  assert.deepEqual([SEED_BYTES, PUBLIC_KEY_BYTES, SIGNATURE_BYTES], [57, 57, 114]);
+  for (const v of ED448_VECTORS) {
+    const key = keyFromSeed(fromHex(v.secret));
+    const message = Buffer.from(v.message, 'hex');
+    assert.equal(toHex(key.publicKey), v.publicKey, v.name);
+    const signature = signMessage(key, message);
+    assert.equal(toHex(signature), v.signature, v.name);
+    assert.ok(verifyMessage(key.publicKey, message, signature), v.name);
+    assert.ok(!verifyMessage(key.publicKey, Buffer.concat([message, Buffer.from('x')]), signature), v.name);
+    // The slow reckoning from the curve's definition comes to the same bytes.
+    assert.equal(toHex(reference.publicKeyOf(fromHex(v.secret))), v.publicKey, v.name);
+    assert.equal(toHex(reference.sign(fromHex(v.secret), message)), v.signature, v.name);
+  }
+  // Signing has no randomness in it: the same key and message give the same signature every time.
+  const key = keyFromSeed(seedFromPassphrase('twice'));
+  assert.equal(toHex(signMessage(key, Buffer.from('m'))), toHex(signMessage(key, Buffer.from('m'))));
+  assert.throws(() => keyFromSeed(Buffer.alloc(32)), /a key seed is 57 bytes/); // a seed of the keys this chain had before
+  assert.throws(() => keyFromSeed(Buffer.alloc(58)), /a key seed is 57 bytes/);
+  assert.equal(generateSeed().length, 57);
+  assert.notEqual(toHex(generateSeed()), toHex(generateSeed()));
+});
+
+test('a passphrase stands for one key: SHAKE256 of its text, exactly as typed', () => {
+  // SHAKE256 itself, against the value its standard gives for "abc".
   assert.equal(
-    toHex(signature),
-    'e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b',
+    createHash('shake256', { outputLength: 64 }).update('abc').digest('hex'),
+    '483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739d5a15bef186a5386c75744c0527e1faa9f8726e462a12a4feb06bd8801e751e4',
   );
-  assert.ok(verifyMessage(key.publicKey, Buffer.alloc(0), signature));
-  assert.ok(!verifyMessage(key.publicKey, Buffer.from('x'), signature));
+  assert.equal(toHex(seedFromPassphrase('abc')), '483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739d5a15bef186a5386c75744c0527e1faa9f8726e462a12a4feb');
+  assert.equal(seedFromPassphrase('abc').length, 57);
+  // Every character counts: a capital, a space at the end, an accent written another way.
+  const seeds = ['correct horse', 'Correct horse', 'correct horse ', ' correct horse', 'correct  horse', 'café', 'café'].map((phrase) => toHex(seedFromPassphrase(phrase)));
+  assert.equal(new Set(seeds).size, seeds.length);
+  assert.equal(toHex(seedFromPassphrase('café')), createHash('shake256', { outputLength: 57 }).update(Buffer.from([0x63, 0x61, 0x66, 0xc3, 0xa9])).digest('hex')); // as UTF-8
+  assert.throws(() => seedFromPassphrase(''), /type a passphrase/);
+  assert.throws(() => seedFromPassphrase(undefined), /type a passphrase/);
+  // The key, and so the address, follows from the passphrase alone.
+  const a = keyFromSeed(seedFromPassphrase('correct horse'));
+  const b = keyFromSeed(seedFromPassphrase('correct horse'));
+  assert.equal(toHex(a.publicKey), toHex(b.publicKey));
+  assert.equal(toHex(a.id), toHex(sha256(a.publicKey).subarray(0, 20))); // an address is still the first 20 bytes of SHA-256 of the public key
+  assert.equal(toHex(a.publicKey), toHex(reference.publicKeyOf(seedFromPassphrase('correct horse'))));
 });
 
 test('the edges of a signature are settled here, not by whichever library checks it', () => {
-  // The curve, worked out here from its definition, to check the list in keys.js against.
-  const P = 2n ** 255n - 19n;
-  const L = 2n ** 252n + 27742317777372353535851937790883648493n;
-  const mod = (x) => ((x % P) + P) % P;
-  const power = (base, exponent) => {
-    let result = 1n;
-    for (let b = mod(base), e = exponent; e > 0n; e >>= 1n, b = (b * b) % P) if (e & 1n) result = (result * b) % P;
-    return result;
-  };
-  const inverse = (x) => power(x, P - 2n);
-  const D = mod(-121665n * inverse(121666n));
-  const add = ([x1, y1], [x2, y2]) => {
-    const k = mod(D * x1 * x2 * y1 * y2);
-    return [mod((x1 * y2 + x2 * y1) * inverse(1n + k)), mod((y1 * y2 + x1 * x2) * inverse(1n - k))];
-  };
-  const times = (n, point) => {
-    let result = [0n, 1n];
-    for (let i = 0; i < n; i++) result = add(result, point);
-    return result;
-  };
-  /** The point 32 bytes stand for, or null when they stand for none. */
-  const decode = (bytes) => {
+  const { P, L, NOTHING, ORDER_TWO, ORDER_FOUR, ORDER_FOUR_TOO, BASE, encode, decode, times, same, onCurve, toLE, fromLE } = reference;
+  // The curve as the reference has it is the curve: its base point is on it and comes back to nothing after L steps.
+  assert.ok(onCurve(BASE));
+  assert.ok(same(times(L, BASE), NOTHING));
+  assert.ok(!same(times(L - 1n, BASE), NOTHING));
+  const marked = (bytes) => {
     const copy = Buffer.from(bytes);
-    const sign = BigInt(copy[31] >> 7);
-    copy[31] &= 0x7f;
-    const y = mod(BigInt(`0x${Buffer.from(copy).reverse().toString('hex')}`));
-    const x2 = mod((y * y - 1n) * inverse(D * y * y + 1n));
-    let x = power(x2, (P + 3n) / 8n);
-    if (mod(x * x - x2) !== 0n) x = mod(x * power(2n, (P - 1n) / 4n));
-    if (mod(x * x - x2) !== 0n) return null;
-    return [(x & 1n) === sign ? x : mod(-x), y];
-  };
-  const encode = (n) => Buffer.from(n.toString(16).padStart(64, '0'), 'hex').reverse();
-  const signed = (bytes) => {
-    const copy = Buffer.from(bytes);
-    copy[31] |= 0x80;
+    copy[56] |= 0x80;
     return copy;
   };
 
-  // Every way of writing a point of small order is refused: there are eight such points,
-  // each with both signs and, for the smallest numbers, a second spelling above the prime.
+  // Every way of writing a point of small order is refused. There are four such points:
+  // the one that adds nothing, one of order two and two of order four. Each can be written
+  // with either sign of x, and with its number spelled above the prime as well.
   const small = new Set();
-  const spellings = [0n, 1n, P - 1n, P, P + 1n, 0x05fc536d880238b13933c6d305acdfd5f098eff289f4c345b027b2c28f95e826n, 0x7a03ac9277fdc74ec6cc392cfa53202a0f67100d760b3cba4fd84d3d706a17c7n];
+  const spellings = [0n, 1n, P - 1n, P, P + 1n, 2n * P - 1n, 2n * P, 2n * P + 1n];
   for (const y of spellings) {
-    for (const bytes of [encode(y), signed(encode(y))]) {
+    for (const bytes of [toLE(y, 57), marked(toLE(y, 57))]) {
       assert.equal(soundPoint(bytes), false, bytes.toString('hex'));
-      const point = decode(bytes);
-      assert.deepEqual(times(8, point), [0n, 1n], `${bytes.toString('hex')} is of small order`);
+      const point = decode(bytes, { lenient: true });
+      assert.ok(same(times(4n, point), NOTHING), `${bytes.toString('hex')} is of small order`);
       small.add(point.join());
     }
   }
-  assert.equal(small.size, 8);
+  assert.deepEqual([...small].sort(), [NOTHING, ORDER_TWO, ORDER_FOUR, ORDER_FOUR_TOO].map((point) => point.join()).sort());
+  // And the curve has no other: a point is of small order only if four times it is nothing.
+  for (const point of [ORDER_TWO, ORDER_FOUR, ORDER_FOUR_TOO]) assert.equal(soundPoint(encode(point)), false);
 
   // A point written with a number at or above the prime is refused even when it is an ordinary point.
   let unusual = null;
-  for (let y = 2n; y < 19n && !unusual; y++) if (decode(encode(y)) && times(8, decode(encode(y))).join() !== '0,1') unusual = y;
+  for (let y = 2n; y < 200n && unusual === null; y++) {
+    const point = decode(toLE(y, 57));
+    if (point && !same(times(4n, point), NOTHING)) unusual = y;
+  }
   assert.notEqual(unusual, null);
-  assert.equal(soundPoint(encode(unusual)), true); // written properly it is fine
-  assert.equal(soundPoint(encode(unusual + P)), false); // the same point, spelled the other way
+  assert.equal(soundPoint(toLE(unusual, 57)), true); // written properly it is fine
+  assert.equal(soundPoint(toLE(unusual + P, 57)), false); // the same point, spelled the other way
+  assert.equal(soundPoint(marked(toLE(unusual + P, 57))), false);
+  // The last byte holds the sign of x and nothing else: any other bit in it is not a spelling of any point.
+  for (const bit of [0x01, 0x02, 0x10, 0x40, 0x7f]) {
+    const bent = toLE(unusual, 57);
+    bent[56] |= bit;
+    assert.equal(soundPoint(bent), false, `bit ${bit}`);
+  }
+  assert.equal(soundPoint(Buffer.alloc(56, 2)), false); // too short
+  assert.equal(soundPoint(Buffer.alloc(58, 2)), false); // too long
+  assert.equal(soundPoint(Buffer.alloc(57, 0xff)), false);
 
   // Honest keys and signatures are untouched, and s plus the size of the group is not taken.
   for (let i = 0; i < 20; i++) {
-    const key = keyFromSeed(sha256(Buffer.from(`edge ${i}`)));
+    const key = keyFromSeed(seedFromPassphrase(`edge ${i}`));
     const message = Buffer.from(`message ${i}`);
     const signature = signMessage(key, message);
     assert.equal(soundPoint(key.publicKey), true);
-    assert.equal(soundPoint(signature.subarray(0, 32)), true);
+    assert.equal(soundPoint(signature.subarray(0, 57)), true);
     assert.equal(verifyMessage(key.publicKey, message, signature), true);
-    const s = BigInt(`0x${Buffer.from(signature.subarray(32)).reverse().toString('hex')}`);
-    const stretched = Buffer.concat([signature.subarray(0, 32), encode(s + L)]);
-    if (s + L < 2n ** 256n) assert.equal(verifyMessage(key.publicKey, message, stretched), false);
-    assert.equal(verifyMessage(signed(encode(1n)), message, signature), false);
-    assert.equal(verifyMessage(key.publicKey, message, Buffer.concat([encode(1n), signature.subarray(32)])), false);
+    const s = fromLE(signature.subarray(57));
+    assert.ok(s < L);
+    const stretched = Buffer.concat([signature.subarray(0, 57), toLE(s + L, 57)]);
+    assert.equal(verifyMessage(key.publicKey, message, stretched), false);
+    assert.equal(verifyMessage(key.publicKey, message, Buffer.concat([signature.subarray(0, 57), toLE(L, 57)])), false);
+    // Any bit set in the last byte of the key, of R or of s is another spelling, and refused.
+    for (const at of [56, 113]) {
+      const bent = Buffer.from(signature);
+      bent[at] |= 0x40;
+      assert.equal(verifyMessage(key.publicKey, message, bent), false, `byte ${at}`);
+    }
+    const bentKey = Buffer.from(key.publicKey);
+    bentKey[56] |= 0x01;
+    assert.equal(verifyMessage(bentKey, message, signature), false);
+    // A key or an R of small order is refused whatever the rest of the signature says.
+    assert.equal(verifyMessage(marked(toLE(1n, 57)), message, signature), false);
+    assert.equal(verifyMessage(toLE(0n, 57), message, signature), false);
+    assert.equal(verifyMessage(key.publicKey, message, Buffer.concat([toLE(1n, 57), signature.subarray(57)])), false);
+    // Wrong lengths are no signature at all.
+    assert.equal(verifyMessage(key.publicKey, message, signature.subarray(0, 113)), false);
+    assert.equal(verifyMessage(key.publicKey, message, Buffer.concat([signature, Buffer.alloc(1)])), false);
+    assert.equal(verifyMessage(key.publicKey.subarray(0, 56), message, signature), false);
+    assert.equal(verifyMessage(Buffer.alloc(32, 1), message, Buffer.alloc(64, 1)), false); // the sizes of the keys this chain had before
   }
+
+  // With a key of small order a signature can be made without any secret: R = s*B "signs"
+  // every message for which the hash happens to come out right. Refused here before the equation is looked at.
+  for (const point of [NOTHING, ORDER_TWO, ORDER_FOUR, ORDER_FOUR_TOO]) {
+    const s = 123456789n;
+    const forged = Buffer.concat([encode(times(s, BASE)), toLE(s, 57)]);
+    assert.equal(verifyMessage(encode(point), Buffer.from('anything'), forged), false);
+  }
+});
+
+test('a signature holds up to a point of small order: one rule, the same in every implementation', () => {
+  // The equation of a signature is s*B = R + k*A. A key or an R with a point of small order
+  // added to it cannot be made by signing honestly, but it is a sound point, and whether
+  // such a signature counts has to have one answer on every node. The answer is yes: both
+  // sides are multiplied by four before they are compared, which is how OpenSSL checks
+  // Ed448, and the site's library does the same (see web.test.js).
+  const { NOTHING, ORDER_TWO, ORDER_FOUR, ORDER_FOUR_TOO, signWithParts, holds, sides, challenge, times, same } = reference;
+  const seed = seedFromPassphrase('small parts');
+  const honest = signWithParts(seed, Buffer.from('a message'));
+  assert.equal(toHex(honest.signature), toHex(signMessage(keyFromSeed(seed), Buffer.from('a message'))));
+  assert.equal(holds(honest.publicKey, Buffer.from('a message'), honest.signature, { exact: true }), true);
+  let apart = 0;
+  for (const [name, part] of [['order two', ORDER_TWO], ['order four', ORDER_FOUR], ['order four, the other one', ORDER_FOUR_TOO]]) {
+    for (const where of ['keyPart', 'rPart']) {
+      for (let i = 0; i < 2; i++) {
+        const message = Buffer.from(`message ${i}`);
+        const { publicKey, signature } = signWithParts(seed, message, { [where]: part });
+        const label = `${where}, ${name}, message ${i}`;
+        assert.equal(soundPoint(publicKey), true, label);
+        assert.equal(soundPoint(signature.subarray(0, 57)), true, label);
+        // As the equation stands it holds only when the added point happens to drop out:
+        // never for one added to R, and for one added to the key when the hash is a multiple of its order.
+        const k = challenge(signature.subarray(0, 57), publicKey, message);
+        const dropsOut = where === 'keyPart' && same(times(k % 4n, part), NOTHING);
+        const { left, right } = sides(publicKey, message, signature);
+        assert.equal(same(left, right), dropsOut, label);
+        if (!dropsOut) apart += 1;
+        assert.equal(same(times(4n, left), times(4n, right)), true, label); // up to a point of small order it always holds
+        assert.equal(verifyMessage(publicKey, message, signature), true, label); // and that is the rule
+        // It is still a signature of this message under this key and no other.
+        assert.equal(verifyMessage(publicKey, Buffer.from('another message'), signature), false, label);
+        assert.equal(verifyMessage(honest.publicKey, message, signature), where === 'rPart', label); // the key without the added point is another key
+      }
+    }
+  }
+  assert.ok(apart >= 8, `only ${apart} of the 12 cases told the two readings of the equation apart`);
+  void holds;
 });
 
 test('a merkle branch rebuilds the same root as the full tree', () => {

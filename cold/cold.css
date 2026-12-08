@@ -225,9 +225,24 @@ button:disabled {
 .does {
   font-size: 17px;
   font-weight: 600;
+  white-space: pre-wrap; /* a memo's spaces are shown as they are signed */
   overflow-wrap: anywhere;
   padding-left: 12px;
   border-left: 3px solid var(--hash);
+}
+
+/* A memo too long for its line, all of it. */
+.memo {
+  margin: 0 0 0 15px;
+  max-height: 260px;
+  overflow: auto;
+  font: 14px/1.45 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 13px;
 }
 
 .fact {

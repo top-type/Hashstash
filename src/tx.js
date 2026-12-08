@@ -3,15 +3,17 @@
 //
 //   transfer  send hashes to an address (stash cannot be transferred)
 //   propose   enter a proposal into the competition: raise amount, stash to mint, an
-//             instruction, and the hashes the proposer backs it with. It can carry a memo
+//             instruction, and the hashes the proposer backs it with
 //   back      put more hashes behind a competing proposal
 //   bid       commit to buy stash in the mint or non-mint auction of the proposal
 //             under consideration
 //   offer     offer stash for sale in one of those two auctions
-//   buyback       pay hashes straight into the buyback. It can carry a memo too
+//   buyback   pay hashes straight into the buyback
 //
-// A memo is 32 bytes of the sender's choosing, which the chain records and never reads: a
-// few words, or the hash of a text kept somewhere else.
+// Any of them can carry a memo: bytes of the sender's choosing, as many as fit in a block,
+// which the chain records and never reads. A few words, the hash of a text kept somewhere
+// else, a key to fall back on. A transaction pays for its length (see feePerByte in
+// consensus.js), so a long memo costs what it takes up.
 //
 // An instruction pays the raised hashes to addresses and/or burns them, and may also
 // carry steps that halve a governed parameter or raise it by half (see STEP_PARAMS).
@@ -26,28 +28,34 @@
 //
 // All amounts are whole numbers below 2^128.
 import { Writer, Reader, sha256d, toHex, fromHex } from './util.js';
-import { accountId, signMessage, verifyMessage } from './keys.js';
+import { accountId, signMessage, verifyMessage, PUBLIC_KEY_BYTES, SIGNATURE_BYTES } from './keys.js';
 
 export const AUCTIONS = ['mint', 'nonmint'];
 /** Parameters a proposal may halve or raise by half. */
 export const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize'];
 export const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
-export const MAX_TX_BYTES = 4096;
 /**
  * The shortest a transaction can be: a payment into the buyback without a memo. One byte of
- * type, 32 of public key, 8 of nonce, 8 for the account's birth block, 16 of fee, 16 of
- * amount, one byte saying there is no memo, and 64 of signature.
+ * type, 57 of public key, 8 of nonce, 8 for the account's birth block, 16 of fee, 16 of
+ * amount, one byte saying the memo is empty, and 114 of signature.
  */
-export const MIN_TX_BYTES = 146;
+export const MIN_TX_BYTES = 221;
 
 const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, buyback: 6 };
 const TYPE_NAMES = Object.fromEntries(Object.entries(TYPE_CODES).map(([name, code]) => [code, name]));
 const SIGNING_DOMAIN = Buffer.from('hashstash-tx:');
 
+/** A memo as the bytes a transaction carries: none for no memo, otherwise what its hex says. */
+function memoBytes(memo) {
+  if (memo === undefined || memo === null) return Buffer.alloc(0);
+  if (typeof memo !== 'string' || memo.length % 2 !== 0 || !/^[0-9a-f]*$/.test(memo)) throw new Error('a memo is written in hex: two characters, 0-9 or a-f, for every byte');
+  return Buffer.from(memo, 'hex');
+}
+
 function encodeUnsigned(tx) {
   const code = TYPE_CODES[tx.type];
   if (!code) throw new Error(`unknown transaction type: ${tx.type}`);
-  if (!Buffer.isBuffer(tx.publicKey) || tx.publicKey.length !== 32) throw new Error('public key must be 32 bytes');
+  if (!Buffer.isBuffer(tx.publicKey) || tx.publicKey.length !== PUBLIC_KEY_BYTES) throw new Error(`public key must be ${PUBLIC_KEY_BYTES} bytes`);
   const w = new Writer().u8(code).bytes(tx.publicKey).u64(tx.nonce).u64(tx.born).u128(tx.fee);
   if (tx.type === 'transfer') {
     if (tx.asset !== undefined && tx.asset !== 'hashes') throw new Error('only hashes can be transferred');
@@ -65,31 +73,38 @@ function encodeUnsigned(tx) {
       if (direction < 0) throw new Error(`a step is "halve" or "up", not ${s.direction}`);
       w.u8(param).u8(direction);
     }
-    // A memo, as on a payment into the buyback: one byte says whether it is there, then its 32 bytes.
-    if (tx.memo === undefined || tx.memo === null) w.u8(0);
-    else w.u8(1).bytes(fromHex(tx.memo, 32));
   } else if (tx.type === 'back') {
     w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u128(tx.amount);
   } else if (tx.type === 'buyback') {
-    // The memo is optional: one byte says whether it is there, then its 32 bytes.
     w.u128(tx.amount);
-    if (tx.memo === undefined || tx.memo === null) w.u8(0);
-    else w.u8(1).bytes(fromHex(tx.memo, 32));
   } else {
     const auction = AUCTIONS.indexOf(tx.auction);
     if (auction < 0) throw new Error(`unknown auction: ${tx.auction}`);
     w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u8(auction).u128(tx.stash);
   }
-  return w.done();
+  // The memo comes last in every kind of transaction: its length, then its bytes. No memo is a length of 0.
+  return w.varbytes(memoBytes(tx.memo)).done();
 }
 
-/** Parses raw transaction bytes. Throws on anything malformed. Does not check the signature. */
+/**
+ * How many bytes the signed transaction with these fields takes. The fee is counted on
+ * this. It does not depend on the fee itself, nor on the nonce or the account's birth
+ * block: each of those takes the same room whatever it is, so they can be left out here.
+ */
+export function txSize(fields) {
+  return encodeUnsigned({ fee: 0n, nonce: 0, born: 0, ...fields, publicKey: Buffer.alloc(PUBLIC_KEY_BYTES) }).length + SIGNATURE_BYTES;
+}
+
+/**
+ * Parses raw transaction bytes. Throws on anything malformed. Does not check the
+ * signature, and sets no limit of its own on the length: whoever hands the bytes over
+ * (a block, another node, the API) has one.
+ */
 export function decodeTx(raw) {
-  if (raw.length > MAX_TX_BYTES) throw new Error('transaction too large');
   const r = new Reader(raw);
   const type = TYPE_NAMES[r.u8()];
   if (!type) throw new Error('unknown transaction type');
-  const tx = { type, publicKey: r.bytes(32), nonce: r.u64(), born: r.u64(), fee: r.u128() };
+  const tx = { type, publicKey: r.bytes(PUBLIC_KEY_BYTES), nonce: r.u64(), born: r.u64(), fee: r.u128() };
   if (type === 'transfer') {
     tx.to = toHex(r.bytes(20));
     tx.amount = r.u128();
@@ -109,18 +124,12 @@ export function decodeTx(raw) {
       if (param >= STEP_PARAMS.length || direction >= STEP_DIRECTIONS.length) throw new Error('unknown parameter step');
       tx.steps.push({ param: STEP_PARAMS[param], direction: STEP_DIRECTIONS[direction] });
     }
-    const hasMemo = r.u8();
-    if (hasMemo > 1) throw new Error('a memo is either there or not');
-    tx.memo = hasMemo === 1 ? toHex(r.bytes(32)) : null;
   } else if (type === 'back') {
     tx.proposal = r.u32();
     tx.key = toHex(r.bytes(32));
     tx.amount = r.u128();
   } else if (type === 'buyback') {
     tx.amount = r.u128();
-    const hasMemo = r.u8();
-    if (hasMemo > 1) throw new Error('a memo is either there or not');
-    tx.memo = hasMemo === 1 ? toHex(r.bytes(32)) : null;
   } else {
     tx.proposal = r.u32();
     tx.key = toHex(r.bytes(32));
@@ -129,10 +138,13 @@ export function decodeTx(raw) {
     tx.auction = AUCTIONS[auction];
     tx.stash = r.u128();
   }
-  tx.signature = r.bytes(64);
+  const memo = r.varbytes();
+  tx.memo = memo.length > 0 ? toHex(memo) : null;
+  tx.signature = r.bytes(SIGNATURE_BYTES);
   r.end();
   tx.sender = toHex(accountId(tx.publicKey));
   tx.raw = Buffer.from(raw);
+  tx.size = raw.length; // what its fee is counted on
   tx.id = sha256d(raw);
   return tx;
 }
@@ -158,7 +170,7 @@ export function signTx(fields, key, chainId) {
 export function verifyTx(tx, chainId) {
   const tag = toHex(chainId);
   if (tx.verifiedFor === tag) return true;
-  const unsigned = tx.raw.subarray(0, tx.raw.length - 64);
+  const unsigned = tx.raw.subarray(0, tx.raw.length - SIGNATURE_BYTES);
   if (!verifyMessage(tx.publicKey, signingMessage(chainId, unsigned), tx.signature)) return false;
   tx.verifiedFor = tag;
   return true;

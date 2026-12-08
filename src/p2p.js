@@ -31,7 +31,6 @@ import { toHex } from './util.js';
 import { hashHeader } from './pow.js';
 import { BlockError } from './chain.js';
 import { TxError } from './consensus.js';
-import { MAX_TX_BYTES } from './tx.js';
 import { MAX_BLOCK_BYTES } from './block.js';
 
 const MAGIC = Buffer.from('BHP1');
@@ -338,7 +337,8 @@ export class PeerNetwork extends EventEmitter {
       case TIP:
         return 80;
       case TX:
-        return MAX_TX_BYTES;
+        // A transaction that could not fit in a block is not worth reading.
+        return this.chain.blockBytes();
       case PING:
       case PONG:
         return 8;

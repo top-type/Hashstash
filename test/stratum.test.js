@@ -13,14 +13,15 @@ import { parseCoinbase } from '../src/coinbase.js';
 import { hashHeader, meetsTarget, difficulty, shareTarget, displayHash, DIFF1_TARGET, work, bitsToTarget, parentLink } from '../src/pow.js';
 import { audit } from '../src/consensus.js';
 import { signTx } from '../src/tx.js';
-import { keyFromSeed, encodeAddress } from '../src/keys.js';
+import { keyFromSeed, seedFromPassphrase, encodeAddress } from '../src/keys.js';
 import { sha256, toHex, fromHex } from '../src/util.js';
 
-const EASY = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, stabilityWindow: 2, rentDivisor: 0 });
+// 256 hashes a block. No rent, and no minimum fee: that is so much a byte, and a transfer would cost a whole block here.
+const EASY = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, stabilityWindow: 2, rentDivisor: 0, minFee: 0n });
 // Blocks need ~65 thousand hashes, shares only ~64: lets a test tell shares and blocks apart.
 const MEDIUM = scaled({ initialBits: 0x1f00ffff, targetSpacing: 60, asertHalflife: 600, rentDivisor: 0 });
 const LOW_SHARE_DIFFICULTY = Number(DIFF1_TARGET) / 2 ** 250;
-const key = (name) => keyFromSeed(sha256(Buffer.from(`seed:${name}`)));
+const key = (name) => keyFromSeed(seedFromPassphrase(`seed:${name}`));
 const address = (name, params = EASY) => encodeAddress(params.hrp, key(name).id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

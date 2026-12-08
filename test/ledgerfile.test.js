@@ -12,16 +12,18 @@ import { mineBlock } from '../src/mining.js';
 import { parseBlock } from '../src/block.js';
 import { audit, digest } from '../src/consensus.js';
 import { signTx } from '../src/tx.js';
-import { keyFromSeed } from '../src/keys.js';
+import { keyFromSeed, seedFromPassphrase } from '../src/keys.js';
 import { sha256, toHex } from '../src/util.js';
 import { LEDGER_EVERY, ledgerHeights, ledgerText, ledgerFromText, toPlain, fromPlain } from '../src/ledgerfile.js';
 
-// 256 hashes a block, rent of 4 per account per block, a fee of 2. A proposal is taken up
+// 256 hashes a block, rent of 4 per account per block, and every transaction pays a fee of 2
+// (no minimum: that is so much a byte, too much for blocks this small). A proposal is taken up
 // after leading for 3 block times and its outcome has to hold for 40, so that proposals
 // stay open long enough to be in a ledger that is written to disk.
-const PARAMS = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, leadPeriod: 3, stabilityWindow: 40, rentDivisor: 64, minFee: 2n });
+const PARAMS = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, leadPeriod: 3, stabilityWindow: 40, rentDivisor: 64, minFee: 0n });
+const FEE = 2n;
 const FAR = () => PARAMS.genesisTime + 100_000_000; // no block is "from the future"
-const key = (name) => keyFromSeed(sha256(Buffer.from(`seed:${name}`)));
+const key = (name) => keyFromSeed(seedFromPassphrase(`seed:${name}`));
 const id = (name) => toHex(key(name).id);
 
 const open = (dataDir, lines = []) => new Chain({ params: PARAMS, clock: FAR, dataDir, log: (line) => lines.push(line) });
@@ -32,7 +34,7 @@ function mine(chain, name) {
 }
 function send(chain, name, fields) {
   const account = chain.pendingState().account(id(name));
-  return chain.addTx(signTx({ fee: chain.minimums().fee, nonce: account.nonce, born: account.born, ...fields }, key(name), chain.chainId));
+  return chain.addTx(signTx({ fee: FEE, nonce: account.nonce, born: account.born, ...fields }, key(name), chain.chainId));
 }
 
 /**
@@ -62,7 +64,7 @@ function step(chain) {
     send(chain, 'alice', { type: 'transfer', to: id('erin'), amount: 11n });
     // Owen keeps 3 hashes: not enough for the next block's rent. He holds stash, so his account stays and owes.
     const owen = chain.state.account(id('owen'));
-    send(chain, 'owen', { type: 'transfer', to: id('dave'), amount: owen.hashes - chain.rent() - chain.minimums().fee - 3n });
+    send(chain, 'owen', { type: 'transfer', to: id('dave'), amount: owen.hashes - chain.rent() - FEE - 3n });
   }
   if (h === 100) {
     send(chain, 'carol', { type: 'propose', raise: 40n, mint: 20n, burn: 40n, payments: [], steps: [], backing: 25n });

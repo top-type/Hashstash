@@ -15,7 +15,7 @@ import { getParams } from '../src/params.js';
 import { startNode } from '../src/node.js';
 import { StratumMiner } from '../src/miner.js';
 import { keyFromSeed, generateSeed, encodeAddress } from '../src/keys.js';
-import { signTx } from '../src/tx.js';
+import { signTx, txSize } from '../src/tx.js';
 import { exa, human, toHex } from '../src/util.js';
 import { targetToBits, bitsToTarget, work, hashHeader } from '../src/pow.js';
 import { audit, rentPerBlock } from '../src/consensus.js';
@@ -51,7 +51,7 @@ const params = getParams({
   leadPeriod: 3,
   stabilityWindow: 4,
   rentDivisor: 2000, // every account pays 1/2000 of the block reward per block
-  minFee: BigInt(Math.max(Math.round((hashrate * 0.4) / 10_000), 1)), // and a transaction at least about 1/10,000 of the first block's reward
+  minFee: BigInt(Math.max(Math.round((hashrate * 0.4) / 2_410_000), 1)), // and a transaction pays at least this for each of its bytes: a plain transfer, 241 bytes, about 1/10,000 of the first block's reward
   startDifficulty: 0.0001,
 });
 
@@ -75,16 +75,20 @@ async function until(condition, what) {
   }
 }
 
-/** Signs a transaction, posts it to the node's HTTP API and waits for it to be mined. */
+/** Signs a transaction, posts it to the node's HTTP API and waits for it to be mined. Returns its length in bytes and the fee it paid. */
 async function transact(name, fields) {
   const person = people[name];
   const account = chain.pendingState().account(person.id);
-  // The minimum fee. A transaction also names the block its account was created in.
-  const raw = signTx({ fee: chain.minimums().fee, nonce: account.nonce, born: account.born, ...fields }, person.key, chain.chainId);
+  // A transaction names the block its account was created in, and pays for its length: here the least the chain takes for each byte.
+  const named = { nonce: account.nonce, born: account.born, ...fields };
+  const size = txSize(named);
+  const fee = chain.minimums().feePerByte * BigInt(size);
+  const raw = signTx({ ...named, fee }, person.key, chain.chainId);
   const response = await fetch(`${api}/tx`, { method: 'POST', body: JSON.stringify({ hex: toHex(raw) }) });
   const body = await response.json();
   if (!response.ok) throw new Error(`${name}'s transaction was refused: ${body.error}`);
   await until(() => !chain.mempool.some((entry) => entry.idHex === body.id), 'the transaction to be mined');
+  return { size, fee };
 }
 
 function table(names) {
@@ -127,15 +131,19 @@ try {
   await miner.connect();
   await until(() => chain.tip.height >= 4, 'the first blocks');
   say('   Alice sends 30% of her hashes to Bob.');
-  await transact('Alice', { type: 'transfer', to: people.Bob.id, amount: (balance('Alice').hashes * 3n) / 10n });
+  const plain = await transact('Alice', { type: 'transfer', to: people.Bob.id, amount: (balance('Alice').hashes * 3n) / 10n });
+  say(`   The fee is paid on the length of a transaction: ${eh(plain.fee)} for the ${plain.size} bytes of this one.`);
   await until(() => chain.tip.height >= 8, 'eight blocks');
 
   say();
   say('2. Stash. Each block credited Alice as much stash as hashes.');
   quiet = true;
   say(`   Stash supply: ${asStash(chain.state.stashSupply)}, all of it hers. Hashes mined: ${eh(chain.state.minted)}.`);
-  await transact('Alice', { type: 'transfer', to: people.Carol.id, amount: (balance('Alice').hashes * 4n) / 10n });
+  const memo = Buffer.from('for Carol, with thanks').toString('hex');
+  const noted = await transact('Alice', { type: 'transfer', to: people.Carol.id, amount: (balance('Alice').hashes * 4n) / 10n, memo });
   say('   Alice also sends hashes to Carol. Being sent hashes gives nobody stash: it comes from mining and from the two auctions.');
+  say(`   She attaches a memo, "for Carol, with thanks". Any transaction can carry one, of any length, and its bytes pay like the rest: ${eh(noted.fee)} for ${noted.size} bytes.`);
+  if (noted.size !== plain.size + memo.length / 2 || noted.fee <= plain.fee) throw new Error('demo check failed: a memo should cost what its bytes cost');
   table(['Alice', 'Bob', 'Carol', 'Dave']);
   if (balance('Bob').stash !== 0n || balance('Carol').stash !== 0n || balance('Alice').stash !== chain.state.stashSupply) {
     throw new Error('demo check failed: only the miner should hold stash');

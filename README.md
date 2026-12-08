@@ -7,10 +7,10 @@ A proof-of-work chain with two currencies, **hashes** to spend and **stash** to 
 - **Stash is the store of value.** A block credits its miner stash on top of the hashes: the same amount of each to begin with. Governance can scale the stash part down or up from there. Apart from mining, new stash exists only when a proposal wins its mint. Stash cannot be transferred: it changes hands only in a proposal's two markets.
 - **Governance decides one proposal at a time**, in the cycle below.
 - **State pays rent.** Every account is charged a little every block, with no exceptions. One that cannot pay is deleted, unless it holds stash: then it stays and owes the rent.
-- **Fees are split between miners and the buyback.** Half of every transaction fee goes to the miner and half to the buyback, to start with. The buyback, which also gets all the rent, buys and burns stash through governance.
+- **Fees are paid by size, and split between miners and the buyback.** A transaction pays for each of its bytes, and can carry a memo of any length a block has room for. Half of every fee goes to the miner and half to the buyback, to start with. The buyback, which also gets all the rent, buys and burns stash through governance.
 - **Every block commits to the ledger state** with a Merkle root, so a balance can be proven from a block without replaying the chain.
 - **Nodes form a network.** They pass blocks and transactions to each other, a new node catches up from the others, and all of them follow the branch with the most work.
-- **A node serves the site.** A wallet that signs in the browser, the proposals and their two markets, an explorer, and what to put in a miner. See [The site](#the-site).
+- **A node serves the site.** A wallet that watches an address and holds no key, the proposals and their two markets, an explorer, and what to put in a miner. Signing is done by the cold signer, a page that works offline. See [The site](#the-site).
 
 This is a first version, written from scratch in Node.js with no dependencies.
 
@@ -29,7 +29,7 @@ This is a first version, written from scratch in Node.js with no dependencies.
 
 The mechanism says tokens; on this chain they are stash.
 
-An instruction can pay the raised hashes to listed addresses (up to 32 of them), burn them, or both. A proposal can also carry a memo: 32 bytes of its proposer's choosing, such as a few words or the hash of a text kept somewhere else. The chain keeps the memo with the proposal and does nothing with it. It can also halve some of the chain's parameters or raise them by half: see [Parameters a proposal can change](#parameters-a-proposal-can-change).
+An instruction can pay the raised hashes to listed addresses (up to 32 of them), burn them, or both. Like any transaction, a proposal can carry a memo: bytes of its proposer's choosing, such as a few words, a whole text, or the hash of one kept somewhere else (see [Fees and memos](#fees-and-memos)). A node shows the memo with the proposal, and the chain does nothing with it. A proposal can also halve some of the chain's parameters or raise them by half: see [Parameters a proposal can change](#parameters-a-proposal-can-change).
 
 **3. The buyback: buy and burn in both markets.** The winning proposal's backing joins the buyback (see [The buyback](#the-buyback)), and none of it is ever returned. The buyback bids in both the mint and the non-mint market. Whichever market settles, the stash the buyback gets there is burned. Its hashes that end up buying nothing are burned as hashes.
 
@@ -67,12 +67,34 @@ Three things to know as a holder:
 
 - Every transaction fee is split between the miner of its block and the buyback: half each to start with. A proposal can move that split (see the next section).
 - All rent goes into the buyback. Miners also keep the block reward.
-- Anyone can pay hashes straight into the buyback: `node src/cli.js buyback <amount>`. The whole amount goes there, where a fee would be split with the miner. The transaction can carry a memo of exactly 32 bytes (`--memo`, as 64 hex characters). The chain records the memo in the block and does nothing with it.
+- Anyone can pay hashes straight into the buyback: `node src/cli.js buyback <amount>`. The whole amount goes there, where a fee would be split with the miner.
 - When a proposal is taken under consideration, its backing is added to the buyback.
 - The buyback is one buyer with one rule. What it buys is burned, and what it does not spend is burned as hashes. It makes no difference which hashes came from the backing and which were there before, and nothing goes back.
 - The buyback then starts again from nothing, for the next proposal.
 
 One effect to know: the bigger the buyback, the bigger its bid in the non-mint market, so the more stash holders have to offer there before a mint can win.
+
+## Fees and memos
+
+- **A fee is paid on the length of a transaction.** The chain names the least a transaction pays for each of its bytes: 0.000125 EH to begin with. A plain transfer is 241 bytes, so it pays at least 0.030125 EH, which was about one US cent of hashing at what rented hashrate cost when the chain began. The amount for a byte does not move with the hashrate, only when a proposal moves it.
+- **Any transaction can carry a memo**: bytes of its sender's choosing. It is part of what is signed, and each of its bytes pays the fee like any other byte of the transaction.
+- **A memo can be as long as a block has room for.** No transaction is too long as such. With blocks of 100,000 bytes a transfer can carry a memo of 99,350 bytes, and a node refuses a longer one with the number that fits.
+- **The chain records a memo and does nothing with it.** It is in the block that carries its transaction, and nowhere in the ledger: no balance, no proposal and no state root depends on it.
+
+On the command line, anything that sends a transaction takes `--memo-text <words>`, `--memo <hex>` or `--memo-file <file>`. On the site, the forms have a memo field: words as typed, or `0x` and hex for bytes. Wherever a memo is shown it stands as words in quotes if its bytes read as words, and as hex if they do not.
+
+How long a transaction is:
+
+| | Bytes |
+|---|---|
+| Payment into the buyback | 221 |
+| Transfer | 241 |
+| Backing a proposal | 257 |
+| Bid, offer | 258 |
+| Proposal | 271, and 36 for each payment line, 2 for each parameter step |
+| Memo | its own length, and 2 more once it is longer than 252 bytes, 4 more once it is longer than 65,535 |
+
+171 of every transaction's bytes are its public key and its signature.
 
 ## Parameters a proposal can change
 
@@ -82,7 +104,7 @@ Nine numbers are only starting values. An instruction can carry steps that move 
 |---|---|---|
 | `stash` | stash a block credits its miner, on top of the block reward in hashes | the smallest amount of stash (10^-18) and up |
 | `rent` | hashes every account pays per block | 1 hash and up |
-| `fee` | minimum fee of a transaction | 1 hash and up |
+| `fee` | minimum fee for each byte of a transaction | 1 hash and up |
 | `backing` | minimum backing of a new proposal | 1 hash and up |
 | `lead` | the lead period: how long a proposal must lead the competition to be taken up, in block times | 1 block time and up |
 | `window` | the stability window: how long a leading outcome must hold to lock in, in block times | 1 block time and up |
@@ -99,7 +121,7 @@ The two kinds of step do not undo each other: half of one and a half is three qu
 - The four amounts have no ceiling of their own. "And up" ends only where the chain can no longer state the number, at 2^128 - 1. The limits that are left on the other numbers each have a reason: a period is at least one block time, the block time has to fit in the header, and the block size has to leave room for a proposal and stay within what nodes pass around.
 - The fee split is a ratio, miners : buyback. It starts at 1 : 1, half each. Raising `miners` by half makes it 3 : 2, three fifths to miners. Halving it makes it 1 : 2, one third. No step sets a side to nothing, but the miner's part is rounded down, so far enough to one side it comes to nothing all the same: halved 55 times, the miners' part of a 0.03 EH fee is less than one hash.
 - The block time is the gap between blocks that the difficulty steers toward. Each block's header states the block time it was mined for (see [What the hardware insists on](#what-the-hardware-insists-on)), so a chain of headers can be checked without the ledger; the ledger then confirms every header stated the right one. The lead period and the stability window are each so many block times, so they get shorter or longer in minutes with it.
-- The block size never falls below what an empty block and one transaction of the largest size need (4,499 bytes), so a proposal can always get into a block and raise it again. Above 32 MB a node refuses a block before looking at it, whatever governance says.
+- The block size never falls below 4,499 bytes. The fullest proposal there can be without a memo, with 32 payment lines and a step on each of the nine numbers, is 1,441 bytes, so a proposal can always get into a block and raise it again. Above 32 MB a node refuses a block before looking at it, whatever governance says.
 
 The starting rent is a guess: there is no way to derive it. This is what corrects it. If dust accounts pile up, the rent is too low; if real holders keep getting deleted, it is too high.
 
@@ -171,21 +193,21 @@ A block's body is matched to its header by the merkle root of its transactions. 
 
 The files in [web](web) are the whole site: no build step and nothing loaded from anywhere else. A node serves them itself, next to its API, so `http://127.0.0.1:8442/` is the site of the node you run.
 
-- **Wallet.** Two ways in: a passphrase, or an address to watch without any key. The key is SHA-256 of the passphrase, exactly as typed, as in the cold signer, so one passphrase opens the same address in both. Anyone who guesses it has the key, so it has to be long and unguessable. It shows the address, its hashes and stash and how long its rent is covered (or what it owes), and sends hashes. Amounts are in exahashes, cut to four digits, with every digit on hover. The rest is behind "More": the balances to the last hash, the rent in full, paying into the buyback, broadcasting a transaction signed elsewhere, and removing the key from the browser. The key is kept in the browser and signs there; the node only ever receives signed transactions. The site asks before it removes a key or puts anything else in its place. A key the command line made is not a passphrase: the site can watch its address, and signing for it stays with the command line.
+- **Wallet.** It watches an address and holds no key. Give it an address, and it shows its hashes and stash and how long its rent is covered (or what it owes). Sending hashes, like everything else that needs a signature, opens a request for the cold signer (see below) and broadcasts what the signer answers. Amounts are in exahashes, cut to four digits, with every digit on hover. The rest is behind "More": the balances to the last hash, the rent in full, paying into the buyback, broadcasting a signed transaction, and no longer watching the address. The node only ever receives signed transactions. The command line keeps a wallet file of its own and signs with that; the site can watch its address too.
 - **Governance.** The proposal under consideration with its two markets, the competition, forms to enter a proposal, back one, bid and offer, and what past proposals decided.
 - **Explorer.** Recent blocks, any block with its transactions, any address, and the transactions waiting for a block.
 - **Mine.** The pool address and username to put in a miner, the difficulty and what a block pays.
 
-The browser side of signing is [web/lib/hashstash.js](web/lib/hashstash.js): SHA-256, SHA-512, Ed25519, addresses and the transaction encoding in plain JavaScript, because a page served over plain http has no access to the browser's own cryptography. The tests require it to produce the same bytes as the node's code for every kind of transaction.
+The signing code is [web/lib/hashstash.js](web/lib/hashstash.js): SHA-256, SHAKE256, Ed448, addresses and the transaction encoding in plain JavaScript, because a page served over plain http has no access to the browser's own cryptography. The cold signer signs with it, and the site uses it for addresses, amounts and the length of what it asks to have signed. The tests require it to produce the same bytes as the node's code for every kind of transaction, and to agree with the node on which signatures count.
 
-### Watch-only mode and the cold signer
+### The cold signer
 
-For hashes and stash that should never have their key on a computer that is online:
+The site signs nothing, so a key is never on a computer that is online unless its owner puts it there:
 
 - **The cold signer** is [web/cold.html](web/cold.html), linked from the site as "cold signer". It is one file with everything inside it, it works with no network, and its own policy forbids it any connection. Save it and open the saved file on a computer that is offline.
-- **The key is a passphrase.** The cold signer's key is SHA-256 of the passphrase's UTF-8 text, exactly as typed: capitals, spaces and every character count. Typing the passphrase shows the address. Nothing is stored; the same passphrase gives the same key every time. Anyone who guesses the passphrase has the key, so it has to be long and unguessable.
-- **Watch only.** Give the site's wallet that address under "Watch only". It then shows the balances like any wallet, and everything it can do (send, pay into the buyback, propose, back, bid, offer) opens a request instead of signing.
-- **Signing.** Paste the request into the cold signer. It shows in words exactly what the transaction does, and signs only a request written for its own address. Paste the signed transaction back into the site, which broadcasts it. "Broadcast", under "More" in the wallet, takes any signed transaction.
+- **The key is a passphrase.** The cold signer's key is SHAKE256 of the passphrase's UTF-8 text, exactly as typed: capitals, spaces and every character count. The first 57 bytes of it are the seed of an Ed448 key. Typing the passphrase shows the address. Nothing is stored; the same passphrase gives the same key every time. Anyone who guesses the passphrase has the key, so it has to be long and unguessable.
+- **The wallet watches.** Give the site's wallet that address. It shows the balances, and everything it can do (send, pay into the buyback, propose, back, bid, offer) opens a request.
+- **Signing.** Paste the request into the cold signer. It shows in words exactly what the transaction does, its memo included and whole, and signs only a request written for its own address. Paste the signed transaction back into the site, which broadcasts it. "Broadcast", under "More" in the wallet, takes any signed transaction.
 
 What travels between the two ([web/lib/offline.js](web/lib/offline.js)):
 
@@ -322,7 +344,7 @@ node src/cli.js offer 1 nonmint --stash 10      # sell 10 stash at this price if
 node src/cli.js proposal 1
 ```
 
-`--price` is hashes per stash. The proposal mints `raise / price` stash if its mint wins. `--pay` and `--burn` together must account for the whole raise. `--pay` can be given up to 32 times. `--memo` attaches 32 bytes to the proposal, written as 64 hex characters, as it does to a payment into the buyback.
+`--price` is hashes per stash. The proposal mints `raise / price` stash if its mint wins. `--pay` and `--burn` together must account for the whole raise. `--pay` can be given up to 32 times. A memo goes on a proposal as on any transaction: `--memo-text`, `--memo` or `--memo-file`.
 
 Rules this version adds where the description above is silent. They live in [src/consensus.js](src/consensus.js):
 
@@ -338,11 +360,13 @@ Rules this version adds where the description above is silent. They live in [src
 - On a tie in backing, the current leader keeps the lead.
 - Outcomes are judged once per block. Rounding always goes against the trader by less than one hash per order and the difference is burned.
 - Backing, bids and offers are signed for one specific proposal, so they can never land on a different one. The command line takes care of this.
-- Whether a signature counts is settled by the chain's own rules where Ed25519 libraries differ: the public key and the signature's point must be written in canonical form, neither may be one of the curve's eight points of small order, and the signature's number must be below the order of the group. Nodes on different builds of Node.js therefore agree on every transaction.
-- A transaction must pay at least the minimum fee, or it is not accepted, and a new proposal needs a minimum backing. The minimum backing is a fraction of the block reward, like the rent. The minimum fee is not: it is an amount of hashes in its own right, 0.03 EH to begin with, which was about one US cent of hashing at what rented hashrate cost when the chain began. It does not move with the hashrate, only when a proposal moves it. Unless you pass `--fee`, the command line pays exactly the minimum fee, and it works that minimum out itself: from its own starting amount and the steps the latest block's ledger totals record, not from what the node says the minimum is. A minimum of more than ten times what the chain started with it does not pay unasked: it says what the fee would be and leaves it to `--fee`.
+- Keys are Ed448 (RFC 8032, with no context): a key's seed and its public key are 57 bytes each, a signature is 114. An address stands for the first 20 bytes of SHA-256 of the public key.
+- Whether a signature counts is settled by the chain's own rules where Ed448 libraries could differ: the public key and the signature's point must be written in canonical form, neither may be one of the curve's four points of small order, and the signature's number must be below the order of the group. What is left is the one equation of RFC 8032, checked with both sides multiplied by four, as OpenSSL does: a key or a signature's point that has a point of small order added to it counts, in the node and in the site's own code alike. Nodes on different builds of Node.js therefore agree on every transaction.
+- A transaction must pay at least the minimum fee for its length, or it is not accepted, and a new proposal needs a minimum backing. The minimum backing is a fraction of the block reward, like the rent. The minimum fee is not: it is an amount of hashes for each byte, 0.000125 EH to begin with (see [Fees and memos](#fees-and-memos)). It does not move with the hashrate, only when a proposal moves it. Unless you pass `--fee`, the command line pays exactly the minimum for the transaction's length, and it works that out itself: from its own starting amount and the steps the latest block's ledger totals record, not from what the node says the minimum is. An amount for a byte of more than ten times what the chain started with it does not pay unasked: it says what the fee would be and leaves it to `--fee`.
 - The command line signs for this chain only. It works out the chain's first block from its own parameters and gives a node on any other chain nothing. It does believe its node about what a proposal says and about which of your transactions are waiting, so point `--api` at a node you run or trust.
 - An amount is typed in exahashes, as digits with a point for decimals: `2`, `0.5`, `0.000001`. A comma is refused and not guessed at: read as setting thousands apart, the one in `0,006` would turn six thousandths into six. A letter after the number is refused as well. So is a word or an option a command does not know.
-- The minimum fee is the same for every transaction, whatever its size: a proposal with 32 payments pays no more than a transfer. Size counts in two other places. No transaction may be longer than 4,096 bytes, and a block takes waiting transactions in the order they arrived until it is full.
+- No transaction is too long as such: one that fits in a block can be sent. A node refuses one that no block has room for, and stops keeping one that no block has room for any more after governance has made blocks smaller. A block takes waiting transactions in the order they arrived, passing over one it has no room left for. A node keeps at most 5,000 transactions waiting, and at most 16 MB of them.
+- A node shows a proposal's memo with the proposal. For the 500 proposals that closed last it keeps the memo at hand; an older one is in the block that carried the proposal.
 - The whole fee of a transaction is split between the miner and the buyback, not only the minimum. If it does not divide evenly, the odd hash goes to the buyback.
 - The stash a block credits is counted on its reward only. The miner's part of the fees is hashes that already existed, and brings no stash.
 - Every governed number moves the same way: a proposal halves it or raises it by half, and cannot name a value. The block a step locks in at still runs on the old number; the next block uses the new one.
@@ -364,10 +388,10 @@ Starting values of the nine numbers proposals can halve or raise by half:
 | | |
 |---|---|
 | Block time | 60 seconds |
-| Block size | at most 100,000 bytes: about 600 transfers a block. That is the room Bitcoin began with, a megabyte per ten minutes, at a block a minute |
+| Block size | at most 100,000 bytes: about 400 transfers a block. That is the room Bitcoin began with, a megabyte per ten minutes, at a block a minute |
 | Stash credited to a block's miner | the whole block reward: as much stash as hashes |
 | Rent per account per block | 1 / 2^30 of a block reward (a year costs about 1/2,000 of one) |
-| Minimum fee per transaction | 0.03 EH, whatever the block reward |
+| Minimum fee for each byte of a transaction | 0.000125 EH, whatever the block reward: 0.030125 EH for a plain transfer |
 | Minimum backing for a new proposal | 1% of a block reward |
 | Lead period (how long the best-backed proposal must lead) | 360 block times: 6 hours |
 | Stability window (shortest the two markets can run) | 360 block times: 6 hours |
@@ -391,7 +415,7 @@ GET  /peers               connected nodes
 GET  /proof/<address>     balances as of the tip (or proof that the address has no account), with the proof
 ```
 
-`/status` includes what the next block credits its miner in hashes and in stash, the rent per block, the fee split, the buyback, the block time and block size in force, how many times each parameter has been raised by half and halved, how many nodes are connected, and whether this node is still catching up. `/account` includes the block the account was created in, which a transaction must name, and how many blocks of rent its hashes cover. `/block` lists the block's transactions with their fields; a buyback transaction shows its `amount` and its `memo` (64 hex characters, or `null`).
+`/status` includes what the next block credits its miner in hashes and in stash, the rent per block, the fee split, the buyback, the block time and block size in force, how many times each parameter has been raised by half and halved, how many nodes are connected, and whether this node is still catching up. `/account` includes the block the account was created in, which a transaction must name, and how many blocks of rent its hashes cover. Its `minimums` are the fee for each byte of a transaction (`feePerByte`) and the backing of a new proposal. `/block` lists the block's transactions with their fields. Each has its `size` in bytes, its `fee`, and its `memo` as hex (or `null`) with `memoBytes`, the memo's length. `/block` and `/proposal` give a memo whole. `/mempool` and `/proposals`, which list many at once, give the first 256 bytes of a longer one, and `memoBytes` still says how long it is. A posted transaction can be as long as a block has room for.
 
 A proposal's status is `competing`, `dropped` (lost the competition, backing returned), `open` (under consideration), or `minted` / `rejected` / `unfilled` (neither market filled) once decided.
 
@@ -411,7 +435,7 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
 | [src/p2p.js](src/p2p.js) | talking to other nodes: handshake, catching up, passing on blocks and transactions |
 | [src/stratum.js](src/stratum.js) | Stratum v1 mining server |
 | [src/coinbase.js](src/coinbase.js), [src/merkle.js](src/merkle.js) | Bitcoin-format coinbase and merkle tree |
-| [src/tx.js](src/tx.js), [src/keys.js](src/keys.js) | transactions, Ed25519 keys, `hash1...` addresses |
+| [src/tx.js](src/tx.js), [src/keys.js](src/keys.js) | transactions, Ed448 keys, `hash1...` addresses |
 | [src/api.js](src/api.js) | HTTP API, and the site's files |
 | [src/cli.js](src/cli.js), [src/commands.js](src/commands.js) | the command line: where it starts, and its commands |
 | [src/miner.js](src/miner.js) | CPU miner that speaks Stratum |
@@ -433,6 +457,6 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
 - The index of blocks is kept in memory, about 2 KB per block: about a gigabyte for a year of one-minute blocks. A start reads every stored block to build it, without running them: that is most of the 0.45 seconds above, and it grows with the chain.
 - The work one block can ask of a node has no ceiling. Every account that runs out of rent in a block, every backer refunded when a proposal is taken up and every order settled when one closes is handled in that block. Measured: about 3 seconds for 100,000 accounts running out at once.
 - Mined by one model of ASIC so far, a Whatsminer rented through a marketplace (see [What the hardware insists on](#what-the-hardware-insists-on)). Other firmware may insist on other things.
-- The wallet file holds its key in plain text, and so does the site's wallet in the browser's storage. The cold signer stores nothing.
+- The command line's wallet file holds its key in plain text. The site holds no key, and the cold signer stores nothing.
 - A transaction cannot be looked up by its id, and an address has no list of its past transactions: the explorer shows them block by block.
 - The site is served over plain http until the server has a domain name and a certificate.

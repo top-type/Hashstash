@@ -441,7 +441,7 @@ export function priceString(p) {
 //
 //   stash      stash a block credits its miner        = block reward / stashDivisor
 //   rent       hashes every account pays per block    = block reward / rentDivisor
-//   fee        smallest fee of a transaction          = minFee, an amount of hashes
+//   fee        smallest fee for a byte of transaction = minFee, an amount of hashes
 //   backing    smallest backing of a new proposal     = block reward / minBackingDivisor
 //   lead       blocks a proposal must lead the competition to be taken up
 //   window     blocks a leading outcome must hold to lock in
@@ -520,8 +520,11 @@ export function rentPerBlock(state, reward, params) {
   return amountOf(state, params, 'rent', reward);
 }
 
-/** Smallest fee a transaction may pay in a block with this reward. */
-export function minimumFee(state, reward, params) {
+/**
+ * Smallest fee a transaction may pay for each of its bytes, in a block with this reward.
+ * A transaction pays for its length, so that a long memo costs what it takes up.
+ */
+export function feePerByte(state, reward, params) {
   return amountOf(state, params, 'fee', reward);
 }
 
@@ -790,8 +793,9 @@ export function applyTx(state, tx, ctx) {
   }
   const account = state.account(tx.sender);
   if (tx.nonce !== account.nonce) throw new TxError(`nonce must be ${account.nonce}`);
-  const floor = minimumFee(state, ctx.reward, ctx.params);
-  if (tx.fee < floor) throw new TxError(`fee is below the minimum of ${exa(floor)} EH`);
+  const perByte = feePerByte(state, ctx.reward, ctx.params);
+  const floor = perByte * BigInt(tx.size);
+  if (tx.fee < floor) throw new TxError(`fee is below the minimum of ${exa(floor)} EH for a transaction of ${tx.size} bytes, at ${exa(perByte)} EH a byte`);
   if (tx.type === 'transfer') applyTransfer(state, tx, account);
   else if (tx.type === 'buyback') applyBuyback(state, tx, account);
   else if (tx.type === 'propose') applyPropose(state, tx, account, ctx);

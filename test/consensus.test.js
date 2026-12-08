@@ -17,7 +17,7 @@ import {
   costOf,
   proceedsOf,
   priceString,
-  minimumFee,
+  feePerByte,
   minimumBacking,
   rentPerBlock,
   stashPerBlock,
@@ -32,8 +32,8 @@ import {
   minersPart,
   TxError,
 } from '../src/consensus.js';
-import { signTx, decodeTx, STEP_PARAMS } from '../src/tx.js';
-import { keyFromSeed } from '../src/keys.js';
+import { signTx, decodeTx, txSize, STEP_PARAMS, MIN_TX_BYTES } from '../src/tx.js';
+import { keyFromSeed, seedFromPassphrase } from '../src/keys.js';
 import { bitsToTarget, work, MAX_BLOCK_TIME } from '../src/pow.js';
 import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from '../src/block.js';
 import { sha256, toHex } from '../src/util.js';
@@ -45,7 +45,8 @@ const REWARD = work(TARGET); // 65537 hashes per block
  * Unless a test says otherwise, a proposal is taken under consideration in the block
  * that creates it (no lead period), so the auction tests can get straight to the
  * auctions, and rent and the minimum fee are off, so balances only move when a test
- * moves them.
+ * moves them. Where a test switches the minimum fee on, a transaction pays exactly that
+ * for its length unless the test names a fee.
  *
  * Stash likewise. On the network every block credits its miner stash. Here only the
  * first `stashBlocks` blocks do (two, unless a test says otherwise), as much stash as
@@ -64,9 +65,11 @@ function world({ stashBlocks = 2, ...overrides } = {}) {
   const queued = {};
   const closed = new Map(); // proposals that have left the ledger, kept as history
   let state = new State();
-  const key = (name) => (keys[name] ??= keyFromSeed(sha256(Buffer.from(`seed:${name}`))));
+  const key = (name) => (keys[name] ??= keyFromSeed(seedFromPassphrase(`seed:${name}`)));
   const id = (name) => toHex(key(name).id);
   const ctx = () => ({ height: state.height + 1, params: paramsAt(state.height + 1), chainId, reward: REWARD });
+  /** The least the next block takes as the fee of a transaction with these fields: so much for each of its bytes. */
+  const least = (fields) => feePerByte(state, REWARD, paramsAt(state.height + 1)) * BigInt(txSize(fields));
   /** The state as the next block's transactions meet it: that block begun, its rent charged. */
   const scratch = () => {
     const s = state.clone();
@@ -79,6 +82,7 @@ function world({ stashBlocks = 2, ...overrides } = {}) {
     id,
     ctx,
     scratch,
+    least,
     get state() {
       return state;
     },
@@ -87,17 +91,17 @@ function world({ stashBlocks = 2, ...overrides } = {}) {
       const account = state.account(id(name));
       const nonce = account.nonce + (queued[name] ?? 0);
       queued[name] = (queued[name] ?? 0) + 1;
-      return decodeTx(signTx({ fee: 0n, nonce, born: account.born, ...fields }, key(name), chainId));
+      return decodeTx(signTx({ fee: least(fields), nonce, born: account.born, ...fields }, key(name), chainId));
     },
     /** A signed transaction with an explicitly chosen nonce. */
     signed(name, fields) {
-      return decodeTx(signTx({ fee: 0n, born: state.account(id(name)).born, ...fields }, key(name), chainId));
+      return decodeTx(signTx({ fee: least(fields), born: state.account(id(name)).born, ...fields }, key(name), chainId));
     },
     /** Asserts that a transaction from `name` would be rejected in the next block. */
     rejects(name, fields, pattern) {
       const s = scratch();
       const account = s.account(id(name));
-      const tx = decodeTx(signTx({ fee: 0n, nonce: account.nonce, born: account.born, ...fields }, key(name), chainId));
+      const tx = decodeTx(signTx({ fee: least(fields), nonce: account.nonce, born: account.born, ...fields }, key(name), chainId));
       const before = digest(s);
       assert.throws(() => applyTx(s, tx, ctx()), (e) => e instanceof TxError && pattern.test(e.message), String(pattern));
       assert.equal(digest(s), before, 'a rejected transaction must not change the state');
@@ -159,15 +163,14 @@ const propose = (w, extra = {}) =>
  */
 function mintWith(w, proposer, steps) {
   const number = w.state.nextProposalId;
-  const fee = () => minimumFee(w.state, REWARD, w.params);
   const terms = { type: 'propose', raise: 1000n, mint: 500n, burn: 1000n, payments: [], steps };
-  w.block([w.tx(proposer, { ...terms, backing: minimumBacking(w.state, REWARD, w.params), fee: fee() })]);
+  w.block([w.tx(proposer, { ...terms, backing: minimumBacking(w.state, REWARD, w.params) })]);
   while (w.state.active?.id !== number) w.block(); // it leads, then is taken up
   // Holders offer more into non-mint than the buyback bids for there, and carol covers the mint.
   const p = w.state.active;
   w.block([
-    w.tx('alice', { type: 'offer', proposal: number, key: p.key, auction: 'nonmint', stash: p.buybackStash + 1n, fee: fee() }),
-    w.tx('carol', { type: 'bid', proposal: number, key: p.key, auction: 'mint', stash: 500n, fee: fee() }),
+    w.tx('alice', { type: 'offer', proposal: number, key: p.key, auction: 'nonmint', stash: p.buybackStash + 1n }),
+    w.tx('carol', { type: 'bid', proposal: number, key: p.key, auction: 'mint', stash: 500n }),
   ]);
   assert.equal(w.state.active.leader, 'mint');
   while (w.state.active?.id === number) w.block();
@@ -335,7 +338,7 @@ test('transfers move hashes, their fees are split between the miner and the buyb
   w.rejects('dave', { type: 'transfer', to: w.id('alice'), amount: 1051n }, /not enough hashes/);
   w.rejects('dave', { type: 'transfer', to: w.id('alice'), amount: 0n }, /positive/);
   // A transfer of stash cannot even be written: the transaction has no field for it.
-  const key = keyFromSeed(sha256(Buffer.from('seed:alice')));
+  const key = keyFromSeed(seedFromPassphrase('seed:alice'));
   const fields = { type: 'transfer', to: w.id('dave'), amount: 1n, fee: 0n, nonce: 2, born: 1 };
   assert.throws(() => signTx({ ...fields, asset: 'stash' }, key, w.chainId), /only hashes can be transferred/);
   assert.equal(decodeTx(signTx(fields, key, w.chainId)).asset, undefined);
@@ -1403,9 +1406,8 @@ test('the index of who runs out next stays right however often balances change',
 // The buyback: fees and rent wait in it for the next proposal
 
 test('the backing joins what the buyback has collected: what it buys is burned, and so is what it does not spend', () => {
-  const w = governed({ minFee: 500n }); // rent is off here, so the buyback grows by its half of the fees only
-  const FLOOR = 500n; // the minimum fee: 250 of it goes to the buyback, 250 to the miner
-  assert.equal(minimumFee(w.state, REWARD, w.params), FLOOR);
+  const w = governed(); // rent is off here, so the buyback grows by its half of the fees only
+  const FLOOR = 500n; // what a transfer pays here: 250 of it goes to the buyback, 250 to the miner
   const pay = { type: 'transfer', amount: 1n, fee: FLOOR };
   w.block([
     w.tx('alice', { ...pay, to: w.id('bob') }),
@@ -1523,7 +1525,7 @@ test('a proposal whose mint locks in can halve the governed parameters or raise 
   const w = governed({ rentDivisor: 1000, minFee: 32n, minBackingDivisor: 100, leadPeriod: 2, stabilityWindow: 2 });
   const values = () => ({
     rent: rentPerBlock(w.state, REWARD, w.params),
-    fee: minimumFee(w.state, REWARD, w.params),
+    fee: feePerByte(w.state, REWARD, w.params),
     backing: minimumBacking(w.state, REWARD, w.params),
     lead: leadPeriod(w.state, w.params),
     window: stabilityWindow(w.state, w.params),
@@ -1533,7 +1535,7 @@ test('a proposal whose mint locks in can halve the governed parameters or raise 
   assert.deepEqual(values(), start);
 
   // Dave only holds hashes: watch what the rent does to him.
-  w.block([w.tx('alice', { type: 'transfer', to: w.id('dave'), amount: 5000n, fee: 32n })]);
+  w.block([w.tx('alice', { type: 'transfer', to: w.id('dave'), amount: 5000n })]);
   const level = w.state.accounts.get(w.id('dave')).level;
   w.block();
   assert.equal(w.account('dave').hashes, 5000n - 65n);
@@ -1576,7 +1578,7 @@ test('a proposal whose mint locks in can halve the governed parameters or raise 
 
   // Steps belong to the mint: a proposal that loses to the status quo changes nothing.
   const number = w.state.nextProposalId;
-  w.block([w.tx('carol', { type: 'propose', raise: 1000n, mint: 500n, burn: 1000n, payments: [], steps: [{ param: 'rent', direction: 'up' }], backing: 655n, fee: 32n })]);
+  w.block([w.tx('carol', { type: 'propose', raise: 1000n, mint: 500n, burn: 1000n, payments: [], steps: [{ param: 'rent', direction: 'up' }], backing: 655n })]);
   while (['competing', 'open'].includes(w.proposal(number).status)) w.block();
   assert.equal(w.proposal(number).status, 'rejected'); // the buyback bids in non-mint and nobody offers
   assert.deepEqual(w.proposal(number).result.steps, []);
@@ -1629,26 +1631,26 @@ test('the block time and the block size are governed too, each inside its range'
 });
 
 test('no parameter leaves its range, and a step that cannot apply leaves the rest of the proposal standing', () => {
-  // Minimum fee 1 hash, minimum backing a whole block reward, both periods 1 block, rent switched off.
+  // Minimum fee 1 hash a byte, minimum backing a whole block reward, both periods 1 block, rent switched off.
   const w = governed({ rentDivisor: 0, minFee: 1n, minBackingDivisor: 1, leadPeriod: 1, stabilityWindow: 1 });
-  assert.equal(minimumFee(w.state, REWARD, w.params), 1n);
+  assert.equal(feePerByte(w.state, REWARD, w.params), 1n);
   assert.equal(minimumBacking(w.state, REWARD, w.params), REWARD);
   const steps = [
     { param: 'rent', direction: 'up' }, // switched off on this network
-    { param: 'fee', direction: 'halve' }, // already one hash
+    { param: 'fee', direction: 'halve' }, // already one hash a byte
     { param: 'backing', direction: 'up' }, // a whole block reward already, and an amount has no ceiling: one and a half of them
     { param: 'window', direction: 'halve' }, // already one block
     { param: 'stash', direction: 'halve' }, // switched off here: blocks after the second credit none
     { param: 'lead', direction: 'up' }, // possible, though one and a half blocks is still one block
   ];
-  w.block([w.tx('carol', { type: 'propose', raise: 10n, mint: 10n, burn: 10n, payments: [], steps, backing: REWARD, fee: 1n })]); // 5
+  w.block([w.tx('carol', { type: 'propose', raise: 10n, mint: 10n, burn: 10n, payments: [], steps, backing: REWARD })]); // 5
   w.block(); // 6: it has led for a block and is taken up
   const p = w.state.active;
   assert.equal(p.id, 1);
   // The buyback covers the mint by itself. Holders offer more into non-mint than it bids for there.
   w.block([
-    w.tx('alice', { type: 'offer', proposal: 1, key: p.key, auction: 'nonmint', stash: REWARD, fee: 1n }),
-    w.tx('bob', { type: 'offer', proposal: 1, key: p.key, auction: 'nonmint', stash: REWARD, fee: 1n }),
+    w.tx('alice', { type: 'offer', proposal: 1, key: p.key, auction: 'nonmint', stash: REWARD }),
+    w.tx('bob', { type: 'offer', proposal: 1, key: p.key, auction: 'nonmint', stash: REWARD }),
   ]); // 7: mint leads
   assert.equal(w.state.active.leader, 'mint');
   w.block(); // 8: it has held for one block and locks in
@@ -1669,7 +1671,7 @@ test('no parameter leaves its range, and a step that cannot apply leaves the res
   // The count is kept, so a second raise shows: two and a quarter blocks is two.
   assert.equal(leadPeriod({ ...w.state, steps: { ...w.state.steps, lead: { up: 2, halve: 0 } } }, w.params), 2);
   assert.equal(stabilityWindow(w.state, w.params), 1);
-  assert.equal(minimumFee(w.state, REWARD, w.params), 1n);
+  assert.equal(feePerByte(w.state, REWARD, w.params), 1n);
   assert.equal(minimumBacking(w.state, REWARD, w.params), 98305n); // one and a half block rewards
   assert.equal(rentPerBlock(w.state, REWARD, w.params), 0n);
 });
@@ -1699,7 +1701,7 @@ test('invalid transactions are rejected without side effects', () => {
   w.rejects('alice', { type: 'transfer', to: w.id('bob'), amount: 1n, fee: REWARD }, /not enough hashes/);
 
   // Wrong nonce and a signature made for another chain.
-  const key = keyFromSeed(sha256(Buffer.from('seed:alice')));
+  const key = keyFromSeed(seedFromPassphrase('seed:alice'));
   const ctx = w.ctx();
   const transfer = { type: 'transfer', to: w.id('bob'), amount: 1n, fee: 0n, born: 1 };
   const wrongNonce = decodeTx(signTx({ ...transfer, nonce: 9 }, key, w.chainId));
@@ -1707,7 +1709,7 @@ test('invalid transactions are rejected without side effects', () => {
   const otherChain = decodeTx(signTx({ ...transfer, nonce: 1 }, key, sha256(Buffer.from('other'))));
   assert.throws(() => applyTx(w.scratch(), otherChain, ctx), /bad signature/);
   const tampered = Buffer.from(wrongNonce.raw);
-  tampered[60] ^= 1;
+  tampered[1 + 57 + 8 + 8 + 11] ^= 1; // inside the fee, after the type, the public key, the nonce and the birth block
   assert.throws(() => applyTx(w.scratch(), decodeTx(tampered), ctx), /bad signature/);
   // Signed for an account created in some other block than alice's, which was block 1.
   const otherLife = decodeTx(signTx({ ...transfer, nonce: 1, born: 2 }, key, w.chainId));
@@ -1715,28 +1717,79 @@ test('invalid transactions are rejected without side effects', () => {
   applyTx(w.scratch(), decodeTx(signTx({ ...transfer, nonce: 1 }, key, w.chainId)), ctx);
 });
 
-test('the minimum fee is an amount of hashes that the block reward does not move, and whatever is paid is split between the miner and the buyback', () => {
-  const w = governed({ minFee: 65n });
-  assert.equal(minimumFee(w.state, REWARD, w.params), 65n);
-  // The network's own is 0.03 EH: about a cent of hashing when the chain began.
-  assert.equal(minimumFee(w.state, 4295032833n, getParams()), 30_000_000_000_000_000n);
-  assert.equal(minimumFee(w.state, REWARD, scaled()), 1n);
-  assert.equal(minimumFee(w.state, REWARD, scaled({ minFee: 0n })), 0n); // switched off, there is none
-  assert.equal(minimumFee(w.state, 10n ** 24n, w.params), 65n); // the same however much a block pays
-  assert.equal(minimumFee(w.state, 3n, w.params), 65n); // or however little
+test('the minimum fee is so many hashes for each byte of a transaction, an amount the block reward does not move, and whatever is paid is split between the miner and the buyback', () => {
+  const w = governed({ minFee: 3n });
+  assert.equal(feePerByte(w.state, REWARD, w.params), 3n);
+  // The network's own is 0.000125 EH a byte. A plain transfer is 241 bytes, which makes it
+  // 0.030125 EH: about a cent of hashing when the chain began.
+  assert.equal(feePerByte(w.state, 4295032833n, getParams()), 125_000_000_000_000n);
+  assert.equal(feePerByte(w.state, 4295032833n, getParams()) * 241n, 30_125_000_000_000_000n);
+  assert.equal(feePerByte(w.state, REWARD, scaled()), 1n);
+  assert.equal(feePerByte(w.state, REWARD, scaled({ minFee: 0n })), 0n); // switched off, there is none
+  assert.equal(feePerByte(w.state, 10n ** 24n, w.params), 3n); // the same however much a block pays
+  assert.equal(feePerByte(w.state, 3n, w.params), 3n); // or however little
+
+  // A transfer is 241 bytes: 723 hashes here, and not one less.
   const transfer = { type: 'transfer', to: w.id('dave'), amount: 5n };
-  w.rejects('alice', { ...transfer, fee: 64n }, said(`fee is below the minimum of ${eh(65)} EH`));
-  const out = w.block([w.tx('alice', { ...transfer, fee: 65n }), w.tx('bob', { ...transfer, fee: 100n })], 'erin');
-  assert.equal(out.fees, 82n);
-  assert.equal(w.account('erin').hashes, REWARD + 82n); // the reward, and half of each fee: 32 and 50
-  assert.equal(w.state.buyback, 83n); // the other half of each, with the odd hash: 33 and 50
-  assert.equal(w.account('alice').hashes, REWARD - 5n - 65n);
-  assert.equal(w.account('bob').hashes, REWARD - 5n - 100n);
-  w.rejects('alice', { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], backing: 5n, fee: 64n }, said(`fee is below the minimum of ${eh(65)} EH`));
+  assert.equal(txSize(transfer), 241);
+  assert.equal(w.least(transfer), 723n);
+  const below = (floor, bytes) => said(`fee is below the minimum of ${eh(floor)} EH for a transaction of ${bytes} bytes, at ${eh(3)} EH a byte`);
+  w.rejects('alice', { ...transfer, fee: 722n }, below(723, 241));
+  w.rejects('alice', { ...transfer, fee: 0n }, below(723, 241));
+  const out = w.block([w.tx('alice', { ...transfer, fee: 723n }), w.tx('bob', { ...transfer, fee: 1000n })], 'erin');
+  assert.equal(out.fees, 861n);
+  assert.equal(w.account('erin').hashes, REWARD + 861n); // the reward, and half of each fee: 361 and 500
+  assert.equal(w.state.buyback, 862n); // the other half of each, with the odd hash: 362 and 500
+  assert.equal(w.account('alice').hashes, REWARD - 5n - 723n);
+  assert.equal(w.account('bob').hashes, REWARD - 5n - 1000n);
+
+  // Every kind of transaction pays by the same count: its own length, signature and all.
+  const kinds = {
+    buyback: { type: 'buyback', amount: 5n },
+    transfer,
+    back: { type: 'back', proposal: 1, key: '11'.repeat(32), amount: 5n },
+    bid: { type: 'bid', proposal: 1, key: '11'.repeat(32), auction: 'mint', stash: 5n },
+    offer: { type: 'offer', proposal: 1, key: '11'.repeat(32), auction: 'nonmint', stash: 5n },
+    propose: { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], backing: 5n },
+  };
+  const sizes = Object.fromEntries(Object.entries(kinds).map(([kind, fields]) => [kind, txSize(fields)]));
+  assert.deepEqual(sizes, { buyback: 221, transfer: 241, back: 257, bid: 258, offer: 258, propose: 271 });
+  assert.equal(sizes.buyback, MIN_TX_BYTES); // nothing is shorter
+  for (const [kind, fields] of Object.entries(kinds)) {
+    const signed = w.signed('alice', { ...fields, nonce: 1 });
+    assert.equal(signed.size, sizes[kind], kind); // what was worked out beforehand is what gets signed
+    assert.equal(signed.raw.length, sizes[kind], kind);
+    assert.equal(signed.fee, 3n * BigInt(sizes[kind]), kind);
+  }
+  w.rejects('alice', { ...kinds.propose, fee: 812n }, below(813, 271));
+  // A payment line is 36 bytes more and a parameter step 2: a longer proposal pays for them.
+  const longer = { ...kinds.propose, burn: 4n, payments: [{ to: w.id('dave'), amount: 6n }], steps: [{ param: 'rent', direction: 'up' }] };
+  assert.equal(txSize(longer), 271 + 36 + 2);
+  w.rejects('alice', { ...longer, fee: 926n }, below(927, 309));
+
+  // A memo is paid for like every other byte. Up to 252 bytes its length takes one byte, from 253 on three.
+  const noted = (bytes) => ({ ...transfer, memo: 'ab'.repeat(bytes) });
+  assert.equal(txSize(noted(1)), 242);
+  assert.equal(txSize(noted(100)), 341);
+  assert.equal(txSize(noted(252)), 493);
+  assert.equal(txSize(noted(253)), 496);
+  assert.equal(txSize(noted(70_000)), 241 + 4 + 70_000); // and five from 65,536 on
+  w.rejects('alice', { ...noted(100), fee: 1022n }, below(1023, 341));
+  w.rejects('alice', { ...noted(100), fee: 723n }, below(1023, 341)); // what the bare transfer pays is not enough
+  w.block([w.tx('alice', { ...noted(100), fee: 1023n })], 'erin');
+  assert.equal(w.account('alice').hashes, REWARD - 5n - 723n - 5n - 1023n);
+  // The fee itself takes 16 bytes whatever it is, so the length does not depend on it.
+  assert.equal(txSize({ ...transfer, fee: 0n }), txSize({ ...transfer, fee: (1n << 128n) - 1n }));
+
+  // A proposal that halves the rate or raises it by half moves what every byte costs from then on.
+  const stepped = (steps) => ({ ...w.state, steps: { ...w.state.steps, fee: steps } });
+  assert.equal(feePerByte(stepped({ up: 1, halve: 0 }), REWARD, w.params), 4n); // four and a half, rounded down
+  assert.equal(feePerByte(stepped({ up: 0, halve: 1 }), REWARD, w.params), 1n); // one and a half, rounded down
+  assert.equal(feePerByte(stepped({ up: 0, halve: 5 }), REWARD, w.params), 1n); // never less than a hash a byte
 });
 
 test('a proposal can carry a memo, which stays with it and changes nothing it does', () => {
-  const memo = Buffer.from('fund the explorer'.padEnd(32, '\0')).toString('hex');
+  const memo = Buffer.from('fund the explorer').toString('hex');
   const run = (extra) => {
     const w = governed({ leadPeriod: 2 });
     w.block([propose(w, extra)]); // 5: it competes
@@ -1772,67 +1825,150 @@ test('transactions survive an encode/decode round trip', () => {
     offer(w, 'bob', 'mint', 1n, 2),
     w.tx('alice', { type: 'buyback', amount: 9n }),
     w.tx('alice', { type: 'buyback', amount: (1n << 120n) + 1n, memo: '00'.repeat(32) }), // a memo of all zeros is still a memo
-    w.tx('alice', { type: 'buyback', amount: 9n, memo: 'c0ffee'.padEnd(64, '7') }),
+    w.tx('alice', { type: 'buyback', amount: 9n, memo: 'c0ffee' }),
+    // Every kind can carry one, of any length: a byte, a line of words, more than a length byte can count.
+    w.tx('alice', { type: 'transfer', to: w.id('bob'), amount: 1n, memo: '00' }),
+    w.tx('alice', { type: 'transfer', to: w.id('bob'), amount: 1n, memo: Buffer.from('for the coffee, thank you').toString('hex') }),
+    w.tx('carol', { type: 'back', proposal: 3, key: '5a'.repeat(32), amount: 2n, memo: 'ee'.repeat(252) }),
+    w.tx('carol', { type: 'bid', proposal: 3, key: '5a'.repeat(32), auction: 'mint', stash: 2n, memo: 'ee'.repeat(253) }),
+    w.tx('bob', { type: 'offer', proposal: 3, key: '5a'.repeat(32), auction: 'nonmint', stash: 2n, memo: '0123456789abcdef'.repeat(9000) }),
+    propose(w, { steps: [{ param: 'fee', direction: 'up' }], memo: 'f00d'.repeat(40_000) }),
   ];
   for (const tx of samples) {
     const again = decodeTx(tx.raw);
-    for (const field of ['type', 'nonce', 'born', 'fee', 'to', 'amount', 'raise', 'mint', 'burn', 'backing', 'payments', 'steps', 'proposal', 'key', 'auction', 'stash', 'memo', 'sender']) {
+    for (const field of ['type', 'nonce', 'born', 'fee', 'to', 'amount', 'raise', 'mint', 'burn', 'backing', 'payments', 'steps', 'proposal', 'key', 'auction', 'stash', 'memo', 'sender', 'size']) {
       assert.deepEqual(again[field], tx[field], field);
     }
     assert.equal(toHex(again.id), toHex(tx.id));
+    assert.equal(again.size, tx.raw.length);
     assert.throws(() => decodeTx(Buffer.concat([tx.raw, Buffer.from([0])])));
     assert.throws(() => decodeTx(tx.raw.subarray(0, tx.raw.length - 1)));
   }
   assert.equal(samples[1].memo, null); // a proposal without one
   assert.equal(samples[3].memo, 'ab'.repeat(32)); // and one with
-  assert.throws(() => propose(w, { memo: 'abcd' }), /expected 32 bytes/);
-  assert.equal(samples.at(-3).memo, null);
-  assert.equal(samples.at(-2).memo, '00'.repeat(32));
-  assert.equal(samples.at(-1).memo, 'c0ffee'.padEnd(64, '7'));
-  // A memo is exactly 32 bytes or absent.
-  assert.throws(() => w.tx('alice', { type: 'buyback', amount: 1n, memo: 'abcd' }), /expected 32 bytes/);
-  assert.throws(() => w.tx('alice', { type: 'buyback', amount: 1n, memo: 'ab'.repeat(33) }), /expected 32 bytes/);
-  const flagAt = 1 + 32 + 8 + 8 + 16 + 16; // type, public key, nonce, birth block, fee, amount
-  const tampered = Buffer.from(samples.at(-3).raw);
-  assert.equal(tampered[flagAt], 0);
-  tampered[flagAt] = 2;
-  assert.throws(() => decodeTx(tampered), /a memo is either there or not/);
-  // The memo is signed like everything else: changing a byte of it breaks the signature.
-  const signed = Buffer.from(samples.at(-1).raw);
-  signed[flagAt + 5] ^= 1;
+  assert.equal(samples[7].memo, null);
+  assert.equal(samples[8].memo, '00'.repeat(32));
+  assert.equal(samples[9].memo, 'c0ffee');
+  assert.equal(samples[10].memo, '00');
+  assert.equal(Buffer.from(samples[11].memo, 'hex').toString(), 'for the coffee, thank you');
+  assert.equal(samples.at(-2).memo.length, 2 * 72_000);
+  assert.equal(samples.at(-1).memo.length, 2 * 80_000);
+  // A transaction with no memo and one with an empty memo are the same bytes: there is one way to say "none".
+  const bare = { type: 'buyback', amount: 1n, nonce: 0 };
+  assert.equal(toHex(w.signed('alice', bare).raw), toHex(w.signed('alice', { ...bare, memo: '' }).raw));
+  assert.equal(toHex(w.signed('alice', bare).raw), toHex(w.signed('alice', { ...bare, memo: null }).raw));
+  assert.equal(w.signed('alice', { ...bare, memo: '' }).memo, null);
+  // A memo is written in hex, whole bytes, lower case: one spelling for one memo.
+  for (const memo of ['abc', 'zz', 'AB', '0x12', ' 12', 12, Buffer.from('12'), ['12']]) {
+    assert.throws(() => w.signed('alice', { ...bare, memo }), /a memo is written in hex/, String(memo));
+  }
+
+  // The memo is the last thing before the signature: its length, then its bytes.
+  const lengthAt = 1 + 57 + 8 + 8 + 16 + 16; // type, public key, nonce, birth block, fee, amount
+  const plain = samples[7].raw;
+  assert.equal(plain.length, lengthAt + 1 + 114);
+  assert.equal(plain[lengthAt], 0);
+  assert.equal(samples[9].raw[lengthAt], 3);
+  assert.equal(toHex(samples[9].raw.subarray(lengthAt + 1, lengthAt + 4)), 'c0ffee');
+  // A length that says more or less than is there leaves a transaction of the wrong size.
+  for (const claimed of [1, 2, 0xfc]) {
+    const tampered = Buffer.from(plain);
+    tampered[lengthAt] = claimed;
+    assert.throws(() => decodeTx(tampered), /unexpected end of data/);
+  }
+  const shorter = Buffer.from(samples[9].raw);
+  shorter[lengthAt] = 2;
+  assert.throws(() => decodeTx(shorter), /unexpected trailing data/);
+  // A length is written the one shortest way. Three bytes for a length that fits in one is no transaction.
+  const padded = Buffer.concat([plain.subarray(0, lengthAt), Buffer.from([0xfd, 0x00, 0x00]), plain.subarray(lengthAt + 1)]);
+  assert.throws(() => decodeTx(padded), /non-canonical varint/);
+  const padded3 = Buffer.concat([samples[9].raw.subarray(0, lengthAt), Buffer.from([0xfd, 0x03, 0x00]), samples[9].raw.subarray(lengthAt + 1)]);
+  assert.throws(() => decodeTx(padded3), /non-canonical varint/);
+  // A length far beyond the bytes that follow is refused before anything is set aside for it.
+  const huge = Buffer.concat([plain.subarray(0, lengthAt), Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x1f, 0x00]), plain.subarray(lengthAt + 1)]);
+  assert.throws(() => decodeTx(huge), /unexpected end of data/);
+  const huge32 = Buffer.concat([plain.subarray(0, lengthAt), Buffer.from([0xfe, 0xff, 0xff, 0xff, 0xff]), plain.subarray(lengthAt + 1)]);
+  assert.throws(() => decodeTx(huge32), /unexpected end of data/);
+
+  // The memo is signed like everything else: changing a byte of it, or its length, breaks the signature.
+  const signed = Buffer.from(samples[9].raw);
+  signed[lengthAt + 2] ^= 1;
   const altered = decodeTx(signed);
+  assert.equal(altered.memo, 'c0feee'); // it still reads as a transaction with a memo
   assert.throws(() => applyTx(w.scratch(), altered, w.ctx()), /bad signature/);
+  // Cutting the memo out and putting the old signature behind what is left does not pass either.
+  const cut = decodeTx(Buffer.concat([samples[9].raw.subarray(0, lengthAt), Buffer.from([0]), samples[9].raw.subarray(lengthAt + 4)]));
+  assert.equal(cut.memo, null);
+  assert.throws(() => applyTx(w.scratch(), cut, w.ctx()), /bad signature/);
 });
 
 test('a buyback transaction pays hashes straight into the buyback: all of the amount, with a memo if the sender wants one', () => {
-  const w = governed({ minFee: 65n }); // minimum fee 65
+  const w = governed({ minFee: 1n }); // a hash for every byte: 221 without a memo, 253 with this one of 32 bytes
   const memo = 'ab'.repeat(32);
   const before = { alice: w.account('alice').hashes, buyback: w.state.buyback, burned: w.state.burned, root: toHex(w.state.root()) };
-  const out = w.block([w.tx('alice', { type: 'buyback', amount: 5000n, memo, fee: 100n })], 'erin');
-  assert.equal(w.account('alice').hashes, before.alice - 5000n - 100n);
-  assert.equal(w.state.buyback, before.buyback + 5000n + 50n); // the whole amount, and the buyback's half of the fee
-  assert.equal(out.fees, 50n); // the miner's half of the fee, and none of the amount
+  const out = w.block([w.tx('alice', { type: 'buyback', amount: 5000n, memo, fee: 300n })], 'erin');
+  assert.equal(w.account('alice').hashes, before.alice - 5000n - 300n);
+  assert.equal(w.state.buyback, before.buyback + 5000n + 150n); // the whole amount, and the buyback's half of the fee
+  assert.equal(out.fees, 150n); // the miner's half of the fee, and none of the amount
   assert.equal(w.state.burned, before.burned); // nothing is destroyed
   assert.notEqual(toHex(w.state.root()), before.root);
 
   // Without a memo it does the same. The ledger keeps nothing of a memo: it lives in the transaction.
   const one = w.state.clone();
   const two = w.state.clone();
-  applyTx(one, w.signed('bob', { type: 'buyback', amount: 7n, fee: 65n, nonce: 0 }), w.ctx());
-  applyTx(two, w.signed('bob', { type: 'buyback', amount: 7n, fee: 65n, nonce: 0, memo }), w.ctx());
+  applyTx(one, w.signed('bob', { type: 'buyback', amount: 7n, fee: 253n, nonce: 0 }), w.ctx());
+  applyTx(two, w.signed('bob', { type: 'buyback', amount: 7n, fee: 253n, nonce: 0, memo }), w.ctx());
   assert.equal(digest(one), digest(two));
-  assert.equal(one.buyback, w.state.buyback + 7n + 33n); // 65 does not halve evenly: the odd hash goes to the buyback
+  assert.equal(one.buyback, w.state.buyback + 7n + 127n); // 253 does not halve evenly: the odd hash goes to the buyback
 
-  w.rejects('alice', { type: 'buyback', amount: 0n, fee: 100n }, /amount must be positive/);
-  w.rejects('alice', { type: 'buyback', amount: before.alice, fee: 100n }, /not enough hashes/);
-  w.rejects('alice', { type: 'buyback', amount: 10n, fee: 64n }, said(`fee is below the minimum of ${eh(65)} EH`));
+  const below = (floor, bytes) => said(`fee is below the minimum of ${eh(floor)} EH for a transaction of ${bytes} bytes, at ${eh(1)} EH a byte`);
+  w.rejects('alice', { type: 'buyback', amount: 0n, fee: 300n }, /amount must be positive/);
+  w.rejects('alice', { type: 'buyback', amount: before.alice, fee: 300n }, /not enough hashes/);
+  w.rejects('alice', { type: 'buyback', amount: 10n, fee: 220n }, below(221, 221));
+  // The memo is paid for by the byte, like the rest: what covers the payment alone does not cover the two together.
+  w.rejects('alice', { type: 'buyback', amount: 10n, memo, fee: 221n }, below(253, 253));
+  w.rejects('alice', { type: 'buyback', amount: 10n, memo, fee: 252n }, below(253, 253));
 
   // What was paid in is part of the buyback like any other hash in it: all of it bids for the next proposal taken up.
   const buyback = w.state.buyback;
-  w.block([w.tx('alice', { type: 'propose', raise: 1000n, mint: 500n, burn: 1000n, payments: [], steps: [], backing: 10n, fee: 100n })]);
-  assert.equal(w.state.active.buyback, 10n + buyback + 50n);
-  assert.equal(w.state.active.collected, buyback + 50n);
+  w.block([w.tx('alice', { type: 'propose', raise: 1000n, mint: 500n, burn: 1000n, payments: [], steps: [], backing: 10n, fee: 300n })]);
+  assert.equal(w.state.active.buyback, 10n + buyback + 150n);
+  assert.equal(w.state.active.collected, buyback + 150n);
   assert.equal(w.state.buyback, 0n);
+});
+
+test('any kind of transaction can carry a memo: the ledger does with it exactly what it does without, and keeps none of it', () => {
+  // Minimum fees and rent are off, so the two runs can be compared hash for hash.
+  const words = Buffer.from('if this key is ever broken, the account is to answer to the key whose hash is in this memo').toString('hex');
+  const memos = [null, 'ff', words, '00'.repeat(5_000)];
+  const run = (memo) => {
+    const w = governed({ leadPeriod: 1 });
+    const note = memo === null ? {} : { memo };
+    w.block([w.tx('alice', { type: 'transfer', to: w.id('dave'), amount: 300n, ...note }), w.tx('bob', { type: 'buyback', amount: 40n, ...note })]); // 5
+    w.block([propose(w, { backing: 50n, ...note })]); // 6: it competes
+    w.block([w.tx('carol', { type: 'back', proposal: 1, key: w.key(1), amount: 25n, ...note })]); // 7: it has led for a block, and is taken up
+    assert.equal(w.state.active.id, 1);
+    w.block([
+      w.tx('bob', { type: 'offer', proposal: 1, key: w.key(1), auction: 'nonmint', stash: 60n, ...note }),
+      w.tx('carol', { type: 'bid', proposal: 1, key: w.key(1), auction: 'mint', stash: 500n, ...note }),
+    ]); // 8
+    while (w.state.active) w.block();
+    return w;
+  };
+  const runs = memos.map(run);
+  const plain = runs[0];
+  assert.equal(plain.proposal(1).status, 'minted');
+  for (const [i, w] of runs.entries()) {
+    assert.equal(w.proposal(1).status, 'minted');
+    // The proposal's own memo is shown with it, as before. Nothing else of any memo is in the ledger.
+    assert.equal(w.proposal(1).memo, memos[i]);
+    for (const name of ['alice', 'bob', 'carol', 'dave']) assert.deepEqual(w.account(name), plain.account(name), name);
+    for (const total of ['minted', 'burned', 'buyback', 'stashSupply', 'height']) assert.equal(w.state[total], plain.state[total], total);
+  }
+  // The state a memo leaves behind is the state without it: only the proposal's key (the id of the
+  // transaction that made it) differs, and that is in the ledger for a proposal with no memo too.
+  const size = (w) => JSON.stringify(digest(w.state)).length;
+  for (const w of runs) assert.equal(size(w), size(plain));
 });
 
 test('work in progress on one copy of the state never leaks into another', () => {
@@ -1950,7 +2086,7 @@ function randomised(overrides, { withSteps = false, extras = [], stepParams = ['
       }
       // Sign against the scratch state, so a rejected attempt does not leave a nonce gap.
       const sender = scratch.account(w.id(who));
-      const fee = minimumFee(scratch, REWARD, w.params) + BigInt(Math.floor(rand() * 3));
+      const fee = feePerByte(scratch, REWARD, w.params) * BigInt(txSize(fields)) + BigInt(Math.floor(rand() * 3));
       const tx = w.signed(who, { fee, nonce: sender.nonce, born: sender.born, ...fields });
       try {
         applyTx(scratch, tx, ctx);

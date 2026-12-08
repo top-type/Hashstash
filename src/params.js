@@ -14,8 +14,8 @@ export const PARAMS = Object.freeze({
   // then; the time is that Bitcoin block's own. Block timing is anchored at block 1, not here.
   // The chain was started again from its first block on 2026-12-02, and these changed with
   // it, so that nothing signed for the chain before is good on this one.
-  genesisTime: 1796308476, // 2026-12-03 14:34:36 UTC
-  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 978628, 00000000000000000000745c97280e988e6c8415de8be14a129a1a859df9b051',
+  genesisTime: 1796732436, // 2026-12-08 12:20:36 UTC
+  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 979276, 000000000000000000016788784b69e7966ca5b37bc3bebb25fe73e04520e437',
 
   // Mining
   easiestBits: 0x1d00ffff, // Bitcoin difficulty 1: the easiest a block can ever be
@@ -48,10 +48,12 @@ export const PARAMS = Object.freeze({
   // The starting rent is a guess: no way to derive it. A year of an account costs about
   // 1/2,000 of a block reward at this rate. Proposals correct it a factor of two at a time.
   rentDivisor: 2 ** 30, // rent every account pays per block
-  // The smallest fee of any transaction is an amount of hashes, not a part of the block
-  // reward: 0.03 EH, about one US cent of hashing at what rented hashrate cost when the chain
-  // began. It stays that many hashes whatever the hashrate does, until a proposal moves it.
-  minFee: 30_000_000_000_000_000n,
+  // A transaction pays for its length: at least this many hashes for every byte of it.
+  // It is an amount of hashes, not a part of the block reward: 0.000125 EH a byte, which
+  // makes a plain transfer (241 bytes) about 0.03 EH, about one US cent of hashing at what
+  // rented hashrate cost when the chain began. It stays that many hashes whatever the
+  // hashrate does, until a proposal moves it.
+  minFee: 125_000_000_000_000n,
   minBackingDivisor: 100, // a new proposal needs backing of at least 1% of a block reward
   // Every transaction fee is divided between the miner of its block and the buyback
   // in this ratio: half each. A side set to 0 gets nothing, and no proposal can change that.
@@ -93,7 +95,7 @@ export function getParams(overrides = {}) {
   for (const divisor of ['stashDivisor', 'rentDivisor', 'minBackingDivisor']) {
     if (!Number.isSafeInteger(params[divisor]) || params[divisor] < 0) throw new Error(`${divisor} must be a whole number, 0 for off`);
   }
-  if (typeof params.minFee !== 'bigint' || params.minFee < 0n) throw new Error('minFee must be a whole number of hashes written as a BigInt, 0n for off');
+  if (typeof params.minFee !== 'bigint' || params.minFee < 0n) throw new Error('minFee must be a whole number of hashes for a byte, written as a BigInt, 0n for off');
   const { miners, buyback } = params.feeSplit ?? {};
   if (![miners, buyback].every((weight) => Number.isSafeInteger(weight) && weight >= 0) || miners + buyback === 0) {
     throw new Error('feeSplit needs two whole numbers, miners and buyback, that are not both 0');

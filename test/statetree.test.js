@@ -18,7 +18,7 @@ import {
   decodeTotals,
 } from '../src/statetree.js';
 import { signTx, decodeTx } from '../src/tx.js';
-import { keyFromSeed } from '../src/keys.js';
+import { keyFromSeed, seedFromPassphrase } from '../src/keys.js';
 import { bitsToTarget } from '../src/pow.js';
 import { sha256, toHex } from '../src/util.js';
 
@@ -216,7 +216,7 @@ test('proposals, backing, orders and the leading outcome are all part of the sta
   const params = scaled({ leadPeriod: 2, stabilityWindow: 3, rentDivisor: 0, minFee: 0n });
   const chainId = sha256(Buffer.from('tree-test'));
   const target = bitsToTarget(0x1f00ffff);
-  const key = (name) => keyFromSeed(sha256(Buffer.from(`seed:${name}`)));
+  const key = (name) => keyFromSeed(seedFromPassphrase(`seed:${name}`));
   const id = (name) => toHex(key(name).id);
   let state = new State();
   const seen = new Set([toHex(state.root())]);

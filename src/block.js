@@ -2,7 +2,7 @@
 // each prefixed with its length.
 import { Writer, Reader, sha256d } from './util.js';
 import { parseHeader, serializeHeader, hashHeader } from './pow.js';
-import { MAX_TX_BYTES, MIN_TX_BYTES } from './tx.js';
+import { MIN_TX_BYTES } from './tx.js';
 
 /**
  * The largest block there can ever be, whatever governance does to the block size: nodes
@@ -12,10 +12,16 @@ export const MAX_BLOCK_BYTES = 32 * 1024 * 1024;
 /** Room a header and a coinbase are allowed for when a block is filled. */
 export const BLOCK_OVERHEAD_BYTES = 400;
 /**
- * The smallest the block size can be governed down to: an empty block and one
- * transaction of the largest size, so that a proposal can always get in.
+ * The smallest the block size can be governed down to. A proposal has to be able to get
+ * in at any size, to raise it again: the largest one there can be without a memo, with 32
+ * payments and a step on every number, is 1,441 bytes.
  */
-export const MIN_BLOCK_BYTES = BLOCK_OVERHEAD_BYTES + MAX_TX_BYTES + 3;
+export const MIN_BLOCK_BYTES = 4499;
+
+/** Bytes a transaction of this length takes in a block: itself, and the count of its bytes before it. */
+export const listedBytes = (length) => length + (length < 0xfd ? 1 : length <= 0xffff ? 3 : 5);
+/** The longest transaction that fits in this much room of a block, the count of its bytes included. 0 if none does. */
+export const longestListed = (room) => (room - 5 > 0xffff ? room - 5 : room - 3 >= 0xfd ? Math.min(room - 3, 0xffff) : Math.max(Math.min(room - 1, 0xfc), 0));
 
 export function serializeBlock(headerBytes, coinbase, txs) {
   const w = new Writer().bytes(headerBytes).varint(1 + txs.length).varbytes(coinbase);
@@ -35,7 +41,7 @@ export function parseBlock(raw) {
   const coinbase = r.varbytes(1000);
   const txs = [];
   for (let i = 1; i < count; i++) {
-    const tx = r.varbytes(MAX_TX_BYTES);
+    const tx = r.varbytes(); // as long as it likes: the block's own size is its limit
     if (tx.length < MIN_TX_BYTES) throw new Error('a transaction in it is shorter than any transaction can be');
     txs.push(tx);
   }
@@ -56,7 +62,7 @@ export function blockLength(bytes) {
     if (count < 1) throw new Error('a block needs a coinbase');
     r.varbytes(1000);
     for (let i = 1; i < count; i++) {
-      if (r.varbytes(MAX_TX_BYTES).length < MIN_TX_BYTES) throw new Error('a transaction in it is shorter than any transaction can be');
+      if (r.varbytes().length < MIN_TX_BYTES) throw new Error('a transaction in it is shorter than any transaction can be');
     }
   } catch (e) {
     if (e.message === 'unexpected end of data') return null;

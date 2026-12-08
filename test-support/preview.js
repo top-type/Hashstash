@@ -7,21 +7,20 @@
 // open. Blocks come every few seconds, each crediting that key hashes and as much stash,
 // and a proposal is taken up after leading for 3 block times.
 //
-// The key is SHA-256 of the word "preview", so the cold signer opens the same address with
-// the passphrase preview: watch the address on the site and sign its requests there to
-// try the watch-only flow.
+// The key is the one the passphrase "preview" stands for, so the cold signer opens the
+// same address with that passphrase: watch the address on the site and sign its requests
+// there, which is how the site is used.
 import { startNode } from '../src/node.js';
 import { StratumMiner } from '../src/miner.js';
-import { keyFromSeed, encodeAddress } from '../src/keys.js';
-import { sha256, toHex } from '../src/util.js';
+import { keyFromSeed, seedFromPassphrase, encodeAddress } from '../src/keys.js';
 import { scaled } from './scaled.js';
 
 const params = scaled({ targetSpacing: 4, asertHalflife: 40, leadPeriod: 3, stabilityWindow: 5 });
 const apiPort = Number(process.env.PORT ?? 18442);
 const node = await startNode({ params, dataDir: null, apiPort, stratumPort: apiPort + 1, p2pPort: apiPort + 2, log: (line) => console.log(line) });
-const key = keyFromSeed(sha256(Buffer.from('preview')));
+const key = keyFromSeed(seedFromPassphrase('preview'));
 const miner = new StratumMiner({ port: node.stratum.port, address: encodeAddress(params.hrp, key.id), worker: 'preview', batch: 2000 });
 await miner.connect();
 
 console.log(`\nsite:       http://127.0.0.1:${apiPort}/`);
-console.log(`wallet key: ${toHex(key.seed)}   (the mining address; open it under Wallet)\n`);
+console.log(`address:    ${encodeAddress(params.hrp, key.id)}   (the mining address: watch it under Wallet; the cold signer opens it with the passphrase preview)\n`);

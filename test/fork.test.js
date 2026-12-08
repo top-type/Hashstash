@@ -12,11 +12,13 @@ import { serializeBlock, parseBlock } from '../src/block.js';
 import { hashHeader, parentLink } from '../src/pow.js';
 import { audit, digest } from '../src/consensus.js';
 import { signTx } from '../src/tx.js';
-import { keyFromSeed } from '../src/keys.js';
+import { keyFromSeed, seedFromPassphrase } from '../src/keys.js';
 import { sha256, sha256d, toHex, leToBigInt } from '../src/util.js';
 
-// 256 expected hashes per block. Rent is 4 hashes per account per block and the minimum
-// fee is 2, so every branch moves the buyback and the rent total as well as balances.
+// 256 expected hashes per block. Rent is 4 hashes per account per block and every
+// transaction here pays a fee of 2, so every branch moves the buyback and the rent total as
+// well as balances. (There is no minimum fee: it is so much a byte, and at a hash a byte a
+// transfer would cost this whole reward.)
 const PARAMS = scaled({
   initialBits: 0x2000ffff,
   targetSpacing: 60,
@@ -24,10 +26,10 @@ const PARAMS = scaled({
   leadPeriod: 1,
   stabilityWindow: 2,
   rentDivisor: 64,
-  minFee: 2n,
+  minFee: 0n,
 });
 const FAR = () => PARAMS.genesisTime + 10_000_000; // a clock far enough ahead that no block is "from the future"
-const key = (name) => keyFromSeed(sha256(Buffer.from(`seed:${name}`)));
+const key = (name) => keyFromSeed(seedFromPassphrase(`seed:${name}`));
 const id = (name) => toHex(key(name).id);
 const blockHash = (raw) => toHex(hashHeader(raw.subarray(0, 80)));
 const newChain = (options = {}) => new Chain({ params: PARAMS, clock: FAR, ...options });
@@ -42,7 +44,7 @@ function mine(chain, name) {
 
 function send(chain, name, fields) {
   const account = chain.pendingState().account(id(name));
-  return chain.addTx(signTx({ fee: chain.minimums().fee, nonce: account.nonce, born: account.born, ...fields }, key(name), chain.chainId));
+  return chain.addTx(signTx({ fee: 2n, nonce: account.nonce, born: account.born, ...fields }, key(name), chain.chainId));
 }
 
 const history = (chain) => [...chain.closed.values()].map((p) => `${p.id}:${p.status}:${p.resolved}:${p.proposer}`).join(',');

@@ -2,8 +2,8 @@
 // transactions, take part in governance, and mine with the built-in CPU miner.
 import fs from 'node:fs';
 import path from 'node:path';
-import { generateSeed, keyFromSeed, encodeAddress, decodeAddress } from './keys.js';
-import { signTx, STEP_PARAMS } from './tx.js';
+import { generateSeed, keyFromSeed, encodeAddress, decodeAddress, SEED_BYTES } from './keys.js';
+import { signTx, txSize, STEP_PARAMS } from './tx.js';
 import { genesis } from './block.js';
 import { displayHash } from './pow.js';
 import { parseAmount, exa, human, fromHex, toHex } from './util.js';
@@ -44,8 +44,13 @@ Wallet
                                 only in a proposal's two auctions.
   buyback AMOUNT                pay hashes straight into the buyback. All of the
                                 amount goes there.
-      --memo HEX                attach a memo: exactly 32 bytes, as 64 hex characters.
-                                The chain records it and does nothing with it.
+
+  Anything that sends a transaction (send, buyback, propose, back, bid, offer) takes:
+      --memo-text WORDS         attach a memo: these words, or
+      --memo HEX                the bytes this hex stands for, or
+      --memo-file FILE          the bytes of this file. Any length that fits in a block.
+                                The chain records it and does nothing with it. The fee is
+                                paid on every byte of a transaction, its memo included.
 
   Every account pays rent in hashes each block. One that cannot pay is deleted, unless it
   holds stash: then it stays and owes the rent, which the first hashes it receives pay.
@@ -55,7 +60,6 @@ Governance: the competition
   propose --raise N --price P   enter a proposal (or give --mint STASH instead of --price)
       --pay ADDR:AMOUNT         pay raised hashes to an address (repeatable)
       --burn AMOUNT             burn raised hashes; pay + burn must equal the raise
-      --memo HEX                attach a memo, as on a payment into the buyback
       --up NAME                 also raise a parameter by half if the mint locks in (repeatable)
       --halve NAME              or halve one. NAME is one of:
                                   rent       rent every account pays per block
@@ -110,6 +114,7 @@ const REPEATABLE = new Set(['peer', 'pay', 'up', 'halve']);
 // top of the common ones. Anything else is refused, so a slip of the keyboard is not
 // quietly left out of what gets signed.
 const COMMON_OPTIONS = ['api', 'api-port', 'wallet', 'fee', 'help'];
+const MEMO_OPTIONS = ['memo', 'memo-text', 'memo-file']; // on everything that sends a transaction
 const COMMANDS = {
   node: [0, ['data', 'stratum-host', 'stratum-port', 'peer', 'p2p-host', 'p2p-port', 'api-host', 'start-difficulty']],
   mine: [0, ['address', 'host', 'port', 'stratum-port', 'worker', 'version-rolling']],
@@ -117,12 +122,12 @@ const COMMANDS = {
   address: [0, []],
   balance: [1, []],
   proof: [1, []],
-  send: [2, ['asset']],
-  buyback: [1, ['memo']],
-  propose: [0, ['raise', 'price', 'mint', 'pay', 'burn', 'up', 'halve', 'backing', 'memo']],
-  back: [1, ['hashes']],
-  bid: [2, ['stash', 'hashes']],
-  offer: [2, ['stash']],
+  send: [2, ['asset', ...MEMO_OPTIONS]],
+  buyback: [1, MEMO_OPTIONS],
+  propose: [0, ['raise', 'price', 'mint', 'pay', 'burn', 'up', 'halve', 'backing', ...MEMO_OPTIONS]],
+  back: [1, ['hashes', ...MEMO_OPTIONS]],
+  bid: [2, ['stash', 'hashes', ...MEMO_OPTIONS]],
+  offer: [2, ['stash', ...MEMO_OPTIONS]],
   proposals: [0, ['all']],
   proposal: [1, []],
   status: [0, []],
@@ -161,16 +166,40 @@ const opts = (name) => args.flags.get(name) ?? [];
 // An amount as it is printed: in exahashes, to the last hash. "EH" follows hashes, "stash" follows stash.
 const fmt = (value) => exa(value);
 /**
- * The fee paid when none is named: the smallest the latest block allows. More than ten
- * times what the chain started with is not paid without being told to. How far proposals
- * have moved the fee is the node's word: it stands in a ledger nobody here has checked
- * block by block.
+ * The fee paid when none is named: the smallest the latest block allows for a transaction
+ * of `size` bytes, at `perByte` for each. A rate of more than ten times what the chain
+ * started with is not paid without being told to. How far proposals have moved the rate
+ * is the node's word: it stands in a ledger nobody here has checked block by block.
  */
-export function unaskedFee(least, params) {
-  if (least > 10n * params.minFee) {
-    throw new Error(`the smallest fee the latest block allows works out at ${fmt(least)} EH, more than ten times what the chain started with. To pay it, say so: --fee ${fmt(least)}`);
+export function unaskedFee(perByte, size, params) {
+  const fee = perByte * BigInt(size);
+  if (perByte > 10n * params.minFee) {
+    throw new Error(`the smallest fee the latest block allows works out at ${fmt(perByte)} EH a byte, more than ten times what the chain started with. To pay it, say so: --fee ${fmt(fee)}`);
   }
-  return least;
+  return fee;
+}
+/**
+ * A memo as it is printed: its words in quotes if its bytes read as words, otherwise its
+ * hex. A long one is cut short and its length said. `total` is how many bytes it has in
+ * all, where a list gave only its start.
+ */
+function shownMemo(memo, total) {
+  const bytes = Buffer.from(memo, 'hex');
+  const length = Math.max(Number(total ?? 0), bytes.length);
+  const part = length > bytes.length; // only its start is here
+  const shown = (text, most, quote = '') => (part || text.length > most ? `${quote}${text.slice(0, most)}...${quote} (${length} bytes)` : `${quote}${text}${quote}`);
+  // Where only the start is here, it may stop in the middle of a character: try without the last bytes too.
+  for (let drop = 0; drop <= (part ? 3 : 0); drop++) {
+    try {
+      // ignoreBOM keeps a byte-order mark at the start in the words, where the next line finds it.
+      const words = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, bytes.length - drop));
+      if (!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(words)) return shown(words, 120, '"');
+      break;
+    } catch {
+      // Not text, or not yet.
+    }
+  }
+  return shown(memo, 128);
 }
 /**
  * A length of time in words, to its two largest parts: "45 seconds", "6 hours",
@@ -258,9 +287,9 @@ function main(params) {
     let key;
     try {
       file = JSON.parse(fs.readFileSync(walletFile, 'utf8'));
-      key = keyFromSeed(fromHex(file.seed, 32));
+      key = keyFromSeed(fromHex(file.seed, SEED_BYTES));
     } catch {
-      throw new Error(`${walletFile} is not a wallet file: it should hold a key seed of 32 bytes`);
+      throw new Error(`${walletFile} is not a wallet file: it should hold a key seed of ${SEED_BYTES} bytes`);
     }
     // The file states its address and public key next to the seed. If they are not this
     // seed's, the file was changed by hand or damaged, and its owner may be expecting
@@ -289,32 +318,53 @@ function main(params) {
     if (!account.exists) {
       throw new Error(`your address ${address} holds nothing on this chain, so there is no account to send from. If hashes are on their way to it, wait for the block that carries them.`);
     }
+    // A memo can go on any transaction. The commands that say something about theirs hand it over themselves.
+    if (fields.memo === undefined) fields = { ...fields, memo: memoOption() };
+    // A transaction names the block its account was created in: if the account runs out
+    // of rent and the address is funded again later, this signature is no use there.
+    fields = { nonce: account.nextNonce, born: account.born, ...fields };
+    const size = txSize(fields);
     let fee;
     if (opt('fee') !== undefined) fee = parseAmount(opt('fee'));
     else {
-      // Without --fee, pay the smallest fee the latest block allows. Whatever is paid is
-      // split between the miner and the buyback. The minimum is worked out here: it is
-      // the amount this program's own parameters start from, moved by the steps the ledger
-      // totals record, which the block commits to.
+      // Without --fee, pay the smallest fee the latest block allows for a transaction of
+      // this length. Whatever is paid is split between the miner and the buyback. The
+      // rate is worked out here: it is the amount for a byte this program's own parameters
+      // start from, moved by the steps the ledger totals record, which the block commits to.
       const { verifyBalanceProof } = await import('./proof.js');
-      const { minimumFee } = await import('./consensus.js');
+      const { feePerByte } = await import('./consensus.js');
       const latest = verifyBalanceProof(await api(`/proof/${address}`), params, address);
-      const least = minimumFee({ steps: latest.steps }, latest.work, params);
-      fee = unaskedFee(least, params);
+      fee = unaskedFee(feePerByte({ steps: latest.steps }, latest.work, params), size, params);
     }
-    // A transaction names the block its account was created in: if the account runs out
-    // of rent and the address is funded again later, this signature is no use there.
-    const raw = signTx({ fee, nonce: account.nextNonce, born: account.born, ...fields }, key, chainId);
-    if (fee > 0n) say(`fee ${fmt(fee)} EH`);
+    const raw = signTx({ ...fields, fee }, key, chainId);
+    if (fee > 0n) say(`fee ${fmt(fee)} EH for ${size} bytes`);
+    if (fields.memo && fields.type !== 'buyback' && fields.type !== 'propose') say(`memo ${shownMemo(fields.memo)}`);
     const { id } = await api('/tx', { hex: toHex(raw) });
     return id;
   }
 
-  /** The memo given with --memo, or null: 32 bytes, written as 64 hex characters. */
+  /** The memo given with --memo (hex), --memo-text (words) or --memo-file (a file's bytes), as hex, or null. */
   function memoOption() {
+    if (MEMO_OPTIONS.filter((name) => opt(name) !== undefined).length > 1) throw new Error('give the memo one way: as hex with --memo, as words with --memo-text, or as a file with --memo-file');
+    if (opt('memo-text') !== undefined) {
+      const memo = Buffer.from(String(opt('memo-text')), 'utf8').toString('hex');
+      if (memo.length === 0) throw new Error('--memo-text takes the words of the memo');
+      return memo;
+    }
+    if (opt('memo-file') !== undefined) {
+      const file = path.resolve(String(opt('memo-file')));
+      let memo;
+      try {
+        memo = fs.readFileSync(file).toString('hex');
+      } catch {
+        throw new Error(`--memo-file: cannot read ${file}`);
+      }
+      if (memo.length === 0) throw new Error(`--memo-file: ${file} is empty`);
+      return memo;
+    }
     if (opt('memo') === undefined) return null;
     const memo = String(opt('memo')).toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(memo)) throw new Error('--memo takes exactly 32 bytes, written as 64 hex characters');
+    if (memo.length === 0 || memo.length % 2 !== 0 || !/^[0-9a-f]+$/.test(memo)) throw new Error('--memo takes hex: two characters, 0-9 or a-f, for every byte. For words, use --memo-text');
     return memo;
   }
 
@@ -506,10 +556,10 @@ function main(params) {
 
     async buyback() {
       const [amount] = rest;
-      if (!amount) throw new Error('usage: buyback AMOUNT [--memo HEX]');
+      if (!amount) throw new Error('usage: buyback AMOUNT [--memo HEX | --memo-text WORDS]');
       const memo = memoOption();
       const id = await submit({ type: 'buyback', amount: parseAmount(amount), memo });
-      say(`paid ${fmt(parseAmount(amount))} EH into the buyback${memo ? `, with memo ${memo}` : ''}`);
+      say(`paid ${fmt(parseAmount(amount))} EH into the buyback${memo ? `, with memo ${shownMemo(memo)}` : ''}`);
       say(`transaction ${id} (waiting for the next block)`);
     },
 
@@ -555,7 +605,7 @@ function main(params) {
       const backing = parseAmount(opt('backing'));
       const memo = memoOption();
       const id = await submit({ type: 'propose', raise, mint, burn, payments, steps, backing, memo }, status);
-      say(`proposal entered: raise ${fmt(raise)} EH by minting ${fmt(mint)} stash, backed with ${fmt(backing)} EH${memo ? `, with memo ${memo}` : ''}`);
+      say(`proposal entered: raise ${fmt(raise)} EH by minting ${fmt(mint)} stash, backed with ${fmt(backing)} EH${memo ? `, with memo ${shownMemo(memo)}` : ''}`);
       if (steps.length) say(`if its mint locks in it will also: ${steps.map(stepText).join(', ')}`);
       say(`transaction ${id}. It gets its number in the next block: node src/cli.js proposals`);
     },
@@ -641,7 +691,7 @@ function main(params) {
       say(`            both are counted while blocks come: a stop of any length counts as ${span(g.longestGap)}`);
       say(`mempool     ${s.mempool} waiting`);
       say(`nodes       ${s.peers} connected${s.sync.behind ? `; catching up: at block ${s.sync.blocks}, headers up to ${s.sync.headers}` : ''}`);
-      say(`minimums    fee ${fmt(s.minimums.fee)} EH per transaction, backing ${fmt(s.minimums.backing)} EH for a new proposal`);
+      say(`minimums    fee ${fmt(s.minimums.feePerByte)} EH for each byte of a transaction, backing ${fmt(s.minimums.backing)} EH for a new proposal`);
       const weights = [BigInt(s.feeSplit.miners), BigInt(s.feeSplit.buyback)];
       const percent = (weight) => `${Number((weight * 1000n) / (weights[0] + weights[1])) / 10}%`;
       say(`fee split   miners ${weights[0]} : ${weights[1]} buyback (${percent(weights[0])} / ${percent(weights[1])} of every transaction fee)`);
@@ -669,7 +719,7 @@ function main(params) {
       if (BigInt(b.rent) > 0n) say(`  rent        ${fmt(b.rent)} EH per account${b.accountsDeleted ? `; ${b.accountsDeleted} account(s) could not pay and were deleted` : ''}`);
       if (b.stateRoot) say(`  state root  ${b.stateRoot}`);
       for (const tx of b.txs) {
-        const paid = tx.type === 'buyback' ? `: ${fmt(tx.amount)} EH into the buyback${tx.memo ? `, memo ${tx.memo}` : ''}` : '';
+        const paid = `${tx.type === 'buyback' ? `: ${fmt(tx.amount)} EH into the buyback` : ''}${tx.memo ? `, memo ${shownMemo(tx.memo, tx.memoBytes)}` : ''}`;
         say(`  tx ${tx.id.slice(0, 16)}... ${tx.type} from ${tx.from}${paid}`);
       }
     },
@@ -697,7 +747,7 @@ function main(params) {
     say(`proposal ${p.id}: ${label}`);
     say(`  raise ${fmt(p.raise)} EH at ${p.price} hashes per stash (mints ${fmt(p.mint)} stash)`);
     say(`  instruction: ${pays.join('; ')}`);
-    if (p.memo) say(`  memo ${p.memo}`);
+    if (p.memo) say(`  memo ${shownMemo(p.memo, p.memoBytes)}`);
     if (p.status === 'competing' || p.status === 'dropped') {
       say(`  backed with ${fmt(p.backing)} EH${p.leading ? `, leading since block ${p.leadingSince}, for ${span(p.ledFor)}` : ''}`);
       return;

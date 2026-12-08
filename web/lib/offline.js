@@ -9,7 +9,7 @@
 // builds the bytes itself from the same fields it shows the person, so what gets signed
 // is what was read. It also puts in its own public key, which is why an address is all a
 // watching wallet needs to know.
-import { sha256, keyFromSeed, encodeAddress, decodeAddress, signTx, exa } from './hashstash.js';
+import { shake256, keyFromSeed, encodeAddress, decodeAddress, signTx, fromHex, exa, SEED_BYTES } from './hashstash.js';
 
 const REQUEST = 'hashstash:tx:';
 const SIGNED = 'hashstash:signed:';
@@ -18,10 +18,10 @@ const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stas
 const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
 const PARAMETER = { rent: 'rent', fee: 'minimum fee', backing: 'minimum backing', lead: 'lead period', window: 'stability window', miners: "miners' part of fees", stash: "miners' stash per block", blocktime: 'block time', blocksize: 'block size' };
 
-/** The key a passphrase stands for: SHA-256 of its text exactly as typed, as UTF-8. */
+/** The key a passphrase stands for: SHAKE256 of its text exactly as typed, as UTF-8, the 57 bytes a key seed takes. */
 export function keyFromPassphrase(passphrase) {
   if (typeof passphrase !== 'string' || passphrase.length === 0) throw new Error('type a passphrase');
-  return keyFromSeed(sha256(new TextEncoder().encode(passphrase)));
+  return keyFromSeed(shake256(new TextEncoder().encode(passphrase), SEED_BYTES));
 }
 
 function toBase64Url(text) {
@@ -41,9 +41,10 @@ function fromBase64Url(text) {
  * `chain` the chain id as GET /status gives it.
  */
 export function makeRequest(tx, from, chain) {
-  const out = { type: tx.type, nonce: tx.nonce, born: tx.born, fee: String(tx.fee) };
+  // Any kind of transaction can carry a memo: bytes of the sender's choosing, as hex.
+  const out = { type: tx.type, nonce: tx.nonce, born: tx.born, fee: String(tx.fee), memo: tx.memo ?? null };
   if (tx.type === 'transfer') Object.assign(out, { to: encodeAddress(tx.to), amount: String(tx.amount) });
-  else if (tx.type === 'buyback') Object.assign(out, { amount: String(tx.amount), memo: tx.memo ?? null });
+  else if (tx.type === 'buyback') Object.assign(out, { amount: String(tx.amount) });
   else if (tx.type === 'propose') {
     Object.assign(out, {
       raise: String(tx.raise),
@@ -52,7 +53,6 @@ export function makeRequest(tx, from, chain) {
       backing: String(tx.backing),
       payments: tx.payments.map((p) => ({ to: encodeAddress(p.to), amount: String(p.amount) })),
       steps: (tx.steps ?? []).map((s) => ({ param: s.param, direction: s.direction })),
-      memo: tx.memo ?? null,
     });
   } else if (tx.type === 'back') Object.assign(out, { proposal: tx.proposal, key: tx.key, amount: String(tx.amount) });
   else if (tx.type === 'bid' || tx.type === 'offer') Object.assign(out, { proposal: tx.proposal, key: tx.key, auction: tx.auction, stash: String(tx.stash) });
@@ -89,6 +89,13 @@ function hexOf(value, name) {
   return value;
 }
 
+/** A memo: null for none, otherwise hex of any length, two characters for every byte. */
+function memoOf(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' || value.length === 0 || value.length % 2 !== 0 || !/^[0-9a-f]+$/.test(value)) throw new Error("the request's memo is not hex");
+  return value;
+}
+
 function addressOf(value, name) {
   try {
     return encodeAddress(decodeAddress(value)); // in its one spelling, however the request wrote it
@@ -109,9 +116,9 @@ export function readRequest(text) {
   }
   if (!body || typeof body !== 'object' || !body.tx || typeof body.tx !== 'object') throw new Error('the request is damaged: copy all of it again');
   const t = body.tx;
-  const tx = { type: t.type, nonce: countOf(t.nonce, 'transaction number'), born: countOf(t.born, 'account block'), fee: amountOf(t.fee, 'fee') };
+  const tx = { type: t.type, nonce: countOf(t.nonce, 'transaction number'), born: countOf(t.born, 'account block'), fee: amountOf(t.fee, 'fee'), memo: memoOf(t.memo) };
   if (t.type === 'transfer') Object.assign(tx, { to: addressOf(t.to, 'recipient'), amount: amountOf(t.amount, 'amount') });
-  else if (t.type === 'buyback') Object.assign(tx, { amount: amountOf(t.amount, 'amount'), memo: t.memo === null || t.memo === undefined ? null : hexOf(t.memo, 'memo') });
+  else if (t.type === 'buyback') Object.assign(tx, { amount: amountOf(t.amount, 'amount') });
   else if (t.type === 'propose') {
     if (!Array.isArray(t.payments) || !Array.isArray(t.steps) || t.payments.length > MAX_PAYMENTS || t.steps.length > 255) throw new Error("the request's instruction is damaged, or longer than the chain takes");
     Object.assign(tx, {
@@ -119,7 +126,6 @@ export function readRequest(text) {
       mint: amountOf(t.mint, 'stash to mint'),
       burn: amountOf(t.burn, 'burn'),
       backing: amountOf(t.backing, 'backing'),
-      memo: t.memo === null || t.memo === undefined ? null : hexOf(t.memo, 'memo'),
       payments: t.payments.map((p) => ({ to: addressOf(p?.to, 'payment address'), amount: amountOf(p?.amount, 'payment') })),
       steps: t.steps.map((s) => {
         if (!STEP_PARAMS.includes(s?.param) || !STEP_DIRECTIONS.includes(s?.direction)) throw new Error("the request's parameter step is unknown");
@@ -136,6 +142,29 @@ export function readRequest(text) {
 
 const full = (value) => BigInt(value).toLocaleString('en-US');
 
+/**
+ * A memo for a person to read before signing: its words in quotes if its bytes read as
+ * words, otherwise its hex, and its length. All of it, however long it is: a memo is
+ * signed like everything else, so none of it goes unshown. `lines` says that the words
+ * run over more than one line.
+ */
+export function memoShown(memo) {
+  const bytes = fromHex(memo);
+  const length = `${full(bytes.length)} ${bytes.length === 1 ? 'byte' : 'bytes'}`;
+  try {
+    // ignoreBOM keeps a byte-order mark at the start in the words, where the next line finds it: left to itself the decoder drops it unseen.
+    const words = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    // Words that would hide, run the other way or move what is on the page are not shown
+    // as words. A line feed is a new line and nothing more: it is the one that may be there.
+    if (!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(words.replaceAll('\n', ''))) return { text: `"${words}"`, length, lines: words.includes('\n') };
+  } catch {
+    // Not text.
+  }
+  return { text: memo, length, lines: false };
+}
+
+const MEMO_IN_LINE = 200; // characters of a memo that fit in the line that names it
+
 /** raise / mint as a decimal, to at most six places. */
 function price(raise, mint) {
   if (mint === 0n) return '?';
@@ -147,26 +176,34 @@ function price(raise, mint) {
 
 /**
  * What a request does, in words: `does` is one line per thing the transaction does,
- * `facts` the rest as [label, value]. Everything here comes from the fields that get signed.
+ * `facts` the rest as [label, value]. A memo too long for its line is `memo`, whole, to be
+ * shown below the lines; otherwise `memo` is null. Everything here comes from the fields
+ * that get signed.
  */
 export function describeRequest(request) {
   const { tx } = request;
   const does = [];
   const market = (auction) => (auction === 'mint' ? 'mint' : 'non-mint');
   if (tx.type === 'transfer') does.push(`Send ${exa(tx.amount)} EH to ${tx.to}`);
-  else if (tx.type === 'buyback') does.push(`Pay ${exa(tx.amount)} EH into the buyback${tx.memo ? `, with the memo ${tx.memo}` : ''}`);
+  else if (tx.type === 'buyback') does.push(`Pay ${exa(tx.amount)} EH into the buyback`);
   else if (tx.type === 'propose') {
     does.push(`Enter a proposal: raise ${exa(tx.raise)} EH by minting ${exa(tx.mint)} stash, ${price(tx.raise, tx.mint)} hashes per stash`);
     for (const p of tx.payments) does.push(`If the mint wins, pay ${exa(p.amount)} EH to ${p.to}`);
     if (tx.burn > 0n) does.push(`If the mint wins, burn ${exa(tx.burn)} EH`);
     for (const s of tx.steps) does.push(s.direction === 'up' ? `If the mint wins, raise the ${PARAMETER[s.param]} by half` : `If the mint wins, halve the ${PARAMETER[s.param]}`);
-    if (tx.memo) does.push(`Attach the memo ${tx.memo}`);
     does.push(`Back it with ${exa(tx.backing)} EH`);
   } else if (tx.type === 'back') does.push(`Back proposal ${tx.proposal} with ${exa(tx.amount)} EH`);
   else if (tx.type === 'bid') does.push(`Bid for ${exa(tx.stash)} stash in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
   else does.push(`Offer ${exa(tx.stash)} stash for sale in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
+  let memo = null;
+  if (tx.memo) {
+    const { text, length, lines } = memoShown(tx.memo);
+    if (text.length > MEMO_IN_LINE || lines) memo = text; // what a line cannot show as it is goes below the lines
+    does.push(memo ? `Attach the memo below (${length})` : `Attach the memo ${text} (${length})`);
+  }
   return {
     does,
+    memo,
     facts: [
       ['Fee', `${exa(tx.fee)} EH`],
       ['From', request.from],

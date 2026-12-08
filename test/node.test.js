@@ -7,6 +7,7 @@ import path from 'node:path';
 import net from 'node:net';
 import http from 'node:http';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { scaled } from '../test-support/scaled.js';
@@ -66,13 +67,21 @@ const BASE = {
   rentDivisor: 0, // no rent and no minimum fee, unless a test is about them
   minFee: 0n,
 };
+// A minimum fee is so many hashes for each byte of a transaction, and the shortest
+// transaction is 221 bytes: more than a block of 256 hashes pays its miner. The tests
+// about the fee run on blocks of 65,537 hashes.
+const PAYING = { ...BASE, initialBits: 0x1f00ffff };
+const REWARD = 65537;
+const hexOf = (words) => Buffer.from(words, 'utf8').toString('hex');
+/** So many bytes that are no words, the same every time. */
+const noise = (bytes, name) => createHash('shake256', { outputLength: bytes }).update(name).digest();
 
 /** Starts a node in a temporary directory and hands the test helpers to drive it. */
 async function withNode(params, body) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-node-'));
   const dataDir = path.join(dir, 'data');
   const start = () => startNode({ params, dataDir, apiPort: 0, stratumPort: 0, p2pPort: 0 });
-  const h = { node: await start(), clock: params.genesisTime + 500 };
+  const h = { node: await start(), clock: params.genesisTime + 500, dir };
   h.api = () => `http://127.0.0.1:${h.node.api.port}`;
   const env = { ...process.env, HASHSTASH_TEST_PARAMS: JSON.stringify(params, (name, value) => (typeof value === 'bigint' ? `${value}n` : value)) };
   h.wallet = (who) => path.join(dir, `${who}.json`);
@@ -181,9 +190,13 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.match(out, row('hashes', EH(178)));
     assert.match(out, said(`backing proposal 1: ${EH(20)}`));
     assert.match(await fails('carol', 'bid', '1', 'mint', '--stash', eh(1)), /still competing for consideration/);
-    assert.match(await cli('carol', 'back', '1', '--hashes', eh(30)), said(`backed proposal 1 with ${EH(30)} more`));
+    // Any transaction can carry a memo: here bytes, given as hex. The command line says back what it attached.
+    out = await cli('carol', 'back', '1', '--hashes', eh(30), '--memo', 'C0FFEE');
+    assert.match(out, said(`memo c0ffee\nbacked proposal 1 with ${EH(30)} more`));
 
     mine(); // height 15: it has led for one block time, so it is taken under consideration: 50 of backing, and what is in the buyback
+    assert.deepEqual((await get('/block/15')).txs.map((tx) => [tx.type, tx.memo, tx.memoBytes]), [['back', 'c0ffee', 3]]);
+    assert.match(await cli('alice', 'block', '15'), said(`back from ${address.carol}, memo c0ffee\n`));
     out = await cli('alice', 'proposals');
     assert.match(out, /proposal 1: under consideration/);
     // A 2-hash transaction fee was split earlier: 1 to the miner, 1 to the buyback, which now bids for this proposal.
@@ -196,9 +209,12 @@ test('wallets, transfers and a full governance round through the CLI and API', a
 
     // --- The two auctions.
     assert.match(await cli('carol', 'bid', '1', 'mint', '--hashes', eh(200)), said(`bid for ${STASH(100)}`));
-    assert.match(await cli('alice', 'offer', '1', 'nonmint', '--stash', eh(30)), said(`offered ${STASH(30)}`));
+    out = await cli('alice', 'offer', '1', 'nonmint', '--stash', eh(30), '--memo-text', 'thirty, and not one more');
+    assert.match(out, said(`memo "thirty, and not one more"\noffered ${STASH(30)}`)); // a memo of words is said back as words
     assert.match(await fails('bob', 'bid', '1', 'mint', '--stash', eh(50)), /not enough hashes/);
     mine(); // height 16: holders offer more into non-mint than is bid there, so mint leads
+    assert.deepEqual((await get('/block/16')).txs.map((tx) => [tx.type, tx.memo, tx.memoBytes]), [['bid', null, 0], ['offer', hexOf('thirty, and not one more'), 24]]);
+    assert.match(await cli('alice', 'block', '16'), said(`offer from ${address.alice}, memo "thirty, and not one more"\n`));
     out = await cli('alice', 'proposal', '1');
     assert.match(out, /mint is leading since block 16, for 0 seconds; locks in after 2 minutes more unless it flips/);
     assert.match(out, row('mint auction', `${STASH(125)} bid for ${STASH(100)} on sale`));
@@ -235,7 +251,7 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.equal(status.hashes.burned, '61'); // 50 by the instruction, 11 of unused fee
     assert.equal(status.stash.supply, '4688'); // 256 for each of the 18 blocks, + 100 minted - 20 burned
     assert.equal(status.hashes.minted, String(18 * 256));
-    assert.deepEqual(status.minimums, { fee: '0', backing: '1' });
+    assert.deepEqual(status.minimums, { feePerByte: '0', backing: '1' });
     assert.match(await fails('carol', 'bid', '1', 'mint', '--stash', eh(1)), /closed \(minted\)/);
     out = await cli('alice', 'status');
     assert.match(out, /governance\s+nothing under consideration, 0 competing/);
@@ -244,7 +260,11 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.match(out, said(`${STASH(100)} sold, ${STASH(100)} minted, ${STASH(20)} bought by the buyback and burned`));
 
     // --- The next round: two proposals compete, the better-backed one is taken up, the other is refunded.
-    await cli('bob', 'propose', '--raise', eh(20), '--price', '1', '--burn', eh(20), '--backing', eh(10));
+    // Bob's carries a memo of 300 bytes, from a file.
+    const reasons = noise(300, 'reasons');
+    fs.writeFileSync(path.join(h.dir, 'reasons'), reasons);
+    out = await cli('bob', 'propose', '--raise', eh(20), '--price', '1', '--burn', eh(20), '--backing', eh(10), '--memo-file', path.join(h.dir, 'reasons'));
+    assert.match(out, said(`with memo ${reasons.toString('hex').slice(0, 128)}... (300 bytes)\n`));
     mine(); // height 19: proposal 2 leads
     await cli('carol', 'propose', '--raise', eh(20), '--price', '1', '--burn', eh(20), '--backing', eh(40));
     mine(); // height 20: proposal 3 takes the lead
@@ -332,6 +352,15 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.deepEqual((await get('/proposals?status=closed&limit=1')).map((p) => p.id), [2]);
     assert.deepEqual((await get('/proposals?before=2')).map((p) => p.id), [1]);
     assert.equal((await fetch(`${h.api()}/proposals?status=weird`)).status, 400);
+    // Where proposals are listed, a long memo is given by its start and its length. Asked
+    // for by number, a proposal has all of it.
+    const listed = (await get('/proposals')).find((p) => p.id === 2);
+    assert.deepEqual([listed.memoBytes, listed.memo], [300, reasons.toString('hex').slice(0, 512)]);
+    const whole = await get('/proposal/2');
+    assert.deepEqual([whole.memoBytes, whole.memo], [300, reasons.toString('hex')]);
+    assert.deepEqual([(await get('/proposal/3')).memo, (await get('/proposal/3')).memoBytes], [null, 0]);
+    assert.match(await cli('alice', 'proposals', '--all'), said(`  memo ${reasons.toString('hex').slice(0, 128)}... (300 bytes)\n`));
+    assert.match(await cli('alice', 'proposal', '2'), said(`  memo ${reasons.toString('hex').slice(0, 128)}... (300 bytes)\n`));
 
     // Error handling at the edges.
     assert.match(await fails('alice', 'send', 'hash1qqqq', eh(5)), /error:/);
@@ -356,11 +385,28 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     });
     assert.match(reply, /^HTTP\/1\.1 400 /);
 
+    // --- A memo as long as a block has room for, from a file. A block may have 100,000
+    // bytes: 400 of them are its own, and five count the length of a transaction this long.
+    const longest = noise(99595 - 241 - 4, 'as long as it gets');
+    fs.writeFileSync(path.join(h.dir, 'longest'), longest);
+    fs.writeFileSync(path.join(h.dir, 'longer'), Buffer.concat([longest, Buffer.from([1])]));
+    assert.match(await fails('alice', 'send', address.bob, eh(1), '--memo-file', path.join(h.dir, 'longer')), /the transaction is 99596 bytes, and a block has room for one of 99595 at most/);
+    out = await cli('alice', 'send', address.bob, eh(1), '--memo-file', path.join(h.dir, 'longest'));
+    assert.match(out, said(`memo ${longest.toString('hex').slice(0, 128)}... (99350 bytes)\nsent ${EH(1)}`));
+    // Listed among the waiting, it is given by its start and its length.
+    assert.deepEqual((await get('/mempool')).map((tx) => [tx.size, tx.memoBytes, tx.memo]), [[99595, 99350, longest.toString('hex').slice(0, 512)]]);
+    mine(); // height 22: a block as full as a block gets
+    assert.ok(h.node.chain.rawBlock(22).length > 99595 && h.node.chain.rawBlock(22).length <= 100000);
+    assert.deepEqual((await get('/block/22')).txs.map((tx) => [tx.size, tx.memoBytes, tx.memo]), [[99595, 99350, longest.toString('hex')]]); // the block has it whole
+    assert.match(await cli('alice', 'block'), said(`transfer from ${address.alice}, memo ${longest.toString('hex').slice(0, 128)}... (99350 bytes)\n`));
+    assert.equal((await get(`/account/${address.bob}`)).hashes, '163');
+
     // Restarting the node from its data directory restores everything, history included.
     const before = digest(h.node.chain.state);
     await h.restart();
-    assert.equal(h.node.chain.tip.height, 21);
+    assert.equal(h.node.chain.tip.height, 22);
     assert.equal(digest(h.node.chain.state), before);
+    assert.equal((await get('/block/22')).txs[0].memo, longest.toString('hex'));
     assert.match(await cli('carol', 'balance'), row('stash', STASH(80)));
     out = await cli('alice', 'proposals', '--all');
     assert.match(out, /proposal 3: under consideration/);
@@ -373,19 +419,30 @@ test('wallets, transfers and a full governance round through the CLI and API', a
 });
 
 test('the command line refuses what it cannot make sense of, and checks for itself what a node tells it', async () => {
-  // Reward is 256 hashes: at least 4 per transaction.
-  await withNode(scaled({ ...BASE, minFee: 4n }), async (h) => {
+  // At least 4 hashes for each byte of a transaction: 964 for the 241 bytes of a transfer.
+  await withNode(scaled({ ...PAYING, minFee: 4n }), async (h) => {
     const { cli, fails, mine, get } = h;
     const address = await h.wallets('alice', 'bob');
     mine(address.alice);
-    mine(address.alice); // 512 hashes
+    mine(address.alice); // 131,074 hashes
 
     // --- What was typed. A word or an option that would be left out of what gets signed is refused.
     assert.match(await fails('alice', 'send', address.bob, eh(1), '000'), /"000" is one word too many for "send"/);
     assert.match(await fails('alice', 'send', address.bob, '0,5'), /invalid amount: 0,5/);
     assert.match(await fails('alice', 'send', address.bob, '1.5M'), /invalid amount: 1\.5M/);
-    assert.match(await fails('alice', 'send', address.bob, eh(5), '--memo', 'ab'.repeat(32)), /"send" has no option --memo/);
+    assert.match(await fails('alice', 'balance', '--memo', 'ab'.repeat(32)), /"balance" has no option --memo/);
     assert.match(await fails('alice', 'send', address.bob, eh(5), '--fee', eh(4), '--fee', eh(400)), /--fee is given more than once/);
+    // A memo is given once, one way, and spelled as what it is.
+    assert.match(await fails('alice', 'send', address.bob, eh(5), '--memo', 'ab', '--memo', 'cd'), /--memo is given more than once/);
+    assert.match(await fails('alice', 'send', address.bob, eh(5), '--memo', 'ab', '--memo-text', 'words'), /give the memo one way: as hex with --memo, as words with --memo-text, or as a file with --memo-file/);
+    assert.match(await fails('alice', 'send', address.bob, eh(5), '--memo-text', 'words', '--memo-file', h.wallet('bob')), /give the memo one way/);
+    for (const hex of ['abc', 'xyz', '0xab', 'ab cd', '']) {
+      assert.match(await fails('alice', 'send', address.bob, eh(5), '--memo', hex), /--memo takes hex: two characters, 0-9 or a-f, for every byte\. For words, use --memo-text/, hex);
+    }
+    assert.match(await fails('alice', 'send', address.bob, eh(5), '--memo-text', ''), /--memo-text takes the words of the memo/);
+    assert.match(await fails('alice', 'send', address.bob, eh(5), '--memo-file', path.join(h.dir, 'nothing-here')), /--memo-file: cannot read .*nothing-here/);
+    fs.writeFileSync(path.join(h.dir, 'blank'), '');
+    assert.match(await fails('alice', 'send', address.bob, eh(5), '--memo-file', path.join(h.dir, 'blank')), /--memo-file: .*blank is empty/);
     assert.match(await fails('alice', 'bid', '1', 'mint', '--stash', eh(5), '--hashes', eh(9)), /not both/);
     assert.match(await fails('alice', 'toString'), /unknown command "toString"/);
     // A price and an amount to mint say the same thing twice, and one of them would be dropped.
@@ -401,27 +458,31 @@ test('the command line refuses what it cannot make sense of, and checks for itse
 
     // --- The wallet file states its address next to the key. One that does not match its key is not used.
     const file = JSON.parse(fs.readFileSync(h.wallet('alice'), 'utf8'));
+    assert.deepEqual([file.seed.length / 2, file.publicKey.length / 2, file.address], [57, 57, address.alice]); // an Ed448 key: 57 bytes of seed, 57 of public key
     fs.writeFileSync(h.wallet('alice'), JSON.stringify({ ...file, address: address.bob }));
     assert.match(await fails('alice', 'send', address.bob, eh(5)), /does not agree with itself/);
     assert.match(await fails('alice', 'address'), /does not agree with itself/);
-    fs.writeFileSync(h.wallet('alice'), JSON.stringify({ ...file, publicKey: '00'.repeat(32) }));
+    fs.writeFileSync(h.wallet('alice'), JSON.stringify({ ...file, publicKey: '00'.repeat(57) }));
     assert.match(await fails('alice', 'address'), /states another public key/);
     fs.writeFileSync(h.wallet('alice'), '{"seed":"abcd"}');
     assert.match(await fails('alice', 'address'), /is not a wallet file/);
+    // A seed of 32 bytes, as wallet files held before the keys changed, is no key here.
+    fs.writeFileSync(h.wallet('alice'), JSON.stringify({ seed: '11'.repeat(32) }));
+    assert.match(await fails('alice', 'address'), /is not a wallet file: it should hold a key seed of 57 bytes/);
     fs.writeFileSync(h.wallet('alice'), JSON.stringify(file));
     assert.equal((await cli('alice', 'address')).trim(), address.alice);
 
     // --- A node that claims a minimum fee big enough to empty the account. The command
-    // line works the minimum out for itself: 4, and it pays that as with any node.
-    let liar = await lyingNode(h.api(), { '/status': (s) => ({ ...s, minimums: { ...s.minimums, fee: '250' } }) });
+    // line works the minimum out for itself: 4 a byte, and it pays that as with any node.
+    let liar = await lyingNode(h.api(), { '/status': (s) => ({ ...s, minimums: { ...s.minimums, feePerByte: '500' } }) });
     try {
-      assert.match(await h.cliAt(liar.url, 'alice', 'send', address.bob, eh(100)), said(`fee ${EH(4)}`));
+      assert.match(await h.cliAt(liar.url, 'alice', 'send', address.bob, eh(5000)), said(`fee ${EH(964)} for 241 bytes`));
     } finally {
       await liar.close();
     }
     mine();
-    assert.equal((await get(`/account/${address.alice}`)).hashes, String(512 - 100 - 4));
-    assert.equal((await get(`/account/${address.bob}`)).hashes, '100');
+    assert.equal((await get(`/account/${address.alice}`)).hashes, String(2 * REWARD - 5000 - 964));
+    assert.equal((await get(`/account/${address.bob}`)).hashes, '5000');
 
     // --- A node on another chain is given nothing: a signature is for this program's chain.
     liar = await lyingNode(h.api(), { '/status': (s) => ({ ...s, chainId: '11'.repeat(32) }) });
@@ -447,7 +508,7 @@ test('the command line refuses what it cannot make sense of, and checks for itse
     try {
       assert.match(await h.failsAt(liar.url, 'alice', 'proof'), /the proof is for another address than the one asked about/);
       assert.match(await h.failsAt(liar.url, 'alice', 'send', address.bob, eh(1)), /another address/); // no fee is worked out from it either
-      assert.match(await h.cliAt(liar.url, 'alice', 'send', address.bob, eh(1), '--fee', eh(4)), said(`sent ${EH(1)}`));
+      assert.match(await h.cliAt(liar.url, 'alice', 'send', address.bob, eh(1), '--fee', eh(964)), said(`sent ${EH(1)}`));
     } finally {
       await liar.close();
     }
@@ -514,59 +575,95 @@ test('the command line refuses what it cannot make sense of, and checks for itse
 });
 
 test('with minimums switched on, the CLI pays the fee without being asked and reports the backing needed', async () => {
-  // Reward is 256 hashes: at least 4 per transaction, and 32 of backing for a new proposal.
-  await withNode(scaled({ ...BASE, minFee: 4n, minBackingDivisor: 8 }), async (h) => {
+  // Reward is 65,537 hashes: at least 4 for each byte of a transaction, and 8,192 of backing for a new proposal.
+  await withNode(scaled({ ...PAYING, minFee: 4n, minBackingDivisor: 8 }), async (h) => {
     const { cli, fails, mine, get } = h;
     const address = await h.wallets('alice', 'bob');
     h.age();
-    mine(address.alice);
-    mine(address.alice); // 512 hashes
-    assert.match(await cli('alice', 'status'), row('minimums', `fee ${EH(4)} per transaction, backing ${EH(32)} for a new proposal`));
+    for (let i = 0; i < 4; i++) mine(address.alice); // 262,148 hashes
+    assert.match(await cli('alice', 'status'), row('minimums', `fee ${EH(4)} for each byte of a transaction, backing ${EH(8192)} for a new proposal`));
+    assert.deepEqual((await get('/status')).minimums, { feePerByte: '4', backing: '8192' });
 
-    let out = await cli('alice', 'send', address.bob, eh(100));
-    assert.match(out, said(`fee ${EH(4)}`)); // the minimum
+    // A transfer is 241 bytes, so the least it pays is 964.
+    let out = await cli('alice', 'send', address.bob, eh(5000));
+    assert.match(out, said(`fee ${EH(964)} for 241 bytes`)); // the minimum
     mine();
-    assert.equal((await get(`/account/${address.alice}`)).hashes, String(512 - 100 - 4));
+    assert.equal((await get(`/account/${address.alice}`)).hashes, String(4 * REWARD - 5000 - 964));
 
-    assert.match(await fails('alice', 'send', address.bob, eh(1), '--fee', eh(3)), said(`fee is below the minimum of ${EH(4)}`));
-    assert.match(await cli('alice', 'send', address.bob, eh(1), '--fee', eh(4)), said(`fee ${EH(4)}`));
+    assert.match(await fails('alice', 'send', address.bob, eh(1), '--fee', eh(963)), said(`fee is below the minimum of ${EH(964)} for a transaction of 241 bytes, at ${EH(4)} a byte`));
+    assert.match(await cli('alice', 'send', address.bob, eh(1), '--fee', eh(964)), said(`fee ${EH(964)} for 241 bytes`));
 
+    // A proposal is longer and pays for its length: 271 bytes with nothing to pay out and
+    // no parameter to move, and one more for each byte of its memo.
     const terms = ['propose', '--raise', eh(50), '--price', '1', '--burn', eh(50)];
-    assert.match(await fails('alice', ...terms), said(`--backing N (at least ${EH(32)} right now)`));
-    assert.match(await fails('alice', ...terms, '--backing', eh(31)), said(`backed with at least ${EH(32)}`));
-    out = await cli('alice', ...terms, '--backing', eh(40));
-    assert.match(out, said(`fee ${EH(4)}`));
-    assert.match(out, said(`backed with ${EH(40)}`));
+    assert.match(await fails('alice', ...terms), said(`--backing N (at least ${EH(8192)} right now)`));
+    assert.match(await fails('alice', ...terms, '--backing', eh(8191)), said(`backed with at least ${EH(8192)}`));
+    out = await cli('alice', ...terms, '--backing', eh(9000), '--memo-text', 'burn fifty');
+    assert.match(out, said(`fee ${EH(4 * 281)} for 281 bytes`));
+    assert.match(out, said(`backed with ${EH(9000)}, with memo "burn fifty"`));
     mine();
     out = await cli('alice', 'balance');
-    assert.match(out, said(`backing proposal 1: ${EH(40)}`));
-    assert.equal((await get(`/account/${address.alice}`)).hashes, String(512 - 100 - 4 - 1 - 4 - 40 - 4));
+    assert.match(out, said(`backing proposal 1: ${EH(9000)}`));
+    assert.equal((await get(`/account/${address.alice}`)).hashes, String(4 * REWARD - 5000 - 964 - 1 - 964 - 9000 - 4 * 281));
     mine(); // taken under consideration
-    assert.equal((await get('/proposal/1')).status, 'open');
-    assert.match(await cli('bob', 'bid', '1', 'mint', '--stash', eh(10)), said(`fee ${EH(4)}`));
+    let proposal = await get('/proposal/1');
+    assert.deepEqual([proposal.status, proposal.memo, proposal.memoBytes], ['open', hexOf('burn fifty'), 10]);
+    assert.match(await cli('alice', 'proposal', '1'), said('  memo "burn fifty"\n'));
+    // A bid is 258 bytes, and this one's memo three more.
+    out = await cli('bob', 'bid', '1', 'mint', '--stash', eh(10), '--memo', 'c0ffee');
+    assert.match(out, said(`fee ${EH(4 * 261)} for 261 bytes`));
+    assert.match(out, said('memo c0ffee\n'));
 
     // Paying into the buyback: the whole amount goes there, with a memo if you want one.
     const memo = 'ab'.repeat(32);
     const buybackBefore = BigInt((await get('/status')).buyback);
     out = await cli('alice', 'buyback', eh(50), '--memo', memo);
+    assert.match(out, said(`fee ${EH(4 * 253)} for 253 bytes`));
     assert.match(out, new RegExp(`paid ${esc(EH(50))} into the buyback, with memo (ab){32}`));
     mine(); // this block carries bob's bid as well
-    assert.equal(BigInt((await get('/status')).buyback), buybackBefore + 50n + 2n + 2n); // the 50, and half of each of the two fees
+    assert.equal(BigInt((await get('/status')).buyback), buybackBefore + 50n + 522n + 506n); // the 50, and half of each of the two fees
     const paid = (await get('/block/latest')).txs.find((tx) => tx.type === 'buyback');
-    assert.deepEqual({ amount: paid.amount, memo: paid.memo, from: paid.from }, { amount: '50', memo, from: address.alice });
-    assert.match(await cli('alice', 'block'), said(`buyback from ${address.alice}: ${EH(50)} into the buyback, memo ${memo}`));
-    // Without a memo, and with one of the wrong size.
-    assert.match(await cli('alice', 'buyback', eh(5)), said(`paid ${EH(5)} into the buyback\n`));
+    assert.deepEqual({ amount: paid.amount, memo: paid.memo, memoBytes: paid.memoBytes, size: paid.size, fee: paid.fee, from: paid.from }, { amount: '50', memo, memoBytes: 32, size: 253, fee: '1012', from: address.alice });
+    out = await cli('alice', 'block');
+    assert.match(out, said(`buyback from ${address.alice}: ${EH(50)} into the buyback, memo ${memo}`));
+    assert.match(out, said(`bid from ${address.bob}, memo c0ffee\n`));
+    // Without a memo it is 221 bytes, the shortest transaction there is.
+    out = await cli('alice', 'buyback', eh(5));
+    assert.match(out, said(`fee ${EH(4 * 221)} for 221 bytes`));
+    assert.match(out, said(`paid ${EH(5)} into the buyback\n`));
     mine();
-    assert.equal((await get('/block/latest')).txs[0].memo, null);
-    assert.match(await fails('alice', 'buyback', eh(5), '--memo', 'abcd'), /exactly 32 bytes/);
+    assert.deepEqual([(await get('/block/latest')).txs[0].memo, (await get('/block/latest')).txs[0].memoBytes], [null, 0]);
     assert.match(await fails('alice', 'buyback'), /usage: buyback AMOUNT/);
+
+    // --- A memo of any length: words, bytes, or a file. Each of its bytes pays the fee like any other byte.
+    out = await cli('alice', 'send', address.bob, eh(1), '--memo-text', 'rent for March');
+    assert.match(out, said(`fee ${EH(4 * 255)} for 255 bytes`));
+    assert.match(out, said('memo "rent for March"\n'));
+    const evidence = noise(20000, 'evidence');
+    fs.writeFileSync(path.join(h.dir, 'evidence'), evidence);
+    out = await cli('alice', 'send', address.bob, eh(1), '--memo-file', path.join(h.dir, 'evidence'));
+    assert.match(out, said(`fee ${EH(4 * 20243)} for 20243 bytes`)); // 241, the 20,000 of the memo, and two more to count a memo this long
+    assert.match(out, said(`memo ${evidence.toString('hex').slice(0, 128)}... (20000 bytes)\n`));
+    // Where transactions are listed, a long memo is given by its start and its length.
+    assert.deepEqual((await get('/mempool')).map((tx) => [tx.size, tx.memoBytes, tx.memo.length / 2]), [[255, 14, 14], [20243, 20000, 256]]);
+    mine();
+    // The block has all of it, and the fee paid for all of it.
+    assert.deepEqual((await get('/block/latest')).txs.map((tx) => [tx.size, tx.fee, tx.memoBytes, tx.memo]), [[255, '1020', 14, hexOf('rent for March')], [20243, '80972', 20000, evidence.toString('hex')]]);
+    out = await cli('alice', 'block');
+    assert.match(out, said(`transfer from ${address.alice}, memo "rent for March"\n`));
+    assert.match(out, said(`transfer from ${address.alice}, memo ${evidence.toString('hex').slice(0, 128)}... (20000 bytes)\n`));
+    // A fee that pays for the transaction without its memo does not pay for it with one.
+    assert.match(await fails('alice', 'send', address.bob, eh(1), '--memo-text', 'x', '--fee', eh(964)), said(`fee is below the minimum of ${EH(968)} for a transaction of 242 bytes, at ${EH(4)} a byte`));
+    // One that no block has room for is refused whatever it pays, and the answer says how much room there is.
+    fs.writeFileSync(path.join(h.dir, 'too-long'), noise(100000, 'too long'));
+    assert.match(await fails('alice', 'send', address.bob, eh(1), '--memo-file', path.join(h.dir, 'too-long'), '--fee', eh(1)), /the transaction is 100245 bytes, and a block has room for one of 99595 at most/);
   });
 });
 
 test('rent, the buyback and a parameter step through the CLI and API', async () => {
-  // Reward is 256 hashes: rent is 4 per account per block, and the minimum fee is 2.
-  await withNode(scaled({ ...BASE, rentDivisor: 64, minFee: 2n }), async (h) => {
+  // Reward is 256 hashes: rent is 4 per account per block. No fee has to be paid here, and every transaction pays 2.
+  const FEE = ['--fee', eh(2)];
+  await withNode(scaled({ ...BASE, rentDivisor: 64 }), async (h) => {
     const { cli, fails, mine, get } = h;
     const address = await h.wallets('alice', 'bob');
     h.age(); // heights 1 to 10. The pool's account is there from block 1 and pays rent like any other.
@@ -584,7 +681,7 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
     // An address that holds nothing has no account to send from. And stash cannot be sent at all.
     assert.match(await fails('bob', 'send', address.alice, eh(1)), /holds nothing on this chain/);
     assert.match(await fails('alice', 'send', address.bob, eh(10), '--asset', 'stash'), /stash cannot be sent/);
-    assert.match(await cli('alice', 'send', address.bob, eh(11)), said(`sent ${EH(11)}`));
+    assert.match(await cli('alice', 'send', address.bob, eh(11), ...FEE), said(`sent ${EH(11)}`));
     mine(); // height 13: bob's account is created with 11 hashes
     const bob = await get(`/account/${address.bob}`);
     assert.deepEqual({ exists: bob.exists, hashes: bob.hashes, born: bob.born, covers: bob.rentCoversBlocks }, { exists: true, hashes: '11', born: 13, covers: '2' });
@@ -602,7 +699,7 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
     const terms = ['propose', '--raise', eh(100), '--price', '1', '--burn', eh(100), '--backing', eh(20)];
     assert.match(await fails('alice', ...terms, '--up', 'speed'), /--up takes one of: rent, fee, backing, lead, window, miners, stash, blocktime, blocksize/);
     assert.match(await fails('alice', ...terms, '--up', 'rent', '--halve', 'rent'), /can change "rent" only once/);
-    out = await cli('alice', ...terms, '--halve', 'rent', '--up', 'window', '--up', 'miners', '--halve', 'stash');
+    out = await cli('alice', ...terms, '--halve', 'rent', '--up', 'window', '--up', 'miners', '--halve', 'stash', ...FEE);
     assert.match(out, /if its mint locks in it will also: raise the stability window by half, raise the miners' part of fees by half, halve the rent, halve the miners' stash per block/);
     mine(); // 17: it competes and leads
     assert.match(await cli('alice', 'proposals'), said(`instruction: burn ${EH(100)}; raise the stability window by half; raise the miners' part of fees by half; halve the rent; halve the miners' stash per block`));
@@ -618,8 +715,8 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
     assert.match(await cli('alice', 'proposal', '1'), said(`buyback ${EH(open.buyback)} (${EH(open.collected)} of it collected before this proposal): bids for ${STASH(open.buybackBidsFor)} in both auctions`));
 
     // Holders offer more into non-mint than the buyback bids for there, and the mint is covered.
-    await cli('alice', 'offer', '1', 'nonmint', '--stash', eh(BigInt(open.buybackBidsFor) + 1n));
-    await cli('alice', 'bid', '1', 'mint', '--stash', eh(100));
+    await cli('alice', 'offer', '1', 'nonmint', '--stash', eh(BigInt(open.buybackBidsFor) + 1n), ...FEE);
+    await cli('alice', 'bid', '1', 'mint', '--stash', eh(100), ...FEE);
     mine(); // 19: mint leads
     assert.match(await cli('alice', 'proposal', '1'), /mint is leading since block 19, for 0 seconds; locks in after 2 minutes more unless it flips/);
     mine();
@@ -697,9 +794,9 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
     assert.match(await cli('alice', 'proof'), row('owes', `${EH(3)} of rent`));
     assert.equal((await get('/status')).rent.owing, 1);
     // She cannot pay for a transaction. By the next block she will owe 5.
-    assert.match(await fails('alice', 'send', address.bob, eh(1)), said(`not enough hashes: the account owes ${EH(5)} of rent`));
+    assert.match(await fails('alice', 'send', address.bob, eh(1), ...FEE), said(`not enough hashes: the account owes ${EH(5)} of rent`));
     // Bob sends her 40. Five of them pay what she owes by then, and the rest are hers.
-    await cli('bob', 'send', address.alice, eh(40));
+    await cli('bob', 'send', address.alice, eh(40), ...FEE);
     mine(); // 27
     owing = await get(`/account/${address.alice}`);
     assert.deepEqual({ hashes: owing.hashes, owed: owing.rentOwed, stash: owing.stash }, { hashes: '35', owed: '0', stash: alice.stash });
@@ -710,7 +807,7 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
     mine(); // 28: 3 left
     mine(); // 29: 1 left
     mine(); // 30: she is 1 short
-    await cli('bob', 'propose', '--raise', eh(100), '--price', '1', '--burn', eh(100), '--backing', eh(20));
+    await cli('bob', 'propose', '--raise', eh(100), '--price', '1', '--burn', eh(100), '--backing', eh(20), ...FEE);
     mine(); // 31: she owes 3. The proposal competes and leads.
     mine(); // 32: she owes 5. The proposal is taken up, and 5 of her stash, at 1 hash each, are offered to cover it.
     const second = (await get('/status')).governance.underConsideration;
@@ -740,42 +837,47 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
 });
 
 test('the command line pays the minimum fee unasked, also after a proposal has raised it, but not one that has run away', async () => {
-  // The minimum fee is as much as a whole block reward here: 256 hashes a transaction.
-  const params = scaled({ ...BASE, minFee: 256n });
-  // Up to ten times what the chain started with is paid without a word. Beyond that the
+  // The minimum fee is 300 hashes a byte here: 72,300 for a transfer, more than a block pays its miner.
+  const params = scaled({ ...PAYING, minFee: 300n });
+  // Up to ten times the rate the chain started with is paid without a word. Beyond that the
   // command line names the fee and waits to be told.
-  assert.equal(unaskedFee(2560n, params), 2560n);
-  assert.throws(() => unaskedFee(2561n, params), new RegExp(`works out at ${esc(EH(2561))}, more than ten times what the chain started with[\\s\\S]*--fee ${esc(eh(2561))}`));
+  assert.equal(unaskedFee(3000n, 241, params), 723000n);
+  assert.equal(unaskedFee(3000n, 20243, params), 60729000n); // the rate is what is bounded, not the length
+  assert.throws(() => unaskedFee(3001n, 241, params), new RegExp(`works out at ${esc(EH(3001))} a byte, more than ten times what the chain started with[\\s\\S]*--fee ${esc(eh(3001 * 241))}`));
   await withNode(params, async (h) => {
-    const { cli, fails, mine, get } = h;
+    const { cli, mine, get } = h;
     const address = await h.wallets('alice', 'bob');
-    for (let i = 0; i < 40; i++) mine(address.alice); // 10,240 hashes and as much stash
+    for (let i = 0; i < 12; i++) mine(address.alice); // 786,444 hashes and as much stash
     // However large against the block reward, the command line pays it unasked.
-    assert.match(await cli('alice', 'send', address.bob, eh(1)), said(`fee ${EH(256)}`));
+    assert.match(await cli('alice', 'send', address.bob, eh(1)), said(`fee ${EH(72300)} for 241 bytes`));
     mine();
 
     // A proposal that raises the minimum fee by half is entered, taken up, and wins its mint.
-    const memo = Buffer.from('raise the fee'.padEnd(32, '\0')).toString('hex');
-    assert.match(await fails('alice', 'propose', '--raise', eh(10), '--price', '1', '--burn', eh(10), '--backing', eh(20), '--memo', 'abcd'), /--memo takes exactly 32 bytes/);
-    assert.match(await cli('alice', 'propose', '--raise', eh(10), '--price', '1', '--burn', eh(10), '--backing', eh(20), '--up', 'fee', '--memo', memo), new RegExp(`with memo ${memo}`));
+    // It is 271 bytes, two more for its one parameter step, and thirteen for its memo.
+    const memo = hexOf('raise the fee');
+    const out = await cli('alice', 'propose', '--raise', eh(10), '--price', '1', '--burn', eh(10), '--backing', eh(20), '--up', 'fee', '--memo-text', 'raise the fee');
+    assert.match(out, said(`fee ${EH(300 * 286)} for 286 bytes`));
+    assert.match(out, said('with memo "raise the fee"'));
     mine(); // it leads
     mine(); // and is taken up
     const p = await get('/proposal/1');
     assert.equal(p.status, 'open');
     // The memo is with the proposal wherever it is shown, and in the block that carried it.
-    assert.equal(p.memo, memo);
-    assert.match(await cli('alice', 'proposal', '1'), new RegExp(`memo ${memo}`));
+    assert.deepEqual([p.memo, p.memoBytes], [memo, 13]);
+    assert.match(await cli('alice', 'proposal', '1'), said('memo "raise the fee"\n'));
+    assert.match(await cli('alice', 'proposals'), said('memo "raise the fee"\n'));
     assert.equal((await get(`/block/${p.created}`)).txs.find((tx) => tx.type === 'propose').memo, memo);
     // Its fee covers the mint by itself. Alice offers more into non-mint than the fee bids for there, so mint leads.
-    await cli('alice', 'offer', '1', 'nonmint', '--stash', eh(BigInt(p.buybackBidsFor) + 1n));
+    assert.match(await cli('alice', 'offer', '1', 'nonmint', '--stash', eh(BigInt(p.buybackBidsFor) + 1n)), said(`fee ${EH(300 * 258)} for 258 bytes`));
     mine();
     mine();
     mine();
     assert.equal((await get('/proposal/1')).status, 'minted');
-    assert.equal((await get('/status')).minimums.fee, '384'); // half as much again: an amount has no ceiling of its own
+    assert.equal((await get('/status')).minimums.feePerByte, '450'); // half as much again: an amount has no ceiling of its own
+    assert.match(await cli('alice', 'status'), row('minimums', `fee ${EH(450)} for each byte of a transaction`));
 
     // The command line works the new minimum out from the latest block, and pays it.
-    assert.match(await cli('alice', 'send', address.bob, eh(1)), said(`fee ${EH(384)}`));
+    assert.match(await cli('alice', 'send', address.bob, eh(1)), said(`fee ${EH(450 * 241)} for 241 bytes`));
     mine();
     assert.equal((await get(`/account/${address.bob}`)).hashes, '2');
   });

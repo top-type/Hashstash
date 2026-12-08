@@ -1076,6 +1076,20 @@ dl.facts dd {
   overflow: auto;
 }
 
+/* Text with more than one button beside it: where there is no room for both, the buttons go below the text, together. */
+.copybox.wraps {
+  flex-wrap: wrap;
+}
+
+.copybox.wraps span {
+  flex-basis: 16em;
+}
+
+.copybox .buttons {
+  display: flex;
+  gap: 8px;
+}
+
 details summary {
   cursor: pointer;
   color: var(--muted);
@@ -1109,6 +1123,35 @@ details.section:not([open]) > summary {
 details.section > .small {
   margin-top: 10px;
   font-size: 13px;
+}
+
+/* A memo too long for its line: its first words, and all of it once opened. */
+details.memo {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+
+details.memo > summary {
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+
+details.memo > pre {
+  margin: 8px 0 2px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 12px 14px;
+  font: 13px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line);
+  border-radius: 12px;
 }
 
 /* The nine numbers a proposal can change: one panel of nine cells, three to a row, with

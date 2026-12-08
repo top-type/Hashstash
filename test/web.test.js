@@ -7,13 +7,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as web from '../web/lib/hashstash.js';
+import { keyFromPassphrase } from '../web/lib/offline.js';
+import { ED448_VECTORS } from '../test-support/ed448-vectors.js';
+import * as reference from '../test-support/ed448-reference.js';
 import { scaled } from '../test-support/scaled.js';
 import { startNode } from '../src/node.js';
 import { mineBlock } from '../src/mining.js';
 import { displayHash } from '../src/pow.js';
-import { keyFromSeed, signMessage, verifyMessage, encodeAddress, decodeAddress } from '../src/keys.js';
+import { keyFromSeed, seedFromPassphrase, signMessage, verifyMessage, encodeAddress, decodeAddress, SEED_BYTES, PUBLIC_KEY_BYTES, SIGNATURE_BYTES } from '../src/keys.js';
 import { bech32Encode, convertBits } from '../src/bech32.js';
-import { signTx, decodeTx, verifyTx } from '../src/tx.js';
+import { signTx, decodeTx, verifyTx, txSize } from '../src/tx.js';
 import { sha256d, toHex, fromHex, parseAmount, exa, exaShort, human, toJson, MAX_U128 } from '../src/util.js';
 
 const SOURCE = fs.readFileSync(new URL('../web/lib/hashstash.js', import.meta.url), 'utf8');
@@ -50,8 +53,10 @@ const ALICE = '00112233445566778899aabbccddeeff00112233';
 const BOB = 'ffeeddccbbaa99887766554433221100ffeeddcc';
 const CAROL = '0000000000000000000000000000000000000000';
 const PROPOSAL_KEY = '5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b';
+const WORDS = Buffer.from('for the coffee, thank you').toString('hex');
 const TRANSACTIONS = {
   transfer: { type: 'transfer', to: ALICE, amount: 1500000n },
+  'transfer with a memo of words': { type: 'transfer', to: ALICE, amount: 1500000n, memo: WORDS },
   'propose with payments and steps': {
     type: 'propose',
     raise: 1000n,
@@ -75,11 +80,16 @@ const TRANSACTIONS = {
   'propose that only burns, steps left out': { type: 'propose', raise: 5n, mint: 1n, burn: 5n, backing: 1n, payments: [] },
   'propose with a memo': { type: 'propose', raise: 5n, mint: 1n, burn: 5n, backing: 1n, payments: [], memo: 'ab'.repeat(32) },
   back: { type: 'back', proposal: 7, key: PROPOSAL_KEY, amount: 4096n },
+  'back with a memo of one byte': { type: 'back', proposal: 7, key: PROPOSAL_KEY, amount: 4096n, memo: '00' },
   bid: { type: 'bid', proposal: 7, key: PROPOSAL_KEY, auction: 'mint', stash: 33n },
+  'bid with a memo of 252 bytes, the longest whose length takes one byte': { type: 'bid', proposal: 7, key: PROPOSAL_KEY, auction: 'mint', stash: 33n, memo: 'e1'.repeat(252) },
+  'bid with a memo of 253 bytes': { type: 'bid', proposal: 7, key: PROPOSAL_KEY, auction: 'mint', stash: 33n, memo: 'e2'.repeat(253) },
   offer: { type: 'offer', proposal: 0xffffffff, key: PROPOSAL_KEY, auction: 'nonmint', stash: MAX_U128 },
+  'offer with a memo of 65,535 bytes': { type: 'offer', proposal: 1, key: PROPOSAL_KEY, auction: 'nonmint', stash: 1n, memo: 'e3'.repeat(65_535) },
+  'offer with a memo of 65,536 bytes': { type: 'offer', proposal: 1, key: PROPOSAL_KEY, auction: 'nonmint', stash: 1n, memo: 'e4'.repeat(65_536) },
   'buyback without a memo': { type: 'buyback', amount: 10n },
   'buyback with the memo given as null': { type: 'buyback', amount: 10n, memo: null },
-  'buyback with a memo': { type: 'buyback', amount: 10n, memo: 'c0ffee'.padEnd(64, '0') },
+  'buyback with a memo': { type: 'buyback', amount: 10n, memo: 'c0ffee' },
 };
 const HEADERS = [
   { nonce: 3, born: 12, fee: 77n },
@@ -90,8 +100,10 @@ const HEADERS = [
 test('the library offers exactly what a page needs', () => {
   assert.deepEqual(
     Object.keys(web).sort(),
-    ['decodeAddress', 'encodeAddress', 'exa', 'exaShort', 'fromHex', 'generateSeed', 'human', 'keyFromSeed', 'parseAmount', 'sha256', 'sha256d', 'sha512', 'sign', 'signTx', 'toHex', 'txId', 'verify'],
+    ['PUBLIC_KEY_BYTES', 'SEED_BYTES', 'SIGNATURE_BYTES', 'decodeAddress', 'encodeAddress', 'exa', 'exaShort', 'fromHex', 'generateSeed', 'human', 'keyFromSeed', 'parseAmount', 'sha256', 'sha256d', 'shake256', 'sign', 'signTx', 'toHex', 'txId', 'txSize', 'verify'],
   );
+  assert.deepEqual([web.SEED_BYTES, web.PUBLIC_KEY_BYTES, web.SIGNATURE_BYTES], [SEED_BYTES, PUBLIC_KEY_BYTES, SIGNATURE_BYTES]);
+  assert.deepEqual([web.SEED_BYTES, web.PUBLIC_KEY_BYTES, web.SIGNATURE_BYTES], [57, 57, 114]);
 });
 
 test('it runs on the language alone: no Node, no Buffer, no crypto.subtle', () => {
@@ -110,7 +122,7 @@ test('it runs on the language alone: no Node, no Buffer, no crypto.subtle', () =
   const lib = bare({ crypto: { getRandomValues } });
 
   const seed = lib.generateSeed();
-  assert.equal(seed.length, 32);
+  assert.equal(seed.length, 57);
   assert.equal(asked, 1);
   const seedHex = lib.toHex(seed);
   const key = lib.keyFromSeed(seedHex);
@@ -125,14 +137,17 @@ test('it runs on the language alone: no Node, no Buffer, no crypto.subtle', () =
   assert.equal(lib.toHex(signature), toHex(signMessage(theirs, message)));
   assert.equal(lib.verify(key.publicKey, lib.fromHex(hex(message)), signature), true);
   assert.equal(lib.verify(key.publicKey, lib.fromHex(hex(message) + '00'), signature), false);
-  for (const name of ['sha256', 'sha512', 'sha256d']) {
+  for (const name of ['sha256', 'sha256d']) {
     assert.equal(lib.toHex(lib[name](lib.fromHex(hex(message)))), web.toHex(web[name](plain(message))), name);
   }
+  assert.equal(lib.toHex(lib.shake256(lib.fromHex(hex(message)), 57)), crypto.createHash('shake256', { outputLength: 57 }).update(message).digest('hex'));
   for (const [name, body] of Object.entries(TRANSACTIONS)) {
+    if ((body.memo ?? '').length > 1000) continue; // the long ones are signed side by side below; once is enough for them
     const fields = { ...HEADERS[0], ...body };
     const signed = lib.signTx(fields, key, CHAIN_ID);
     assert.equal(signed, toHex(signTx(fields, theirs, chainIdOfNode)), name);
     assert.equal(lib.txId(signed), toHex(sha256d(fromHex(signed))), name);
+    assert.equal(lib.txSize(body), signed.length / 2, name);
   }
   assert.equal(lib.parseAmount('1.5'), 1500000000000000000n);
   assert.equal(lib.exa(1500000000000000000n), '1.5');
@@ -146,33 +161,48 @@ test('it runs on the language alone: no Node, no Buffer, no crypto.subtle', () =
   assert.equal(without.signTx(fields, without.keyFromSeed(seedHex), CHAIN_ID), toHex(signTx(fields, theirs, chainIdOfNode)));
 });
 
-test('SHA-256 and SHA-512 give what node:crypto gives', () => {
-  // The standard's own example first, so the comparison does not rest on node:crypto alone.
+test('SHA-256 and SHAKE256 give what node:crypto gives', () => {
+  // The standards' own examples first, so the comparison does not rest on node:crypto alone.
   const abc = plain(Buffer.from('abc'));
   assert.equal(web.toHex(web.sha256(abc)), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   assert.equal(
-    web.toHex(web.sha512(abc)),
-    'ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f',
+    web.toHex(web.shake256(abc, 64)),
+    '483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739d5a15bef186a5386c75744c0527e1faa9f8726e462a12a4feb06bd8801e751e4',
   );
+  assert.equal(
+    web.toHex(web.shake256(new Uint8Array(0), 64)),
+    '46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762fd75dc4ddd8c0f200cb05019d67b592f6fc821c49479ab48640292eacb3b7c4be',
+  );
+  const shake = (input, length) => crypto.createHash('shake256', { outputLength: length }).update(input).digest('hex');
 
   const inputs = [0, 1, 55, 56, 63, 64, 65, 111, 112, 127, 128, 129, 1000].map((n) => random(n));
-  for (let n = 0; n <= 270; n++) inputs.push(random(n)); // every length across the block edges of both hashes
+  for (let n = 0; n <= 280; n++) inputs.push(random(n)); // every length across the block edges of both hashes: 64 bytes for one, 136 for the other
   for (let i = 0; i < 100; i++) inputs.push(random(crypto.randomInt(5000)));
   inputs.push(random(70000));
   inputs.push(random(300).subarray(7, 207)); // a window into a larger buffer
   inputs.push(crypto.randomBytes(200)); // a Buffer is bytes too
   for (const input of inputs) {
     const what = `of ${input.length} bytes${input.length <= 300 ? `: ${hex(input)}` : ''}`;
-    for (const [name, size] of [['sha256', 32], ['sha512', 64]]) {
-      const digest = web[name](input);
-      assert.equal(digest.constructor, Uint8Array);
-      assert.equal(digest.length, size);
-      assert.equal(web.toHex(digest), crypto.createHash(name).update(input).digest('hex'), `${name} ${what}`);
-    }
+    const digest = web.sha256(input);
+    assert.equal(digest.constructor, Uint8Array);
+    assert.equal(digest.length, 32);
+    assert.equal(web.toHex(digest), crypto.createHash('sha256').update(input).digest('hex'), `sha256 ${what}`);
     assert.equal(web.toHex(web.sha256d(input)), toHex(sha256d(input)), `sha256d ${what}`);
+    // SHAKE256 gives as many bytes as are asked for: the lengths the keys use, and some around its block of 136.
+    for (const length of [57, 114, input.length % 3 === 0 ? 1 : input.length % 3 === 1 ? 136 : 137]) {
+      const out = web.shake256(input, length);
+      assert.equal(out.constructor, Uint8Array);
+      assert.equal(out.length, length);
+      assert.equal(web.toHex(out), shake(input, length), `shake256 ${what}, ${length} bytes out`);
+    }
   }
+  // Asking for more only adds to what asking for less gives.
+  const long = web.shake256(abc, 1000);
+  assert.equal(web.toHex(long), shake(abc, 1000));
+  for (const length of [0, 1, 135, 136, 137, 272, 273, 999]) assert.equal(web.toHex(web.shake256(abc, length)), web.toHex(long.subarray(0, length)), `${length} bytes`);
   for (const notBytes of ['abc', [1, 2, 3], 5, null, undefined, new Uint16Array(4)]) {
-    for (const name of ['sha256', 'sha512', 'sha256d']) assert.throws(() => web[name](notBytes), TypeError);
+    for (const name of ['sha256', 'sha256d']) assert.throws(() => web[name](notBytes), TypeError);
+    assert.throws(() => web.shake256(notBytes, 57), TypeError);
   }
 });
 
@@ -192,48 +222,41 @@ test('hex goes in and out as in the node', () => {
   assert.throws(() => web.toHex('00ff'), TypeError);
 });
 
-// RFC 8032, section 7.1, tests 1 to 3: seed, public key, message, signature.
-const RFC8032 = [
-  [
-    '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60',
-    'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a',
-    '',
-    'e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b',
-  ],
-  [
-    '4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb',
-    '3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c',
-    '72',
-    '92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00',
-  ],
-  [
-    'c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7',
-    'fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025',
-    'af82',
-    '6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a',
-  ],
-];
-
-test('Ed25519 keys and signatures match the RFC 8032 test vectors', () => {
-  for (const [seed, publicKey, message, signature] of RFC8032) {
-    for (const given of [seed, web.fromHex(seed)]) {
+test('Ed448 keys and signatures match the test vectors of RFC 8032', () => {
+  for (const { name, secret, publicKey, message, signature } of ED448_VECTORS) {
+    for (const given of [secret, web.fromHex(secret)]) {
       const key = web.keyFromSeed(given);
-      assert.equal(web.toHex(key.seed), seed);
-      assert.equal(web.toHex(key.publicKey), publicKey);
-      assert.equal(web.toHex(web.sign(key, web.fromHex(message))), signature);
+      assert.equal(web.toHex(key.seed), secret, name);
+      assert.equal(web.toHex(key.publicKey), publicKey, name);
+      assert.equal(web.toHex(web.sign(key, web.fromHex(message))), signature, name);
     }
-    assert.equal(web.verify(web.fromHex(publicKey), web.fromHex(message), web.fromHex(signature)), true);
-    assert.equal(web.verify(web.fromHex(publicKey), web.fromHex(`${message}00`), web.fromHex(signature)), false);
+    assert.equal(web.verify(web.fromHex(publicKey), web.fromHex(message), web.fromHex(signature)), true, name);
+    assert.equal(web.verify(web.fromHex(publicKey), web.fromHex(`${message}00`), web.fromHex(signature)), false, name);
     // The node's own code agrees that these are the vectors.
-    const theirs = keyFromSeed(fromHex(seed));
-    assert.equal(toHex(theirs.publicKey), publicKey);
-    assert.equal(toHex(signMessage(theirs, fromHex(message))), signature);
+    const theirs = keyFromSeed(Buffer.from(secret, 'hex'));
+    assert.equal(toHex(theirs.publicKey), publicKey, name);
+    assert.equal(toHex(signMessage(theirs, Buffer.from(message, 'hex'))), signature, name);
   }
 });
 
+test('a passphrase gives the same key in the page, in the cold signer and in the node', () => {
+  for (const phrase of ['preview', 'correct horse battery staple', ' spaces count ', 'café', 'café', '\u{1f511} key', 'x'.repeat(500)]) {
+    const theirs = keyFromSeed(seedFromPassphrase(phrase));
+    // The cold signer: SHAKE256 of the passphrase as UTF-8, 57 bytes, as the key's seed.
+    const cold = keyFromPassphrase(phrase);
+    const seed = web.shake256(new TextEncoder().encode(phrase), 57);
+    assert.equal(web.toHex(seed), toHex(seedFromPassphrase(phrase)), phrase);
+    assert.equal(web.toHex(cold.seed), web.toHex(seed), phrase);
+    assert.equal(web.toHex(cold.publicKey), toHex(theirs.publicKey), phrase);
+    assert.equal(cold.id, toHex(theirs.id), phrase);
+    assert.equal(web.encodeAddress(cold.id), encodeAddress('hash', theirs.id), phrase);
+  }
+  assert.throws(() => keyFromPassphrase(''), /passphrase/);
+});
+
 test("keys and signatures are the node's, for random seeds and messages", () => {
-  for (let round = 0; round < 64; round++) {
-    const seed = crypto.randomBytes(32);
+  for (let round = 0; round < 48; round++) {
+    const seed = crypto.randomBytes(57);
     const message = crypto.randomBytes(round < 3 ? round : crypto.randomInt(400));
     const what = `seed ${hex(seed)}, message ${hex(message)}`;
     const theirs = keyFromSeed(seed);
@@ -243,11 +266,13 @@ test("keys and signatures are the node's, for random seeds and messages", () => 
     assert.equal(mine.publicKey.constructor, Uint8Array);
     assert.equal(web.toHex(mine.seed), hex(seed), what);
     assert.equal(web.toHex(mine.publicKey), toHex(theirs.publicKey), what);
+    assert.equal(mine.publicKey.length, 57);
     assert.equal(mine.id, toHex(theirs.id), what);
 
     const signature = web.sign(mine, plain(message));
     const theirSignature = signMessage(theirs, message);
     assert.equal(signature.constructor, Uint8Array);
+    assert.equal(signature.length, 114);
     assert.equal(web.toHex(signature), toHex(theirSignature), what);
     // Each side takes the other's signature.
     assert.equal(verifyMessage(theirs.publicKey, message, Buffer.from(signature)), true, what);
@@ -256,9 +281,9 @@ test("keys and signatures are the node's, for random seeds and messages", () => 
     // One flipped bit anywhere, and neither side takes it.
     const good = { publicKey: mine.publicKey, message: plain(message), signature };
     const flips = [
-      ['publicKey', crypto.randomInt(256)],
-      ['signature', crypto.randomInt(256)], // in R
-      ['signature', 256 + crypto.randomInt(256)], // in S
+      ['publicKey', crypto.randomInt(456)],
+      ['signature', crypto.randomInt(456)], // in R
+      ['signature', 456 + crypto.randomInt(456)], // in S
     ];
     if (message.length > 0) flips.push(['message', crypto.randomInt(message.length * 8)]);
     for (const [part, bit] of flips) {
@@ -272,76 +297,48 @@ test("keys and signatures are the node's, for random seeds and messages", () => 
 });
 
 test('a key is its seed: the library keeps its own copy, and signs from the seed alone', () => {
-  const seed = random(32);
+  const seed = random(57);
   const key = web.keyFromSeed(seed);
   const expected = web.toHex(web.sign(key, plain(Buffer.from('message'))));
   seed.fill(0);
   assert.equal(web.toHex(web.sign(key, plain(Buffer.from('message')))), expected);
   // A wrong public key next to the seed does not get into the signature, where it would give the secret away.
-  const other = web.keyFromSeed(random(32));
+  const other = web.keyFromSeed(random(57));
   assert.equal(web.toHex(web.sign({ ...key, publicKey: other.publicKey }, plain(Buffer.from('message')))), expected);
 
-  for (const bad of [random(31), random(33), new Uint8Array(0), [...random(32)], null, undefined, 7]) {
-    sameRefusal(() => web.keyFromSeed(bad), () => keyFromSeed(bad), 'a seed that is not 32 bytes');
-    assert.throws(() => web.sign({ ...key, seed: bad }, random(5)), { message: 'a key seed is 32 bytes' });
+  for (const bad of [random(56), random(58), random(32), new Uint8Array(0), [...random(57)], null, undefined, 7]) {
+    sameRefusal(() => web.keyFromSeed(bad), () => keyFromSeed(bad), 'a seed that is not 57 bytes');
+    assert.throws(() => web.sign({ ...key, seed: bad }, random(5)), { message: 'a key seed is 57 bytes' });
   }
   // As hex, a seed is read the way the CLI reads the wallet file.
-  for (const bad of ['', 'abc', 'zz'.repeat(32), '00'.repeat(31), '00'.repeat(33)]) {
-    sameRefusal(() => web.keyFromSeed(bad), () => keyFromSeed(fromHex(bad, 32)), `the seed "${bad}"`);
+  for (const bad of ['', 'abc', 'zz'.repeat(57), '00'.repeat(56), '00'.repeat(58), '00'.repeat(32)]) {
+    sameRefusal(() => web.keyFromSeed(bad), () => keyFromSeed(fromHex(bad, 57)), `the seed "${bad}"`);
   }
   assert.throws(() => web.sign(key, 'message'), TypeError);
-  for (const size of [0, 31, 33]) assert.equal(web.verify(random(size), random(5), random(64)), false);
-  for (const size of [0, 63, 65]) assert.equal(web.verify(key.publicKey, random(5), random(size)), false);
-  assert.equal(web.verify(hex(key.publicKey), random(5), random(64)), false);
-  assert.equal(web.verify(key.publicKey, 'message', random(64)), false);
-  assert.equal(web.generateSeed().length, 32);
+  for (const size of [0, 32, 56, 58]) assert.equal(web.verify(random(size), random(5), random(114)), false);
+  for (const size of [0, 64, 113, 115]) assert.equal(web.verify(key.publicKey, random(5), random(size)), false);
+  assert.equal(web.verify(hex(key.publicKey), random(5), random(114)), false);
+  assert.equal(web.verify(key.publicKey, 'message', random(114)), false);
+  assert.equal(web.generateSeed().length, 57);
   assert.notEqual(web.toHex(web.generateSeed()), web.toHex(web.generateSeed()));
 });
 
-// Signatures nobody honest makes. The node holds a signature to s*B = R + k*A exactly, and
-// besides turns down any public key A or any R that is one of the curve's eight points
-// of small order. The library has to give the same answer. The small-order rule is
-// Node.js's own, on top of OpenSSL, which by itself takes such signatures: should this
-// test fail under another Node.js, then the node itself judges them differently there,
-// and that concerns every node on the network before it concerns this library.
-const L = 2n ** 252n + 27742317777372353535851937790883648493n;
-const littleEndian = (bytes) => BigInt(`0x${hex(Buffer.from(bytes).reverse())}`);
-const scalarBytes = (n) => Buffer.from(n.toString(16).padStart(64, '0'), 'hex').reverse();
-const sha512 = (...parts) => crypto.createHash('sha512').update(Buffer.concat(parts)).digest();
-/** The secret number behind a seed, and the point it gives: any s with its s*B. */
-function scalarAndPoint() {
-  const seed = crypto.randomBytes(32);
-  const s = ((littleEndian(sha512(seed).subarray(0, 32)) & ((1n << 254n) - 8n)) | (1n << 254n)) % L;
-  return { seed, s, point: keyFromSeed(seed).publicKey };
-}
-const filled = (first, last) => first + 'ff'.repeat(30) + last;
-const SMALL_ORDER = [
-  // [how many times the point must be added to itself to give nothing, its encodings]
-  [1, ['01'.padEnd(64, '0'), '01'.padEnd(62, '0') + '80', filled('ee', '7f'), filled('ee', 'ff')]],
-  [2, [filled('ec', '7f'), filled('ec', 'ff')]],
-  [4, ['00'.repeat(32), '00'.repeat(31) + '80', filled('ed', '7f'), filled('ed', 'ff')]],
-  [
-    8,
-    [
-      'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
-      'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa',
-      '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
-      '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85',
-    ],
-  ],
-];
-// A public key of mixed order (an honest key plus a point of order 8) and signatures for
-// it: [what, whether it is taken, message, signature]. In all but the second the equation
-// holds exactly; there it holds only when both sides are multiplied by 8.
-const MIXED_KEY = '39bc9ebccf43ef08d4c84362985ceada9ca9cdbb08a12bcc0586468630a7b71c';
-const MIXED = [
-  ['signed as usual, k a multiple of 8', true, 'signed as usual, k a multiple of 8 0', '7e9ded84de3a8df82ac2b95f04e8c736dea7608f9c4913aab1940a2619176add81dc6de1a8d742ac5522075c8246b1aa0f89030d891b738300c2c320642aed05'],
-  ['signed as usual, k not a multiple of 8', false, 'signed as usual, k not a multiple of 8 0', '225d097791082cd1b4ec2172763a7263900635b6de8ed6f4b2f04e2859386e22dccc8b72008f0cafa757c92355e52e67993d55f7f707ba4c899bca3b6647db02'],
-  ['R of order 2', false, 'R of order 2 1', 'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f58d8ab1b845316502a42750b6207f00beae7bef935ea9d70df8d60be63272f08'],
-  ['R of order 4', false, 'R of order 4 22', '0000000000000000000000000000000000000000000000000000000000000000a74e9716f512b33889a228f5018d1e4b1621f6082f1fcbad34b32230f288870f'],
-  ['R of order 8', false, 'R of order 8 7', 'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a74826c39f5e93e3b1cb79eff7dce26f24ca414eedcf660455531f60f0f93df0a'],
-  ['R of mixed order', true, 'R of mixed order 8', '7ad0c0ee7e2437b223e5f68c726f2cb56c889073c955b4c454e0cbcc9a11bc509d0ae231bffe6c38a2841aedb403ab6d3a3267780156d688816e090eb20b140b'],
-];
+// Signatures nobody honest makes. The node reads a public key A and a point R in their
+// one spelling only, turns down either if it is one of the curve's four points of small
+// order, asks for an s below the order of the group, and then holds the signature to
+// s*B = R + k*A up to a point of small order: both sides are taken four times before they
+// are compared, which is how OpenSSL checks Ed448. The library has to give the same
+// answer. The edge cases are built with the tests' own slow reckoning of the curve
+// (test-support/ed448-reference.js), not with either of the two being compared. Should
+// this test fail under another Node.js, then the node itself judges such signatures
+// differently there, and that concerns every node on the network before it concerns this library.
+const { P, L, NOTHING, ORDER_TWO, ORDER_FOUR, ORDER_FOUR_TOO, BASE: BASE_POINT } = reference;
+const le57 = (n) => reference.toLE(n, 57);
+const marked = (bytes) => {
+  const copy = Buffer.from(bytes);
+  copy[56] |= 0x80;
+  return copy;
+};
 
 test('the library and the node agree about signatures nobody honest makes', () => {
   const both = (publicKey, message, signature, what) => {
@@ -350,52 +347,104 @@ test('the library and the node agree about signatures nobody honest makes', () =
     return node;
   };
 
-  // A small-order point as public key. With R = s*B the equation holds whenever k times
-  // the point is nothing, which takes no secret at all: such a key signs for nobody.
-  for (const [order, encodings] of SMALL_ORDER) {
-    for (const encoding of encodings) {
-      const publicKey = Buffer.from(encoding, 'hex');
-      const { s, point } = scalarAndPoint();
+  // A small-order point as public key, in every spelling. With R = s*B the equation holds
+  // whenever k times the point is nothing, which takes no secret at all: such a key signs
+  // for nobody. Each is tried until the hash comes out that way, and still neither takes it.
+  const s = 0x1234567890abcdefn;
+  const sB = reference.encode(reference.times(s, BASE_POINT));
+  for (const [order, y] of [[1n, 1n], [2n, P - 1n], [4n, 0n], [1n, P + 1n], [2n, 2n * P - 1n], [4n, P], [4n, 2n * P]]) {
+    for (const publicKey of [le57(y), marked(le57(y))]) {
       let message;
       do message = crypto.randomBytes(16);
-      while (littleEndian(sha512(point, publicKey, message)) % L % BigInt(order) !== 0n);
-      const what = `public key ${encoding} of order ${order}, message ${hex(message)}, R ${hex(point)}`;
-      assert.equal(both(publicKey, message, Buffer.concat([point, scalarBytes(s)]), what), false, what);
+      while (reference.challenge(sB, publicKey, message) % order !== 0n);
+      const what = `public key ${hex(publicKey)} of order ${order}, message ${hex(message)}`;
+      const forged = Buffer.concat([sB, le57(s)]);
+      assert.equal(reference.holds(publicKey, message, forged, { exact: true }), true, `${what}: the equation itself holds`);
+      assert.equal(both(publicKey, message, forged, what), false, what);
     }
   }
 
-  // An honest key, and R the point that adds nothing: then s = k * secret fits the equation.
-  for (let round = 0; round < 3; round++) {
-    const { s: secret, point: publicKey } = scalarAndPoint();
-    const R = Buffer.from(SMALL_ORDER[0][1][0], 'hex');
+  // An honest key, and R a point of small order: then s = k * secret fits the equation, or fits it up to that point.
+  for (const point of [NOTHING, ORDER_TWO, ORDER_FOUR, ORDER_FOUR_TOO]) {
+    const seed = crypto.randomBytes(57);
+    const { secret } = reference.expand(seed);
+    const publicKey = keyFromSeed(seed).publicKey;
+    const R = reference.encode(point);
     const message = crypto.randomBytes(16);
-    const s = (littleEndian(sha512(R, publicKey, message)) % L) * secret % L;
-    assert.equal(both(publicKey, message, Buffer.concat([R, scalarBytes(s)]), 'R that adds nothing'), false);
+    const signature = Buffer.concat([R, le57((reference.challenge(R, publicKey, message) * secret) % L)]);
+    assert.equal(reference.holds(publicKey, message, signature), true);
+    assert.equal(both(publicKey, message, signature, `R of small order ${hex(R)}`), false);
   }
 
-  // A key of mixed order is taken, and so is an R of mixed order, but never an R of small
-  // order. Where only the looser equation 8*s*B = 8*R + 8*k*A holds, the answer is no.
-  for (const [what, taken, message, signature] of MIXED) {
-    assert.equal(both(Buffer.from(MIXED_KEY, 'hex'), Buffer.from(message), Buffer.from(signature, 'hex'), what), taken, what);
+  // A key with a point of small order added to it is taken, and so is such an R: that is
+  // the rule, both sides taken four times. Neither can be made by signing honestly.
+  let apart = 0;
+  for (const part of [ORDER_TWO, ORDER_FOUR, ORDER_FOUR_TOO]) {
+    for (const where of ['keyPart', 'rPart']) {
+      const seed = crypto.randomBytes(57);
+      const message = crypto.randomBytes(24);
+      const { publicKey, signature } = reference.signWithParts(seed, message, { [where]: part });
+      const what = `${where} ${hex(reference.encode(part))}, seed ${hex(seed)}, message ${hex(message)}`;
+      if (!reference.holds(publicKey, message, signature, { exact: true })) apart += 1;
+      assert.equal(both(publicKey, message, signature, what), true, what);
+      // And not for another message.
+      assert.equal(both(publicKey, crypto.randomBytes(24), signature, `${what}, another message`), false);
+    }
   }
+  assert.ok(apart >= 3, `only ${apart} of 6 cases held up to a point of small order and not exactly`);
 
-  // s must be below the size of the group: s + L gives the same point, and is not taken.
-  for (let round = 0; round < 8; round++) {
-    const key = keyFromSeed(crypto.randomBytes(32));
+  for (let round = 0; round < 6; round++) {
+    const key = keyFromSeed(crypto.randomBytes(57));
     const message = crypto.randomBytes(40);
     const signature = signMessage(key, message);
-    const s = littleEndian(signature.subarray(32));
-    for (const more of [s + L, s + 2n * L, s + 14n * L].filter((n) => n < 1n << 256n)) {
-      const what = `s + ${(more - s) / L} * L, seed ${hex(key.seed)}, message ${hex(message)}`;
-      assert.equal(both(key.publicKey, message, Buffer.concat([signature.subarray(0, 32), scalarBytes(more)]), what), false, what);
+    const what = `seed ${hex(key.seed)}, message ${hex(message)}`;
+    assert.equal(both(key.publicKey, message, signature, what), true, what);
+    // s must be below the size of the group: s + L gives the same point, and is not taken.
+    const sOf = reference.fromLE(signature.subarray(57));
+    for (const more of [sOf + L, sOf + 2n * L, sOf + 3n * L, sOf + 1000n * L]) {
+      assert.equal(both(key.publicKey, message, Buffer.concat([signature.subarray(0, 57), le57(more)]), `s + ${(more - sOf) / L} * L, ${what}`), false);
     }
+    // Any other spelling of the key, of R or of s is not taken: a bit set in the last byte beside the sign of x.
+    for (const [at, bit] of [[56, 0x01], [56, 0x40], [113, 0x01], [113, 0x40], [113, 0x80]]) {
+      const bent = Buffer.from(signature);
+      bent[at] |= bit;
+      assert.equal(both(key.publicKey, message, bent, `bit ${bit} set in byte ${at} of the signature, ${what}`), false);
+    }
+    for (const bit of [0x01, 0x40]) {
+      const bent = Buffer.from(key.publicKey);
+      bent[56] |= bit;
+      assert.equal(both(bent, message, signature, `bit ${bit} set in the last byte of the key, ${what}`), false);
+    }
+    // The other sign of x is another key and another R.
+    const flipped = Buffer.from(key.publicKey);
+    flipped[56] ^= 0x80;
+    assert.equal(both(flipped, message, signature, `the key with the other sign, ${what}`), false);
+    const flippedR = Buffer.from(signature);
+    flippedR[56] ^= 0x80;
+    assert.equal(both(key.publicKey, message, flippedR, `R with the other sign, ${what}`), false);
+  }
+
+  // A y at or above the prime spells a point a second time. Whatever is signed for it is not taken.
+  for (let y = 2n; y < 12n; y++) {
+    const key = keyFromSeed(crypto.randomBytes(57));
+    const message = crypto.randomBytes(12);
+    const signature = signMessage(key, message);
+    both(le57(y), message, signature, `the key y = ${y}`);
+    assert.equal(both(le57(y + P), message, signature, `the key y = ${y} + p`), false);
+    assert.equal(both(key.publicKey, message, Buffer.concat([le57(y + P), signature.subarray(57)]), `R with y = ${y} + p`), false);
   }
 
   // Anything at all as key and signature: the same answer, and no crash.
-  for (let round = 0; round < 200; round++) {
-    const publicKey = crypto.randomBytes(32);
-    const signature = crypto.randomBytes(64);
-    if (round % 2) signature[63] &= 0x0f; // half of them with s in range
+  for (let round = 0; round < 300; round++) {
+    const publicKey = crypto.randomBytes(57);
+    const signature = crypto.randomBytes(114);
+    if (round % 4) {
+      // Most of them spelled the way a point and an s can be: about half of all y are on the curve.
+      publicKey[56] &= 0x80;
+      signature[56] &= 0x80;
+      signature[113] = 0;
+      signature[112] &= 0x3f;
+    }
     const message = crypto.randomBytes(12);
     both(publicKey, message, signature, `random key ${hex(publicKey)}, message ${hex(message)}, signature ${hex(signature)}`);
   }
@@ -437,7 +486,7 @@ test("addresses are the node's, and so are the refusals", () => {
     '21 bytes': bech32Encode('hash', convertBits(crypto.randomBytes(21), 8, 5, true)),
     'a word too many': bech32Encode('hash', [...words, 0]),
     'two words too many, with bits left over': bech32Encode('hash', [...words, 0, 1]),
-    'a private key seed in hex': hex(crypto.randomBytes(32)),
+    'a private key seed in hex': hex(crypto.randomBytes(57)),
   };
   const messages = new Set();
   for (const [what, text] of Object.entries(refused)) {
@@ -487,6 +536,14 @@ function sameTransaction(fields, seed, what) {
     if (value !== undefined) assert.deepEqual(decoded[name], value, `${what}: ${name}`);
   }
   assert.equal(web.txId(signed), toHex(decoded.id), what);
+  // Its length, which the fee is counted on, is known before it is signed: the same number from both, with or without the header.
+  const { nonce, born, fee, ...body } = fields;
+  void nonce, born, fee;
+  for (const given of [fields, body]) {
+    assert.equal(web.txSize(given), signed.length / 2, what);
+    assert.equal(txSize(given), signed.length / 2, what);
+  }
+  assert.equal(decoded.size, signed.length / 2, what);
   // It is signed for this chain only, and the id GET /status shows is the hash reversed.
   assert.equal(verifyTx(decodeTx(fromHex(signed)), Buffer.from(CHAIN_ID, 'hex')), false, what);
 
@@ -497,14 +554,31 @@ function sameTransaction(fields, seed, what) {
 
 test('every kind of transaction comes out byte for byte as the node signs it', () => {
   assert.equal(displayHash(chainIdOfNode), CHAIN_ID);
-  const seed = crypto.randomBytes(32);
+  const seed = crypto.randomBytes(57);
   const seen = new Set();
+  let signed = 0;
   for (const [name, body] of Object.entries(TRANSACTIONS)) {
-    for (const header of HEADERS) {
+    // The very long memos once; everything else under every header.
+    for (const header of (body.memo ?? '').length > 1000 ? HEADERS.slice(0, 1) : HEADERS) {
       seen.add(sameTransaction({ ...header, ...body }, seed, `${name}, seed ${hex(seed)}, chain ${CHAIN_ID}`));
+      signed += 1;
     }
   }
-  assert.equal(seen.size, Object.keys(TRANSACTIONS).length * HEADERS.length - HEADERS.length); // no memo and a null memo are the same bytes
+  assert.equal(seen.size, signed - HEADERS.length); // no memo and a null memo are the same bytes
+  // An empty memo is no memo too.
+  const mine = web.keyFromSeed(plain(seed));
+  const bare = { ...HEADERS[0], ...TRANSACTIONS['buyback without a memo'] };
+  assert.equal(web.signTx({ ...bare, memo: '' }, mine, CHAIN_ID), web.signTx(bare, mine, CHAIN_ID));
+  assert.equal(web.signTx({ ...bare, memo: '' }, mine, CHAIN_ID), toHex(signTx({ ...bare, memo: '' }, keyFromSeed(seed), chainIdOfNode)));
+
+  // The sizes a fee is counted on, with a key of 57 bytes and a signature of 114.
+  const sizes = Object.fromEntries(['transfer', 'propose that only burns, steps left out', 'back', 'bid', 'offer', 'buyback without a memo'].map((name) => [TRANSACTIONS[name].type, web.txSize(TRANSACTIONS[name])]));
+  assert.deepEqual(sizes, { transfer: 241, propose: 271, back: 257, bid: 258, offer: 258, buyback: 221 });
+  assert.equal(web.txSize(TRANSACTIONS['transfer with a memo of words']), 241 + 25);
+  assert.equal(web.txSize(TRANSACTIONS['bid with a memo of 252 bytes, the longest whose length takes one byte']), 258 + 252);
+  assert.equal(web.txSize(TRANSACTIONS['bid with a memo of 253 bytes']), 258 + 2 + 253);
+  assert.equal(web.txSize(TRANSACTIONS['offer with a memo of 65,535 bytes']), 258 + 2 + 65_535);
+  assert.equal(web.txSize(TRANSACTIONS['offer with a memo of 65,536 bytes']), 258 + 4 + 65_536);
 
   // The fields may come in any order, as in the CLI, which spreads them over the header.
   const body = TRANSACTIONS.transfer;
@@ -518,6 +592,8 @@ test('random transactions of every kind come out the same too', () => {
   const key = () => hex(crypto.randomBytes(32));
   const pick = (list) => list[crypto.randomInt(list.length)];
   const proposal = () => crypto.randomInt(2 ** 32);
+  // Any kind can carry a memo, of any length: none, a few bytes, a few hundred, a few thousand.
+  const memo = () => pick([null, null, hex(crypto.randomBytes(crypto.randomInt(1, 40))), hex(crypto.randomBytes(crypto.randomInt(240, 270))), hex(crypto.randomBytes(crypto.randomInt(270, 4000)))]);
   const makers = {
     transfer: () => ({ to: id(), amount: amount() }),
     propose: () => ({
@@ -527,23 +603,22 @@ test('random transactions of every kind come out the same too', () => {
       backing: amount(),
       payments: Array.from({ length: crypto.randomInt(33) }, () => ({ to: id(), amount: amount() })),
       steps: Array.from({ length: crypto.randomInt(7) }, () => ({ param: pick(['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize']), direction: pick(['halve', 'up']) })),
-      memo: crypto.randomInt(2) ? key() : null,
     }),
     back: () => ({ proposal: proposal(), key: key(), amount: amount() }),
     bid: () => ({ proposal: proposal(), key: key(), auction: pick(['mint', 'nonmint']), stash: amount() }),
     offer: () => ({ proposal: proposal(), key: key(), auction: pick(['mint', 'nonmint']), stash: amount() }),
-    buyback: () => ({ amount: amount(), memo: crypto.randomInt(2) ? key() : null }),
+    buyback: () => ({ amount: amount() }),
   };
   for (let round = 0; round < 48; round++) {
     const type = Object.keys(makers)[round % 6];
-    const fields = { type, nonce: count(), born: count(), fee: amount(), ...makers[type]() };
-    const seed = crypto.randomBytes(32);
-    sameTransaction(fields, seed, `seed ${hex(seed)}, chain ${CHAIN_ID}, fields ${toJson(fields)}`);
+    const fields = { type, nonce: count(), born: count(), fee: amount(), ...makers[type](), memo: memo() };
+    const seed = crypto.randomBytes(57);
+    sameTransaction(fields, seed, `seed ${hex(seed)}, chain ${CHAIN_ID}, fields ${toJson(fields).slice(0, 2000)}`);
   }
 });
 
 test("what the node's code refuses to sign, the library refuses in the same words", () => {
-  const seed = crypto.randomBytes(32);
+  const seed = crypto.randomBytes(57);
   const mine = web.keyFromSeed(plain(seed));
   const theirs = keyFromSeed(seed);
   const header = HEADERS[0];
@@ -577,8 +652,13 @@ test("what the node's code refuses to sign, the library refuses in the same word
     'no proposal key': { ...header, ...TRANSACTIONS.bid, key: undefined },
     'an auction that does not exist': { ...header, ...TRANSACTIONS.bid, auction: 'other' },
     'a bid without stash': { ...header, ...TRANSACTIONS.bid, stash: undefined },
-    'a memo of 5 bytes': { ...header, type: 'buyback', amount: 1n, memo: '0102030405' },
     'a memo that is not hex': { ...header, type: 'buyback', amount: 1n, memo: 'hello' },
+    'a memo with half a byte': { ...header, type: 'buyback', amount: 1n, memo: '0102030' },
+    'a memo in capitals': { ...header, ...TRANSACTIONS.transfer, memo: 'C0FFEE' },
+    'a memo with 0x in front': { ...header, ...TRANSACTIONS.back, memo: '0x1234' },
+    'a memo as bytes': { ...header, ...TRANSACTIONS.bid, memo: plain(Buffer.from('ab')) },
+    'a memo as a number': { ...header, ...TRANSACTIONS.offer, memo: 12 },
+    'a memo as a list': { ...header, ...TRANSACTIONS['propose that only burns, steps left out'], memo: ['ab'] },
   };
   for (const [what, fields] of Object.entries(refused)) {
     sameRefusal(() => web.signTx(fields, mine, CHAIN_ID), () => signTx(fields, theirs, chainIdOfNode), what);
@@ -654,8 +734,8 @@ test('amounts are read and written as in the node: in exahashes', () => {
 });
 
 test('a running node takes what a page signs, fetched and posted the way a page would', async () => {
-  // A 256-hash block reward, no rent, and a smallest fee of 4 hashes.
-  const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, rentDivisor: 0, minFee: 4n });
+  // A block reward of 65,537 hashes, no rent, and a smallest fee of 2 hashes for each byte of a transaction.
+  const params = scaled({ initialBits: 0x1f00ffff, targetSpacing: 60, asertHalflife: 600, rentDivisor: 0, minFee: 2n });
   const node = await startNode({ params, apiPort: 0, stratumPort: 0, p2pPort: 0 });
   const api = `http://127.0.0.1:${node.api.port}`;
   const get = async (pathname) => (await fetch(api + pathname)).json();
@@ -676,47 +756,63 @@ test('a running node takes what a page signs, fetched and posted the way a page 
     // An address that holds nothing has no account: no birth block, so nothing to sign for.
     const empty = await get(`/account/${address}`);
     assert.deepEqual([empty.exists, empty.born, empty.nextNonce], [false, null, 0]);
-    mine(Buffer.from(key.id, 'hex')); // block 1 pays its 256 hashes to the page's key
+    mine(Buffer.from(key.id, 'hex')); // block 1 pays its 65,537 hashes to the page's key
 
     const status = await get('/status');
     assert.equal(status.chainId, displayHash(node.chain.chainId));
     const account = await get(`/account/${address}`);
-    assert.deepEqual([account.exists, account.hashes, account.born, account.nextNonce], [true, '256', 1, 0]);
-    assert.equal(status.minimums.fee, '4');
-    const fee = BigInt(status.minimums.fee) * 2n; // what the CLI pays unless told otherwise
+    assert.deepEqual([account.exists, account.hashes, account.born, account.nextNonce], [true, '65537', 1, 0]);
+    assert.equal(status.minimums.feePerByte, '2');
+    // What a page pays, and the CLI unless told otherwise: the least there is, so much for each byte.
+    const feeFor = (fields) => BigInt(status.minimums.feePerByte) * BigInt(web.txSize(fields));
 
-    const transfer = web.signTx({ type: 'transfer', to: web.decodeAddress(friend), amount: web.parseAmount('0.0000000000000001'), fee, nonce: account.nextNonce, born: account.born }, key, status.chainId); // 100 hashes, as a page would type them: in exahashes
+    // 100 hashes, as a page would type them: in exahashes. A memo of words goes with them.
+    const words = web.toHex(new TextEncoder().encode('thank you for the coffee'));
+    const sending = { type: 'transfer', to: web.decodeAddress(friend), amount: web.parseAmount('0.0000000000000001'), memo: words };
+    assert.equal(feeFor(sending), 2n * (241n + 24n));
+    const transfer = web.signTx({ ...sending, fee: feeFor(sending), nonce: account.nextNonce, born: account.born }, key, status.chainId);
     assert.deepEqual(await post(transfer), { status: 200, id: web.txId(transfer) });
+    // One hash less than its length asks, and the node says what it asks.
+    const short = web.signTx({ ...sending, fee: feeFor(sending) - 1n, nonce: 1, born: 1 }, key, status.chainId);
+    assert.deepEqual(await post(short), { status: 400, error: 'fee is below the minimum of 0.00000000000000053 EH for a transaction of 265 bytes, at 0.000000000000000002 EH a byte' });
+    // What pays for the transfer alone does not pay for the transfer and its memo.
+    const bare = { type: 'transfer', to: web.decodeAddress(friend), amount: 100n };
+    assert.equal((await post(web.signTx({ ...sending, fee: feeFor(bare), nonce: 1, born: 1 }, key, status.chainId))).status, 400);
 
     // A second one while the first still waits: nextNonce has counted it, nonce has not.
     const waiting = await get(`/account/${address}`);
     assert.deepEqual([waiting.nonce, waiting.nextNonce, waiting.born], [0, 1, 1]);
-    const memo = web.toHex(web.sha256(web.fromHex('c0ffee')));
-    const buyback = web.signTx({ type: 'buyback', amount: '7', memo, fee: String(fee), nonce: waiting.nextNonce, born: waiting.born }, key, status.chainId);
+    const memo = 'c5'.repeat(300); // longer than a list of transactions gives in full
+    const paying = { type: 'buyback', amount: '7', memo };
+    const buyback = web.signTx({ ...paying, fee: String(feeFor(paying)), nonce: waiting.nextNonce, born: waiting.born }, key, status.chainId);
     assert.deepEqual(await post(buyback), { status: 200, id: web.txId(buyback) });
-    assert.deepEqual((await get('/mempool')).map((tx) => tx.id), [web.txId(transfer), web.txId(buyback)]);
+    const listed = await get('/mempool');
+    assert.deepEqual(listed.map((tx) => tx.id), [web.txId(transfer), web.txId(buyback)]);
+    assert.deepEqual(listed.map((tx) => [tx.size, tx.fee, tx.memoBytes]), [[265, '530', 24], [221 + 2 + 300, String(2 * (221 + 2 + 300)), 300]]);
+    assert.equal(listed[0].memo, words);
+    assert.equal(listed[1].memo, 'c5'.repeat(256)); // the list gives the start of a long memo, and memoBytes its whole length
 
     // Signed for the hash as the API prints it, rather than the hash itself: no good.
     const unreversed = web.toHex(web.fromHex(status.chainId).reverse());
-    const wrongChain = web.signTx({ type: 'buyback', amount: 1n, fee, nonce: 2, born: 1 }, key, unreversed);
+    const wrongChain = web.signTx({ type: 'buyback', amount: 1n, fee: 1000n, nonce: 2, born: 1 }, key, unreversed);
     assert.deepEqual(await post(wrongChain), { status: 400, error: 'bad signature' });
 
     mine(Buffer.alloc(20, 1)); // block 2 carries both
     const block = await get('/block/latest');
     assert.deepEqual(block.txs.map((tx) => [tx.id, tx.type, tx.from]), [[web.txId(transfer), 'transfer', address], [web.txId(buyback), 'buyback', address]]);
-    assert.equal(block.txs[1].memo, memo);
+    assert.deepEqual(block.txs.map((tx) => [tx.memo, tx.memoBytes]), [[words, 24], [memo, 300]]); // the block's own answer has every memo whole
     assert.equal((await get(`/account/${friend}`)).hashes, '100');
     const after = await get(`/account/${address}`);
-    assert.deepEqual([after.hashes, after.nonce, after.nextNonce], [String(256n - 100n - 7n - 2n * fee), 2, 2]);
+    assert.deepEqual([after.hashes, after.nonce, after.nextNonce], [String(65537n - 100n - 7n - feeFor(sending) - feeFor(paying)), 2, 2]);
   } finally {
     await node.close();
   }
 });
 
 test('signing takes milliseconds', (t) => {
-  const key = web.keyFromSeed(random(32));
+  const key = web.keyFromSeed(random(57));
   const fields = { ...HEADERS[0], ...TRANSACTIONS['propose with payments and steps'] };
-  const runs = 40;
+  const runs = 20;
   const time = (work) => {
     const start = performance.now();
     for (let i = 0; i < runs; i++) work(i);
@@ -726,6 +822,12 @@ test('signing takes milliseconds', (t) => {
   const signing = time(() => web.sign(key, message));
   const transaction = time((i) => web.signTx({ ...fields, nonce: i }, key, CHAIN_ID));
   const checking = time(() => web.verify(key.publicKey, message, web.sign(key, message))) - signing;
-  t.diagnostic(`one signature ${signing.toFixed(2)} ms, one signed transaction ${transaction.toFixed(2)} ms, one check ${checking.toFixed(2)} ms`);
-  assert.ok(signing < 100 && transaction < 100, `a signature took ${signing.toFixed(1)} ms and a signed transaction ${transaction.toFixed(1)} ms; both should be far below 100`);
+  // A memo as long as a starting block has room for: the hashing is what takes the time then.
+  const long = { ...HEADERS[0], ...TRANSACTIONS.transfer, memo: 'ab'.repeat(99_000) };
+  const start = performance.now();
+  web.signTx(long, key, CHAIN_ID);
+  const longest = performance.now() - start;
+  t.diagnostic(`one signature ${signing.toFixed(2)} ms, one signed transaction ${transaction.toFixed(2)} ms, one check ${checking.toFixed(2)} ms, a transaction with a memo of 99,000 bytes ${longest.toFixed(0)} ms`);
+  assert.ok(signing < 200 && transaction < 200, `a signature took ${signing.toFixed(1)} ms and a signed transaction ${transaction.toFixed(1)} ms; both should be far below 200`);
+  assert.ok(longest < 20_000, `a transaction with a memo of 99,000 bytes took ${longest.toFixed(0)} ms to sign`);
 });

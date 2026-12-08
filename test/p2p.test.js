@@ -10,7 +10,7 @@ import { serializeBlock, MAX_BLOCK_BYTES } from '../src/block.js';
 import { hashHeader, parentLink } from '../src/pow.js';
 import { audit, digest } from '../src/consensus.js';
 import { signTx } from '../src/tx.js';
-import { keyFromSeed } from '../src/keys.js';
+import { keyFromSeed, seedFromPassphrase } from '../src/keys.js';
 import { sha256, toHex } from '../src/util.js';
 
 const OVERRIDES = {
@@ -20,11 +20,11 @@ const OVERRIDES = {
   leadPeriod: 1,
   stabilityWindow: 2,
   rentDivisor: 64,
-  minFee: 2n,
+  minFee: 0n, // a minimum is so much a byte, too much for blocks this small: every transaction here pays a fee of 2
 };
 const PARAMS = scaled(OVERRIDES);
 const FAR = () => PARAMS.genesisTime + 10_000_000;
-const key = (name) => keyFromSeed(sha256(Buffer.from(`seed:${name}`)));
+const key = (name) => keyFromSeed(seedFromPassphrase(`seed:${name}`));
 const id = (name) => toHex(key(name).id);
 const blockHash = (raw) => toHex(hashHeader(raw.subarray(0, 80)));
 const newChain = (params = PARAMS) => new Chain({ params, clock: FAR });
@@ -39,7 +39,7 @@ function mine(chain, name) {
 
 function send(chain, name, fields) {
   const account = chain.pendingState().account(id(name));
-  return chain.addTx(signTx({ fee: chain.minimums().fee, nonce: account.nonce, born: account.born, ...fields }, key(name), chain.chainId));
+  return chain.addTx(signTx({ fee: 2n, nonce: account.nonce, born: account.born, ...fields }, key(name), chain.chainId));
 }
 
 async function until(condition, what, ms = 20_000) {

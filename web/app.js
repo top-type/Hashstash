@@ -1,12 +1,12 @@
 // The hashstash site. It reads the chain from this server's node (under api/) and signs
-// transactions here in the browser: the key never leaves this page. A wallet that only
-// watches an address signs nothing: it writes a request for the cold signer instead.
-import { keyFromSeed, encodeAddress, decodeAddress, signTx, parseAmount, exa, exaShort, human, toHex, fromHex } from './lib/hashstash.js';
-import { keyFromPassphrase, makeRequest, readSigned } from './lib/offline.js';
+// nothing: it holds no key. Its wallet watches an address, and whatever is sent from it is
+// written out as a request for the cold signer, which signs it somewhere else.
+import { encodeAddress, decodeAddress, txSize, parseAmount, exa, exaShort, human, toHex, fromHex } from './lib/hashstash.js';
+import { makeRequest, readSigned } from './lib/offline.js';
 
 const POLL_MS = 5000;
-const STORE_KEY = 'hashstash-wallet'; // a key this browser signs with
-const STORE_WATCH = 'hashstash-watch'; // an address this browser only watches
+const STORE_WATCH = 'hashstash-watch'; // the address this browser watches
+const STORE_OLD_KEY = 'hashstash-wallet'; // where this page once kept a key: nothing is kept there any more
 const SVG = 'http://www.w3.org/2000/svg';
 const PARAMETERS = {
   rent: 'rent',
@@ -22,7 +22,7 @@ const PARAMETERS = {
 /** What each of them means, for the question mark beside it. */
 const MEANINGS = {
   rent: 'What every account pays each block for being kept in the ledger. It goes into the buyback. An account that cannot pay is deleted, unless it holds stash: then it owes the rent.',
-  fee: 'The least a transaction has to pay. Every fee is shared between the miner of the block and the buyback.',
+  fee: 'The least a transaction has to pay for each of its bytes, so a long memo costs what it takes up. Every fee is shared between the miner of the block and the buyback.',
   backing: 'The fewest hashes a new proposal has to be backed with. The backing of the proposal that is taken up is not returned: it joins the buyback, which buys stash and burns it.',
   lead: 'How long a proposal has to stay the best-backed one before it is taken up: so many block times. The time is counted only while blocks are coming.',
   window: "How long one outcome has to keep leading a proposal's two markets before it is final: so many block times. The time is counted only while blocks are coming.",
@@ -36,7 +36,7 @@ const perStash = (price) => `${price} ${String(price) === '1' ? 'hash' : 'hashes
 const atPrice = (price) => `at ${perStash(price)}`;
 const stepText = (step) => (step.direction === 'up' ? `raise the ${PARAMETERS[step.param]} by half` : `halve the ${PARAMETERS[step.param]}`);
 
-const app = { status: null, online: null, view: null, mounted: 0, key: null, watch: null };
+const app = { status: null, online: null, view: null, mounted: 0, watch: null };
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -220,7 +220,7 @@ function parameters(s) {
   hideTip(); // the cells are made anew, and an explanation would be left behind without its mark
   const cards = {
     rent: [hashes(s.rent.perBlock), 'each account, each block'],
-    fee: [hashes(s.minimums.fee), 'each transaction'],
+    fee: [hashes(s.minimums.feePerByte), 'each byte of a transaction'],
     backing: [hashes(s.minimums.backing), 'to enter a proposal'],
     lead: [ago(s.governance.leadSeconds), `in the lead · ${plural(s.governance.leadPeriod, 'block time')}`],
     window: [ago(s.governance.windowSeconds), `of one outcome leading · ${plural(s.governance.stabilityWindow, 'block time')}`],
@@ -245,7 +245,9 @@ const message = (kind, ...content) => h('div', { class: `message ${kind}` }, ...
 const banner = (kind, title, ...extra) => h('section', { class: `banner ${kind}` }, h('div', { class: 'inner' }, h('h1', null, title), extra));
 const label = (text) => h('div', { class: 'label' }, text);
 
-function copyBox(text, tall = false) {
+/** Text with a Copy button beside it, and after that any other buttons that belong to the same thing. */
+function copyBox(text, tall = false, ...others) {
+  const shown = h('span', null, text);
   const button = h('button', { class: 'small', type: 'button' }, 'Copy');
   button.addEventListener('click', async () => {
     let copied = false;
@@ -256,7 +258,7 @@ function copyBox(text, tall = false) {
       // A page on plain http is given no clipboard. The older way still works there:
       // select the text and have the page copy what is selected.
       const range = document.createRange();
-      range.selectNodeContents(button.previousSibling);
+      range.selectNodeContents(shown);
       getSelection().removeAllRanges();
       getSelection().addRange(range);
       try {
@@ -269,7 +271,9 @@ function copyBox(text, tall = false) {
     button.textContent = copied ? 'Copied' : 'Selected';
     setTimeout(() => (button.textContent = 'Copy'), 1500);
   });
-  return h('div', { class: `copybox${tall ? ' tall' : ''}` }, h('span', null, text), button);
+  // With more than one button they stay together, and on a narrow screen go below the text.
+  if (others.length) return h('div', { class: `copybox wraps${tall ? ' tall' : ''}` }, shown, h('div', { class: 'buttons' }, button, others));
+  return h('div', { class: `copybox${tall ? ' tall' : ''}` }, shown, button);
 }
 
 /** Network hashrate over the listed blocks (newest first): the work in them over the time they took. */
@@ -284,15 +288,12 @@ function hashrateOf(blocks) {
 }
 
 // ---------------------------------------------------------------------------
-// The wallet: a key that signs here, or an address that is only watched
+// The wallet: an address that is watched. The site holds no key.
 
 function loadWallet() {
   try {
-    const seed = localStorage.getItem(STORE_KEY);
-    if (seed) {
-      app.key = keyFromSeed(seed);
-      return;
-    }
+    // A key an earlier version of this page kept here opens nothing on this chain. It is not left lying in the browser.
+    localStorage.removeItem(STORE_OLD_KEY);
     const watch = localStorage.getItem(STORE_WATCH);
     if (watch) app.watch = encodeAddress(decodeAddress(watch));
   } catch {
@@ -300,37 +301,19 @@ function loadWallet() {
   }
 }
 
-/**
- * Changes what the wallet is. A key this browser holds is never dropped or swapped for
- * something else without asking first: without its passphrase, what its address holds is
- * lost. That goes for a key another tab stored after this one was opened, too. Returns
- * false, and changes nothing, if the answer was no.
- */
-function setWallet({ key = null, watch = null } = {}) {
-  let held = app.key ? toHex(app.key.seed) : null;
-  try {
-    held = localStorage.getItem(STORE_KEY) ?? held;
-  } catch {
-    // Storage is off: the only key there can be is the one in this page.
-  }
-  if (held && (!key || toHex(key.seed) !== held)) {
-    if (!confirm('Remove the key from this browser? Only its passphrase opens the wallet again.')) return false;
-  }
-  app.key = key;
+/** Changes which address is watched, or stops watching. */
+function setWallet({ watch = null } = {}) {
   app.watch = watch;
   try {
-    if (key) localStorage.setItem(STORE_KEY, toHex(key.seed));
-    else localStorage.removeItem(STORE_KEY);
     if (watch) localStorage.setItem(STORE_WATCH, watch);
     else localStorage.removeItem(STORE_WATCH);
   } catch {
-    // Storage is off (a private window): the wallet lives until the page is closed.
+    // Storage is off (a private window): the address is watched until the page is closed.
   }
-  return true;
 }
 
-const me = () => (app.key ? encodeAddress(app.key.id) : app.watch);
-const walletMode = () => (app.key ? 'key' : app.watch ? 'watch' : 'none');
+const me = () => app.watch;
+const walletMode = () => (app.watch ? 'watch' : 'none');
 
 /**
  * Asks for a signature made somewhere else: shows the request for the cold signer, takes
@@ -375,20 +358,19 @@ function signElsewhere(request, fee) {
   });
 }
 
-/** Sends a transaction from the wallet: signed here, or signed elsewhere when the wallet only watches. */
+/** Sends a transaction from the watched address: writes the request, has it signed elsewhere, and broadcasts what comes back. */
 async function send(fields) {
   const address = me();
   if (!address) throw new Error('Open a wallet first');
   const status = await api('status');
   const account = await api(`account/${address}`);
   if (!account.exists) throw new Error('This address holds nothing yet, so there is no account to send from');
-  // The smallest fee the chain takes. It is an amount of its own and does not move from
-  // block to block, so there is nothing to allow for.
-  const fee = fields.fee ?? BigInt(status.minimums.fee);
-  const tx = { ...fields, fee, nonce: account.nextNonce, born: account.born };
-  if (!app.key) return signElsewhere(makeRequest(tx, address, status.chainId), fee);
-  const { id } = await api('tx', { hex: signTx(tx, app.key, status.chainId) });
-  return { id, fee };
+  const tx = { ...fields, nonce: account.nextNonce, born: account.born };
+  // A transaction pays for its length: the smallest the chain takes for each of its bytes.
+  // That rate is an amount of its own and does not move from block to block, so there is
+  // nothing to allow for.
+  const fee = fields.fee ?? BigInt(status.minimums.feePerByte) * BigInt(txSize(tx));
+  return signElsewhere(makeRequest({ ...tx, fee }, address, status.chainId), fee);
 }
 
 /** A form that sends something. `run` gets the form and returns the text to show on success. */
@@ -483,25 +465,57 @@ function homeView(root) {
 
 const marketName = (auction) => (auction === 'mint' ? 'mint' : 'non-mint');
 
-/** A memo is 32 bytes. If it reads as text, show the text; otherwise the hex. */
-function memoText(hex) {
+/**
+ * A memo is bytes of its sender's choosing. If they read as words, the words; otherwise
+ * the hex. `line` is the memo in one line: a long one cut short with its length, a new
+ * line in it shown as a space. `whole` is all of it as it is, where the line is not: null
+ * where the line says everything, and where only the start of the memo is here (`total`
+ * is how many bytes it has in all, where a list gave only its start).
+ */
+function memoRead(hex, total) {
   const bytes = fromHex(hex);
-  let end = bytes.length;
-  while (end > 0 && bytes[end - 1] === 0) end -= 1;
-  if (end > 0 && bytes.subarray(0, end).every((b) => b >= 0x20 && b < 0x7f)) return `"${String.fromCharCode(...bytes.subarray(0, end))}"`;
-  return hex;
+  const length = Math.max(Number(total ?? 0), bytes.length);
+  const part = length > bytes.length; // only its start is here
+  const cut = (text, most, quote) => `${quote}${text.slice(0, most)}${part || text.length > most ? '…' : ''}${quote} (${full(length)} bytes)`;
+  // Where only the start is here, it may stop in the middle of a character: try without the last bytes too.
+  for (let drop = 0; drop <= (part ? 3 : 0); drop++) {
+    try {
+      // ignoreBOM keeps a byte-order mark at the start in the words, where the next line finds it: left to itself the decoder drops it unseen.
+      const words = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, bytes.length - drop));
+      // Words that would hide or run the other way are not shown as words. A line feed is a new line and nothing more.
+      if (!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(words.replaceAll('\n', ''))) {
+        const flat = words.replace(/\n+/g, ' ');
+        if (!part && flat === words && words.length <= 120) return { line: `"${words}"`, whole: null };
+        return { line: cut(flat, 120, '"'), whole: part ? null : words };
+      }
+      break;
+    } catch {
+      // Not text, or not yet.
+    }
+  }
+  if (!part && hex.length <= 64) return { line: hex, whole: null };
+  return { line: cut(hex, 64, ''), whole: part ? null : hex };
+}
+
+/** A memo on the page: in one line, and where that is not all of it, to be opened and read whole. */
+function memoView(hex, total) {
+  const { line, whole } = memoRead(hex, total);
+  if (whole === null) return h('code', null, line);
+  return h('details', { class: 'memo' }, h('summary', null, h('code', null, line)), h('pre', null, whole));
 }
 
 function txLine(tx) {
   const from = addressLink(tx.from);
   let what;
   if (tx.type === 'transfer') what = [from, ' sent ', hashes(tx.amount), ' to ', addressLink(tx.to)];
-  else if (tx.type === 'buyback') what = [from, ' paid ', hashes(tx.amount), ' into the buyback', tx.memo ? [' · ', h('code', null, memoText(tx.memo))] : null];
-  else if (tx.type === 'propose') what = [from, ' proposed: raise ', hashes(tx.raise), ', mint ', stash(tx.mint), ', backed with ', hashes(tx.backing), tx.memo ? [' · ', h('code', null, memoText(tx.memo))] : null];
+  else if (tx.type === 'buyback') what = [from, ' paid ', hashes(tx.amount), ' into the buyback'];
+  else if (tx.type === 'propose') what = [from, ' proposed: raise ', hashes(tx.raise), ', mint ', stash(tx.mint), ', backed with ', hashes(tx.backing)];
   else if (tx.type === 'back') what = [from, ' backed ', proposalLink(tx.proposal), ' with ', hashes(tx.amount)];
   else if (tx.type === 'bid') what = [from, ' bid for ', stash(tx.stash), ` in ${marketName(tx.auction)}, `, proposalLink(tx.proposal)];
   else what = [from, ' offered ', stash(tx.stash), ` in ${marketName(tx.auction)}, `, proposalLink(tx.proposal)];
-  return h('div', { class: 'txline' }, h('div', null, what), h('div', { class: 'muted mono' }, `fee ${exaShort(tx.fee)} EH · ${tx.id.slice(0, 24)}…`));
+  // Any kind of transaction can carry a memo.
+  if (tx.memo) what.push(' · ', memoView(tx.memo, tx.memoBytes));
+  return h('div', { class: 'txline' }, h('div', null, what), h('div', { class: 'muted mono' }, `fee ${exaShort(tx.fee)} EH · ${full(tx.size)} bytes · ${tx.id.slice(0, 24)}…`));
 }
 
 function explorerView(root) {
@@ -748,7 +762,7 @@ function proposalTerms(p) {
     ['Raise', [hashes(p.raise), ' for ', stash(p.mint)]],
     ['Price', [h('span', { class: 'coin hashes' }, glyph('hashes'), p.price), ' per stash']],
     ['If mint wins', instructionText(p)],
-    p.memo && ['Memo', h('code', null, memoText(p.memo))],
+    p.memo && ['Memo', memoView(p.memo, p.memoBytes)],
     ['By', [addressLink(p.proposer), ' · ', blockLink(p.created)]],
   ]);
 }
@@ -850,7 +864,7 @@ function proposeForm(status) {
       payments,
       h('div', { class: 'fields' }, h('input', { name: 'burn', placeholder: 'burn (EH)', autocomplete: 'off', inputmode: 'decimal' }), h('div', null, h('button', { type: 'button', class: 'small', onclick: addPayment }, 'Another payment'))),
       // Most proposals only raise and pay. What else one can carry is closed until asked for.
-      h('details', null, h('summary', null, 'Parameters and memo'), h('div', { class: 'stack tight' }, steps, h('div', { class: 'fields' }, field('Memo', h('input', { name: 'memo', autocomplete: 'off', maxlength: 64, placeholder: 'up to 32 characters' }))))),
+      h('details', null, h('summary', null, 'Parameters and memo'), h('div', { class: 'stack tight' }, steps, h('div', { class: 'fields' }, memoField()))),
     ],
     run: async (form) => {
       const raise = parseAmount(form.raise.value);
@@ -1054,16 +1068,22 @@ function proposalView(root, id) {
 // ---------------------------------------------------------------------------
 // Wallet
 
-/** A memo as the 64 hex characters the transaction carries, or null for none. */
+/** A memo as the hex the transaction carries, or null for none: the words as typed, or after "0x" the bytes themselves. */
 function memoHex(text) {
   const clean = text.trim();
   if (!clean) return null;
-  if (/^[0-9a-fA-F]{64}$/.test(clean)) return clean.toLowerCase();
-  const bytes = new TextEncoder().encode(clean);
-  if (bytes.length > 32) throw new Error('A memo holds 32 bytes: that text is longer');
-  const padded = new Uint8Array(32);
-  padded.set(bytes);
-  return toHex(padded);
+  if (/^0x/i.test(clean)) {
+    const hex = clean.slice(2).replace(/\s+/g, '').toLowerCase(); // hex pasted in lines or in groups is the same bytes
+    if (hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/.test(hex)) throw new Error('After 0x a memo is hex: two characters, 0-9 or a-f, for every byte');
+    return hex;
+  }
+  return toHex(new TextEncoder().encode(clean));
+}
+/** The box a memo is typed or pasted into: one line tall, and taller as it gets lines of its own. */
+function memoField() {
+  const box = h('textarea', { name: 'memo', rows: 1, autocomplete: 'off', placeholder: 'words, or 0x and hex' });
+  box.addEventListener('input', () => (box.rows = Math.min(box.value.split('\n').length, 8)));
+  return field('Memo', box);
 }
 
 function walletView(root) {
@@ -1074,53 +1094,33 @@ function walletView(root) {
   let built = null;
 
   function open(wallet) {
-    if (!setWallet(wallet)) return;
+    setWallet(wallet);
     build();
     tick(true);
   }
 
   function buildEmpty() {
-    const phraseNote = h('div');
-    const watchNote = h('div');
-    // A wallet is a passphrase, as in the cold signer: the same one opens the same address in both.
-    const phrase = h('input', { type: 'password', placeholder: 'your passphrase', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-    const gives = h('div', { class: 'gives mono' }); // the address that what is typed so far stands for
-    const watchText = h('input', { class: 'mono', placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' });
-    let pending = null;
-    phrase.addEventListener('input', () => {
-      clearTimeout(pending);
-      fill(phraseNote, null);
-      pending = setTimeout(() => (gives.textContent = phrase.value ? encodeAddress(keyFromPassphrase(phrase.value).id) : ''), 150);
-    });
-    const show = h('button', { type: 'button', class: 'small' }, 'Show');
-    show.addEventListener('click', () => {
-      const hidden = phrase.type === 'password';
-      phrase.type = hidden ? 'text' : 'password';
-      show.textContent = hidden ? 'Hide' : 'Show';
-    });
-    const openPhrase = (event) => {
+    const note = h('div');
+    const address = h('input', { class: 'mono', placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' });
+    const watch = (event) => {
       event.preventDefault();
       try {
-        open({ key: keyFromPassphrase(phrase.value) });
+        open({ watch: encodeAddress(decodeAddress(address.value.trim())) }); // kept in its one spelling, however it was typed
       } catch (e) {
-        fill(phraseNote, message('error', sentence(e.message)));
-      }
-    };
-    const openWatch = () => {
-      try {
-        open({ watch: encodeAddress(decodeAddress(watchText.value.trim())) }); // kept in its one spelling, however it was typed
-      } catch (e) {
-        fill(watchNote, message('error', sentence(e.message)));
+        fill(note, message('error', sentence(e.message)));
       }
     };
     fill(
       box,
       banner('wallet', 'Wallet'),
       h(
-        'div',
-        { class: 'grid two' },
-        h('form', { class: 'card hash stack', onsubmit: openPhrase }, h('h2', null, 'Passphrase'), phrase, h('div', { class: 'row' }, h('button', { class: 'hash', type: 'submit' }, 'Open'), show), h('p', { class: 'muted small' }, 'The key is SHA-256 of the passphrase, exactly as typed.'), gives, phraseNote),
-        h('div', { class: 'card stash stack' }, h('h2', null, 'Watch only'), watchText, h('div', { class: 'row' }, h('button', { class: 'stash', type: 'button', onclick: openWatch }, 'Watch'), h('a', { class: 'button small', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold signer')), watchNote),
+        'form',
+        { class: 'card stash stack', onsubmit: watch },
+        h('h2', null, 'Your address'),
+        address,
+        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch'), h('a', { class: 'button small', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold signer')),
+        h('p', { class: 'muted small' }, 'The site holds no key. The cold signer gives you your address, and signs what you send from here.'),
+        note,
       ),
     );
   }
@@ -1132,9 +1132,9 @@ function walletView(root) {
     const raw = h('textarea', { class: 'mono', rows: 3, placeholder: 'hashstash:signed:…', spellcheck: 'false' });
     fill(
       box,
-      // A wallet with its key needs no label. One that only watches says so.
-      banner('wallet', 'Wallet', built === 'watch' ? h('span', { class: 'pill stash' }, 'watch only') : null),
-      copyBox(address),
+      banner('wallet', 'Wallet'),
+      // The address, and beside it the way to let go of it: the site keeps nothing else of a wallet.
+      copyBox(address, false, h('button', { class: 'small', type: 'button', onclick: () => open() }, 'Remove')),
       balances,
       h(
         'div',
@@ -1143,8 +1143,8 @@ function walletView(root) {
         actionForm({
           label: 'Send',
           kind: 'hash',
-          fields: [field('To', h('input', { name: 'to', class: 'mono', required: true, placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' })), field('Exahashes', amountInput('amount'))],
-          run: async (form) => sent(await send({ type: 'transfer', to: decodeAddress(form.to.value.trim()), amount: parseAmount(form.amount.value) })),
+          fields: [field('To', h('input', { name: 'to', class: 'mono', required: true, placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' })), field('Exahashes', amountInput('amount')), memoField()],
+          run: async (form) => sent(await send({ type: 'transfer', to: decodeAddress(form.to.value.trim()), amount: parseAmount(form.amount.value), memo: memoHex(form.memo.value) })),
         }),
       ),
       // What few come for: closed until asked for.
@@ -1165,7 +1165,7 @@ function walletView(root) {
               h('h2', null, 'Into the buyback'),
               actionForm({
                 label: 'Pay',
-                fields: [field('Exahashes', amountInput('amount')), field('Memo', h('input', { name: 'memo', autocomplete: 'off', maxlength: 64, placeholder: 'up to 32 characters' }))],
+                fields: [field('Exahashes', amountInput('amount')), memoField()],
                 run: async (form) => sent(await send({ type: 'buyback', amount: parseAmount(form.amount.value), memo: memoHex(form.memo.value) })),
               }),
             ),
@@ -1179,13 +1179,6 @@ function walletView(root) {
                 run: async () => `Sent. ${(await api('tx', { hex: readSigned(raw.value) })).id.slice(0, 16)}…`,
               }),
             ),
-          ),
-          // Letting go of the wallet: the key this browser keeps, or the address it watches.
-          h(
-            'div',
-            { class: 'row spread' },
-            h('p', { class: 'muted small' }, built === 'key' ? 'The key is kept in this browser as plain text.' : 'No key here: whatever you send opens a request for the cold signer.'),
-            h('button', { type: 'button', class: 'link', onclick: () => open() }, built === 'key' ? 'Remove' : 'Stop watching'),
           ),
         ),
       ),

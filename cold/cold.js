@@ -1,4 +1,4 @@
-// The cold signer's page. The functions it uses (keyFromPassphrase, encodeAddress,
+// The cold wallet's page. The functions it uses (keyFromPassphrase, encodeAddress,
 // readRequest, describeRequest, signRequest) come from web/lib, which the build puts in
 // the same file. Nothing here reads or writes anything but the page itself.
 const $ = (id) => document.getElementById(id);
@@ -41,7 +41,7 @@ function review() {
   }
   const { does, memo, facts } = describeRequest(request);
   for (const line of does) box.append(el('div', 'does', line));
-  if (memo) box.append(el('pre', 'memo', memo)); // a long memo, all of it: it scrolls in a box of its own
+  if (memo) box.append(el('pre', 'memo', memo)); // the memo, all of it, in a box of its own: nothing in it can pass for a line of the signer's
   for (const [name, value] of facts) {
     const row = el('div', 'fact');
     row.append(el('span', '', name), el('span', '', value));
@@ -98,7 +98,7 @@ $('show').addEventListener('click', () => {
 $('copy-address').addEventListener('click', () => copy($('copy-address'), $('address').textContent));
 $('copy-signed').addEventListener('click', () => copy($('copy-signed'), $('signed').textContent));
 
-// Say so when the computer is online: a cold signer is meant to be used offline.
+// Say so when the computer is online: a cold wallet is meant to be used offline.
 function connection() {
   const online = navigator.onLine;
   $('offline').textContent = online ? 'this computer is online: disconnect it before typing a passphrase' : 'offline: this page cannot connect to anything';

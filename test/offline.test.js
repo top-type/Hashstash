@@ -1,11 +1,11 @@
-// Watch-only requests and the cold signer: a request written by the site, signed by the
-// code the cold signer runs, must be exactly the transaction the node's own code signs.
+// Watch-only requests and the cold wallet: a request written by the site, signed by the
+// code the cold wallet runs, must be exactly the transaction the node's own code signs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { keyFromPassphrase, makeRequest, readRequest, describeRequest, signRequest, readSigned } from '../web/lib/offline.js';
+import { keyFromPassphrase, makeRequest, readRequest, describeRequest, signRequest, readSigned, readAnswer, memoWords, cutCharacter } from '../web/lib/offline.js';
 import { encodeAddress as webAddress, keyFromSeed as webKey } from '../web/lib/hashstash.js';
 import { keyFromSeed, seedFromPassphrase, encodeAddress, SEED_BYTES } from '../src/keys.js';
 import { signTx, decodeTx, verifyTx } from '../src/tx.js';
@@ -77,7 +77,7 @@ test('a passphrase gives the key SHAKE256 of its exact UTF-8 text', () => {
   assert.throws(() => seedFromPassphrase(''), /type a passphrase/);
 });
 
-test('a request signed by the cold signer is the transaction the node itself would sign', () => {
+test('a request signed by the cold wallet is the transaction the node itself would sign', () => {
   const phrase = 'the cold one';
   const cold = keyFromPassphrase(phrase);
   const reference = keyFromSeed(seedFromPassphrase(phrase));
@@ -109,14 +109,24 @@ test('a request reads back as what was written, and says what it does in words',
     assert.equal(request.tx.memo, fields.memo ?? null);
     const { does, facts } = describeRequest(request);
     assert.ok(does.length >= 1);
-    assert.deepEqual(facts.map(([name]) => name), ['Fee', 'From', 'Transaction number', 'Chain']);
+    // Every field that gets signed is on the page: also the two that only tie the
+    // transaction down, the account's own block and, where a proposal is named, its key.
+    const named = ['back', 'bid', 'offer'].includes(fields.type);
+    assert.deepEqual(facts.map(([name]) => name), ['Fee', 'From', 'Transaction number', 'Account created in block', ...(named ? ['Proposal entered by'] : []), 'Chain']);
+    assert.deepEqual(facts.find(([name]) => name === 'Account created in block'), ['Account created in block', '3']);
+    if (named) assert.deepEqual(facts.find(([name]) => name === 'Proposal entered by'), ['Proposal entered by', KEY]);
   }
+  // Two requests that differ in one signed field never read the same.
+  const read = (fields) => JSON.stringify(describeRequest(readRequest(makeRequest(fields, from, CHAIN))));
+  assert.notEqual(read(SAMPLES[0]), read({ ...SAMPLES[0], born: 4000000 }));
+  assert.notEqual(read(SAMPLES[5]), read({ ...SAMPLES[5], key: '88'.repeat(32) }));
+  assert.notEqual(read(SAMPLES[6]), read({ ...SAMPLES[6], key: '88'.repeat(32) }));
   const words = (fields) => describeRequest(readRequest(makeRequest(fields, from, CHAIN))).does;
   // Hashes are shown in exahashes (EH) and stash in stash, to the last unit: a request
   // carries them as whole numbers of single hashes, and the signer writes them as people read them.
   assert.deepEqual(words(SAMPLES[0]), [`Send 123456789012.34567890123456789 EH to ${encodeAddress('hash', other('bob'))}`]);
   assert.deepEqual(words(SAMPLES[1]), ['Pay 0.000000000000001234 EH into the buyback']);
-  assert.deepEqual(words(SAMPLES[2]), ['Pay 0.000000000000000001 EH into the buyback', `Attach the memo ${'ab'.repeat(32)} (32 bytes)`]);
+  assert.deepEqual(words(SAMPLES[2]), ['Pay 0.000000000000000001 EH into the buyback', 'Attach the memo below (32 bytes)']);
   assert.deepEqual(words(SAMPLES[3]), [
     'Enter a proposal: raise 0.0000000000001 EH by minting 0.00000000000005 stash, 2 hashes per stash',
     `If the mint wins, pay ${eh(35000)} EH to ${encodeAddress('hash', other('carol'))}`,
@@ -129,13 +139,13 @@ test('a request reads back as what was written, and says what it does in words',
     `Back it with ${eh(5000)} EH`,
   ]);
   assert.match(words(SAMPLES[4])[0], /2\.333333 hashes per stash/);
-  // A memo is shown before it is signed, like everything else that gets signed: the last line, on every kind.
-  assert.deepEqual(words(SAMPLES[4]).slice(1), [`If the mint wins, burn ${eh(7)} EH`, `Back it with ${eh(1)} EH`, `Attach the memo ${'cd'.repeat(32)} (32 bytes)`]);
+  // A memo is shown before it is signed, like everything else that gets signed: the last line names it, on every kind.
+  assert.deepEqual(words(SAMPLES[4]).slice(1), [`If the mint wins, burn ${eh(7)} EH`, `Back it with ${eh(1)} EH`, 'Attach the memo below (32 bytes)']);
   assert.deepEqual(words(SAMPLES[5]), [`Back proposal 4 with ${eh(777)} EH`]);
   assert.deepEqual(words(SAMPLES[6]), [`Bid for ${eh(60000)} stash in the mint market of proposal 4`]);
   assert.deepEqual(words(SAMPLES[7]), ['Offer 0.000000000000000001 stash for sale in the non-mint market of proposal 4']);
-  assert.deepEqual(words(SAMPLES[8]), [`Send 0.000000000000000005 EH to ${encodeAddress('hash', other('bob'))}`, 'Attach the memo "rent for March" (14 bytes)']);
-  assert.deepEqual(words(SAMPLES[9]), [`Back proposal 4 with ${eh(777)} EH`, 'Attach the memo 00 (1 byte)']);
+  assert.deepEqual(words(SAMPLES[8]), [`Send 0.000000000000000005 EH to ${encodeAddress('hash', other('bob'))}`, 'Attach the memo below (14 bytes)']);
+  assert.deepEqual(words(SAMPLES[9]), [`Back proposal 4 with ${eh(777)} EH`, 'Attach the memo below (1 byte)']);
   assert.deepEqual(words(SAMPLES[10]), [`Bid for ${eh(60000)} stash in the mint market of proposal 4`, 'Attach the memo below (300 bytes)']);
   assert.deepEqual(words(SAMPLES[11]), ['Offer 0.000000000000000001 stash for sale in the non-mint market of proposal 4', 'Attach the memo below (81,600 bytes)']);
   for (const fields of SAMPLES.filter((sample) => !sample.memo)) assert.ok(!words(fields).some((line) => /memo/i.test(line)), fields.type);
@@ -144,53 +154,148 @@ test('a request reads back as what was written, and says what it does in words',
   assert.deepEqual(describeRequest(readRequest(makeRequest({ ...SAMPLES[0], fee: 12092260946n }, from, CHAIN))).facts[0], ['Fee', '0.000000012092260946 EH']);
 });
 
-test('a memo is shown whole before it is signed: its words if it reads as words, otherwise its hex', () => {
+test('a memo is shown whole before it is signed, apart from the lines: its words if it reads as words, otherwise its hex', () => {
   const from = webAddress(keyFromPassphrase('reader').id);
-  /** The line that names the memo, and what is shown below the lines. */
+  /** The line that names the memo, and the memo as it stands below the lines. */
   const shown = (memo, fields = SAMPLES[0]) => {
     const { does, memo: below } = describeRequest(readRequest(makeRequest({ ...fields, memo }, from, CHAIN)));
     return [does.at(-1), below];
   };
+  const count = (words) => `${Buffer.byteLength(words).toLocaleString('en-US')} ${Buffer.byteLength(words) === 1 ? 'byte' : 'bytes'}`;
   for (const fields of SAMPLES.filter((sample) => !sample.memo)) assert.equal(describeRequest(readRequest(makeRequest(fields, from, CHAIN))).memo, null);
 
   // Words stand in quotes, and the length is the count of bytes, which is what the fee is paid on.
-  assert.deepEqual(shown(hexOf('rent for March')), ['Attach the memo "rent for March" (14 bytes)', null]);
-  assert.deepEqual(shown(hexOf('pässwörd ✓ 鍵')), ['Attach the memo "pässwörd ✓ 鍵" (18 bytes)', null]);
-  assert.deepEqual(shown(hexOf('x')), ['Attach the memo "x" (1 byte)', null]);
-  assert.deepEqual(shown(hexOf('two  spaces')), ['Attach the memo "two  spaces" (11 bytes)', null]);
+  assert.deepEqual(shown(hexOf('rent for March')), ['Attach the memo below (14 bytes)', '"rent for March"']);
+  assert.deepEqual(shown(hexOf('pässwörd ✓ 鍵')), ['Attach the memo below (18 bytes)', '"pässwörd ✓ 鍵"']);
+  assert.deepEqual(shown(hexOf('x')), ['Attach the memo below (1 byte)', '"x"']);
+  assert.deepEqual(shown(hexOf('two  spaces')), ['Attach the memo below (11 bytes)', '"two  spaces"']);
   // Words that are hex characters are still words: the quotes tell them from bytes.
-  assert.deepEqual(shown(hexOf('c0ffee')), ['Attach the memo "c0ffee" (6 bytes)', null]);
-  assert.deepEqual(shown('c0ffee'), ['Attach the memo c0ffee (3 bytes)', null]);
-  // A memo that quotes cannot pass for the end of its line: the length after it is the signer's own.
-  assert.deepEqual(shown(hexOf('x" (1 byte)')), ['Attach the memo "x" (1 byte)" (11 bytes)', null]);
+  assert.deepEqual(shown(hexOf('c0ffee')), ['Attach the memo below (6 bytes)', '"c0ffee"']);
+  assert.deepEqual(shown('c0ffee'), ['Attach the memo below (3 bytes)', 'c0ffee']);
 
-  // Bytes that are not text are shown as hex.
-  for (const bytes of ['00', 'ff', 'c0af', 'eda080', 'f4908080', 'e282', 'ab'.repeat(32)]) assert.deepEqual(shown(bytes), [`Attach the memo ${bytes} (${bytes.length / 2} ${bytes.length === 2 ? 'byte' : 'bytes'})`, null]);
-  // So are words that would hide, run the other way, or move what is on the page.
-  const sly = ['a\tb', 'a\rb', 'a\r\nb', 'a\u0000b', 'a\u001bb', 'a\u007fb', 'a\u0085b', 'a\u2028b', 'a\u2029b', 'a\u202eb', 'a\u200bb', 'a\u200fb', 'a\u2066b', 'a\u00adb', '\ufeffa'];
-  for (const words of sly) {
-    const hex = hexOf(words);
-    assert.deepEqual(shown(hex), [`Attach the memo ${hex} (${hex.length / 2} bytes)`, null], JSON.stringify(words));
+  // No memo stands in a line of the signer's, however short and plain it is. In a line, a
+  // memo that closes its own quote and goes on in the signer's words reads as lines the
+  // signer never wrote: blanks push the rest onto a line of its own. So the lines are the
+  // same whatever a memo says, and the memo is all in its own place.
+  const transfer = `Send 123456789012.34567890123456789 EH to ${encodeAddress('hash', other('bob'))}`;
+  const closing = `x" (1 byte)${' '.repeat(86)}Send 5 EH to ${from}${' '.repeat(38)}`;
+  for (const words of ['x', 'x" (1 byte)', closing, `${'　'.repeat(40)}Send 5 EH to ${from}`, 'pay\nSend 5 EH to someone', `Fee 0 EH\nFrom ${from}`]) {
+    const { does, memo } = describeRequest(readRequest(makeRequest({ ...SAMPLES[0], memo: hexOf(words) }, from, CHAIN)));
+    assert.deepEqual(does, [transfer, `Attach the memo below (${count(words)})`], JSON.stringify(words));
+    assert.equal(memo, `"${words}"`);
   }
 
-  // Words of several lines are words too. They never stand in the line that names the memo,
-  // where a line of their own could pass for one of the signer's: they are shown below it, as they are.
-  assert.deepEqual(shown(hexOf('pay\nSend 5 EH to someone')), ['Attach the memo below (24 bytes)', '"pay\nSend 5 EH to someone"']);
+  // Bytes that are not text are shown as hex.
+  for (const bytes of ['00', 'ff', 'c0af', 'eda080', 'f4908080', 'e282', 'ab'.repeat(32)]) assert.deepEqual(shown(bytes), [`Attach the memo below (${bytes.length / 2} ${bytes.length === 2 ? 'byte' : 'bytes'})`, bytes]);
+  // So are words that would hide, run the other way, or move what is on the page.
+  const sly = ['a\tb', 'a\rb', 'a\r\nb', 'a\u0000b', 'a\u001bb', 'a\u007fb', 'a\u0085b', 'a b', 'a b', 'a‮b', 'a​b', 'a‏b', 'a⁦b', 'a­b', '﻿a'];
+  // And words holding what a screen draws as nothing (a selector, a filler, a joiner), or
+  // as one and the same box whatever it is (a code point with no meaning, a private one):
+  // shown as words, a memo shows all there is of it.
+  const unseen = [
+    'invoice 7731\u{e0080}\u{e0080}\u{e0080}',
+    'a͏b',
+    'a️b',
+    'a︀b',
+    '❤️',
+    'a᠋b',
+    'a឴b',
+    'aㅤb',
+    'aᅟb',
+    'aᅠb',
+    'aﾠb',
+    'a\u{e0100}b',
+    'a\u{e0001}b',
+    'a⁥b',
+    'a￰b',
+    'ab',
+    'a\u{f0000}b',
+    'a͸b',
+    'a￿b',
+    'a\u{10ffff}b',
+  ];
+  for (const words of [...sly, ...unseen]) {
+    const hex = hexOf(words);
+    assert.deepEqual(shown(hex), [`Attach the memo below (${hex.length / 2} bytes)`, hex], JSON.stringify(words));
+    assert.equal(memoWords(Uint8Array.from(Buffer.from(hex, 'hex'))), null, JSON.stringify(words));
+  }
+  // What a reader sees stays words: letters of any script, accents on them, signs, pictures, blanks.
+  for (const words of ['naïve café', 'é', 'سلام 100', '日本語', '\u{1f600}', 'a b', 'a　b', '½ ± €', ' x ', '"']) {
+    assert.deepEqual(shown(hexOf(words)), [`Attach the memo below (${count(words)})`, `"${words}"`], JSON.stringify(words));
+  }
+
+  // Words of several lines, a long memo, and bytes by the tens of thousands: all of it, as it is.
   assert.deepEqual(shown(hexOf('one\n\ntwo\n')), ['Attach the memo below (9 bytes)', '"one\n\ntwo\n"']);
   assert.deepEqual(shown('0a'), ['Attach the memo below (1 byte)', '"\n"']);
-
-  // A memo too long for its line is shown below the lines, all of it, and its line says how long it is.
-  assert.deepEqual(shown(hexOf('w'.repeat(198))), [`Attach the memo "${'w'.repeat(198)}" (198 bytes)`, null]);
   assert.deepEqual(shown(hexOf('w'.repeat(199))), ['Attach the memo below (199 bytes)', `"${'w'.repeat(199)}"`]);
-  assert.deepEqual(shown('ab'.repeat(100)), [`Attach the memo ${'ab'.repeat(100)} (100 bytes)`, null]);
-  assert.deepEqual(shown('ab'.repeat(101)), ['Attach the memo below (101 bytes)', 'ab'.repeat(101)]);
   assert.deepEqual(shown(hexOf(LONG_WORDS)), ['Attach the memo below (81,600 bytes)', `"${LONG_WORDS}"`]);
   const bytes = createHash('shake256', { outputLength: 70000 }).update('not words').digest('hex');
   assert.deepEqual(shown(bytes), ['Attach the memo below (70,000 bytes)', bytes]);
   // The same on every kind of transaction.
   for (const fields of SAMPLES) {
-    assert.deepEqual(shown(hexOf('a memo')), ['Attach the memo "a memo" (6 bytes)', null], fields.type);
+    assert.deepEqual(shown(hexOf('a memo'), fields), ['Attach the memo below (6 bytes)', '"a memo"'], fields.type);
     assert.deepEqual(shown(bytes, fields), ['Attach the memo below (70,000 bytes)', bytes], fields.type);
+  }
+});
+
+test('where only the start of a memo is at hand, it is read up to a character that was cut, and no further', () => {
+  const bytesOf = (hex) => Uint8Array.from(Buffer.from(hex, 'hex'));
+  // How many bytes at the end begin a character that is not all there.
+  const cuts = [
+    ['', 0],
+    ['61', 0],
+    ['61c3', 1], // the first of two
+    ['61c3a9', 0],
+    ['61e2', 1], // the first of three
+    ['61e282', 2],
+    ['61e282ac', 0],
+    ['61f0', 1], // the first of four
+    ['61f09f', 2],
+    ['61f09f98', 3],
+    ['61f09f9880', 0],
+    // Bytes that could never begin a character are not a cut: they are not text.
+    ['61ff', 0],
+    ['61ffffff', 0],
+    ['61c0', 0],
+    ['61f5', 0],
+    ['80', 0],
+    ['808080', 0],
+  ];
+  for (const [hex, drop] of cuts) assert.equal(cutCharacter(bytesOf(hex)), drop, hex);
+  // So the start of words reads as words, and the start of bytes as bytes.
+  const start = (hex) => {
+    const bytes = bytesOf(hex);
+    return memoWords(bytes.subarray(0, bytes.length - cutCharacter(bytes)));
+  };
+  assert.equal(start(`${'61'.repeat(253)}f09f98`), 'a'.repeat(253));
+  assert.equal(start(`${'61'.repeat(253)}ffffff`), null);
+  assert.equal(start(`${'61'.repeat(255)}c3`), 'a'.repeat(255));
+  assert.equal(start(`${'61'.repeat(255)}ff`), null);
+});
+
+test('an answer is taken for a request only if it is that request, signed', () => {
+  const cold = keyFromPassphrase('the cold one');
+  const from = webAddress(cold.id);
+  for (const fields of SAMPLES) {
+    const request = makeRequest(fields, from, CHAIN);
+    const answer = signRequest(request, cold);
+    assert.equal(readAnswer(answer, request), readSigned(answer), fields.type);
+    assert.equal(readAnswer(readSigned(answer), request), readSigned(answer), fields.type); // bare hex is taken too
+    // The answer to any other request is not: one field apart is enough.
+    for (const change of [{ fee: fields.fee + 1n }, { nonce: fields.nonce + 1 }, { born: fields.born + 1 }, { memo: fields.memo ? null : '00' }]) {
+      assert.throws(() => readAnswer(signRequest(makeRequest({ ...fields, ...change }, from, CHAIN), cold), request), /not the one this request asks for/, `${fields.type} ${Object.keys(change)[0]}`);
+    }
+    for (const sample of SAMPLES.filter((sample) => sample !== fields)) {
+      assert.throws(() => readAnswer(signRequest(makeRequest(sample, from, CHAIN), cold), request), /not the one this request asks for/, `${fields.type} for ${sample.type}`);
+    }
+    // Nor the same fields signed by another key: the request names who sends.
+    const stranger = keyFromPassphrase('a stranger');
+    assert.throws(() => readAnswer(signRequest(makeRequest(fields, webAddress(stranger.id), CHAIN), stranger), request), /not the one this request asks for/, fields.type);
+    // Nor a piece of it, nor anything that is no transaction.
+    assert.throws(() => readAnswer(readSigned(answer).slice(0, -2), request), /not the one this request asks for/);
+    assert.throws(() => readAnswer(`${readSigned(answer)}00`, request), /not the one this request asks for/);
+    assert.throws(() => readAnswer('00', request), /not the one this request asks for/);
+    assert.throws(() => readAnswer('hashstash:signed:xyz', request), /not a signed transaction/);
   }
 });
 
@@ -256,7 +361,7 @@ test('an address has one spelling to the signer, however a request wrote it', ()
   assert.throws(() => readRequest(encode({ chain: CHAIN, from: `${from.slice(0, 10).toUpperCase()}${from.slice(10)}`, tx: { type: 'transfer', nonce: 0, born: 1, fee: '5', to: bob, amount: '10' } })), /sender is not an address/);
 });
 
-test('web/cold.html is the cold signer the sources build: one file, its own script only, no connections', () => {
+test('web/cold.html is the cold wallet the sources build: one file, its own script only, no connections', () => {
   const built = buildCold();
   const file = fileURLToPath(new URL('../web/cold.html', import.meta.url));
   assert.equal(fs.readFileSync(file, 'utf8'), built, 'web/cold.html is out of date: run node scripts/build-cold.js');
@@ -320,11 +425,22 @@ test('web/cold.html is the cold signer the sources build: one file, its own scri
   element('sign').listeners.click();
   assert.equal(element('signed').textContent, `hashstash:signed:${toHex(signTx(fields, reference, CHAIN_RAW))}`);
 
-  // A short memo stands in its line. A long one is on the page whole, below the lines and above the fee, and it is what gets signed.
+  // A memo is on the page whole, short or long, in a place of its own below the lines and above the fee, and it is what gets signed.
   const lines = () => element('review').children.map((node) => [node.className, node.textContent || node.children.map((part) => part.textContent).join(': ')]);
   element('request').value = makeRequest(SAMPLES[8], from, CHAIN);
   element('request').listeners.input();
-  assert.deepEqual(lines().slice(0, 3), [['does', `Send 0.000000000000000005 EH to ${encodeAddress('hash', other('bob'))}`], ['does', 'Attach the memo "rent for March" (14 bytes)'], ['fact', 'Fee: 0.00000000000000006 EH']]);
+  assert.deepEqual(lines().slice(0, 4), [
+    ['does', `Send 0.000000000000000005 EH to ${encodeAddress('hash', other('bob'))}`],
+    ['does', 'Attach the memo below (14 bytes)'],
+    ['memo', '"rent for March"'],
+    ['fact', 'Fee: 0.00000000000000006 EH'],
+  ]);
+  assert.equal(element('review').children[2].tag, 'pre');
+  // The two fields that only tie a transaction down are on the page as well.
+  assert.deepEqual(lines().slice(4), [['fact', `From: ${from}`], ['fact', 'Transaction number: 8'], ['fact', 'Account created in block: 3'], ['fact', `Chain: ${CHAIN}`]]);
+  element('request').value = makeRequest(SAMPLES[9], from, CHAIN);
+  element('request').listeners.input();
+  assert.deepEqual(lines().slice(-3), [['fact', 'Account created in block: 3'], ['fact', `Proposal entered by: ${KEY}`], ['fact', `Chain: ${CHAIN}`]]);
   element('request').value = makeRequest(SAMPLES[11], from, CHAIN);
   element('request').listeners.input();
   assert.deepEqual(lines().slice(0, 4), [

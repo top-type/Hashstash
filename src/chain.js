@@ -26,8 +26,8 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { sha256, sha256d, toHex, leToBigInt } from './util.js';
-import { bitsToTarget, targetToBits, work, asertTarget, hashHeader, parseHeader, parentLink, headerBlockTime, difficulty } from './pow.js';
+import { sha256, sha256d, toHex, leToBigInt, ownCopy } from './util.js';
+import { bitsToTarget, targetToBits, work, asertTarget, hashHeader, parseHeader, parentLink, headerBlockTime, difficulty, LINK_ZERO_BYTES } from './pow.js';
 import { parseBlock, blockLength, genesis, listedBytes, longestListed, MAX_BLOCK_BYTES, BLOCK_OVERHEAD_BYTES } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { merkleRoot, coinbaseBranch } from './merkle.js';
@@ -47,7 +47,9 @@ export class BlockError extends Error {
 
 const MAX_MEMPOOL = 5000;
 // Bytes of transactions kept waiting, all together. A transaction may be as long as a block,
-// so their number alone would not hold down what the node keeps in memory.
+// so their number alone would not hold down what the node keeps in memory. Where a block
+// has room for more than this, it is one block's worth instead (see waitingRoom): what
+// fits in a block can always wait for one.
 const MAX_MEMPOOL_BYTES = 16 * 1024 * 1024;
 const MEDIAN_SPAN = 11;
 const FULL_HISTORY = 500; // closed proposals kept with their full order books and backers
@@ -57,7 +59,7 @@ const MAX_HISTORY = 100_000; // closed proposals remembered at all; older ones a
 const KEEP_STATES = 16;
 const MAX_HELD_BYTES = MAX_BLOCK_BYTES; // block bodies kept while the block before them is still missing: room for one of the largest size
 // Headers kept that have no block and are not on the way to the header with the most work
-// (see prune). Each takes about a kilobyte.
+// (see prune). Each takes some 650 bytes.
 const MAX_LOOSE_HEADERS = 50_000;
 export const BLOCK_VERSION = 0x20000000;
 
@@ -79,6 +81,168 @@ function writeFully(fd, buf, position) {
   while (done < buf.length) done += fs.writeSync(fd, buf, done, buf.length - done, position + done);
 }
 
+/** What is kept of a closed proposal that is no longer among the newest: all but its per-account detail and its memo. */
+function cutDown(record) {
+  const less = { ...record, backing: new Map(), memo: null, trimmed: true };
+  if (record.result) {
+    less.bids = { mint: new Map(), nonmint: new Map() };
+    less.offers = { mint: new Map(), nonmint: new Map() };
+    less.result = { ...record.result, allocations: {} };
+  }
+  return less;
+}
+
+/** The proposals a block closed, for the many blocks that closed none: one empty list for all of them. */
+const NONE = Object.freeze([]);
+// A header names the block before it by the first 24 bytes of that block's hash, with
+// zeros after them (see parentLink). As text that is this many characters of the hash.
+const LINK_HEX = 2 * (32 - LINK_ZERO_BYTES);
+const LINK_ZEROS = '0'.repeat(2 * LINK_ZERO_BYTES);
+
+/**
+ * What the node keeps in memory of one block, for as long as it knows the block. There is
+ * one of these for every block there ever was, so it holds only what is asked of a block
+ * all the time: what the header after it is checked against, the work behind it, and where
+ * the block is on disk. The rest is read from disk when it is asked for (see
+ * Chain.headerOf and Chain.blockSummary).
+ *
+ *   status   'header' (only the header is checked), 'valid' (fully checked), 'invalid',
+ *            or 'forgotten' (taken out of the tree again, see Chain.forget)
+ *   next     what builds on it: nothing, one block, or a list of blocks (see builtOn)
+ *   work     total work of the branch up to and including this block
+ *   offset   where the block is in the block file, once it is stored
+ *   raw      the block itself, when there is no block file
+ *   body     the block, held in memory until the block before it has been checked
+ *   header   its 80 bytes, until the block is stored: after that they are read from it
+ *   did      what the block credited and charged, until that is written down (see Chain.record)
+ *   decided  the numbers of the proposals it closed, while it is on the active chain
+ *   logAt, logLength   where its line is in outcomes.log, once it has one
+ */
+class Entry {
+  constructor(hex, prev, time, bits, blockTime, total) {
+    this.hex = hex; // its hash, as text
+    this.prev = prev;
+    this.next = null;
+    this.height = prev === null ? 0 : prev.height + 1;
+    this.time = time;
+    this.bits = bits;
+    this.anchorTime = this.height > 1 ? prev.anchorTime : this.height === 1 ? time : null; // timestamp of block 1 of this branch
+    this.blockTime = blockTime; // the block time its header states, in seconds (the genesis block states none)
+    this.scheduled = this.height > 1 ? prev.scheduled + blockTime : 0; // seconds the blocks after block 1, up to this one, were meant to take
+    this.work = total;
+    this.status = 'header';
+    this.offset = null;
+    this.length = 0;
+    this.raw = null;
+    this.body = null;
+    this.header = null;
+    this.did = null;
+    this.decided = NONE;
+    this.logAt = null;
+    this.logLength = 0;
+  }
+
+  /** The hash as bytes: made when asked for, in memory of its own, so that keeping one keeps 32 bytes. */
+  get hash() {
+    const out = Buffer.allocUnsafeSlow(32); // filled in the next line
+    out.write(this.hex, 'hex');
+    return out;
+  }
+
+  /** Where its line is in outcomes.log, the way the log takes it; null while it has none. */
+  get logged() {
+    return this.logAt === null ? null : [this.logAt, this.logLength];
+  }
+}
+
+/**
+ * Every block the node knows, found by its hash. They are kept under the first 24 bytes of
+ * the hash: that is how the header after a block names it, and no two known blocks have
+ * the same (see Chain.addHeader). So the one map answers both questions, which block has
+ * this hash and which block a header builds on. It gives them in the order they came.
+ */
+class Known {
+  constructor() {
+    this.byLink = new Map(); // the first 48 characters of a hash as text -> the block's entry
+  }
+
+  get size() {
+    return this.byLink.size;
+  }
+
+  /** The block with this hash, given as 64 characters of text; undefined when it is not known. */
+  get(hex) {
+    const entry = this.byLink.get(hex.slice(0, LINK_HEX));
+    return entry !== undefined && entry.hex === hex ? entry : undefined;
+  }
+
+  has(hex) {
+    return this.get(hex) !== undefined;
+  }
+
+  /** The block a header names as the one before it, by the 32 bytes the header carries; undefined when no known block is named so. */
+  named(prevHash) {
+    const hex = toHex(prevHash);
+    return hex.endsWith(LINK_ZEROS) ? this.byLink.get(hex.slice(0, LINK_HEX)) : undefined;
+  }
+
+  /** Whether a known block is named the way a block with this hash would be. */
+  linked(hex) {
+    return this.byLink.has(hex.slice(0, LINK_HEX));
+  }
+
+  add(entry) {
+    this.byLink.set(entry.hex.slice(0, LINK_HEX), entry);
+  }
+
+  delete(entry) {
+    const link = entry.hex.slice(0, LINK_HEX);
+    if (this.byLink.get(link) === entry) this.byLink.delete(link);
+  }
+
+  values() {
+    return this.byLink.values();
+  }
+}
+
+/** The blocks that build on `entry`, in the order they came. Nearly always one, so a list is only kept where there are more. */
+export function builtOn(entry) {
+  const next = entry.next;
+  if (next === null) return NONE;
+  return Array.isArray(next) ? next : [next];
+}
+
+/** Notes that `entry` builds on `prev`. */
+function adopt(prev, entry) {
+  if (prev.next === null) prev.next = entry;
+  else if (Array.isArray(prev.next)) prev.next.push(entry);
+  else prev.next = [prev.next, entry];
+}
+
+/** Takes back that `entry` builds on `prev`. */
+function disown(prev, entry) {
+  const next = prev.next;
+  if (next === entry) prev.next = null;
+  else if (Array.isArray(next)) {
+    const at = next.indexOf(entry);
+    if (at >= 0) next.splice(at, 1);
+    if (next.length === 1) prev.next = next[0];
+  }
+}
+
+/** What a block that was just run credited its miner and charged the accounts: what its summary shows, and its line says. */
+function summaryOf(step) {
+  return {
+    minerId: step.minerId,
+    reward: step.outcome.reward,
+    stash: step.outcome.stash, // stash minted for the miner
+    fees: step.outcome.fees, // what the miner received on top of the reward
+    rent: step.outcome.rent.perAccount,
+    deleted: step.outcome.rent.deleted, // accounts that could not pay the rent
+    txCount: step.txs.length,
+  };
+}
+
 export class Chain extends EventEmitter {
   /**
    * params   network parameters
@@ -86,47 +250,25 @@ export class Chain extends EventEmitter {
    * clock    returns the current unix time in seconds
    * log      is told, in a line of text, what a person running the node may want to know
    */
-  constructor({ params, dataDir = null, clock = () => Math.floor(Date.now() / 1000), maxLooseHeaders = MAX_LOOSE_HEADERS, log = () => {} }) {
+  constructor({ params, dataDir = null, clock = () => Math.floor(Date.now() / 1000), maxLooseHeaders = MAX_LOOSE_HEADERS, maxHistory = MAX_HISTORY, log = () => {} }) {
     super();
     this.params = params;
     this.clock = clock;
     this.log = log;
     this.maxLoose = maxLooseHeaders;
+    this.maxHistory = maxHistory; // closed proposals remembered at all
     this.pruneAt = maxLooseHeaders; // how many blocks and headers are known when prune next looks
     const g = genesis(params);
     this.chainId = g.hash;
     this.limit = bitsToTarget(params.easiestBits); // the easiest target ever allowed
     this.start = bitsToTarget(params.initialBits); // block 1's target: where the difficulty schedule begins
-    // One entry per known block:
-    //   status  'header' (only the header is checked), 'valid' (fully checked), 'invalid'
-    //   work    total work of the branch up to and including this block
-    //   offset  where the block is in the block file, once it is stored
-    //   raw     the block itself, when there is no block file
-    //   body    the block, held in memory until the block before it has been checked
-    this.genesis = {
-      hash: g.hash,
-      hex: toHex(g.hash),
-      prev: null,
-      height: 0,
-      time: params.genesisTime,
-      bits: params.initialBits,
-      anchorTime: null,
-      blockTime: 0, // the block time its header states, in seconds (the genesis block states none)
-      scheduled: 0, // seconds the blocks after block 1, up to this one, were meant to take
-      work: 0n,
-      header: g.headerBytes,
-      status: 'valid',
-      offset: null,
-      length: 0,
-      raw: null,
-      body: null,
-    };
-    this.entries = new Map([[this.genesis.hex, this.genesis]]); // every known block, by hash
-    // Every known block again, by what a header that builds on it carries (see parentLink).
-    this.links = new Map([[toHex(parentLink(this.genesis.hash)), this.genesis]]);
-    this.children = new Map(); // hash -> the entries that build on it
+    // One entry per known block (see Entry). The genesis block is stored nowhere, so its header stays with it.
+    this.genesis = new Entry(toHex(g.hash), null, params.genesisTime, params.initialBits, 0, 0n);
+    this.genesis.status = 'valid';
+    this.genesis.header = g.headerBytes;
+    this.entries = new Known(); // every known block, by hash
+    this.entries.add(this.genesis);
     this.index = [this.genesis]; // the active chain, by height
-    this.heightOf = new Map([[this.genesis.hex, 0]]); // hash -> height, for the active chain
     this.tip = this.genesis; // the last block of the active chain
     this.bestHeader = this.genesis; // the known header with the most work behind it, checked or not
     this.state = new State(); // the ledger after the tip
@@ -135,8 +277,9 @@ export class Chain extends EventEmitter {
     this.holding = new Set(); // the entries those bodies belong to
     this.next = null; // { bits, target, reward } of the block after the tip
     this.stateRoot = this.state.root(); // commitment to the tip state, as carried in the tip block's coinbase
-    this.closed = new Map(); // history: proposals that have resolved, by number
-    this.recentClosed = [];
+    this.closed = new Map(); // history: proposals that have resolved, by number, in the order they closed
+    this.recentClosed = []; // the newest of them, kept whole (see archive)
+    this.forgotten = 0; // proposals the chain has closed that are too old to be remembered here
     this.mempool = []; // { raw, tx, idHex } in arrival order
     this.pending = null; // state with the mempool applied
     this.fd = null;
@@ -194,11 +337,14 @@ export class Chain extends EventEmitter {
       // What was written down beside the blocks: what each of them did, and the ledger
       // after some of them. With no block stored the chain starts over, and so do these.
       this.outcomeLog = openOutcomes(this.dataDir, { chainId: toHex(this.chainId), fresh: this.stored === 0 });
-      const { outcomes } = this.outcomeLog;
-      for (const hex of outcomes.keys()) {
+      // Each block's entry is told where its line is. What the lines say stays on disk until it is asked for.
+      for (const [hex, where] of this.outcomeLog.lines) {
         const entry = this.entries.get(hex);
-        if (entry !== undefined) entry.logged = true;
+        if (entry === undefined) continue;
+        entry.logAt = where[0];
+        entry.logLength = where[1];
       }
+      this.outcomeLog.lines.clear();
       const onDisk = new Map();
       for (const found of listLedgers(this.dataDir)) onDisk.set(`${found.height}:${found.start}`, found.file);
       for (const entry of this.entries.values()) {
@@ -220,16 +366,15 @@ export class Chain extends EventEmitter {
       for (const entry of this.entries.values()) {
         if (entry.status === 'valid' && this.displaces(entry, best)) best = entry;
       }
-      if (best !== this.tip) this.resume(best, outcomes);
+      if (best !== this.tip) this.resume(best);
       if (best !== this.tip) {
         try {
           this.activate(best, { live: false });
         } catch (e) {
           if (!(e instanceof BlockError)) throw e;
-          throw new Error(`stored block ${e.entry ? e.entry.ordinal : '?'} in ${file} is invalid: ${e.message}`);
+          throw new Error(`stored block ${e.entry ? this.ordinalOf(e.entry) : '?'} in ${file} is invalid: ${e.message}`);
         }
       }
-      outcomes.clear(); // every block of the chain has what it did on its entry now
     } catch (e) {
       this.close();
       throw e;
@@ -239,35 +384,29 @@ export class Chain extends EventEmitter {
   /**
    * On start, before any block is run: takes the chain up from the newest ledger on disk
    * that belongs to the branch ending in `best`, so that only the blocks after it are left
-   * to run. The blocks up to it are filled in from what they were written down to have
-   * done. Does nothing when no ledger on disk can be used: then the whole branch is run,
-   * as it is by a node that has none of these files.
+   * to run. Of the blocks up to it, the proposals they closed are taken from what was
+   * written down. Does nothing when no ledger on disk can be used: then the whole branch
+   * is run, as it is by a node that has none of these files.
    */
-  resume(best, outcomes) {
+  resume(best) {
     const branch = [];
     for (let e = best; e.height > 0; e = e.prev) branch.push(e);
     branch.reverse(); // block 1 first
     // How far up the branch it is on record what every block did. From the first gap on,
     // the blocks have to be run to know.
     let known = 0;
-    while (known < branch.length && outcomes.has(branch[known].hex)) known += 1;
+    while (known < branch.length && branch[known].logAt !== null) known += 1;
     for (let height = known - (known % LEDGER_EVERY); height >= LEDGER_EVERY; height -= LEDGER_EVERY) {
       const entry = branch[height - 1];
       const state = this.ledgerOnDisk(entry);
       if (state === null) continue;
       for (let i = 0; i < height; i++) {
         const below = branch[i];
-        const did = outcomes.get(below.hex);
+        // One line at a time: a line holds whole proposals, and only the newest of them are kept (see archive).
+        const did = this.outcomeLog.read(below.logged);
         this.index.push(below);
-        this.heightOf.set(below.hex, below.height);
-        below.minerId = did.minerId;
-        below.reward = did.reward;
-        below.stash = did.stash;
-        below.fees = did.fees;
-        below.rent = did.rent;
-        below.deleted = did.deleted;
-        below.txCount = did.txCount;
-        below.decided = did.resolved.map((record) => record.id);
+        // What it credited and charged stays on its line (see blockSummary).
+        below.decided = did.resolved.length > 0 ? did.resolved.map((record) => record.id) : NONE;
         for (const record of did.resolved) this.archive(record);
       }
       this.tip = entry;
@@ -280,18 +419,35 @@ export class Chain extends EventEmitter {
     }
   }
 
-  /** Writes down what a block did, once. `sync` waits until that is on disk. Returns whether a line was written. */
+  /**
+   * Writes down what a block did, once: what it credited and charged (`entry.did`) and the
+   * proposals it closed. `sync` waits until that is on disk. Returns whether a line was
+   * written. What a block credited and charged stays in memory until it is written down,
+   * and is read from its line after that: so a chain that keeps nothing on disk keeps it
+   * in memory for good, and so does a block whose line could not be written.
+   */
   record(entry, resolved, sync) {
-    if (this.outcomeLog === null || entry.logged) return false;
+    if (this.outcomeLog === null || entry.logAt !== null) return false;
+    let where;
     try {
-      this.outcomeLog.add(entry, resolved);
+      where = this.outcomeLog.add(entry.hex, entry.did, resolved);
       if (sync) this.outcomeLog.sync();
     } catch (e) {
       this.log(`could not write down what block ${entry.height} did: ${e.message}`);
       return false;
     }
-    entry.logged = true;
+    // Where its line is, to read it back from.
+    entry.logAt = where[0];
+    entry.logLength = where[1];
+    entry.did = null;
     return true;
+  }
+
+  /** What a block credited and charged (see summaryOf): null for a block that was not run here, and for the genesis block. */
+  didOf(entry) {
+    if (entry.did !== null) return entry.did;
+    if (entry.logAt === null || this.outcomeLog === null) return null;
+    return this.outcomeLog.summary(entry.logged);
   }
 
   /** Writes the ledger after `entry` to disk, if it is one of those kept for a chain `tipHeight` blocks long. */
@@ -330,12 +486,38 @@ export class Chain extends EventEmitter {
       const committed = parseCoinbase(parseBlock(this.rawOf(entry)).coinbase).stateRoot;
       if (!state.root().equals(committed)) throw new Error('it does not have the state root its block commits to');
       audit(state, { tree: false }); // its tree was built from this very data a moment ago
+      this.checkMemos(state, entry);
       return state;
     } catch (e) {
       this.log(`the ledger of block ${entry.height} on disk is not used: ${e.message}`);
       this.ledgers.delete(entry.hex);
       fs.rmSync(known.file, { force: true });
       return null;
+    }
+  }
+
+  /**
+   * The one thing in a ledger that its state root does not cover is a proposal's memo: no
+   * rule looks at a memo, and the ledger carries it only for whoever reads the proposal.
+   * So a ledger from disk, the one after `entry`, is held against the blocks for it: every
+   * open proposal must carry the memo of the transaction that entered it. Throws where
+   * one does not.
+   */
+  checkMemos(state, entry) {
+    const open = [...state.candidates.values()];
+    if (state.active !== null) open.push(state.active);
+    const entered = new Map(); // block height -> the memo of each proposal entered in that block, by its transaction's id
+    for (const p of open) {
+      if (!entered.has(p.created)) {
+        const memos = new Map();
+        for (const rawTx of parseBlock(this.rawOf(this.ancestor(entry, p.created))).txs) {
+          const tx = decodeTx(rawTx);
+          if (tx.type === 'propose') memos.set(toHex(tx.id), tx.memo ?? null);
+        }
+        entered.set(p.created, memos);
+      }
+      const memo = entered.get(p.created).get(p.key);
+      if (memo === undefined || memo !== (p.memo ?? null)) throw new Error(`proposal ${p.id} in it does not carry the memo of the transaction that entered it`);
     }
   }
 
@@ -430,11 +612,18 @@ export class Chain extends EventEmitter {
     if (this.entries.has(toHex(hashHeader(block.headerBytes)))) throw new Error('the same block is stored twice');
     const entry = this.addHeader(block.headerBytes, { live: false });
     const txids = [sha256d(block.coinbase), ...block.txs.map((tx) => sha256d(tx))];
-    if (!merkleRoot(txids).equals(entry.merkleRoot)) throw new Error('merkle root does not match the transactions');
+    if (!merkleRoot(txids).equals(block.header.merkleRoot)) throw new Error('merkle root does not match the transactions');
     entry.status = 'valid';
     entry.offset = offset;
     entry.length = raw.length;
-    entry.ordinal = this.stored; // which record of the file it is, for error messages
+    entry.header = null; // it is in the block file
+  }
+
+  /** Which record of the block file a stored block is, counted from 1: for what is said about the file. */
+  ordinalOf(entry) {
+    let before = 0;
+    for (const e of this.entries.values()) if (e.offset !== null && e.offset < entry.offset) before += 1;
+    return before + 1;
   }
 
   /** Appends a block record and flushes it to disk. Returns the offset of the block bytes. */
@@ -582,14 +771,13 @@ export class Chain extends EventEmitter {
     const known = this.entries.get(hex);
     if (known) return known;
     const header = parseHeader(headerBytes);
-    const prev = this.links.get(toHex(header.prevHash));
+    const prev = this.entries.named(header.prevHash);
     if (!prev) throw new BlockError('orphan', 'the block it builds on is not known');
     if (prev.status === 'invalid') throw new BlockError('invalid', 'it builds on a block that breaks the rules');
     // Two blocks that the next header would name the same way cannot both be built on.
     // Finding such a pair means matching 192 bits of two proofs of work; the first one
     // seen stays.
-    const link = toHex(parentLink(hash));
-    if (this.links.has(link)) throw new BlockError('link-taken', 'another block is already named by the same 192 bits');
+    if (this.entries.linked(hex)) throw new BlockError('link-taken', 'another block is already named by the same 192 bits');
     // The block time this block was mined for. Whether it is the one governance has set
     // is checked with the block's body, against the ledger (see run).
     const seconds = headerBlockTime(header.version);
@@ -607,30 +795,12 @@ export class Chain extends EventEmitter {
       throw new BlockError('time-too-new', 'timestamp is too far in the future');
     }
 
-    const height = prev.height + 1;
-    const entry = {
-      hash,
-      hex,
-      prev,
-      height,
-      time: header.time,
-      bits,
-      anchorTime: height === 1 ? header.time : prev.anchorTime, // timestamp of block 1 of this branch
-      blockTime: seconds,
-      scheduled: height === 1 ? 0 : prev.scheduled + seconds,
-      work: prev.work + work(target),
-      header: Buffer.from(headerBytes),
-      merkleRoot: header.merkleRoot,
-      status: 'header',
-      offset: null,
-      length: 0,
-      raw: null,
-      body: null,
-    };
-    this.entries.set(hex, entry);
-    this.links.set(link, entry);
-    if (!this.children.has(prev.hex)) this.children.set(prev.hex, []);
-    this.children.get(prev.hex).push(entry);
+    const entry = new Entry(hex, prev, header.time, bits, seconds, prev.work + work(target));
+    // Kept until its block is stored, which for a header that comes to nothing is as long
+    // as the header is known: in memory of its own.
+    entry.header = ownCopy(headerBytes);
+    this.entries.add(entry);
+    adopt(prev, entry);
     if (entry.work > this.bestHeader.work) this.bestHeader = entry;
     if (this.entries.size > this.pruneAt) {
       this.prune();
@@ -664,7 +834,7 @@ export class Chain extends EventEmitter {
       const worth = new Map();
       for (const e of loose) {
         let most = e.work;
-        for (const child of this.children.get(e.hex) ?? []) {
+        for (const child of builtOn(e)) {
           const theirs = worth.get(child);
           if (theirs !== undefined && theirs > most) most = theirs;
         }
@@ -683,16 +853,9 @@ export class Chain extends EventEmitter {
   /** Takes a header that has no checked block out of the tree. Whatever is built on it has to go first. */
   forget(entry) {
     if (entry.body !== null) this.drop(entry);
-    this.entries.delete(entry.hex);
-    const link = toHex(parentLink(entry.hash));
-    if (this.links.get(link) === entry) this.links.delete(link);
-    const siblings = this.children.get(entry.prev.hex);
-    if (siblings) {
-      const at = siblings.indexOf(entry);
-      if (at >= 0) siblings.splice(at, 1);
-      if (siblings.length === 0) this.children.delete(entry.prev.hex);
-    }
-    this.children.delete(entry.hex);
+    this.entries.delete(entry);
+    disown(entry.prev, entry);
+    entry.next = null;
     entry.status = 'forgotten';
   }
 
@@ -744,7 +907,7 @@ export class Chain extends EventEmitter {
     // block itself, so the header stays as it is. (Listing a transaction twice can give
     // the same merkle root as the real block; that is caught here too.)
     const txids = [sha256d(block.coinbase), ...block.txs.map((tx) => sha256d(tx))];
-    if (!merkleRoot(txids).equals(entry.merkleRoot)) {
+    if (!merkleRoot(txids).equals(block.header.merkleRoot)) {
       throw new BlockError('bad-merkle', 'merkle root does not match the transactions');
     }
     if (new Set(txids.map(toHex)).size !== txids.length) throw new BlockError('bad-tx', 'duplicate transaction');
@@ -784,10 +947,11 @@ export class Chain extends EventEmitter {
     }
     // The block is valid: store it, and make it the tip if its branch now overtakes the chain.
     if (this.fd !== null) entry.offset = this.store(raw);
-    else entry.raw = Buffer.from(raw);
+    else entry.raw = ownCopy(raw);
     entry.length = raw.length;
     entry.status = 'valid';
-    this.describe(entry, step);
+    entry.header = null; // it is in the block now (see headerOf)
+    entry.did = summaryOf(step);
     this.record(entry, step.outcome.resolved, true);
     this.remember(entry, step.state);
     const result = { status: 'side', entry, height: entry.height, hash: entry.hash, ...step.outcome };
@@ -840,17 +1004,6 @@ export class Chain extends EventEmitter {
     return { entry, state, outcome, txs, minerId };
   }
 
-  /** Fills in what a block's summary shows. */
-  describe(entry, step) {
-    entry.minerId = step.minerId;
-    entry.reward = step.outcome.reward;
-    entry.stash = step.outcome.stash; // stash minted for the miner
-    entry.fees = step.outcome.fees; // what the miner received on top of the reward
-    entry.rent = step.outcome.rent.perAccount;
-    entry.deleted = step.outcome.rent.deleted; // accounts that could not pay the rent
-    entry.txCount = step.txs.length;
-  }
-
   /** The ledger after a checked block, if it is at hand. */
   stateOf(entry) {
     return entry === this.tip ? this.state : (this.states.get(entry.hex) ?? null);
@@ -889,7 +1042,7 @@ export class Chain extends EventEmitter {
     // When there is no room, the bodies of branches the chain has left behind go first.
     if (this.held + raw.length > MAX_HELD_BYTES) this.letGo();
     if (this.held + raw.length > MAX_HELD_BYTES) return { status: 'header', entry };
-    entry.body = Buffer.from(raw);
+    entry.body = ownCopy(raw);
     this.held += raw.length;
     this.holding.add(entry);
     return { status: 'held', entry };
@@ -920,7 +1073,7 @@ export class Chain extends EventEmitter {
     const queue = [first];
     while (queue.length > 0) {
       const parent = queue.shift();
-      for (const child of this.children.get(parent.hex) ?? []) {
+      for (const child of builtOn(parent)) {
         if (child.body === null) continue;
         const raw = child.body;
         this.drop(child);
@@ -943,7 +1096,7 @@ export class Chain extends EventEmitter {
       const e = stack.pop();
       e.status = 'invalid';
       if (e.body !== null) this.drop(e);
-      for (const child of this.children.get(e.hex) ?? []) stack.push(child);
+      for (const child of builtOn(e)) stack.push(child);
     }
     if (this.bestHeader.status === 'invalid') {
       this.bestHeader = this.tip;
@@ -1002,10 +1155,13 @@ export class Chain extends EventEmitter {
     }
 
     // What the dropped blocks decided is no longer history.
+    let undone = 0;
     for (const entry of dropped) {
-      this.heightOf.delete(entry.hex);
-      for (const id of entry.decided ?? []) this.closed.delete(id);
-      entry.decided = null;
+      for (const id of entry.decided) {
+        if (!this.closed.delete(id)) this.forgotten -= 1; // it was too old to be remembered already
+        undone += 1;
+      }
+      entry.decided = NONE;
     }
     if (dropped.length > 0) this.recentClosed = this.recentClosed.filter((id) => this.closed.has(id));
     this.index.length = fork.height + 1;
@@ -1015,11 +1171,12 @@ export class Chain extends EventEmitter {
     for (const step of steps ?? this.walk(fork, path, null)) {
       const { entry, outcome } = step;
       this.index.push(entry);
-      this.heightOf.set(entry.hex, entry.height);
-      this.describe(entry, step);
       // Written down already unless the block came from disk without it (the line was lost, or the file is new).
-      if (this.record(entry, outcome.resolved, false)) written = true;
-      entry.decided = outcome.resolved.map((record) => record.id);
+      if (entry.logAt === null) {
+        entry.did = summaryOf(step);
+        if (this.record(entry, outcome.resolved, false)) written = true;
+      }
+      entry.decided = outcome.resolved.length > 0 ? outcome.resolved.map((record) => record.id) : NONE;
       for (const record of outcome.resolved) this.archive(record);
       if (step.state !== null) {
         this.remember(entry, step.state);
@@ -1028,6 +1185,8 @@ export class Chain extends EventEmitter {
       }
     }
     if (written) this.outcomeLog.sync();
+    // Closings were taken back. Where the new blocks closed fewer, older proposals are among the newest again.
+    if (undone > 0) this.restoreHistory();
     this.tip = target;
     this.state = state;
     this.stateRoot = state.root();
@@ -1060,13 +1219,7 @@ export class Chain extends EventEmitter {
         hash: e.hash,
         time: e.time,
         bits: e.bits,
-        minerId: e.minerId,
-        reward: e.reward,
-        stash: e.stash,
-        fees: e.fees,
-        rent: e.rent,
-        deleted: e.deleted,
-        txCount: e.txCount,
+        ...summaryOf(step), // minerId, reward, stash, fees, rent, deleted, txCount
         resolved: step.outcome.resolved,
         reorg: dropped.length > 0,
       });
@@ -1093,13 +1246,28 @@ export class Chain extends EventEmitter {
   headersAfter(locator, limit) {
     let start = 0;
     for (const hash of locator) {
-      const height = this.heightOf.get(toHex(hash));
+      const height = this.heightOnChain(toHex(hash));
       if (height !== undefined) {
         start = height;
         break;
       }
     }
-    return this.index.slice(start + 1, start + 1 + limit).map((entry) => entry.header);
+    return this.index.slice(start + 1, start + 1 + limit).map((entry) => this.headerOf(entry));
+  }
+
+  /** Where on the active chain the block with this hash (64 characters of text) is; undefined when it is not on it. */
+  heightOnChain(hex) {
+    const entry = this.entries.get(hex);
+    return entry !== undefined && this.index[entry.height] === entry ? entry.height : undefined;
+  }
+
+  /** The 80 bytes of a block's header: from memory until the block is stored, from the block after that. */
+  headerOf(entry) {
+    if (entry.header !== null) return entry.header;
+    if (entry.raw !== null) return entry.raw.subarray(0, 80);
+    const out = Buffer.allocUnsafeSlow(80); // filled in the next line
+    readFully(this.fd, out, entry.offset);
+    return out;
   }
 
   /**
@@ -1136,17 +1304,81 @@ export class Chain extends EventEmitter {
     if (this.recentClosed.length > FULL_HISTORY) {
       const id = this.recentClosed.shift();
       const old = this.closed.get(id);
-      if (old) {
-        const trimmed = { ...old, backing: new Map(), memo: null, trimmed: true };
-        if (old.result) {
-          trimmed.bids = { mint: new Map(), nonmint: new Map() };
-          trimmed.offers = { mint: new Map(), nonmint: new Map() };
-          trimmed.result = { ...old.result, allocations: {} };
-        }
-        this.closed.set(id, trimmed);
-      }
+      if (old) this.closed.set(id, cutDown(old));
     }
-    if (this.closed.size > MAX_HISTORY) this.closed.delete(this.closed.keys().next().value);
+    if (this.closed.size > this.maxHistory) {
+      this.closed.delete(this.closed.keys().next().value);
+      this.forgotten += 1;
+    }
+  }
+
+  /**
+   * After blocks that closed proposals have left the chain, and the blocks that took their
+   * place closed fewer: older proposals are among the newest once more, and a node says
+   * the same of a proposal whichever branches it has seen. Those that were forgotten for
+   * being too old are remembered again, and those that lost their detail and their memo
+   * get them back. They are read from what was written down beside the blocks. A chain
+   * that keeps nothing on disk has nowhere to read them from, and there they stay as they are.
+   */
+  restoreHistory() {
+    if (this.outcomeLog === null) return;
+    this.recall(Math.min(this.forgotten, this.maxHistory - this.closed.size));
+    const missing = FULL_HISTORY - this.recentClosed.length;
+    if (missing <= 0) return;
+    // Those not kept in full, in the order they closed, which is the order the map holds them in. The newest of them are wanted.
+    const full = new Set(this.recentClosed);
+    const older = [];
+    for (const record of this.closed.values()) if (!full.has(record.id)) older.push(record);
+    const back = [];
+    let line = null; // the block last read: proposals that closed in one block follow one another
+    for (const record of older.slice(-missing)) {
+      const entry = this.index[record.resolved];
+      try {
+        if (!entry || entry.logAt === null) throw new Error('nothing is written down for the block that closed it');
+        if (line === null || line.entry !== entry) line = { entry, did: this.outcomeLog.read(entry.logged) };
+        const whole = line.did.resolved.find((r) => r.id === record.id);
+        if (!whole) throw new Error('its block is not written down as having closed it');
+        this.closed.set(record.id, whole);
+      } catch (e) {
+        this.log(`proposal ${record.id} stays without its detail: ${e.message}`);
+      }
+      back.push(record.id);
+    }
+    this.recentClosed = [...back, ...this.recentClosed];
+  }
+
+  /**
+   * Remembers again the newest `count` of the closed proposals that were forgotten, cut
+   * down as old ones are. They closed before the oldest one still remembered: in its block
+   * ahead of it, or in the blocks before that one.
+   */
+  recall(count) {
+    if (count <= 0) return;
+    const oldest = this.closed.values().next().value;
+    const back = []; // newest first
+    try {
+      for (let height = oldest ? oldest.resolved : this.index.length - 1; height > 0 && back.length < count; height -= 1) {
+        const entry = this.index[height];
+        if (entry.decided.length === 0) continue;
+        const ids = entry.decided.filter((id) => !this.closed.has(id));
+        if (ids.length === 0) continue;
+        if (entry.logAt === null) throw new Error(`nothing is written down for block ${height}`);
+        const did = this.outcomeLog.read(entry.logged);
+        for (let i = ids.length - 1; i >= 0 && back.length < count; i--) {
+          const record = did.resolved.find((r) => r.id === ids[i]);
+          if (!record) throw new Error(`block ${height} is not written down as having closed proposal ${ids[i]}`);
+          back.push(cutDown(record));
+        }
+      }
+    } catch (e) {
+      this.log(`some older closed proposals stay forgotten: ${e.message}`);
+    }
+    if (back.length === 0) return;
+    const again = new Map();
+    for (let i = back.length - 1; i >= 0; i--) again.set(back[i].id, back[i]);
+    for (const [id, record] of this.closed) again.set(id, record);
+    this.closed = again;
+    this.forgotten -= back.length;
   }
 
   /** A proposal by number: competing, under consideration, or already history. */
@@ -1206,20 +1438,27 @@ export class Chain extends EventEmitter {
     return longestListed(this.blockBytes() - BLOCK_OVERHEAD_BYTES);
   }
 
+  /** Bytes of transactions the node keeps waiting, all together: never less than the longest one a block has room for. */
+  waitingRoom() {
+    return Math.max(MAX_MEMPOOL_BYTES, this.longestTx());
+  }
+
   /** Drops transactions that were just included or are no longer valid. */
   refreshMempool(included) {
     const scratch = this.nextState();
     const ctx = this.txContext();
     const kept = [];
     const longest = this.longestTx();
+    const room = this.waitingRoom();
     let bytes = 0;
     for (const entry of this.mempool) {
       if (included.has(entry.idHex)) continue;
+      // The block size can be governed down. What no block has room for any more would wait
+      // for ever. It goes before the room is counted, so that it takes none from those behind it.
+      if (entry.raw.length > longest) continue;
       // A switch of branches puts the dropped blocks' transactions back at the front, and
       // that can make more than the node keeps. The newest of what was waiting gives way.
-      if (kept.length >= MAX_MEMPOOL || bytes + entry.raw.length > MAX_MEMPOOL_BYTES) break;
-      // The block size can be governed down. What no block has room for any more would wait for ever.
-      if (entry.raw.length > longest) continue;
+      if (kept.length >= MAX_MEMPOOL || bytes + entry.raw.length > room) break;
       try {
         applyTx(scratch, entry.tx, ctx);
         kept.push(entry);
@@ -1249,7 +1488,7 @@ export class Chain extends EventEmitter {
     // One that no block has room for would wait for ever.
     const longest = this.longestTx();
     if (tx.size > longest) throw new TxError(`the transaction is ${tx.size} bytes, and a block has room for one of ${longest} at most`);
-    if (this.mempool.reduce((sum, entry) => sum + entry.raw.length, 0) + tx.size > MAX_MEMPOOL_BYTES) throw new TxError('the node has too many bytes of waiting transactions');
+    if (this.mempool.reduce((sum, entry) => sum + entry.raw.length, 0) + tx.size > this.waitingRoom()) throw new TxError('the node has too many bytes of waiting transactions');
     const pending = this.pendingState();
     // The next block charges rent before it takes transactions. An account that cannot pay
     // that is gone by then, and saying "holds nothing" of an account that shows a balance
@@ -1365,28 +1604,29 @@ export class Chain extends EventEmitter {
   /** Height, on the active chain, for a block hash given as 64 hex characters in display (reversed) order. */
   heightOfDisplayHash(hex) {
     const internal = Buffer.from(hex, 'hex').reverse().toString('hex');
-    return this.heightOf.get(internal);
+    return this.heightOnChain(internal);
   }
 
   blockSummary(height) {
     if (!Number.isInteger(height) || height < 0 || height > this.tip.height) return null;
     const entry = this.index[height];
     const target = bitsToTarget(entry.bits);
+    const did = this.didOf(entry);
     return {
       height,
-      hash: Buffer.from(entry.hash).reverse().toString('hex'),
+      hash: entry.hash.reverse().toString('hex'),
       time: entry.time,
       bits: entry.bits.toString(16).padStart(8, '0'),
       difficulty: difficulty(target),
-      blockTime: entry.blockTime ?? 0, // seconds, as its header states
+      blockTime: entry.blockTime, // seconds, as its header states
       expectedHashes: height === 0 ? 0n : work(target),
-      miner: entry.minerId ?? null,
-      reward: entry.reward ?? 0n,
-      stash: entry.stash ?? 0n, // stash minted for the miner
-      fees: entry.fees ?? 0n,
-      rent: entry.rent ?? 0n,
-      accountsDeleted: entry.deleted ?? 0,
-      transactions: entry.txCount ?? 0,
+      miner: did ? did.minerId : null,
+      reward: did ? did.reward : 0n,
+      stash: did ? did.stash : 0n, // stash minted for the miner
+      fees: did ? did.fees : 0n,
+      rent: did ? did.rent : 0n,
+      accountsDeleted: did ? did.deleted : 0,
+      transactions: did ? did.txCount : 0,
     };
   }
 }

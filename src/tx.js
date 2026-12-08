@@ -27,7 +27,7 @@
 // other proposal that might end up with the same number.
 //
 // All amounts are whole numbers below 2^128.
-import { Writer, Reader, sha256d, toHex, fromHex } from './util.js';
+import { Writer, Reader, sha256d, toHex, fromHex, ownCopy } from './util.js';
 import { accountId, signMessage, verifyMessage, PUBLIC_KEY_BYTES, SIGNATURE_BYTES } from './keys.js';
 
 export const AUCTIONS = ['mint', 'nonmint'];
@@ -143,7 +143,10 @@ export function decodeTx(raw) {
   tx.signature = r.bytes(SIGNATURE_BYTES);
   r.end();
   tx.sender = toHex(accountId(tx.publicKey));
-  tx.raw = Buffer.from(raw);
+  // A transaction can wait a long time for a block: the bytes kept of it are in memory of their own.
+  tx.publicKey = ownCopy(tx.publicKey);
+  tx.signature = ownCopy(tx.signature);
+  tx.raw = ownCopy(raw);
   tx.size = raw.length; // what its fee is counted on
   tx.id = sha256d(raw);
   return tx;

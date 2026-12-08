@@ -599,6 +599,20 @@ export function txId(signedHex) {
   return toHex(sha256d(fromHex(signedHex)));
 }
 
+/**
+ * The account id a signed transaction is from, if it states exactly these fields, and
+ * null if it states anything else. Whether its signature counts is for a node to say.
+ */
+export function senderOf(fields, signedHex) {
+  const signed = fromHex(signedHex);
+  if (signed.length < 1 + PUBLIC_KEY_BYTES + SIGNATURE_BYTES) return null;
+  const publicKey = signed.slice(1, 1 + PUBLIC_KEY_BYTES);
+  const unsigned = encodeUnsigned({ ...fields, publicKey });
+  if (unsigned.length + SIGNATURE_BYTES !== signed.length) return null;
+  for (let i = 0; i < unsigned.length; i++) if (unsigned[i] !== signed[i]) return null;
+  return toHex(sha256(publicKey).subarray(0, 20));
+}
+
 // --- Amounts.
 
 // The chain counts in single hashes, and so does everything a program reads: a

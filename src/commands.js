@@ -187,19 +187,35 @@ function shownMemo(memo, total) {
   const bytes = Buffer.from(memo, 'hex');
   const length = Math.max(Number(total ?? 0), bytes.length);
   const part = length > bytes.length; // only its start is here
-  const shown = (text, most, quote = '') => (part || text.length > most ? `${quote}${text.slice(0, most)}...${quote} (${length} bytes)` : `${quote}${text}${quote}`);
-  // Where only the start is here, it may stop in the middle of a character: try without the last bytes too.
-  for (let drop = 0; drop <= (part ? 3 : 0); drop++) {
-    try {
-      // ignoreBOM keeps a byte-order mark at the start in the words, where the next line finds it.
-      const words = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, bytes.length - drop));
-      if (!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(words)) return shown(words, 120, '"');
-      break;
-    } catch {
-      // Not text, or not yet.
-    }
+  // Cut by whole characters: one that takes two places in a string is never cut in half.
+  const shown = (text, most, quote = '') => {
+    const characters = Array.from(text);
+    return part || characters.length > most ? `${quote}${characters.slice(0, most).join('')}...${quote} (${length} bytes)` : `${quote}${text}${quote}`;
+  };
+  try {
+    // Where only the start is here, it may stop in the middle of a character: read up to that character.
+    // ignoreBOM keeps a byte-order mark at the start in the words, where the next line finds it.
+    const words = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(part ? bytes.subarray(0, bytes.length - cutCharacter(bytes)) : bytes);
+    if (!UNSEEN.test(words)) return shown(words, 120, '"');
+  } catch {
+    // Not text.
   }
   return shown(memo, 128);
+}
+// What a reader does not see, or cannot tell apart, the same as on the site (memoWords in
+// web/lib/offline.js): control and format characters, line and paragraph separators, code
+// points nobody has given a meaning, private ones, and those a screen leaves out by rule.
+// Here a line feed is one of them: what is printed is one line.
+const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+/** How many bytes at the end are the start of a character that is not all there: 0 to 3. Bytes that could never start one are not counted. */
+function cutCharacter(bytes) {
+  for (let back = 1; back <= Math.min(3, bytes.length); back++) {
+    const byte = bytes[bytes.length - back];
+    if ((byte & 0xc0) === 0x80) continue; // a byte from inside a character: look for the one that starts it
+    const needs = byte >= 0xf0 && byte <= 0xf4 ? 4 : byte >= 0xe0 && byte <= 0xef ? 3 : byte >= 0xc2 && byte <= 0xdf ? 2 : 1;
+    return needs > back ? back : 0;
+  }
+  return 0;
 }
 /**
  * A length of time in words, to its two largest parts: "45 seconds", "6 hours",

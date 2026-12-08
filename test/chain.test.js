@@ -116,16 +116,29 @@ test('a block names the one before it by the lower 192 bits of its hash, the gen
   // Two blocks that the next header would name the same way cannot both be built on: the first stays.
   const good = solve({ version: x.version, prevHash: x.prevHash, bits: x.bits, time: t.now + 60, height: x.height, minerId, stateRoot: x.stateRootFor(minerId) });
   const goodBlock = serializeBlock(good.header, good.coinbase, []);
-  const link = toHex(parentLink(good.hash));
-  chain.links.set(link, chain.tip); // as if a block with the same lower 192 bits were already known
+  const link = toHex(good.hash).slice(0, 48); // those 192 bits as text: what a node keeps the blocks it knows under
+  chain.entries.byLink.set(link, chain.tip); // as if a block with the same lower 192 bits were already known
   assert.throws(
     () => chain.receive(goodBlock),
     (e) => e instanceof BlockError && e.code === 'link-taken',
   );
-  chain.links.delete(link);
+  chain.entries.byLink.delete(link);
   assert.equal(chain.receive(goodBlock).status, 'tip');
   assert.equal(chain.tip.height, 4);
   audit(chain.state);
+
+  // The blocks a node knows are kept under those 192 bits, and found by the whole hash: a
+  // hash that has only those bits in common with a block's is not that block's.
+  const tip = toHex(chain.tip.hash);
+  const near = `${tip.slice(0, 48)}${tip.endsWith('f') ? '0' : 'f'}${tip.slice(49)}`;
+  assert.equal(chain.entries.get(tip), chain.tip);
+  assert.equal(chain.heightOnChain(tip), 4);
+  assert.equal(chain.entries.get(near), undefined);
+  assert.equal(chain.entries.has(near), false);
+  assert.equal(chain.blockByHash(near), null);
+  assert.equal(chain.heightOnChain(near), undefined);
+  assert.equal(chain.heightOfDisplayHash(Buffer.from(near, 'hex').reverse().toString('hex')), undefined);
+  assert.equal(chain.heightOfDisplayHash(Buffer.from(tip, 'hex').reverse().toString('hex')), 4);
 });
 
 test('every header states the block time it was mined for, and the ledger decides what that must be', () => {
@@ -621,6 +634,39 @@ test('the chain reloads from disk into exactly the same state', () => {
   }
 });
 
+test('a stored block that breaks a rule when it is run is named by its place in the block file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-test-'));
+  try {
+    const a = setup({ dataDir: dir });
+    for (let i = 0; i < 3; i++) a.mine('alice');
+    // Another block 3 beside the chain's: kept, as the fourth record of the file.
+    const b = setup();
+    for (let h = 1; h <= 2; h++) b.chain.receive(a.chain.rawBlock(h));
+    b.t.now = a.chain.index[2].time;
+    b.mine('bob');
+    assert.equal(a.chain.receive(b.chain.rawBlock(3)).status, 'side');
+    // A block 4 with proof of work whose coinbase commits to a ledger it does not produce.
+    const x = a.chain.template();
+    const bad = solve({ version: x.version, prevHash: x.prevHash, bits: x.bits, time: a.t.now + 60, height: x.height, minerId: key('alice').id, stateRoot: Buffer.alloc(32, 7) });
+    const badBlock = serializeBlock(bad.header, bad.coinbase, []);
+    assert.throws(
+      () => a.chain.receive(badBlock),
+      (e) => e instanceof BlockError && e.code === 'bad-state-root',
+    );
+    a.chain.close();
+    // A node never stores such a block. Put into the file as one is stored, it is the fifth
+    // record there and would be the chain's fourth block.
+    const head = Buffer.alloc(12);
+    Buffer.from('BHB1').copy(head, 0);
+    head.writeUInt32LE(badBlock.length, 4);
+    sha256d(badBlock).copy(head, 8, 0, 4);
+    fs.appendFileSync(path.join(dir, 'blocks.dat'), Buffer.concat([head, badBlock]));
+    assert.throws(() => new Chain({ params: PARAMS, dataDir: dir }), /stored block 5 in .* is invalid: coinbase does not commit to the ledger state this block produces/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a damaged block file stops the node instead of silently losing blocks', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-test-'));
   try {
@@ -1103,6 +1149,146 @@ test('the waiting transactions are bounded in bytes as well as in number, also a
   assert.equal(a.chain.mempool.length, 167);
   assert.equal(a.chain.state.account(id('alice')).nonce, 1);
   audit(a.chain.state);
+});
+
+test('what fits in a block can wait for one: where a block has room for more than 16 MiB, a node keeps a block\'s worth waiting', () => {
+  // The block size at the most it can ever be governed to: 32 MiB, twice the 16 MiB a node otherwise keeps waiting.
+  const MIB16 = 16 * 1024 * 1024;
+  const { chain, mine, send } = setup({ params: scaled({ ...PARAMS, maxBlockBytes: 2 * MIB16 }) });
+  for (let i = 0; i < 4; i++) mine('alice');
+  assert.equal(chain.blockBytes(), 2 * MIB16);
+  assert.equal(chain.longestTx(), 2 * MIB16 - 405);
+  const long = (bytes) => {
+    const fields = { type: 'transfer', to: id('bob'), amount: 1n, memo: 'ab'.repeat(bytes - 245) }; // 241 bytes without a memo, and four more to count one this long
+    assert.equal(txSize(fields), bytes);
+    return fields;
+  };
+  const waiting = () => chain.mempool.reduce((sum, entry) => sum + entry.raw.length, 0);
+
+  // One byte more than 16 MiB: a block has room for it, so it is not turned away for being more than the node keeps.
+  send('alice', long(MIB16 + 1));
+  assert.equal(chain.mempool.length, 1);
+  // What waits is still bounded: by one block's worth. A second one of that length is more than that, a short one is not.
+  assert.throws(() => send('alice', long(MIB16 + 1)), (e) => e instanceof TxError && /too many bytes of waiting transactions/.test(e.message));
+  send('alice', { type: 'transfer', to: id('bob'), amount: 1n });
+  assert.equal(waiting(), MIB16 + 1 + 241);
+  let out = mine();
+  assert.equal(chain.blockSummary(out.height).transactions, 2);
+  assert.equal(chain.mempool.length, 0);
+
+  // The longest transaction a block has room for waits too, and is mined.
+  send('alice', long(chain.longestTx()));
+  assert.equal(waiting(), 2 * MIB16 - 405);
+  assert.throws(() => send('alice', { type: 'transfer', to: id('bob'), amount: 1n }), (e) => e instanceof TxError && /too many bytes of waiting transactions/.test(e.message));
+  out = mine();
+  assert.equal(chain.blockSummary(out.height).transactions, 1);
+  const block = chain.rawBlock(out.height).length;
+  assert.ok(block > 2 * MIB16 - 405 && block <= 2 * MIB16, `${block} bytes`);
+  assert.equal(chain.state.account(id('bob')).hashes, 3n);
+  audit(chain.state);
+});
+
+test('a waiting transaction that no block has room for any more takes no room from those waiting behind it', () => {
+  // A block may have 32 MiB here, so one transaction of more than 16 MiB can wait (see the test before this one).
+  const MIB16 = 16 * 1024 * 1024;
+  const params = scaled({ ...PARAMS, maxBlockBytes: 2 * MIB16 });
+  const a = setup({ params });
+  const b = setup({ params });
+  // The blocks are b's. What waits on a, b never hears of, so it goes on waiting there.
+  const mine = (name) => {
+    const out = b.mine(name);
+    a.t.now = b.t.now;
+    a.chain.receive(b.chain.rawBlock(out.height));
+    assert.equal(toHex(a.chain.tip.hash), toHex(b.chain.tip.hash));
+    return out;
+  };
+  for (const name of ['alice', 'alice', 'bob', 'bob', 'bob', 'carol']) mine(name);
+  const sizes = () => a.chain.mempool.map((entry) => entry.raw.length);
+  a.send('alice', { type: 'transfer', to: id('dave'), amount: 1n, memo: 'ab'.repeat(MIB16 + 1 - 245) });
+  for (let i = 0; i < 5; i++) a.send('carol', { type: 'transfer', to: id('dave'), amount: 1n });
+  assert.deepEqual(sizes(), [MIB16 + 1, 241, 241, 241, 241, 241]);
+
+  // On b a proposal that halves the block size is entered, taken up, and wins its mint.
+  b.send('bob', { type: 'propose', raise: 10n, mint: 10n, burn: 10n, payments: [], steps: [{ param: 'blocksize', direction: 'halve' }], backing: 20n });
+  mine();
+  const { key: proposalKey, id: number } = b.chain.state.active;
+  b.send('bob', { type: 'offer', proposal: number, key: proposalKey, auction: 'nonmint', stash: 100n });
+  mine();
+  while (b.chain.state.active) {
+    assert.equal(a.chain.blockBytes(), 2 * MIB16); // until it locks in
+    assert.deepEqual(sizes(), [MIB16 + 1, 241, 241, 241, 241, 241]);
+    mine();
+  }
+  assert.equal(a.chain.proposal(number).status, 'minted');
+  assert.equal(a.chain.blockBytes(), MIB16);
+  assert.equal(a.chain.longestTx(), MIB16 - 405);
+  // No block has room for the long one from here on, so it stops waiting. The five behind it
+  // are as good as they were, and the next block takes them.
+  assert.deepEqual(sizes(), [241, 241, 241, 241, 241]);
+  assert.equal(a.chain.pendingState().account(id('carol')).nonce, 5);
+  const out = a.mine('erin');
+  assert.equal(a.chain.blockSummary(out.height).transactions, 5);
+  assert.equal(a.chain.mempool.length, 0);
+  assert.equal(a.chain.state.account(id('dave')).hashes, 5n);
+  audit(a.chain.state);
+});
+
+test('what a node keeps of every block, and of every waiting transaction, is in memory of its own', () => {
+  // Node hands out small Buffers as pieces of one shared piece of memory, 64 KB at a time,
+  // and a piece that is kept keeps all of it. What a node keeps for as long as it knows a
+  // block, and what it hands out of one, would each hold on to tens of thousands of bytes.
+  // And 5,000 waiting transactions would hold on to many times the 16 MiB they may add up to.
+  const own = (kept, what) => assert.equal(kept.buffer.byteLength, kept.length, `${what} is ${kept.length} bytes of a piece of ${kept.buffer.byteLength}`);
+  const ofBlocks = (chain, names) => {
+    for (const entry of chain.index.slice(1)) for (const name of names) own(entry[name], `the ${name} of block ${entry.height}`);
+  };
+  const a = setup();
+  for (let i = 0; i < 5; i++) a.mine('alice');
+  a.send('alice', { type: 'transfer', to: id('bob'), amount: 1n });
+  a.send('alice', { type: 'transfer', to: id('bob'), amount: 1n, memo: 'ab'.repeat(3000) });
+  assert.equal(a.chain.mempool.length, 2);
+  for (const waiting of a.chain.mempool) {
+    own(waiting.raw, 'a waiting transaction');
+    for (const name of ['publicKey', 'signature', 'id']) own(waiting.tx[name], `the ${name} of a waiting transaction`);
+  }
+  a.mine('alice');
+  assert.equal(a.chain.tip.height, 6);
+  ofBlocks(a.chain, ['hash', 'raw']); // with no data folder the blocks themselves are kept, and a header is the start of its block
+
+  // The same of blocks that come from another node, of one that waits for the block before it, and of a header alone.
+  const b = setup();
+  const [last, ...rest] = [6, 1, 2, 3, 4, 5].map((h) => a.chain.rawBlock(h));
+  for (const raw of rest) b.chain.receive(raw);
+  const header = b.chain.addHeader(last.subarray(0, 80));
+  for (const name of ['hash', 'header']) own(header[name], `the ${name} of a block known by its header`);
+  const c = setup();
+  c.chain.receive(a.chain.rawBlock(1));
+  c.chain.addHeader(a.chain.rawBlock(2).subarray(0, 80));
+  assert.equal(c.chain.receive(a.chain.rawBlock(3)).status, 'held');
+  own(c.chain.entries.get(toHex(a.chain.index[3].hash)).body, 'a block held until the one before it comes');
+  b.chain.receive(last);
+  assert.equal(toHex(b.chain.tip.hash), toHex(a.chain.tip.hash));
+  ofBlocks(b.chain, ['hash', 'raw']);
+
+  // And of blocks in the block file, also after a start: a header is read from there when it is asked for.
+  const headers = (chain) => {
+    for (const entry of chain.index.slice(1)) own(chain.headerOf(entry), `the header of block ${entry.height}`);
+  };
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-own-'));
+  try {
+    const d = setup({ dataDir });
+    for (let h = 1; h <= 6; h++) d.chain.receive(a.chain.rawBlock(h));
+    ofBlocks(d.chain, ['hash']);
+    headers(d.chain);
+    d.chain.close();
+    const again = setup({ dataDir });
+    assert.equal(again.chain.tip.height, 6);
+    ofBlocks(again.chain, ['hash']);
+    headers(again.chain);
+    again.chain.close();
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
 });
 
 test('a node keeps the memo of the newest 500 closed proposals; an older one is still in its block', () => {

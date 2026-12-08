@@ -1,23 +1,26 @@
 // The node serving its own site: files from the web folder next to the API, and nothing else.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import net from 'node:net';
 import { scaled } from '../test-support/scaled.js';
 import { Chain } from '../src/chain.js';
 import { ApiServer } from '../src/api.js';
 import { mineBlock } from '../src/mining.js';
 import { keyFromSeed, seedFromPassphrase, encodeAddress } from '../src/keys.js';
-import { sha256 } from '../src/util.js';
+import { signTx } from '../src/tx.js';
+import { sha256, toHex } from '../src/util.js';
 
 const PARAMS = scaled({ initialBits: 0x2000ffff, rentDivisor: 0 });
 const miner = keyFromSeed(seedFromPassphrase('seed:site'));
 
-async function withSite(run, options = {}) {
-  const chain = new Chain({ params: PARAMS });
+async function withSite(run, { params = PARAMS, ...options } = {}) {
+  const chain = new Chain({ params });
   for (let i = 0; i < 5; i++) chain.addBlock(mineBlock(chain, { minerId: miner.id }));
   const api = new ApiServer({ chain, ...options });
   const port = await api.listen();
   try {
-    await run((path, init) => fetch(`http://127.0.0.1:${port}${path}`, init), chain);
+    await run((path, init) => fetch(`http://127.0.0.1:${port}${path}`, init), chain, port);
   } finally {
     await api.close();
     chain.close();
@@ -41,7 +44,7 @@ test('the node serves the site, and the API both at the top and under /api', asy
     assert.equal(picture.headers.get('content-type'), 'image/webp');
     assert.match(picture.headers.get('cache-control'), /max-age=86400/);
 
-    // The cold signer carries its own policy, stricter than the site's, so the site's is not put on top of it.
+    // The cold wallet carries its own policy, stricter than the site's, so the site's is not put on top of it.
     const cold = await get('/cold.html');
     assert.equal(cold.headers.get('content-security-policy'), null);
     assert.match(await cold.text(), /http-equiv="Content-Security-Policy" content="default-src 'none'/);
@@ -105,5 +108,69 @@ test('without a web folder the node is the API alone, as before', async () => {
       assert.equal((await (await get('/api/status')).json()).height, 5);
     },
     { webDir: null },
+  );
+});
+
+test('a posted transaction too long for a block is refused with the length that fits, however long the body is', async () => {
+  await withSite(
+    async (get, chain, port) => {
+      const post = async (body) => {
+        const response = await get('/api/tx', { method: 'POST', body });
+        return { status: response.status, ...(await response.json()) };
+      };
+      const somebody = toHex(sha256(Buffer.from('somebody')).subarray(0, 20));
+      const signed = (memoBytes, nonce = 0) =>
+        JSON.stringify({ hex: toHex(signTx({ type: 'transfer', to: somebody, amount: 1n, fee: 0n, nonce, born: 1, memo: 'ab'.repeat(memoBytes) }, miner, chain.chainId)) });
+      /** The same post with no length stated: the body goes out in pieces. */
+      const inPieces = (body) =>
+        new Promise((resolve, reject) => {
+          const request = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/api/tx', agent: false, headers: { 'transfer-encoding': 'chunked' } }, (response) => {
+            const parts = [];
+            response.on('data', (part) => parts.push(part));
+            response.on('end', () => resolve({ status: response.statusCode, ...JSON.parse(Buffer.concat(parts).toString('utf8')) }));
+          });
+          request.on('error', reject);
+          for (let at = 0; at < body.length; at += 65536) request.write(body.subarray(at, at + 65536));
+          request.end();
+        });
+      /** What the node answers to a post that states this length, before a byte of the body is sent. */
+      const stating = (length) =>
+        new Promise((resolve, reject) => {
+          let answer = '';
+          const socket = net.connect(port, '127.0.0.1', () => socket.write(`POST /api/tx HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: ${length}\r\n\r\n`));
+          socket.on('data', (part) => {
+            answer += part;
+            if (/\r\n\r\n[\s\S]*\}\s*$/.test(answer)) {
+              socket.destroy();
+              resolve(answer);
+            }
+          });
+          socket.on('error', reject);
+          socket.on('close', () => reject(new Error(`the node hung up after "${answer.slice(0, 40)}"`)));
+        });
+
+      assert.equal(chain.blockBytes(), 100000);
+      const tooLong = { status: 413, error: 'request too large: a block has room for a transaction of 99595 bytes at most' };
+      // The longest transaction a block has room for is taken. One a byte longer is still
+      // read whole, and told so in the node's own words.
+      assert.equal((await post(signed(99350))).status, 200);
+      assert.deepEqual(await post(signed(99351, 1)), { status: 400, error: 'the transaction is 99596 bytes, and a block has room for one of 99595 at most' });
+      // A file put into a memo that no block has room for: the post is longer than the node
+      // keeps of one, and the answer still says what fits.
+      assert.deepEqual(await post(signed(150000, 1)), tooLong);
+      // Megabytes that are no transaction: read past, with none of it kept. The sender hears the same.
+      const megabytes = Buffer.from(`{"hex":"${'ab'.repeat(1_500_000)}"}`);
+      assert.deepEqual(await post(megabytes), tooLong);
+      assert.deepEqual(await inPieces(megabytes), tooLong); // no length stated: the node counts as it reads
+      // A length that not even the largest block there can ever be has room for is answered at once.
+      const atOnce = await stating(70_000_000);
+      assert.match(atOnce, /^HTTP\/1\.1 413 /);
+      assert.match(atOnce, /a block has room for a transaction of 99595 bytes at most/);
+      // None of this has left anything behind: one transaction waits, and the node answers as before.
+      assert.deepEqual(await post(signed(99350)), { status: 400, error: 'transaction is already waiting' });
+      assert.equal(chain.mempool.length, 1);
+      assert.equal((await (await get('/api/status')).json()).height, 5);
+    },
+    { params: scaled({ initialBits: 0x2000ffff, rentDivisor: 0, minFee: 0n }), webDir: null }, // no fee and no rent: this is about lengths alone
   );
 });

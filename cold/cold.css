@@ -225,13 +225,15 @@ button:disabled {
 .does {
   font-size: 17px;
   font-weight: 600;
-  white-space: pre-wrap; /* a memo's spaces are shown as they are signed */
   overflow-wrap: anywhere;
   padding-left: 12px;
   border-left: 3px solid var(--hash);
 }
 
-/* A memo too long for its line, all of it. */
+/* The memo, all of it, with its spaces and lines as they are signed. Its box is the one
+   place on the page that shows words the signer did not write, so nothing drawn for a memo
+   leaves the box: what would reach past its edge (accents piled on a letter) is cut off
+   there, and a long memo scrolls inside it. */
 .memo {
   margin: 0 0 0 15px;
   max-height: 260px;
@@ -247,7 +249,7 @@ button:disabled {
 
 .fact {
   display: grid;
-  grid-template-columns: minmax(90px, 150px) 1fr;
+  grid-template-columns: minmax(90px, min(170px, 45%)) 1fr; /* the longest name on one line where the page is wide, and no wider than that on a phone */
   gap: 10px;
   font-size: 14px;
 }

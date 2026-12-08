@@ -38,6 +38,18 @@ export function reverseBytes(buf) {
   return Buffer.from(buf).reverse();
 }
 
+/**
+ * A copy in memory of its own, for bytes a node holds on to. Node cuts the small Buffers it
+ * hands out from one shared piece of memory (64 KB of it at a time), and a Buffer that is
+ * kept keeps the whole piece it was cut from: a header of 80 bytes kept for every block
+ * would hold on to tens of thousands of bytes each.
+ */
+export function ownCopy(bytes) {
+  const copy = Buffer.allocUnsafeSlow(bytes.length); // never cut from the shared piece, and filled in the next line
+  copy.set(bytes);
+  return copy;
+}
+
 /** Interprets bytes as a little-endian unsigned integer. */
 export function leToBigInt(buf) {
   return buf.length === 0 ? 0n : BigInt('0x' + reverseBytes(buf).toString('hex'));

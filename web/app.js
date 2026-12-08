@@ -1,8 +1,8 @@
 // The hashstash site. It reads the chain from this server's node (under api/) and signs
 // nothing: it holds no key. Its wallet watches an address, and whatever is sent from it is
-// written out as a request for the cold signer, which signs it somewhere else.
+// written out as a request for the cold wallet, which signs it somewhere else.
 import { encodeAddress, decodeAddress, txSize, parseAmount, exa, exaShort, human, toHex, fromHex } from './lib/hashstash.js';
-import { makeRequest, readSigned } from './lib/offline.js';
+import { makeRequest, readSigned, readAnswer, memoWords, cutCharacter } from './lib/offline.js';
 
 const POLL_MS = 5000;
 const STORE_WATCH = 'hashstash-watch'; // the address this browser watches
@@ -316,7 +316,7 @@ const me = () => app.watch;
 const walletMode = () => (app.watch ? 'watch' : 'none');
 
 /**
- * Asks for a signature made somewhere else: shows the request for the cold signer, takes
+ * Asks for a signature made somewhere else: shows the request for the cold wallet, takes
  * the signed transaction back and broadcasts it. Resolves like a transaction sent from here.
  */
 function signElsewhere(request, fee) {
@@ -329,7 +329,8 @@ function signElsewhere(request, fee) {
     broadcast.addEventListener('click', async () => {
       broadcast.disabled = true;
       try {
-        const { id } = await api('tx', { hex: readSigned(answer.value) });
+        // Only the answer to this request is sent from here: what the page says next (the fee, where it went) is said of this request.
+        const { id } = await api('tx', { hex: readAnswer(answer.value, request) });
         done = true;
         dialog.close();
         resolve({ id, fee });
@@ -342,7 +343,7 @@ function signElsewhere(request, fee) {
       h(
         'div',
         { class: 'stack' },
-        h('div', { class: 'row spread' }, h('h2', null, 'Sign it offline'), h('a', { class: 'button small', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold signer')),
+        h('div', { class: 'row spread' }, h('h2', null, 'Sign it offline'), h('a', { class: 'button small', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold wallet')),
         h('div', { class: 'stack tight' }, label('1 · Request'), copyBox(request, true)),
         h('div', { class: 'stack tight' }, label('2 · Signed transaction'), answer),
         note,
@@ -476,22 +477,17 @@ function memoRead(hex, total) {
   const bytes = fromHex(hex);
   const length = Math.max(Number(total ?? 0), bytes.length);
   const part = length > bytes.length; // only its start is here
-  const cut = (text, most, quote) => `${quote}${text.slice(0, most)}${part || text.length > most ? '…' : ''}${quote} (${full(length)} bytes)`;
-  // Where only the start is here, it may stop in the middle of a character: try without the last bytes too.
-  for (let drop = 0; drop <= (part ? 3 : 0); drop++) {
-    try {
-      // ignoreBOM keeps a byte-order mark at the start in the words, where the next line finds it: left to itself the decoder drops it unseen.
-      const words = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, bytes.length - drop));
-      // Words that would hide or run the other way are not shown as words. A line feed is a new line and nothing more.
-      if (!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(words.replaceAll('\n', ''))) {
-        const flat = words.replace(/\n+/g, ' ');
-        if (!part && flat === words && words.length <= 120) return { line: `"${words}"`, whole: null };
-        return { line: cut(flat, 120, '"'), whole: part ? null : words };
-      }
-      break;
-    } catch {
-      // Not text, or not yet.
-    }
+  // Cut by whole characters: one that takes two places in a string is never cut in half.
+  const cut = (text, most, quote) => {
+    const characters = Array.from(text);
+    return `${quote}${characters.slice(0, most).join('')}${part || characters.length > most ? '…' : ''}${quote} (${full(length)} bytes)`;
+  };
+  // Where only the start is here, it may stop in the middle of a character: read up to that character.
+  const words = memoWords(part ? bytes.subarray(0, bytes.length - cutCharacter(bytes)) : bytes);
+  if (words !== null) {
+    const flat = words.replace(/\n+/g, ' ');
+    if (!part && flat === words && Array.from(words).length <= 120) return { line: `"${words}"`, whole: null };
+    return { line: cut(flat, 120, '"'), whole: part ? null : words };
   }
   if (!part && hex.length <= 64) return { line: hex, whole: null };
   return { line: cut(hex, 64, ''), whole: part ? null : hex };
@@ -500,7 +496,7 @@ function memoRead(hex, total) {
 /** A memo on the page: in one line, and where that is not all of it, to be opened and read whole. */
 function memoView(hex, total) {
   const { line, whole } = memoRead(hex, total);
-  if (whole === null) return h('code', null, line);
+  if (whole === null) return h('code', { class: 'memo' }, line);
   return h('details', { class: 'memo' }, h('summary', null, h('code', null, line)), h('pre', null, whole));
 }
 
@@ -1068,7 +1064,12 @@ function proposalView(root, id) {
 // ---------------------------------------------------------------------------
 // Wallet
 
-/** A memo as the hex the transaction carries, or null for none: the words as typed, or after "0x" the bytes themselves. */
+/**
+ * A memo as the hex the transaction carries, or null for none: the words typed, or after
+ * "0x" the bytes themselves. Blanks and line ends before and after the words are not part
+ * of the memo: they come with pasted text unasked. A memo that must begin or end with
+ * one is given as bytes.
+ */
 function memoHex(text) {
   const clean = text.trim();
   if (!clean) return null;
@@ -1118,8 +1119,8 @@ function walletView(root) {
         { class: 'card stash stack', onsubmit: watch },
         h('h2', null, 'Your address'),
         address,
-        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch'), h('a', { class: 'button small', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold signer')),
-        h('p', { class: 'muted small' }, 'The site holds no key. The cold signer gives you your address, and signs what you send from here.'),
+        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch'), h('a', { class: 'button small', href: 'cold.html', target: '_blank', rel: 'noopener' }, 'Cold wallet')),
+        h('p', { class: 'muted small' }, 'The site holds no key. Your wallet is made in the cold wallet: a passphrase there gives you your address, and signs what you send from here.'),
         note,
       ),
     );

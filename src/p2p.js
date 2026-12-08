@@ -471,7 +471,7 @@ export class PeerNetwork extends EventEmitter {
     this.emit('peer', peer);
     // This node's hello may be out of date by now: a block that came in after it was sent
     // went only to the peers that were ready then.
-    if (this.chain.tip.work > peer.statedWork && this.chain.tip.work > peer.work) this.send(peer, TIP, this.chain.tip.header);
+    if (this.chain.tip.work > peer.statedWork && this.chain.tip.work > peer.work) this.send(peer, TIP, this.chain.headerOf(this.chain.tip));
     if (peer.work > this.chain.bestHeader.work) this.askHeaders(peer);
     return undefined;
   }
@@ -746,7 +746,7 @@ export class PeerNetwork extends EventEmitter {
       } else {
         // It is further behind. The header is enough to tell it there is more, and it
         // will ask from where it is.
-        this.send(peer, TIP, entry.header);
+        this.send(peer, TIP, raw.subarray(0, 80)); // the block begins with its header
       }
     }
   }

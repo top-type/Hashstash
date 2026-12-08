@@ -1,5 +1,5 @@
 // Signing somewhere else. A wallet that only watches an address cannot sign, so it writes
-// a request; a signer that holds the key, the cold signer, answers with the signed
+// a request; a signer that holds the key, the cold wallet, answers with the signed
 // transaction, which any node will take.
 //
 //   request   hashstash:tx:<base64url of JSON>   { chain, from, tx }
@@ -9,7 +9,7 @@
 // builds the bytes itself from the same fields it shows the person, so what gets signed
 // is what was read. It also puts in its own public key, which is why an address is all a
 // watching wallet needs to know.
-import { shake256, keyFromSeed, encodeAddress, decodeAddress, signTx, fromHex, exa, SEED_BYTES } from './hashstash.js';
+import { shake256, keyFromSeed, encodeAddress, decodeAddress, signTx, senderOf, fromHex, exa, SEED_BYTES } from './hashstash.js';
 
 const REQUEST = 'hashstash:tx:';
 const SIGNED = 'hashstash:signed:';
@@ -142,28 +142,54 @@ export function readRequest(text) {
 
 const full = (value) => BigInt(value).toLocaleString('en-US');
 
+// What a reader does not see, or cannot tell apart: control and format characters, line and
+// paragraph separators, code points nobody has given a meaning, private ones, and those a
+// screen leaves out by rule (variation selectors, fillers).
+const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+
+/**
+ * The words a memo's bytes spell, or null where the memo is to be shown as hex: where the
+ * bytes are not text, and where the text holds anything a reader would not see. Shown as
+ * words, a memo shows all there is of it. A line feed is a new line and nothing more: it
+ * is the one such character that may be there. The site reads a memo by this too, so the
+ * two never tell it differently.
+ */
+export function memoWords(bytes) {
+  let words;
+  try {
+    // ignoreBOM keeps a byte-order mark at the start in the words, where the test below finds it: left to itself the decoder drops it unseen.
+    words = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return null; // not text
+  }
+  return UNSEEN.test(words.replaceAll('\n', '')) ? null : words;
+}
+
+/**
+ * How many bytes at the end of `bytes` are the start of a character that is not all
+ * there: 0 to 3. A list gives the start of a long memo, and the cut can fall inside a
+ * character. Bytes that could never start one are not counted: they are not text.
+ */
+export function cutCharacter(bytes) {
+  for (let back = 1; back <= Math.min(3, bytes.length); back++) {
+    const byte = bytes[bytes.length - back];
+    if ((byte & 0xc0) === 0x80) continue; // a byte from inside a character: look for the one that starts it
+    const needs = byte >= 0xf0 && byte <= 0xf4 ? 4 : byte >= 0xe0 && byte <= 0xef ? 3 : byte >= 0xc2 && byte <= 0xdf ? 2 : 1;
+    return needs > back ? back : 0;
+  }
+  return 0;
+}
+
 /**
  * A memo for a person to read before signing: its words in quotes if its bytes read as
- * words, otherwise its hex, and its length. All of it, however long it is: a memo is
- * signed like everything else, so none of it goes unshown. `lines` says that the words
- * run over more than one line.
+ * words (see memoWords), otherwise its hex, and its length. All of it, however long it is:
+ * a memo is signed like everything else, so none of it goes unshown.
  */
 export function memoShown(memo) {
   const bytes = fromHex(memo);
-  const length = `${full(bytes.length)} ${bytes.length === 1 ? 'byte' : 'bytes'}`;
-  try {
-    // ignoreBOM keeps a byte-order mark at the start in the words, where the next line finds it: left to itself the decoder drops it unseen.
-    const words = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-    // Words that would hide, run the other way or move what is on the page are not shown
-    // as words. A line feed is a new line and nothing more: it is the one that may be there.
-    if (!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(words.replaceAll('\n', ''))) return { text: `"${words}"`, length, lines: words.includes('\n') };
-  } catch {
-    // Not text.
-  }
-  return { text: memo, length, lines: false };
+  const words = memoWords(bytes);
+  return { text: words === null ? memo : `"${words}"`, length: `${full(bytes.length)} ${bytes.length === 1 ? 'byte' : 'bytes'}` };
 }
-
-const MEMO_IN_LINE = 200; // characters of a memo that fit in the line that names it
 
 /** raise / mint as a decimal, to at most six places. */
 function price(raise, mint) {
@@ -176,9 +202,14 @@ function price(raise, mint) {
 
 /**
  * What a request does, in words: `does` is one line per thing the transaction does,
- * `facts` the rest as [label, value]. A memo too long for its line is `memo`, whole, to be
- * shown below the lines; otherwise `memo` is null. Everything here comes from the fields
- * that get signed.
+ * `facts` the rest as [label, value], and `memo` the memo, whole, or null for none.
+ * Everything here comes from the fields that get signed, and every field that gets signed
+ * is here.
+ *
+ * The lines are the signer's own words around numbers and addresses it has checked. A
+ * memo is the one part its sender words freely, so it never stands in a line: put there,
+ * it could close its own quote and go on as a line the signer never wrote. It is shown
+ * apart, in a box of its own, where whatever it says is plainly the memo.
  */
 export function describeRequest(request) {
   const { tx } = request;
@@ -197,20 +228,37 @@ export function describeRequest(request) {
   else does.push(`Offer ${exa(tx.stash)} stash for sale in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
   let memo = null;
   if (tx.memo) {
-    const { text, length, lines } = memoShown(tx.memo);
-    if (text.length > MEMO_IN_LINE || lines) memo = text; // what a line cannot show as it is goes below the lines
-    does.push(memo ? `Attach the memo below (${length})` : `Attach the memo ${text} (${length})`);
+    const { text, length } = memoShown(tx.memo);
+    memo = text;
+    does.push(`Attach the memo below (${length})`);
   }
-  return {
-    does,
-    memo,
-    facts: [
-      ['Fee', `${exa(tx.fee)} EH`],
-      ['From', request.from],
-      ['Transaction number', String(tx.nonce)],
-      ['Chain', request.chain],
-    ],
-  };
+  const facts = [
+    ['Fee', `${exa(tx.fee)} EH`],
+    ['From', request.from],
+    ['Transaction number', String(tx.nonce)],
+    // Two things a transaction states so that it counts once and for one thing only: which
+    // life of its account it is from, and for a proposal, the transaction that entered it.
+    ['Account created in block', String(tx.born)],
+  ];
+  if (tx.key) facts.push(['Proposal entered by', tx.key]);
+  facts.push(['Chain', request.chain]);
+  return { does, memo, facts };
+}
+
+/**
+ * The signed transaction as hex, if it is the one `request` asks for: the same fields,
+ * from the same address. An answer to some other request is refused, so that what a page
+ * goes on to say about the transaction it sent is true of it.
+ */
+export function readAnswer(text, request) {
+  const hex = readSigned(text);
+  const { from, tx } = readRequest(request);
+  const fields = { ...tx };
+  if (fields.type === 'transfer') fields.to = decodeAddress(fields.to);
+  if (fields.type === 'propose') fields.payments = fields.payments.map((p) => ({ to: decodeAddress(p.to), amount: p.amount }));
+  const sender = senderOf(fields, hex);
+  if (sender === null || encodeAddress(sender) !== from) throw new Error('that signed transaction is not the one this request asks for');
+  return hex;
 }
 
 /** Signs a request with `key` and returns the answer. Refuses a request written for another address. */

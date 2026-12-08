@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { scaled } from '../test-support/scaled.js';
-import { Chain, BlockError } from '../src/chain.js';
+import { Chain, BlockError, builtOn } from '../src/chain.js';
 import { mineBlock, solve } from '../src/mining.js';
 import { serializeBlock, parseBlock } from '../src/block.js';
 import { hashHeader, parentLink } from '../src/pow.js';
@@ -78,8 +78,8 @@ test('a block on another branch is checked and kept, and the branch with more wo
   audit(a.state);
   assert.equal(toHex(a.rawBlock(6)), toHex(b6));
   assert.equal(a.blockSummary(6).miner, id('carol'));
-  assert.equal(a.heightOf.has(blockHash(a6)), false);
-  assert.equal(a.heightOf.get(blockHash(b6)), 6);
+  assert.equal(a.heightOnChain(blockHash(a6)), undefined);
+  assert.equal(a.heightOnChain(blockHash(b6)), 6);
 
   // The transfer that was in a6 never happened on this branch. It waits for a block again, and gets one.
   assert.equal(a.state.account(id('bob')).hashes, 0n);
@@ -341,7 +341,7 @@ test('a block record spelled inside a transaction does not keep a cut-off block 
     // The payments of a proposal are 36 bytes each that their sender chooses. Four of them
     // spell a whole record of the block file: its marker, a length, a checksum, and a
     // block made of block 1's own header and an empty coinbase.
-    const made = Buffer.concat([a.index[1].header, Buffer.from([1, 0])]);
+    const made = Buffer.concat([a.headerOf(a.index[1]), Buffer.from([1, 0])]);
     const head = Buffer.alloc(12);
     Buffer.from('BHB1').copy(head, 0);
     head.writeUInt32LE(made.length, 4);
@@ -595,14 +595,21 @@ test('headers that came to nothing are forgotten, the lightest branches first, a
   for (const raw of [...next, ...branch]) assert.equal(a.entries.get(blockHash(raw)).status, 'header');
   assert.equal(a.bestHeader.height, 33);
   assert.equal(a.tip.height, 30);
-  // The tree is whole: every block and header kept builds on one that is kept, and each is known by its link once.
-  assert.equal(a.links.size, a.entries.size);
+  // The tree is whole: every block and header kept is found by its hash and builds on one that
+  // is kept, which knows it is built on; and nothing is built on by a header that is gone.
+  let counted = 0;
   for (const entry of a.entries.values()) {
+    counted += 1;
+    assert.equal(a.entries.get(entry.hex), entry);
+    for (const child of builtOn(entry)) {
+      assert.equal(child.prev, entry);
+      assert.equal(a.entries.get(child.hex), child);
+    }
     if (entry === a.genesis) continue;
     assert.equal(a.entries.get(entry.prev.hex), entry.prev);
-    assert.ok(a.children.get(entry.prev.hex).includes(entry));
+    assert.ok(builtOn(entry.prev).includes(entry));
   }
-  for (const [hex, list] of a.children) for (const child of list) assert.equal(child.prev.hex, hex);
+  assert.equal(counted, a.entries.size);
 
   // A forgotten header is nothing the node holds against anyone: shown again, with its block, it is looked at afresh.
   const gone = junk.find((hex) => !a.entries.has(hex));

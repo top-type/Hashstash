@@ -221,42 +221,61 @@ export function readLedger(file, { chainId, height, hex }) {
 
 const OUTCOMES = 'outcomes.log';
 const lineSum = (text) => toHex(sha256(Buffer.from(text))).slice(0, 8);
+// A line says first what the block credited and charged, and last the proposals it closed.
+// The first part is a few hundred bytes at most. The last can be as long as a block, and
+// it is not read when only the first is asked for (see `summary` below).
+const BEFORE_PROPOSALS = ',"resolved":';
+const SUMMARY_BYTES = 1024;
 
-/** What goes on a block's line: `described` is the block's entry once Chain.describe has filled it in. */
-const outcomeLine = (described, resolved) => {
+/** What goes on a block's line: its hash as text, what it credited and charged (see Chain.record), and the proposals it closed. */
+const outcomeLine = (hex, did, resolved) => {
   const text = JSON.stringify({
-    hash: described.hex,
-    miner: described.minerId,
-    reward: described.reward.toString(),
-    stash: described.stash.toString(),
-    fees: described.fees.toString(),
-    rent: described.rent.toString(),
-    deleted: described.deleted,
-    txs: described.txCount,
+    hash: hex,
+    miner: did.minerId,
+    reward: did.reward.toString(),
+    stash: did.stash.toString(),
+    fees: did.fees.toString(),
+    rent: did.rent.toString(),
+    deleted: did.deleted,
+    txs: did.txCount,
     resolved: toPlain(resolved),
   });
   return `${lineSum(text)} ${text}\n`;
 };
 
+/** The first part of a line, once it is read as JSON: whose line it is, and what the block credited and charged. */
+const summaryFrom = (o) => {
+  if (typeof o.hash !== 'string' || typeof o.miner !== 'string') throw new Error('not an outcome');
+  return { hash: o.hash, minerId: o.miner, reward: digits(o.reward), stash: digits(o.stash), fees: digits(o.fees), rent: digits(o.rent), deleted: count(o.deleted), txCount: count(o.txs) };
+};
+
 const outcomeFrom = (text) => {
   const o = JSON.parse(text);
-  if (typeof o.hash !== 'string' || typeof o.miner !== 'string') throw new Error('not an outcome');
+  const summary = summaryFrom(o);
   const resolved = fromPlain(o.resolved);
   if (!Array.isArray(resolved) || resolved.some((record) => !Number.isSafeInteger(record?.id))) throw new Error('not an outcome');
-  return { hash: o.hash, minerId: o.miner, reward: digits(o.reward), stash: digits(o.stash), fees: digits(o.fees), rent: digits(o.rent), deleted: count(o.deleted), txCount: count(o.txs), resolved };
+  return { ...summary, resolved };
 };
 
 /**
- * Opens the outcomes of a data folder, reading what is there.
- * Returns { outcomes, add, sync, close }: `outcomes` maps a block's hash (hex) to what it
- * did, for every line that could be read; `add(entry, resolved)` writes a line for a
- * described block; `sync` makes sure what was added is on disk; `close` lets the file go.
- * A file of another format or chain, or `fresh` (the chain has no block yet), starts empty.
+ * Opens the outcomes of a data folder, going through what is there.
+ * Returns { lines, read, summary, add, sync, close }: `lines` maps a block's hash (hex) to
+ * where its line is in the file, for every line that could be read; `read(where)` gives
+ * what the block of that line did; `summary(where)` gives that without the proposals it
+ * closed, reading only the start of the line; `add(hex, did, resolved)` writes a block's
+ * line and returns where it is; `sync` makes sure what was added is on disk; `close` lets
+ * the file go. A file of another format or chain, or `fresh` (the chain has no block
+ * yet), starts empty.
+ *
+ * Only where a line is stays in memory, never what it says. A line holds whole proposals,
+ * memos and all, and there is one for every block there ever was: held together they
+ * would grow with the chain's whole past.
  */
 export function openOutcomes(dir, { chainId, fresh = false }) {
   const file = path.join(dir, OUTCOMES);
   const head = `hashstash outcomes ${FORMAT} ${chainId}\n`;
-  const outcomes = new Map();
+  const lines = new Map(); // block hash (hex) -> [where the line's JSON starts in the file, how many bytes it is]
+  const SUM = 9; // a line begins with eight characters of checksum and a space
   let fd = fs.openSync(file, fs.existsSync(file) ? 'r+' : 'w+');
   let end = 0;
   try {
@@ -278,9 +297,9 @@ export function openOutcomes(dir, { chainId, fresh = false }) {
           first = false;
         } else {
           try {
-            if (line.slice(0, 8) !== lineSum(line.slice(9)) || line[8] !== ' ') throw new Error('checksum');
-            const outcome = outcomeFrom(line.slice(9));
-            outcomes.set(outcome.hash, outcome);
+            if (line.slice(0, 8) !== lineSum(line.slice(SUM)) || line[8] !== ' ') throw new Error('checksum');
+            // Read once here to know that it can be read, and whose line it is. `end` is where this line starts, `at` its length in bytes.
+            lines.set(outcomeFrom(line.slice(SUM)).hash, [end + SUM, at - SUM]);
           } catch {
             good = false;
           }
@@ -293,7 +312,7 @@ export function openOutcomes(dir, { chainId, fresh = false }) {
     }
     // Whatever could not be read is cut away: a first line that is not this chain's, or the end of a write that was cut off.
     if (end === 0) {
-      outcomes.clear();
+      lines.clear();
       fs.ftruncateSync(fd, 0);
       fs.writeSync(fd, head, 0);
       end = Buffer.byteLength(head);
@@ -302,12 +321,34 @@ export function openOutcomes(dir, { chainId, fresh = false }) {
     fs.closeSync(fd);
     throw e;
   }
+  const textAt = (start, length) => {
+    const text = Buffer.alloc(length);
+    for (let got = 0; got < length; ) {
+      const n = fs.readSync(fd, text, got, length - got, start + got);
+      if (n === 0) throw new Error(`${file} ends before the line at byte ${start} does`);
+      got += n;
+    }
+    return text.toString('utf8');
+  };
   return {
-    outcomes,
-    add(described, resolved) {
-      const line = Buffer.from(outcomeLine(described, resolved));
+    lines,
+    read([start, length]) {
+      return outcomeFrom(textAt(start, length));
+    },
+    summary([start, length]) {
+      // Everything before the proposals is letters and digits that the node wrote itself,
+      // so the first place these characters stand is where the proposals begin.
+      const first = textAt(start, Math.min(length, SUMMARY_BYTES));
+      const cut = first.indexOf(BEFORE_PROPOSALS);
+      if (cut >= 0) return summaryFrom(JSON.parse(`${first.slice(0, cut)}}`));
+      return summaryFrom(JSON.parse(textAt(start, length)));
+    },
+    add(hex, did, resolved) {
+      const line = Buffer.from(outcomeLine(hex, did, resolved));
       fs.writeSync(fd, line, 0, line.length, end);
+      const where = [end + SUM, line.length - SUM - 1]; // without the checksum in front and the line end behind
       end += line.length;
+      return where;
     },
     sync() {
       fs.fsyncSync(fd);

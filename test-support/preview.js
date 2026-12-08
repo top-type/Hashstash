@@ -7,7 +7,7 @@
 // open. Blocks come every few seconds, each crediting that key hashes and as much stash,
 // and a proposal is taken up after leading for 3 block times.
 //
-// The key is the one the passphrase "preview" stands for, so the cold signer opens the
+// The key is the one the passphrase "preview" stands for, so the cold wallet opens the
 // same address with that passphrase: watch the address on the site and sign its requests
 // there, which is how the site is used.
 import { startNode } from '../src/node.js';
@@ -23,4 +23,4 @@ const miner = new StratumMiner({ port: node.stratum.port, address: encodeAddress
 await miner.connect();
 
 console.log(`\nsite:       http://127.0.0.1:${apiPort}/`);
-console.log(`address:    ${encodeAddress(params.hrp, key.id)}   (the mining address: watch it under Wallet; the cold signer opens it with the passphrase preview)\n`);
+console.log(`address:    ${encodeAddress(params.hrp, key.id)}   (the mining address: watch it under Wallet; the cold wallet opens it with the passphrase preview)\n`);

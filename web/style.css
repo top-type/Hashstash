@@ -1125,11 +1125,17 @@ details.section > .small {
   font-size: 13px;
 }
 
-/* A memo too long for its line: its first words, and all of it once opened. */
+/* A memo is words of its sender's choosing, so it keeps to a place of its own: whatever is
+   drawn for it (accents piled on a letter reach far above and below their line) is cut off
+   at the edge of that place and never lies over what stands next to it. A memo too long
+   for its line shows its first words, and all of it once opened. */
+code.memo,
 details.memo {
   display: inline-block;
   max-width: 100%;
   vertical-align: top;
+  overflow: clip;
+  overflow-wrap: anywhere;
 }
 
 details.memo > summary {

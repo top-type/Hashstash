@@ -10,11 +10,12 @@ import { scaled } from '../test-support/scaled.js';
 import { Chain } from '../src/chain.js';
 import { mineBlock } from '../src/mining.js';
 import { parseBlock } from '../src/block.js';
+import { hashHeader } from '../src/pow.js';
 import { audit, digest } from '../src/consensus.js';
 import { signTx } from '../src/tx.js';
 import { keyFromSeed, seedFromPassphrase } from '../src/keys.js';
 import { sha256, toHex } from '../src/util.js';
-import { LEDGER_EVERY, ledgerHeights, ledgerText, ledgerFromText, toPlain, fromPlain } from '../src/ledgerfile.js';
+import { LEDGER_EVERY, ledgerHeights, ledgerText, ledgerFromText, toPlain, fromPlain, openOutcomes } from '../src/ledgerfile.js';
 
 // 256 hashes a block, rent of 4 per account per block, and every transaction pays a fee of 2
 // (no minimum: that is so much a byte, too much for blocks this small). A proposal is taken up
@@ -497,5 +498,356 @@ test('a data folder without blocks starts over: what was written down for anothe
     assert.deepEqual(ran, [65, 66, 67, 68, 69, 70]);
     assert.deepEqual(picture(b), before);
     b.close();
+  });
+});
+
+test('of what each block did, a running node holds only where it is written', () => {
+  inFolder((dir) => {
+    const a = open(dir);
+    until(a, 150);
+    a.close();
+    // The file as it is read at a start: for each block's line, where it begins and how long it is.
+    const file = fs.readFileSync(path.join(dir, 'outcomes.log'));
+    const opened = openOutcomes(dir, { chainId: toHex(a.chainId) });
+    assert.equal(opened.lines.size, 150);
+    for (const [hex, where] of opened.lines) {
+      const [from, length] = where;
+      assert.equal(JSON.parse(file.subarray(from, from + length).toString('utf8')).hash, hex);
+      assert.equal(opened.read(where).hash, hex);
+    }
+    opened.close();
+
+    // A started node has handed each block its place and kept nothing else of the file. A
+    // line holds whole proposals, memos and all: what the lines say is read when it is asked for.
+    const b = open(dir);
+    assert.equal(b.outcomeLog.lines.size, 0);
+    for (const entry of b.index.slice(1)) {
+      const did = b.outcomeLog.read(entry.logged);
+      assert.equal(did.hash, entry.hex, `block ${entry.height}`);
+      assert.deepEqual(did.resolved.map((record) => record.id), entry.decided, `block ${entry.height}`);
+    }
+    assert.equal(b.outcomeLog.read(b.index[57].logged).resolved[0].memo, 'ab'.repeat(32)); // proposal 1 closed in block 57, with its memo
+    // So has a block that comes while it runs.
+    step(b);
+    assert.equal(b.outcomeLog.read(b.tip.logged).hash, b.tip.hex);
+    assert.equal(b.outcomeLog.lines.size, 0);
+    b.close();
+  });
+});
+
+test('of a block in the block file a running node keeps no bytes: its header and what it did are read when they are asked for', () => {
+  inFolder((dir) => {
+    const a = open(dir);
+    const blocks = until(a, 150);
+    // A node that keeps nothing on disk has all of it in memory: what it says is what any node says.
+    const m = open(null);
+    for (const raw of blocks) assert.equal(m.receive(raw).status, 'tip');
+    const told = (chain) => ({
+      summaries: text(chain.index.map((entry) => chain.blockSummary(entry.height))),
+      headers: chain.index.map((entry) => toHex(chain.headerOf(entry))).join(' '),
+      asked: chain.headersAfter([chain.index[10].hash], 50).map((header) => toHex(header)).join(' '),
+      found: chain.index.map((entry) => chain.heightOnChain(entry.hex)).join(' '),
+    });
+    const light = (chain) => {
+      for (const entry of chain.index.slice(1)) {
+        const what = `block ${entry.height}`;
+        for (const name of ['header', 'raw', 'body', 'did']) assert.equal(entry[name], null, `the ${name} of ${what}`);
+        assert.notEqual(entry.logged, null, what);
+        // And one empty list for all the blocks that closed no proposal.
+        if (entry.decided.length === 0) assert.equal(entry.decided, chain.index[1].decided, what);
+      }
+    };
+    light(a);
+    for (const entry of m.index.slice(1)) {
+      assert.notEqual(entry.did, null, `block ${entry.height}`); // nowhere to read it from, so it stays
+      assert.equal(entry.header, null, `block ${entry.height}`); // the block is kept, and begins with it
+    }
+    const whole = told(m);
+    assert.deepEqual(told(a), whole);
+    // A header is the first 80 bytes of its block, and the block's hash is the hash of those.
+    for (const entry of a.index.slice(1)) {
+      const header = a.headerOf(entry);
+      assert.equal(toHex(header), toHex(blocks[entry.height - 1].subarray(0, 80)));
+      assert.equal(toHex(hashHeader(header)), entry.hex);
+      assert.equal(toHex(entry.hash), entry.hex);
+    }
+    assert.equal(whole.asked.split(' ').length, 50);
+    assert.equal(whole.asked.split(' ')[0], toHex(blocks[10].subarray(0, 80))); // after block 10 comes block 11
+    assert.equal(whole.found, a.index.map((entry) => entry.height).join(' '));
+
+    // The same after a stop and a start, and of a block that comes then.
+    a.close();
+    const b = open(dir);
+    light(b);
+    assert.deepEqual(told(b), whole);
+    const next = step(b);
+    assert.equal(m.receive(next).status, 'tip');
+    light(b);
+    assert.deepEqual(told(b), told(m));
+    b.close();
+  });
+});
+
+test('the start of a line says what a block credited and charged, however long the proposals after it are', () => {
+  inFolder((dir) => {
+    const chainId = 'cd'.repeat(32);
+    const hex = (i) => String(i).padStart(64, '0');
+    const did = (n) => ({ minerId: 'ab'.repeat(20), reward: 256n * BigInt(n), stash: 3n, fees: BigInt(n), rent: 4n, deleted: n, txCount: 2 * n });
+    const cases = [
+      ['no proposal', did(1), []],
+      ['a proposal with a long memo', did(2), [{ id: 7, memo: 'ab'.repeat(50_000), backing: new Map([['x', 5n]]) }]],
+      // Words in a proposal that read like the place in the line where the proposals begin.
+      ['a memo that reads like the line itself', did(3), [{ id: 8, memo: 'x,"resolved":[],"reward":"1"' }]],
+      // Letters of two bytes, one way and shifted by a byte: the part read first ends in the middle of one.
+      ['letters of two bytes', did(4), [{ id: 9, memo: 'é'.repeat(3000) }]],
+      ['letters of two bytes, a byte further on', did(5), [{ id: 10, memo: `x${'é'.repeat(3000)}` }]],
+      // Amounts so long that what stands before the proposals is longer than the part read first.
+      ['amounts of over a thousand digits', { ...did(6), reward: 10n ** 1200n, fees: 10n ** 900n }, [{ id: 11, memo: null }]],
+    ];
+    const log = openOutcomes(dir, { chainId, fresh: true });
+    const where = cases.map(([, d, resolved], i) => log.add(hex(i), d, resolved));
+    const check = (opened) => {
+      cases.forEach(([what, d, resolved], i) => {
+        const { resolved: closed, ...first } = opened.read(where[i]);
+        assert.equal(text(closed), text(resolved), what);
+        assert.deepEqual(first, { hash: hex(i), ...d }, what);
+        assert.deepEqual(opened.summary(where[i]), first, what);
+      });
+    };
+    check(log);
+    log.close();
+    // And when the file is opened again: every line is found where it was written.
+    const again = openOutcomes(dir, { chainId });
+    assert.equal(again.lines.size, cases.length);
+    cases.forEach((_, i) => assert.deepEqual(again.lines.get(hex(i)), where[i]));
+    check(again);
+    again.close();
+  });
+});
+
+test('after a switch of branches the newest 500 closed proposals are whole again: a node says the same of them whichever branches it has seen', () => {
+  // A proposal is taken up in the block that enters it, and the nine it beat close in that
+  // block. It is decided two blocks later, and the next is taken up in the same block: ten
+  // proposals close in every other block.
+  const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, leadPeriod: 0, stabilityWindow: 2, rentDivisor: 0, minFee: 0n });
+  const start = (dataDir) => new Chain({ params, clock: FAR, dataDir });
+  const whole = (chain) => [...chain.closed.values()].filter((p) => !p.trimmed).length;
+  inFolder((dir) => {
+    const a = start(dir);
+    for (let i = 0; i < 4; i++) mine(a, 'alice');
+    let entered = 0;
+    const fill = () => {
+      while (a.pendingState().candidates.size < 10) {
+        entered += 1;
+        send(a, 'alice', { type: 'propose', raise: 1n, mint: 1n, burn: 1n, payments: [], steps: [], backing: 1n, memo: Buffer.from(`proposal ${entered}`).toString('hex') });
+      }
+    };
+    // Until well over 500 have closed, and the newest block is one that closed several.
+    for (let closedLast = 0; a.closed.size < 520 || closedLast < 5; ) {
+      fill();
+      const before = a.closed.size;
+      mine(a, 'alice');
+      closedLast = a.closed.size - before;
+    }
+    const height = a.tip.height;
+    assert.equal(whole(a), 500);
+    const older = [...a.closed.values()].filter((p) => p.trimmed);
+    assert.ok(older.length >= 20 && older.every((p) => p.memo === null && p.backing.size === 0));
+
+    // Another node has this chain without its last two blocks, and three blocks of its own
+    // after that. It never saw the closings that A is about to take back.
+    const c = start(null);
+    for (let h = 1; h <= height - 2; h++) c.receive(a.rawBlock(h));
+    const branch = [mine(c, 'carol'), mine(c, 'carol'), mine(c, 'carol')];
+    const takenBack = a.index[height].decided.length + a.index[height - 1].decided.length;
+    assert.ok(takenBack >= 5, `${takenBack} closings are taken back`);
+    for (const raw of branch) a.receive(raw);
+    assert.equal(toHex(a.tip.hash), toHex(c.tip.hash));
+    assert.equal(digest(a.state), digest(c.state));
+
+    // With those closings gone, as many older proposals are among the newest 500 again. A
+    // has their backers and their memo back, read from what it wrote down beside its blocks.
+    assert.equal(whole(a), 500);
+    assert.equal(whole(c), 500);
+    for (const [number, record] of c.closed) assert.deepEqual(a.closed.get(number), record, `proposal ${number}`);
+    assert.deepEqual(picture(a), picture(c));
+
+    // It stays so as blocks come (the proposals of the dropped block wait again, and enter in A's next block) ...
+    assert.equal(a.mempool.length, 10);
+    for (let i = 0; i < 4; i++) {
+      fill();
+      c.receive(mine(a, 'alice'));
+    }
+    assert.equal(c.tip.height, height + 5);
+    assert.deepEqual(picture(a), picture(c));
+    assert.equal(whole(a), 500);
+    // ... and over a stop and a start.
+    a.close();
+    const again = start(dir);
+    assert.deepEqual(picture(again), picture(c));
+    again.close();
+  });
+});
+
+test('after a switch of branches a node remembers the closed proposals any node on that branch does, also those it had forgotten for being too old', () => {
+  // As in the test before this one, ten proposals close in every other block. These nodes
+  // remember 540 closed proposals at most (a node on the network: 100,000), and keep the
+  // newest 500 of them whole, as every node does.
+  const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, leadPeriod: 0, stabilityWindow: 2, rentDivisor: 0, minFee: 0n });
+  const lines = [];
+  const start = (dataDir) => new Chain({ params, clock: FAR, dataDir, maxHistory: 540, log: (line) => lines.push(line) });
+  const closings = (chain) => chain.index.reduce((sum, entry) => sum + (entry.decided ?? []).length, 0);
+  inFolder((dir) => {
+    const a = start(dir);
+    for (let i = 0; i < 4; i++) mine(a, 'alice');
+    let entered = 0;
+    const fill = () => {
+      while (a.pendingState().candidates.size < 10) {
+        entered += 1;
+        send(a, 'alice', { type: 'propose', raise: 1n, mint: 1n, burn: 1n, payments: [], steps: [], backing: 1n, memo: Buffer.from(`proposal ${entered}`).toString('hex') });
+      }
+    };
+    const grow = (enough) => {
+      while (closings(a) < enough) {
+        fill();
+        mine(a, 'alice');
+      }
+    };
+    grow(640);
+    const early = a.tip.height; // where a second branch parts, further down
+    grow(1300);
+    const height = a.tip.height;
+    assert.equal(a.closed.size, 540);
+    assert.equal(a.forgotten, closings(a) - 540);
+    const closedIn = (chain) => [...chain.closed.values()].map((p) => p.resolved);
+    assert.deepEqual(closedIn(a), [...closedIn(a)].sort((x, y) => x - y)); // held in the order they closed: the oldest are the ones that went
+
+    // Another node has this chain without its last eight blocks, and nine blocks of its own
+    // after that, in which nothing new is proposed: they close far fewer than the eight did.
+    const c = start(null);
+    for (let h = 1; h <= height - 8; h++) c.receive(a.rawBlock(h));
+    const branch = [];
+    for (let i = 0; i < 9; i++) branch.push(mine(c, 'carol'));
+    const takenBack = a.index.slice(height - 7).reduce((sum, entry) => sum + entry.decided.length, 0);
+    const closedInstead = closings(c) - (closings(a) - takenBack);
+    assert.ok(takenBack >= 30 && closedInstead > 0 && closedInstead < takenBack - 10, `${takenBack} closings are taken back, ${closedInstead} come in their place`);
+    for (const raw of branch) a.receive(raw);
+    assert.equal(toHex(a.tip.hash), toHex(c.tip.hash));
+    // C never saw the dropped blocks, and remembers the newest 540 its chain closed. A forgot
+    // the oldest of those while the dropped blocks closed theirs. It has them back, read from
+    // what it wrote down beside its blocks, and they are as old ones are: without their detail.
+    assert.equal(c.closed.size, 540);
+    assert.equal(a.closed.size, 540);
+    assert.deepEqual([...a.closed.keys()], [...c.closed.keys()]);
+    assert.equal(a.forgotten, c.forgotten);
+    assert.deepEqual(picture(a), picture(c));
+    assert.equal([...a.closed.values()].filter((p) => p.trimmed).length, 40);
+
+    // A branch that parted long ago takes back more closings than A remembers at all: every
+    // proposal A remembers after it closed before the fork, and A had forgotten each of them.
+    const d = start(null);
+    for (let h = 1; h <= early; h++) d.receive(a.rawBlock(h));
+    const longer = [];
+    while (d.tip.height <= a.tip.height) longer.push(mine(d, 'dave'));
+    assert.ok(closings(a) - closings(d) > 540);
+    // (Its first block is not worth running until the branch has shown more work, and the blocks after it wait.)
+    assert.equal(a.receive(longer[0]).status, 'header');
+    for (const raw of longer.slice(1)) assert.equal(a.receive(raw).status, 'held');
+    a.receive(longer[0]);
+    assert.equal(toHex(a.tip.hash), toHex(d.tip.hash));
+    assert.equal(d.closed.size, 540);
+    assert.equal(a.forgotten, d.forgotten);
+    assert.deepEqual(picture(a), picture(d));
+
+    // It stays so as blocks come, and over a stop and a start.
+    for (let i = 0; i < 6; i++) {
+      fill();
+      d.receive(mine(a, 'alice'));
+    }
+    assert.deepEqual(picture(a), picture(d));
+    a.close();
+    const again = start(dir);
+    assert.deepEqual(picture(again), picture(d));
+    assert.equal(again.forgotten, d.forgotten);
+    again.close();
+    assert.deepEqual(lines.filter((line) => /forgotten|without its detail/.test(line)), []);
+  });
+});
+
+test('a ledger on disk in which a proposal carries another memo than its transaction did is not used', () => {
+  // No rule looks at a memo, so the state root a block commits to does not cover one: a
+  // ledger with a changed memo still has the right root. It is held against the blocks instead.
+  const words = (text) => Buffer.from(text, 'utf8').toString('hex');
+  const forge = (name, change) => {
+    const [head, body] = fs.readFileSync(name, 'utf8').split('\n');
+    const ledger = JSON.parse(body);
+    change(ledger);
+    const forged = JSON.stringify(ledger);
+    fs.writeFileSync(name, `${head.split(' ').slice(0, 6).join(' ')} ${toHex(sha256(Buffer.from(forged)))}\n${forged}`);
+  };
+  const refused = (number) => new RegExp(`^the ledger of block \\d+ on disk is not used: proposal ${number} in it does not carry the memo of the transaction that entered it$`);
+
+  // Three proposals compete when the ledger of block 64 is written: two with a memo, one without.
+  inFolder((dir) => {
+    const a = open(dir);
+    const miners = ['alice', 'bob', 'carol', 'dave'];
+    while (a.tip.height < 61) mine(a, miners[a.tip.height % 4]);
+    const memos = [null, words('what the first one is for'), words('and the second'), null];
+    send(a, 'alice', { type: 'propose', raise: 30n, mint: 10n, burn: 30n, payments: [], steps: [], backing: 20n, memo: memos[1] });
+    mine(a, 'bob');
+    send(a, 'bob', { type: 'propose', raise: 30n, mint: 10n, burn: 30n, payments: [], steps: [], backing: 10n, memo: memos[2] });
+    send(a, 'carol', { type: 'propose', raise: 30n, mint: 10n, burn: 30n, payments: [], steps: [], backing: 5n });
+    while (a.tip.height < 70) mine(a, miners[a.tip.height % 4]);
+    const before = picture(a);
+    a.close();
+    const name = (folder) => path.join(folder, fs.readdirSync(folder).find((file) => file.startsWith('ledger-64-')));
+    forge(name(dir), (ledger) => assert.deepEqual(ledger.candidates.M.map(([number, c]) => [number, c.memo]), [[1, memos[1]], [2, memos[2]], [3, null]])); // nothing changed: what the ledger holds
+
+    // As it was written, the ledger is used.
+    copyOf(dir, (copy) => {
+      const lines = [];
+      const { result: chain, ran } = watching(() => open(copy, lines));
+      assert.deepEqual(ran, [65, 66, 67, 68, 69, 70]);
+      assert.deepEqual(lines, ['the ledger of block 64 was read from disk; 6 block(s) after it are run']);
+      assert.deepEqual(picture(chain), before);
+      chain.close();
+    });
+    // Other words in place of a memo, a memo taken away, and one put where there was none:
+    // each with a checksum that fits it. The node runs the blocks instead, and says of
+    // every proposal what its transaction said.
+    for (const [number, memo] of [[1, words('what somebody else wrote instead')], [1, memos[1].slice(0, -2)], [2, null], [3, words('a memo it never had')], [3, '']]) {
+      copyOf(dir, (copy) => {
+        forge(name(copy), (ledger) => {
+          ledger.candidates.M.find(([n]) => n === number)[1].memo = memo;
+        });
+        const lines = [];
+        const { result: chain, ran } = watching(() => open(copy, lines));
+        assert.match(lines[0], refused(number), `proposal ${number} with ${memo}`);
+        assert.equal(ran.length, 70);
+        assert.deepEqual(picture(chain), before);
+        for (const n of [1, 2, 3]) assert.equal(chain.proposal(n).memo, memos[n]);
+        assert.deepEqual(ledgersIn(copy), [64]); // written again, from the blocks
+        chain.close();
+      });
+    }
+  });
+
+  // The same goes for the proposal under consideration: number 3 of the busy chain, which has no memo.
+  inFolder((dir) => {
+    const a = open(dir);
+    until(a, 150);
+    const before = picture(a);
+    a.close();
+    forge(path.join(dir, fs.readdirSync(dir).find((file) => file.startsWith('ledger-128-'))), (ledger) => {
+      assert.deepEqual([ledger.active.id, ledger.active.memo], [3, null]);
+      ledger.active.memo = words('a memo it never had');
+    });
+    const lines = [];
+    const { result: chain, ran } = watching(() => open(dir, lines));
+    assert.match(lines[0], refused(3));
+    assert.equal(ran[0], 65); // from the ledger before it
+    assert.deepEqual(picture(chain), before);
+    assert.equal(chain.proposal(3).memo, null);
+    chain.close();
   });
 });

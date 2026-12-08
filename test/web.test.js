@@ -100,7 +100,7 @@ const HEADERS = [
 test('the library offers exactly what a page needs', () => {
   assert.deepEqual(
     Object.keys(web).sort(),
-    ['PUBLIC_KEY_BYTES', 'SEED_BYTES', 'SIGNATURE_BYTES', 'decodeAddress', 'encodeAddress', 'exa', 'exaShort', 'fromHex', 'generateSeed', 'human', 'keyFromSeed', 'parseAmount', 'sha256', 'sha256d', 'shake256', 'sign', 'signTx', 'toHex', 'txId', 'txSize', 'verify'],
+    ['PUBLIC_KEY_BYTES', 'SEED_BYTES', 'SIGNATURE_BYTES', 'decodeAddress', 'encodeAddress', 'exa', 'exaShort', 'fromHex', 'generateSeed', 'human', 'keyFromSeed', 'parseAmount', 'senderOf', 'sha256', 'sha256d', 'shake256', 'sign', 'signTx', 'toHex', 'txId', 'txSize', 'verify'],
   );
   assert.deepEqual([web.SEED_BYTES, web.PUBLIC_KEY_BYTES, web.SIGNATURE_BYTES], [SEED_BYTES, PUBLIC_KEY_BYTES, SIGNATURE_BYTES]);
   assert.deepEqual([web.SEED_BYTES, web.PUBLIC_KEY_BYTES, web.SIGNATURE_BYTES], [57, 57, 114]);
@@ -239,10 +239,10 @@ test('Ed448 keys and signatures match the test vectors of RFC 8032', () => {
   }
 });
 
-test('a passphrase gives the same key in the page, in the cold signer and in the node', () => {
+test('a passphrase gives the same key in the page, in the cold wallet and in the node', () => {
   for (const phrase of ['preview', 'correct horse battery staple', ' spaces count ', 'café', 'café', '\u{1f511} key', 'x'.repeat(500)]) {
     const theirs = keyFromSeed(seedFromPassphrase(phrase));
-    // The cold signer: SHAKE256 of the passphrase as UTF-8, 57 bytes, as the key's seed.
+    // The cold wallet: SHAKE256 of the passphrase as UTF-8, 57 bytes, as the key's seed.
     const cold = keyFromPassphrase(phrase);
     const seed = web.shake256(new TextEncoder().encode(phrase), 57);
     assert.equal(web.toHex(seed), toHex(seedFromPassphrase(phrase)), phrase);
@@ -830,4 +830,62 @@ test('signing takes milliseconds', (t) => {
   t.diagnostic(`one signature ${signing.toFixed(2)} ms, one signed transaction ${transaction.toFixed(2)} ms, one check ${checking.toFixed(2)} ms, a transaction with a memo of 99,000 bytes ${longest.toFixed(0)} ms`);
   assert.ok(signing < 200 && transaction < 200, `a signature took ${signing.toFixed(1)} ms and a signed transaction ${transaction.toFixed(1)} ms; both should be far below 200`);
   assert.ok(longest < 20_000, `a transaction with a memo of 99,000 bytes took ${longest.toFixed(0)} ms to sign`);
+});
+
+test('the site reads a memo as the signer does: whole characters, the same words or hex, and typed blanks at the ends left off', async () => {
+  const { memoShown, memoWords, cutCharacter } = await import('../web/lib/offline.js');
+  // The two functions as the page has them. The page itself needs a browser, so they are taken out of its text.
+  const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  const take = (name) => new RegExp(`^function ${name}\\([\\s\\S]*?^}`, 'm').exec(page)[0];
+  const full = (value) => BigInt(value).toLocaleString('en-US');
+  const { memoRead, memoHex } = new Function('fromHex', 'toHex', 'memoWords', 'cutCharacter', 'full', `${take('memoRead')}\n${take('memoHex')}\nreturn { memoRead, memoHex };`)(web.fromHex, web.toHex, memoWords, cutCharacter, full);
+  const hexOf = (words) => Buffer.from(words, 'utf8').toString('hex');
+  const halved = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/; // half of a character that takes two places in a string
+
+  // A memo that fits its line is the line. A longer one is cut, and all of it can be opened.
+  assert.deepEqual(memoRead(hexOf('rent for March')), { line: '"rent for March"', whole: null });
+  assert.deepEqual(memoRead('c0ffee'), { line: 'c0ffee', whole: null });
+  assert.deepEqual(memoRead(hexOf('a\nb')), { line: '"a b" (3 bytes)', whole: 'a\nb' });
+  assert.deepEqual(memoRead(hexOf('w'.repeat(121))), { line: `"${'w'.repeat(120)}…" (121 bytes)`, whole: 'w'.repeat(121) });
+  // The cut never falls inside a character, and counts characters, not places in a string.
+  const picture = `${'w'.repeat(119)}\u{1f600}tail`;
+  assert.deepEqual(memoRead(hexOf(picture)), { line: `"${'w'.repeat(119)}\u{1f600}…" (127 bytes)`, whole: picture });
+  assert.deepEqual(memoRead(hexOf('\u{1f600}'.repeat(120))), { line: `"${'\u{1f600}'.repeat(120)}"`, whole: null });
+  for (let length = 100; length <= 140; length++) {
+    for (const words of ['\u{1f600}'.repeat(length), `${'w'.repeat(length - 3)}\u{1f600}\u{1f600}xyz`, `w${'\u{1f600}'.repeat(length)}`]) assert.equal(halved.test(memoRead(hexOf(words)).line), false, `${length}`);
+  }
+
+  // Where a list gave only the start of a memo: read up to a character the cut fell inside, and bytes stay bytes.
+  assert.deepEqual(memoRead(`${'61'.repeat(253)}f09f98`, 300), { line: `"${'a'.repeat(120)}…" (300 bytes)`, whole: null });
+  assert.deepEqual(memoRead(`${'61'.repeat(30)}f09f98`, 300), { line: `"${'a'.repeat(30)}…" (300 bytes)`, whole: null });
+  assert.deepEqual(memoRead(`${'61'.repeat(253)}ffffff`, 306), { line: `${'61'.repeat(32)}… (306 bytes)`, whole: null });
+  assert.deepEqual(memoRead(`${'61'.repeat(255)}ff`, 300), { line: `${'61'.repeat(32)}… (300 bytes)`, whole: null });
+
+  // Words or hex: the page and the cold wallet say the same of every memo.
+  const memos = [
+    'rent', 'a\nb', ' x ', '"', 'naïve', 'é', 'سلام 100', '\u{1f600}', 'a b', 'a　b',
+    'a\tb', 'a\rb', 'a\u0000b', 'a‮b', 'a​b', 'a­b', '﻿a', 'a b',
+    'invoice 7731\u{e0080}\u{e0080}\u{e0080}', 'a͏b', 'a️b', '❤️', 'aㅤb', 'a\u{e0100}b', 'ab', 'a͸b', 'a￿b',
+  ];
+  const signerSaysWords = (hex) => memoShown(hex).text.startsWith('"');
+  for (const words of memos) assert.equal(memoRead(hexOf(words)).line.startsWith('"'), signerSaysWords(hexOf(words)), JSON.stringify(words));
+  for (const bytes of ['00', 'ff', 'c0af', 'eda080', 'f4908080', 'e282']) assert.equal(memoRead(bytes).line.startsWith('"'), false, bytes);
+  for (let i = 0; i < 2000; i++) {
+    const hex = Buffer.from(crypto.randomBytes(crypto.randomInt(1, 12))).toString('hex');
+    assert.equal(memoRead(hex).line.startsWith('"'), signerSaysWords(hex), hex);
+  }
+  // What a screen draws as nothing is shown as hex on the page too, so the bytes are there to be seen.
+  assert.deepEqual(memoRead(hexOf('invoice 7731\u{e0080}\u{e0080}\u{e0080}')), { line: hexOf('invoice 7731\u{e0080}\u{e0080}\u{e0080}'), whole: null });
+
+  // What is typed into a memo field: the words, without the blanks and line ends around them; after 0x, bytes.
+  assert.equal(memoHex('rent'), hexOf('rent'));
+  assert.equal(memoHex(' rent '), hexOf('rent'));
+  assert.equal(memoHex('a\n\nb\n'), hexOf('a\n\nb'));
+  assert.equal(memoHex('two  spaces'), hexOf('two  spaces'));
+  assert.equal(memoHex(''), null);
+  assert.equal(memoHex(' \n '), null);
+  assert.equal(memoHex('0xC0FFEE'), 'c0ffee');
+  assert.equal(memoHex(' 0x c0 ff\nee '), 'c0ffee');
+  assert.equal(memoHex('0x2072656e7420'), hexOf(' rent ')); // a memo that must begin or end with a blank is given as bytes
+  for (const wrong of ['0x', '0xabc', '0xzz']) assert.throws(() => memoHex(wrong), /After 0x a memo is hex/);
 });

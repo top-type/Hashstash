@@ -27,12 +27,13 @@ import { toJson, toHex, fromHex } from './util.js';
 import { difficulty, displayHash } from './pow.js';
 import { encodeAddress, decodeAddress } from './keys.js';
 import { standing, priceString, rentPerBlock, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
-import { parseBlock } from './block.js';
+import { parseBlock, MAX_BLOCK_BYTES } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { decodeTx } from './tx.js';
 
 // A transaction is posted as hex inside a little JSON: twice its bytes, and a bit. One can be as long as a block has room for.
 const bodyLimit = (chain) => 2 * chain.blockBytes() + 1024;
+const BODY_CEILING = 2 * MAX_BLOCK_BYTES + 1024; // the same for the largest block there can ever be
 const MAX_LIST = 200; // most proposals returned by one request
 const MAX_SCAN = 20_000; // most proposal numbers examined by one request
 const MAX_DETAIL = 1000; // most backers or orders listed for one proposal
@@ -197,7 +198,7 @@ export class ApiServer {
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
     };
-    // The cold signer is one file with its script inside and carries its own, stricter policy.
+    // The cold wallet is one file with its script inside and carries its own, stricter policy.
     if (page && path.basename(file) !== 'cold.html') headers['content-security-policy'] = WEB_POLICY;
     res.writeHead(200, headers);
     res.end(req.method === 'HEAD' ? undefined : body);
@@ -594,21 +595,29 @@ export class ApiServer {
   }
 
   async postTx(req) {
-    // A body that says up front it is too long is refused unread.
     const most = bodyLimit(this.chain);
-    if (Number(req.headers['content-length'] ?? 0) > most) throw new HttpError(413, 'request too large');
+    // A body longer than any transaction a block has room for is refused with the length
+    // that fits. None of it is kept, but it is read past: a sender still busy sending would
+    // not hear an answer given before the end. What no block could ever hold is not read at all.
+    const declared = Number(req.headers['content-length'] ?? 0);
+    const tooLong = () => new HttpError(413, `request too large: a block has room for a transaction of ${this.chain.longestTx()} bytes at most`);
+    if (declared > BODY_CEILING) throw tooLong();
+    let over = declared > most;
     const chunks = [];
     let size = 0;
     try {
       for await (const chunk of req) {
         size += chunk.length;
-        if (size > most) throw new HttpError(413, 'request too large');
-        chunks.push(chunk);
+        if (size > BODY_CEILING) throw tooLong();
+        if (size > most) over = true;
+        if (over) chunks.length = 0;
+        else chunks.push(chunk);
       }
     } catch (e) {
       if (e instanceof HttpError) throw e;
       throw new HttpError(400, 'the request ended before its body did'); // the sender went away: nothing of this node's went wrong
     }
+    if (over) throw tooLong();
     let raw;
     try {
       raw = fromHex(JSON.parse(Buffer.concat(chunks).toString('utf8')).hex);

@@ -1,4 +1,4 @@
-// Builds web/cold.html, the cold signer: one file with its style, its picture and all of
+// Builds web/cold.html, the cold wallet: one file with its style, its picture and all of
 // its code inside, so it can be saved, carried to a computer that is offline, and opened
 // there from disk.
 //

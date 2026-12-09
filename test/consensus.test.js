@@ -1043,7 +1043,7 @@ function bobOwes(w) {
 }
 const proposeAt = (w, raise, mint) => w.tx('alice', { type: 'propose', raise, mint, burn: raise, payments: [], steps: [], backing: 1n });
 
-test('forced liquidation: when a proposal is taken up, an account that owes rent sells just enough stash to cover it', () => {
+test('forced liquidation: when a proposal is taken up, an account that owes rent has just enough stash offered in the mint auction, and a mint sells it', () => {
   const w = governed({ rentDivisor: 1000 });
   const bob = w.id('bob');
   const stash = w.account('bob').stash;
@@ -1051,55 +1051,48 @@ test('forced liquidation: when a proposal is taken up, an account that owes rent
 
   // Block 9: a proposal at 2 hashes per stash is taken up. By then he owes 160: 80 stash at that price.
   w.block([proposeAt(w, 1000n, 500n)]);
-  let p = w.state.active;
+  const p = w.state.active;
   assert.equal(w.state.owed(bob), 160n);
-  assert.equal(p.offers.mint.get(bob), 80n); // in both auctions: whichever settles, they are sold
-  assert.equal(p.offers.nonmint.get(bob), 80n);
+  assert.equal(p.offers.mint.get(bob), 80n); // in the mint auction, and only there
+  assert.equal(p.offers.nonmint.size, 0);
   assert.deepEqual(p.locks.get(bob), { hashes: 0n, stash: 80n });
-  assert.deepEqual(p.totals, { bidMint: 0n, offerMint: 80n, bidNonmint: 0n, offerNonmint: 80n });
+  assert.deepEqual(p.totals, { bidMint: 0n, offerMint: 80n, bidNonmint: 0n, offerNonmint: 0n });
   assert.equal(w.account('bob').stash, stash - 80n); // the rest of his stash is not touched
   assert.equal(p.locks.size, 1); // nobody else owes anything, so nothing of theirs is offered
-  // The buyback bids in non-mint as always and covers what is on offer there: the status quo leads.
-  assert.ok(p.buybackStash >= 80n);
+  // Nothing is offered in non-mint, so the status quo leads.
   assert.equal(p.leader, 'nonmint');
 
+  // Block 10: alice offers more stash into non-mint than the buyback bids for there, so the
+  // mint leads. The buyback bids for more than the 500 new stash and his 80 together.
+  assert.ok(p.buybackStash >= 580n);
+  w.block([offer(w, 'alice', 'nonmint', p.buybackStash + 1n, p.id)]);
+  assert.equal(w.state.active.leader, 'mint');
   const supply = w.state.stashSupply;
-  w.blocks(2); // 10, 11
-  let buyback = w.state.buyback;
-  let out = w.block(); // 12: non-mint locks in
-  let done = w.proposal(p.id);
-  assert.equal(done.status, 'rejected');
-  // The buyback bought his 80 stash for 160 hashes and burned it.
-  assert.equal(done.result.stashSold, 80n);
-  assert.equal(done.result.stashBurned, 80n);
-  assert.equal(done.result.buybackSpent, 160n);
+  w.blocks(2); // 11, 12
+  const buyback = w.state.buyback;
+  const out = w.block(); // 13: the mint locks in
+  const done = w.proposal(p.id);
+  assert.equal(done.status, 'minted');
+  // The buyback bought the 500 new stash and his 80, at 2 hashes each, and burned them.
+  assert.equal(done.result.stashSold, 580n);
+  assert.equal(done.result.stashBurned, 580n);
+  assert.equal(done.result.buybackSpent, 1160n);
   assert.equal(done.result.paidToSellers, 160n);
   assert.equal(w.state.stashSupply, supply - 80n);
-  // The 160 paid the rent he owed when the proposal was taken up. Three blocks have gone by since.
+  // The 160 paid the rent he owed when the proposal was taken up. Four blocks have gone by since.
   assert.equal(w.state.buyback, buyback + out.rent.collected + 160n);
   assert.deepEqual(w.account('bob'), { hashes: 0n, stash: stash - 80n, nonce: 1, born: 2 });
-  assert.equal(w.state.owed(bob), 3n * RENT);
-
-  // The next proposal names half a hash per stash, so the 260 he owes by then takes 520 stash.
-  w.block([proposeAt(w, 500n, 1000n)]); // 13
-  p = w.state.active;
   assert.equal(w.state.owed(bob), 4n * RENT);
-  assert.equal(p.offers.nonmint.get(bob), 520n);
-  assert.equal(w.account('bob').stash, stash - 600n);
-  w.blocks(3); // 16
-  assert.equal(w.proposal(p.id).status, 'rejected');
-  assert.equal(w.account('bob').stash, stash - 600n);
-  assert.equal(w.state.owed(bob), 3n * RENT);
 
   // Someone sends him hashes. He pays what he owes out of them, and at the next proposal nothing of his is offered.
-  w.block([w.tx('alice', { type: 'transfer', to: bob, amount: 1000n })]); // 17
-  assert.equal(w.account('bob').hashes, 1000n - 4n * RENT);
-  w.block([proposeAt(w, 1000n, 500n)]); // 18
+  w.block([w.tx('alice', { type: 'transfer', to: bob, amount: 1000n })]); // 14
+  assert.equal(w.account('bob').hashes, 1000n - 5n * RENT);
+  w.block([proposeAt(w, 1000n, 500n)]); // 15
   assert.equal(w.state.active.locks.size, 0);
-  assert.equal(w.account('bob').stash, stash - 600n);
+  assert.equal(w.account('bob').stash, stash - 80n);
 });
 
-test('forced liquidation: at a price too low to cover what is owed, all the stash goes, and an account left with nothing is deleted', () => {
+test('forced liquidation: a proposal at an absurdly low price sells none of the stash of an account that owes rent', () => {
   const w = world({ rentDivisor: 1000 });
   const dave = w.id('dave');
   w.block([], 'alice');
@@ -1110,49 +1103,115 @@ test('forced liquidation: at a price too low to cover what is owed, all the stas
   w.blocks(4); // 4: 135 left. 5: 70. 6: 5. 7: he owes 60.
   assert.equal(w.state.owed(dave), 60n);
 
-  // Block 8: a proposal at a thousandth of a hash per stash. The 125 he owes would take 125,000 stash; he has 65,537.
+  // Block 8: alice gets a proposal taken up at a thousandth of a hash per stash. The 125 he owes
+  // would take 125,000 stash at that price, and he has 65,537: all of it is offered.
   w.block([proposeAt(w, 1n, 1000n)]);
   const p = w.state.active;
-  assert.equal(p.offers.nonmint.get(dave), REWARD);
+  assert.equal(p.offers.mint.get(dave), REWARD);
+  assert.equal(p.offers.nonmint.size, 0); // but not where a price that low finds buyers
   // His stash is on offer, out of the account, but it still counts as his: the account stays.
   assert.deepEqual(w.account('dave'), { hashes: 0n, stash: 0n, nonce: 1, born: 2 });
   assert.equal(w.state.accounts.has(dave), true);
+  // At that price the buyback alone bids for more stash than exists. Nobody can offer more
+  // than that into non-mint, so the mint cannot win here, and the status quo leads.
+  assert.ok(p.buybackStash > w.state.stashSupply);
+  assert.equal(p.leader, 'nonmint');
+
+  // Block 9: she bids for all his stash in non-mint, where it would cost her 66 hashes.
+  const hers = w.scratch().account(w.id('alice')).hashes;
+  w.block([bid(w, 'alice', 'nonmint', REWARD, p.id)]);
+  assert.equal(w.account('alice').hashes, hers - 66n);
   const supply = w.state.stashSupply;
-  const owedThen = w.state.owed(dave);
-  w.blocks(3); // 11: non-mint locks in. The buyback buys all his stash, and at that price it brings him 65 hashes.
+  w.blocks(2); // 10, 11: the status quo locks in
   const done = w.proposal(p.id);
   assert.equal(done.status, 'rejected');
-  assert.equal(done.result.stashBurned, REWARD);
-  assert.equal(done.result.paidToSellers, 65n);
-  assert.ok(owedThen + 3n * 65n > 65n); // far less than the rent he owes by then
+  // Nothing was for sale there. She bought nothing, and so did the buyback, which is burned.
+  assert.equal(done.result.stashSold, 0n);
+  assert.equal(done.result.stashBurned, 0n);
+  assert.equal(done.result.paidToSellers, 0n);
+  assert.deepEqual(done.result.allocations, {});
+  assert.equal(done.result.buybackBurned, p.buyback);
+  assert.equal(w.account('alice').hashes, hers - 2n * RENT); // her hashes are back
+  assert.equal(w.state.stashSupply, supply);
+  // So is his stash, all of it. He owes the rent as before, and the account stays.
+  assert.deepEqual(w.account('dave'), { hashes: 0n, stash: REWARD, nonce: 1, born: 2 });
+  assert.equal(w.state.owed(dave), 125n + 3n * RENT);
+  assert.equal(w.state.outOfHashes, 1);
+});
+
+test('forced liquidation: when a mint locks in at a price too low to cover what is owed, all the stash is sold, and an account left with nothing is deleted', () => {
+  // Alice mines every block but one. The first four credit stash: three blocks' worth to her, one to dave.
+  const w = world({ stashBlocks: 4, rentDivisor: 1000 });
+  const dave = w.id('dave');
+  const block = (txs = []) => w.block(txs, 'alice');
+  for (let i = 0; i < 3; i++) block();
+  w.block([], 'dave'); // 4: his block credits him 65537 hashes and 65537 stash
+  // 5: he pays 65 in rent and sends away all but 5 of what is left.
+  block([w.tx('dave', { type: 'transfer', to: w.id('alice'), amount: REWARD - 65n - 5n })]);
+  while (w.state.height < 15) block(); // 6: he is 60 short. Every block after that he owes 65 more.
+  assert.equal(w.state.owed(dave), 60n + 9n * RENT);
+
+  // Block 16: a proposal at a hundredth of a hash per stash. He owes 710 by then, and all his
+  // stash brings in 655 at that price: all of it is offered.
+  block([proposeAt(w, 10n, 1000n)]);
+  const p = w.state.active;
+  assert.equal(w.state.owed(dave), 710n);
+  assert.equal(p.offers.mint.get(dave), REWARD);
+  // Block 17: alice offers more stash into non-mint than the buyback bids for there, so the
+  // mint leads. The buyback bids for more than the 1000 new stash and his 65,537 together.
+  assert.ok(p.buybackStash >= 1000n + REWARD);
+  block([offer(w, 'alice', 'nonmint', p.buybackStash + 1n, p.id)]);
+  assert.equal(w.state.active.leader, 'mint');
+  const supply = w.state.stashSupply;
+  while (w.state.active) block(); // 20: the mint locks in
+  const done = w.proposal(p.id);
+  assert.equal(done.status, 'minted');
+  assert.equal(done.resolved, 20);
+  // The buyback bought the new stash and all of his, and burned it. His brought him 655 hashes.
+  assert.equal(done.result.stashBurned, 1000n + REWARD);
+  assert.equal(done.result.paidToSellers, 655n);
   assert.equal(w.state.stashSupply, supply - REWARD);
-  // He still owes rent and now holds nothing, so the account is gone.
+  // He owes 970 by then. With that paid in part and no stash left he holds nothing, so the account is gone.
   assert.equal(w.state.accounts.has(dave), false);
   assert.equal(w.state.outOfHashes, 0);
 });
 
-test('forced liquidation: stash that does not sell comes back, and is offered again in the next round for what is owed by then', () => {
+test('forced liquidation: when the mint does not lock in, the stash comes back unsold, and is offered again at the next proposal for what is owed by then', () => {
   const w = governed({ rentDivisor: 1000 });
   const bob = w.id('bob');
   const stash = w.account('bob').stash;
   bobOwes(w);
-  // Block 9: a proposal to mint far more than anyone bids for, at 2 hashes per stash.
-  w.block([proposeAt(w, 2000000n, 1000000n)]);
-  const p = w.state.active;
-  assert.equal(p.offers.nonmint.get(bob), 80n);
-  // Block 10: alice offers as much stash into non-mint as the buyback bids for. With bob's on top, neither auction is filled.
-  w.block([offer(w, 'alice', 'nonmint', p.buybackStash, p.id)]);
-  assert.equal(w.state.active.leader, 'none');
-  w.blocks(3); // 13: nothing happens
-  assert.equal(w.proposal(p.id).status, 'unfilled');
-  assert.equal(w.account('bob').stash, stash); // his 80 stash is back
-  assert.equal(w.state.owed(bob), 95n + 5n * RENT); // and nothing was paid
-
-  // Block 14: the next proposal, again at 2 hashes per stash. He owes 485 by then: 243 stash.
+  // Block 9: a proposal at 2 hashes per stash, with 80 of his stash on offer. Nobody places an order.
   w.block([proposeAt(w, 1000n, 500n)]);
-  assert.equal(w.state.owed(bob), 485n);
-  assert.equal(w.state.active.offers.nonmint.get(bob), 243n);
-  assert.equal(w.state.active.offers.mint.get(bob), 243n);
+  let p = w.state.active;
+  assert.equal(p.offers.mint.get(bob), 80n);
+  const supply = w.state.stashSupply;
+  w.blocks(3); // 12: the status quo locks in
+  assert.equal(w.proposal(p.id).status, 'rejected');
+  assert.equal(w.proposal(p.id).result.stashSold, 0n); // the buyback bought nothing of his
+  assert.equal(w.state.stashSupply, supply);
+  assert.equal(w.account('bob').stash, stash); // his 80 stash is back
+  assert.equal(w.state.owed(bob), 95n + 4n * RENT); // and nothing was paid
+
+  // Block 13: a proposal to mint far more than anyone bids for, at half a hash per stash.
+  // He owes 420 by then: 840 stash at that price.
+  w.block([proposeAt(w, 500000n, 1000000n)]);
+  p = w.state.active;
+  assert.equal(w.state.owed(bob), 420n);
+  assert.equal(p.offers.mint.get(bob), 840n);
+  // Block 14: alice offers more stash into non-mint than the buyback bids for. Neither auction is filled.
+  w.block([offer(w, 'alice', 'nonmint', p.buybackStash + 1n, p.id)]);
+  assert.equal(w.state.active.leader, 'none');
+  w.blocks(3); // 17: nothing happens
+  assert.equal(w.proposal(p.id).status, 'unfilled');
+  assert.equal(w.account('bob').stash, stash);
+  assert.equal(w.state.owed(bob), 95n + 9n * RENT);
+
+  // Block 18: the next proposal, again at 2 hashes per stash. He owes 745 by then: 373 stash.
+  w.block([proposeAt(w, 1000n, 500n)]);
+  assert.equal(w.state.owed(bob), 745n);
+  assert.equal(w.state.active.offers.mint.get(bob), 373n);
+  assert.equal(w.state.active.offers.nonmint.size, 0);
 });
 
 test('stash on offer still counts as stash the account holds: it stays when its hashes run out, and what the sale brings in pays the rent first', () => {

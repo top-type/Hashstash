@@ -268,3 +268,20 @@ button:disabled {
   font-size: 14px;
   overflow-wrap: anywhere;
 }
+
+/* The ideal way: the first words of each point stand out, the rest reads as a note. */
+.ideal {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.ideal b {
+  display: block;
+  font-weight: 600;
+  color: var(--text);
+}

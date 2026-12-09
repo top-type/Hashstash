@@ -657,7 +657,7 @@ function balanceCards(a, whole) {
 /** An account's rent in full: what it pays, how long that is covered and what follows, or what it owes. */
 function rentInFull(a, status) {
   if (!a.exists) return null;
-  if (BigInt(a.rentOwed) > 0n) return ['owes ', hashes(a.rentOwed), ' · paid by the first hashes it gets, or by selling stash at the next proposal'];
+  if (BigInt(a.rentOwed) > 0n) return ['owes ', hashes(a.rentOwed), ' · paid by the first hashes it gets, or by stash sold when a mint wins'];
   if (a.rentCoversBlocks === null) return null;
   const covered = BigInt(a.rentCoversBlocks);
   return [hashes(a.rentPerBlock), ' a block · covered for ', plural(covered, 'block'), status ? ` (${ago(Number(covered) * status.nextBlock.blockTime)}) · then ` : ' · then ', BigInt(a.stash) > 0n ? 'it owes' : 'deleted'];
@@ -666,7 +666,7 @@ function rentInFull(a, status) {
 /** The same in a line, for the wallet: how long the rent is covered, or that it is owed. */
 function rentInShort(a, status) {
   if (!a.exists) return null;
-  if (BigInt(a.rentOwed) > 0n) return ['Owes ', hashes(a.rentOwed), ' in rent. Stash is sold for it at the next proposal.'];
+  if (BigInt(a.rentOwed) > 0n) return ['Owes ', hashes(a.rentOwed), ' in rent. Stash is offered for it at the next proposal, and sold if the mint wins.'];
   if (a.rentCoversBlocks === null) return null;
   const covered = BigInt(a.rentCoversBlocks);
   return [`Rent is covered for ${status ? ago(Number(covered) * status.nextBlock.blockTime) : plural(covered, 'block')}.`];
@@ -731,7 +731,7 @@ function accountView(root, address) {
       }
       if (!alive()) return;
       const mine = me() === address;
-      fill(box, banner('explorer', 'Account', mine ? null : h('button', { class: 'small', type: 'button', onclick: () => setWallet({ watch: address }) && (location.hash = '#/wallet') }, 'Watch it')), copyBox(address), accountBody(a, app.status));
+      fill(box, banner('explorer', 'Account', mine ? null : h('button', { class: 'small', type: 'button', onclick: () => (setWallet({ watch: address }), (location.hash = '#/wallet')) }, 'Watch it')), copyBox(address), accountBody(a, app.status));
     },
   };
 }

@@ -25,12 +25,12 @@
 //     owes. Hashes it receives, from anyone and for any reason, pay that first; only
 //     what is left over is its balance.
 //   * Forced liquidation. When a proposal is taken under consideration, every account
-//     that owes rent has stash offered for it in both auctions: just enough, at that
+//     that owes rent has stash offered for it in the mint auction: just enough, at that
 //     proposal's price, to cover what it owes at that moment, or all it has. From there
-//     they are offers like any others, and what they sell for is paid to the account,
-//     where it pays the rent first. Stash on offer still counts as stash the account
-//     holds. One that has sold all its stash and still cannot pay holds nothing, and
-//     is deleted.
+//     they are offers like any others there, and what they sell for is paid to the
+//     account, where it pays the rent first. Stash on offer still counts as stash the
+//     account holds. One that has sold all its stash and still cannot pay holds nothing,
+//     and is deleted.
 //   * An address can be funded again later. That makes a new account with a new birth
 //     block. A transaction names the birth block it was signed for, so nothing from the
 //     address's earlier life can be replayed.
@@ -111,11 +111,19 @@
 //   * A step that cannot be applied (it would take a value out of its range, or the
 //     parameter is switched off on this network) changes nothing; the rest of the
 //     proposal stands.
-//   * A forced sale is offered in both auctions, like a holder who wants to sell
-//     whichever way the proposal goes. Its size is fixed when the proposal is taken up,
-//     from what the account owes at that moment. That is before the block's miner is
-//     paid: a miner who owes rent and mines that very block has stash offered even
-//     though the reward then pays what was owed.
+//   * A forced sale is offered in the mint auction only. An account that owes rent did
+//     not choose the price, so its stash is sold only where a price is tested from
+//     below: a mint wins only if holders offered stash at that price in the non-mint
+//     auction of their own will, and more than the buyback and the bidders took. In the
+//     non-mint auction any price low enough finds buyers, the buyback first. Offered
+//     there, a proposal priced at next to nothing would take all the stash of every
+//     account that owes rent, for the cost of its backing. So when the status quo wins,
+//     nothing forced is sold: the stash comes back, the rent stays owed, and the next
+//     proposal tries again.
+//   * A forced sale's size is fixed when the proposal is taken up, from what the account
+//     owes at that moment. That is before the block's miner is paid: a miner who owes
+//     rent and mines that very block has stash offered even though the reward then pays
+//     what was owed.
 //   * A buyer's stash is paid for out of the hashes locked for the bid. Only what is
 //     left of the lock comes back to the account, and only that pays rent it owes.
 import { work, MAX_BLOCK_TIME } from './pow.js';
@@ -880,12 +888,14 @@ function takeUp(state, c, height) {
 }
 
 /**
- * Forced liquidation. Every account that owes rent when a proposal is taken up sells
- * stash to cover it: just enough, at this proposal's price, to bring in what it owes at
- * this moment, or all it has if that is not enough. They are offered in both auctions,
- * and from there on they are offers like any others: they count in the sell side, they
- * are locked until the proposal is decided, and what they sell for is paid to the
- * account, where it pays the rent owed first.
+ * Forced liquidation. Every account that owes rent when a proposal is taken up has stash
+ * offered to cover it: just enough, at this proposal's price, to bring in what it owes
+ * at this moment, or all it has if that is not enough. It is offered in the mint auction
+ * and not in the non-mint one, so it is sold only if the mint goes through: at a price
+ * holders themselves offered at and could not all sell at. From there on these are
+ * offers like any others in that auction: they count in its sell side, they are locked
+ * until the proposal is decided, and what they sell for is paid to the account, where it
+ * pays the rent owed first. If the mint does not go through, they come back unsold.
  */
 function liquidate(state, p) {
   if (state.outOfHashes === 0) return;
@@ -900,9 +910,7 @@ function liquidate(state, p) {
     const stash = needed < record.stash ? needed : record.stash;
     if (stash === 0n) continue;
     p.offers.mint.set(id, stash);
-    p.offers.nonmint.set(id, stash);
     p.totals.offerMint += stash;
-    p.totals.offerNonmint += stash;
     p.locks.set(id, { hashes: 0n, stash: stash });
     state.changed.add(leafName.order(id));
     state.setAccount(id, { hashes: 0n, stash: record.stash - stash, nonce: record.nonce });

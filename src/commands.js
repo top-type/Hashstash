@@ -441,7 +441,7 @@ function main(params) {
         if (active && active.takenUp === b.height) {
           notes.push(`proposal ${active.id} taken under consideration with a buyback of ${fmt(active.buyback)} EH${active.collected > 0n ? ` (${fmt(active.collected)} EH of it collected before, the rest its backing)` : ''}`);
           // Nobody can place an order before the proposal is taken up, so every order in its books right now is a forced sale.
-          if (active.locks.size) notes.push(`${fmt(active.totals.offerNonmint)} stash of ${active.locks.size} account(s) that owe rent put up for sale to cover it`);
+          if (active.locks.size) notes.push(`${fmt(active.totals.offerMint)} stash of ${active.locks.size} account(s) that owe rent offered in the mint auction to cover it, sold if the mint locks in`);
         }
         const dropped = b.resolved.filter((p) => p.status === 'dropped').length;
         if (dropped) notes.push(`${dropped} other proposal(s) refunded`);
@@ -528,7 +528,7 @@ function main(params) {
       if (a.exists && a.rentCoversBlocks !== null) {
         if (BigInt(a.rentOwed) > 0n) {
           say(`rent     ${fmt(a.rentPerBlock)} EH per block: out of hashes, so it adds up. The account owes ${fmt(a.rentOwed)} EH, and the first hashes it receives pay that`);
-          say('         if it still owes when the next proposal is taken up, enough of its stash to cover it is offered in both auctions');
+          say('         if it still owes when the next proposal is taken up, enough of its stash to cover it is offered in the mint auction, and sold if the mint locks in');
         } else {
           const after = BigInt(a.stash) > 0n ? 'the account stays for its stash and owes its rent' : 'the account is deleted';
           const blocks = BigInt(a.rentCoversBlocks) === 1n ? 'block' : 'blocks';

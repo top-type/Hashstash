@@ -809,24 +809,28 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
     mine(); // 30: she is 1 short
     await cli('bob', 'propose', '--raise', eh(100), '--price', '1', '--burn', eh(100), '--backing', eh(20), ...FEE);
     mine(); // 31: she owes 3. The proposal competes and leads.
-    mine(); // 32: she owes 5. The proposal is taken up, and 5 of her stash, at 1 hash each, are offered to cover it.
+    mine(); // 32: she owes 5. The proposal is taken up, and 5 of her stash, at 1 hash each, are offered in the mint auction to cover it.
     const second = (await get('/status')).governance.underConsideration;
     let sale = await get(`/proposal/${second}`);
-    assert.equal(sale.nonmintAuction.offeredByHolders, '5');
     assert.equal(sale.mintAuction.offeredByHolders, '5');
-    assert.equal(sale.leader, 'nonmint'); // the fee covers them
+    assert.equal(sale.nonmintAuction.offeredByHolders, '0'); // not there: they are sold only if the mint locks in
+    assert.equal(sale.leader, 'nonmint'); // nothing is offered in non-mint
     owing = await get(`/account/${address.alice}`);
     assert.equal(owing.rentOwed, '5');
     assert.equal(BigInt(owing.stash), BigInt(alice.stash) - 5n);
-    assert.deepEqual(owing.locked.map((l) => [l.proposal, l.stash, l.offers.mint, l.offers.nonmint]), [[second, '5', '5', '5']]);
-    assert.match(await cli('alice', 'balance'), said(`locked in proposal ${second}: ${EH(0)}, ${STASH(5)}`));
-    for (let i = 0; i < 4; i++) mine(); // 36. Non-mint locked in at 35, under the window of 3 block times: the fee bought her 5 stash and burned it.
+    assert.deepEqual(owing.locked.map((l) => [l.proposal, l.stash, l.offers.mint, l.offers.nonmint]), [[second, '5', '5', '0']]);
+    out = await cli('alice', 'balance');
+    assert.match(out, said(`locked in proposal ${second}: ${EH(0)}, ${STASH(5)}`));
+    assert.match(out, said('enough of its stash to cover it is offered in the mint auction, and sold if the mint locks in'));
+    for (let i = 0; i < 4; i++) mine(); // 36. Non-mint locked in at 35, under the window of 3 block times: nothing of hers was sold.
     sale = await get(`/proposal/${second}`);
     assert.equal(sale.status, 'rejected');
-    assert.equal(sale.result.stashBurned, '5');
-    // The 5 hashes paid what she owed when the proposal was taken up. Four blocks at 2 each have passed since.
+    assert.equal(sale.result.stashSold, '0');
+    assert.equal(sale.result.stashBurned, '0');
+    // Her 5 stash came back, and she owes the rent as before. Four blocks at 2 each have passed since.
     owing = await get(`/account/${address.alice}`);
-    assert.deepEqual({ hashes: owing.hashes, owed: owing.rentOwed, stash: owing.stash }, { hashes: '0', owed: '8', stash: String(BigInt(alice.stash) - 5n) });
+    assert.deepEqual({ hashes: owing.hashes, owed: owing.rentOwed, stash: owing.stash }, { hashes: '0', owed: '13', stash: alice.stash });
+    assert.deepEqual(owing.locked, []);
 
     // And all of it survives a restart.
     const before = digest(h.node.chain.state);

@@ -61,9 +61,11 @@ ln -sf /etc/nginx/sites-available/hashstash-https /etc/nginx/sites-enabled/hashs
 nginx -t
 systemctl reload nginx
 
-# A renewal is tried at once, on Let's Encrypt's test server and without changing anything:
-# one that cannot work is better known now than in three days.
-if ! "$CERTBOT" renew --dry-run --cert-name hashstash; then
+# A renewal is tried at once, on Let's Encrypt's test server and without changing the
+# certificate, through to nginx being told: one that cannot work is better known now than
+# in three days. (Left to itself Certbot waits up to eight minutes before a renewal that
+# nobody is watching, to spread the load; this one is being watched.)
+if ! "$CERTBOT" renew --dry-run --run-deploy-hooks --no-random-sleep-on-renew --cert-name hashstash; then
   echo "the site has its certificate, but the trial renewal above failed. Renewing has to work within three days: find out why, then try 'certbot renew --dry-run' again." >&2
   exit 1
 fi

@@ -5,7 +5,8 @@
 # What it leaves behind:
 #   - Node.js from nodejs.org in /usr/local
 #   - the node as the service "hashstash", running as its own user, data in /var/lib/hashstash
-#   - nginx serving the site on port 80 and passing /api/ to the node
+#   - nginx serving the site and passing /api/ to the node: over plain http on port 80, or
+#     over https once https.sh has got the server a certificate
 #   - a firewall open for ssh (22) and the site (80, 443). Miners (3333) and other nodes
 #     (8443) stay shut out until `node deploy/deploy.mjs open`
 set -euo pipefail
@@ -80,8 +81,12 @@ ufw allow 443/tcp >/dev/null
 ufw --force enable >/dev/null
 
 install -m 644 "$APP/deploy/hashstash.service" /etc/systemd/system/hashstash.service
+install -D -m 644 "$APP/deploy/nginx-site.conf" /etc/nginx/snippets/hashstash-site.conf
 install -m 644 "$APP/deploy/nginx.conf" /etc/nginx/sites-available/hashstash
-ln -sf /etc/nginx/sites-available/hashstash /etc/nginx/sites-enabled/hashstash
+install -m 644 "$APP/deploy/nginx-https.conf" /etc/nginx/sites-available/hashstash-https
+# Over https if the server has a certificate (https.sh gets it one), over plain http if not.
+if [ -e /etc/letsencrypt/live/hashstash/fullchain.pem ]; then site=hashstash-https; else site=hashstash; fi
+ln -sf "/etc/nginx/sites-available/$site" /etc/nginx/sites-enabled/hashstash
 rm -f /etc/nginx/sites-enabled/default
 nginx -t
 

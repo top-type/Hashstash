@@ -132,11 +132,19 @@ import { verifyTx, STEP_PARAMS } from './tx.js';
 import { sha256, toHex, bigMax, exa, MAX_U128 } from './util.js';
 import { syncTree, hashOf, referenceRoot, buildTree, leafName } from './statetree.js';
 
-/** A transaction that breaks a rule. Anything else thrown from here is a bug. */
+/**
+ * A transaction that breaks a rule. Anything else thrown from here is a bug.
+ *
+ * code  'malformed' for bytes that are no transaction, 'bad-signature' for one its sender
+ *       did not sign: no node takes either, so no node passes either on. 'invalid' for
+ *       every other, which a node can pass on in good faith: whether a transaction is in
+ *       order depends on the ledger it meets, and two nodes are not always at the same block.
+ */
 export class TxError extends Error {
-  constructor(message) {
+  constructor(message, code = 'invalid') {
     super(message);
     this.name = 'TxError';
+    this.code = code;
   }
 }
 
@@ -636,12 +644,18 @@ function shortOfHashes(state, id) {
   return `not enough hashes: the account owes ${exa(owed)} EH of rent, which the first hashes it receives will pay`;
 }
 
+// Each kind of transaction has a function below that makes the checks of its kind and
+// changes nothing. What it returns makes the changes. applyTx calls that once the
+// signature has been checked as well, which it leaves for last (see there).
+
 /** A transfer moves hashes. Stash cannot be transferred. */
-function applyTransfer(state, tx, account) {
+function checkTransfer(state, tx, account) {
   if (tx.amount <= 0n) throw new TxError('amount must be positive');
   if (account.hashes < tx.fee + tx.amount) throw new TxError(shortOfHashes(state, tx.sender));
-  state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.amount, nonce: account.nonce + 1 });
-  state.credit(tx.to, 'hashes', tx.amount);
+  return () => {
+    state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.amount, nonce: account.nonce + 1 });
+    state.credit(tx.to, 'hashes', tx.amount);
+  };
 }
 
 /**
@@ -649,12 +663,14 @@ function applyTransfer(state, tx, account) {
  * for any transaction. A memo, if there is one, stays in the transaction: the ledger
  * does nothing with it.
  */
-function applyBuyback(state, tx, account) {
+function checkBuyback(state, tx, account) {
   if (tx.amount <= 0n) throw new TxError('amount must be positive');
   if (account.hashes < tx.fee + tx.amount) throw new TxError(shortOfHashes(state, tx.sender));
-  state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.amount, nonce: account.nonce + 1 });
-  state.buyback += tx.amount;
-  state.changed.add(leafName.globals);
+  return () => {
+    state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.amount, nonce: account.nonce + 1 });
+    state.buyback += tx.amount;
+    state.changed.add(leafName.globals);
+  };
 }
 
 /** The candidate that gives way when the competition is full: the least backed, and of those the newest. */
@@ -676,7 +692,7 @@ function dropCandidate(state, c, height) {
   state.resolved.push({ ...c, status: 'dropped', resolved: height });
 }
 
-function applyPropose(state, tx, account, ctx) {
+function checkPropose(state, tx, account, ctx) {
   // The competition has room for so many proposals. Once it is full, a new one gets in
   // only with more backing than the least-backed one there, and that one leaves with its
   // backing returned, like any proposal that loses the competition. Backing decides who
@@ -703,47 +719,51 @@ function applyPropose(state, tx, account, ctx) {
   if (tx.backing < floor) throw new TxError(`a proposal must be backed with at least ${exa(floor)} EH`);
   if (account.hashes < tx.fee + tx.backing) throw new TxError(shortOfHashes(state, tx.sender));
 
-  state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.backing, nonce: account.nonce + 1 });
-  // Only now, with the sender charged: the one that gives way may be the sender's own, and its backing comes back on top.
-  if (giveWay) dropCandidate(state, giveWay, ctx.height);
-  const id = state.nextProposalId;
-  state.nextProposalId += 1;
-  state.candidates.set(id, {
-    id,
-    key: toHex(tx.id), // the creating transaction: what backing and orders must name
-    proposer: tx.sender,
-    raise: tx.raise,
-    mint: tx.mint,
-    burn: tx.burn,
-    payments: tx.payments.map((p) => ({ to: p.to, amount: p.amount })),
-    steps: tx.steps.map((s) => ({ param: s.param, direction: s.direction })),
-    memo: tx.memo ?? null, // carried along for whoever reads the proposal; no rule looks at it (the key already commits to it)
-    created: ctx.height,
-    status: 'competing',
-    backing: new Map([[tx.sender, tx.backing]]), // account -> hashes put behind it
-    backed: tx.backing,
-  });
-  state.owned.add(id);
-  state.changed.add(leafName.globals);
-  state.changed.add(leafName.candidate(id));
-  state.changed.add(leafName.backing(id, tx.sender));
+  return () => {
+    state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.backing, nonce: account.nonce + 1 });
+    // Only now, with the sender charged: the one that gives way may be the sender's own, and its backing comes back on top.
+    if (giveWay) dropCandidate(state, giveWay, ctx.height);
+    const id = state.nextProposalId;
+    state.nextProposalId += 1;
+    state.candidates.set(id, {
+      id,
+      key: toHex(tx.id), // the creating transaction: what backing and orders must name
+      proposer: tx.sender,
+      raise: tx.raise,
+      mint: tx.mint,
+      burn: tx.burn,
+      payments: tx.payments.map((p) => ({ to: p.to, amount: p.amount })),
+      steps: tx.steps.map((s) => ({ param: s.param, direction: s.direction })),
+      memo: tx.memo ?? null, // carried along for whoever reads the proposal; no rule looks at it (the key already commits to it)
+      created: ctx.height,
+      status: 'competing',
+      backing: new Map([[tx.sender, tx.backing]]), // account -> hashes put behind it
+      backed: tx.backing,
+    });
+    state.owned.add(id);
+    state.changed.add(leafName.globals);
+    state.changed.add(leafName.candidate(id));
+    state.changed.add(leafName.backing(id, tx.sender));
+  };
 }
 
-function applyBack(state, tx, account) {
+function checkBack(state, tx, account) {
   const c = state.candidates.get(tx.proposal);
   if (!c) throw new TxError(`proposal ${tx.proposal} is not competing for consideration`);
   if (c.key !== tx.key) throw new TxError(`proposal ${tx.proposal} is not the proposal this transaction was signed for`);
   if (tx.amount <= 0n) throw new TxError('amount must be positive');
   if (account.hashes < tx.fee + tx.amount) throw new TxError(shortOfHashes(state, tx.sender));
-  state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.amount, nonce: account.nonce + 1 });
-  const w = state.writableCandidate(c.id);
-  w.backing.set(tx.sender, (w.backing.get(tx.sender) ?? 0n) + tx.amount);
-  w.backed += tx.amount;
-  state.changed.add(leafName.candidate(c.id));
-  state.changed.add(leafName.backing(c.id, tx.sender));
+  return () => {
+    state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.amount, nonce: account.nonce + 1 });
+    const w = state.writableCandidate(c.id);
+    w.backing.set(tx.sender, (w.backing.get(tx.sender) ?? 0n) + tx.amount);
+    w.backed += tx.amount;
+    state.changed.add(leafName.candidate(c.id));
+    state.changed.add(leafName.backing(c.id, tx.sender));
+  };
 }
 
-function applyOrder(state, tx, account) {
+function checkOrder(state, tx, account) {
   const p = state.active;
   if (!p || p.id !== tx.proposal) throw new TxError(`proposal ${tx.proposal} is not under consideration`);
   if (p.key !== tx.key) throw new TxError(`proposal ${tx.proposal} is not the proposal this transaction was signed for`);
@@ -772,18 +792,20 @@ function applyOrder(state, tx, account) {
   if (account.hashes < needHashes) throw new TxError(shortOfHashes(state, tx.sender));
   if (account.stash < needStash) throw new TxError('not enough stash');
 
-  const w = state.writableActive();
-  (isBid ? w.bids : w.offers)[tx.auction].set(tx.sender, mine[tx.auction]);
-  w.totals[totalKey(tx.type, tx.auction)] += tx.stash;
-  w.locks.set(tx.sender, newLock);
-  state.changed.add(leafName.proposal);
-  state.changed.add(leafName.order(tx.sender));
-  // The books first: stash on offer still counts as stash the account holds.
-  state.setAccount(tx.sender, {
-    hashes: account.hashes - needHashes,
-    stash: account.stash - needStash,
-    nonce: account.nonce + 1,
-  });
+  return () => {
+    const w = state.writableActive();
+    (isBid ? w.bids : w.offers)[tx.auction].set(tx.sender, mine[tx.auction]);
+    w.totals[totalKey(tx.type, tx.auction)] += tx.stash;
+    w.locks.set(tx.sender, newLock);
+    state.changed.add(leafName.proposal);
+    state.changed.add(leafName.order(tx.sender));
+    // The books first: stash on offer still counts as stash the account holds.
+    state.setAccount(tx.sender, {
+      hashes: account.hashes - needHashes,
+      stash: account.stash - needStash,
+      nonce: account.nonce + 1,
+    });
+  };
 }
 
 /**
@@ -791,9 +813,13 @@ function applyOrder(state, tx, account) {
  * the transaction is not valid at this point. Its fee is split between the miner and the
  * buyback (see feeSplit). Returns the miner's part; the rest has gone to the buyback.
  * ctx = { height, params, chainId, reward } where reward is the block's reward
+ *
+ * The signature is checked last. Checking it is by far the most work a transaction asks
+ * of a node, and every other check costs next to nothing: a transaction that fails one of
+ * those is turned down before any of that work is done, so sending them by the thousand
+ * costs a node nothing to speak of.
  */
 export function applyTx(state, tx, ctx) {
-  if (!verifyTx(tx, ctx.chainId)) throw new TxError('bad signature');
   const record = state.accounts.get(tx.sender);
   if (!record) throw new TxError('the sending address holds nothing, so there is no account to send from');
   if (tx.born !== record.born) {
@@ -804,12 +830,16 @@ export function applyTx(state, tx, ctx) {
   const perByte = feePerByte(state, ctx.reward, ctx.params);
   const floor = perByte * BigInt(tx.size);
   if (tx.fee < floor) throw new TxError(`fee is below the minimum of ${exa(floor)} EH for a transaction of ${tx.size} bytes, at ${exa(perByte)} EH a byte`);
-  if (tx.type === 'transfer') applyTransfer(state, tx, account);
-  else if (tx.type === 'buyback') applyBuyback(state, tx, account);
-  else if (tx.type === 'propose') applyPropose(state, tx, account, ctx);
-  else if (tx.type === 'back') applyBack(state, tx, account);
-  else if (tx.type === 'bid' || tx.type === 'offer') applyOrder(state, tx, account);
+  let change; // what the transaction does, once every check of its kind has passed
+  if (tx.type === 'transfer') change = checkTransfer(state, tx, account);
+  else if (tx.type === 'buyback') change = checkBuyback(state, tx, account);
+  else if (tx.type === 'propose') change = checkPropose(state, tx, account, ctx);
+  else if (tx.type === 'back') change = checkBack(state, tx, account);
+  else if (tx.type === 'bid' || tx.type === 'offer') change = checkOrder(state, tx, account);
   else throw new TxError('unknown transaction type');
+  // Nothing has been changed so far, and nothing is unless the sender signed this.
+  if (!verifyTx(tx, ctx.chainId)) throw new TxError('bad signature', 'bad-signature');
+  change();
   const toMiner = minersPart(state, tx.fee, ctx.params);
   if (tx.fee > toMiner) {
     state.buyback += tx.fee - toMiner;

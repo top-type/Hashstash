@@ -452,8 +452,8 @@ test('a peer that asks and does not read what it is sent is let go', async () =>
     socket.pause(); // it never reads
     socket.write(frame(MESSAGE.HELLO, Buffer.from(JSON.stringify({ v: 2, chain: toHex(a.chainId), nonce: 'aa00aa00aa00aa00', height: 0, work: '0' }))));
     await until(() => netA.peers().length === 1, 'the handshake');
-    // Each question is 43 bytes and its answer 40 headers, 3,200 bytes.
-    const ask = frame(MESSAGE.GETHEADERS, Buffer.concat([Buffer.from([1, 0]), a.genesis.hash]));
+    // Each question names the 40 blocks, and its answer is all of them.
+    const ask = frame(MESSAGE.GETBLOCKS, Buffer.concat([Buffer.from([40, 0]), ...a.index.slice(1).map((entry) => entry.hash)]));
     for (let i = 0; i < 2000 && !closed; i++) {
       socket.write(ask);
       if (i % 100 === 99) await sleep(5);
@@ -465,6 +465,122 @@ test('a peer that asks and does not read what it is sent is let go', async () =>
     const b = newChain();
     await start(b, { peers: [at(netA)] });
     await until(() => b.tip.height === 40, 'an ordinary node to catch up');
+  });
+});
+
+test('headers are asked for one question at a time: a peer that asks again before its answer has gone out is let go', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    for (let i = 0; i < 120; i++) mine(a, 'alice');
+    const netA = await start(a, { headersPerMessage: 50 });
+    const ask = (from) => Buffer.concat([Buffer.from([1, 0]), from]);
+    const answers = (peer) => peer.frames.filter((f) => f.type === MESSAGE.HEADERS).map((f) => f.payload);
+
+    // Asking, waiting for the answer and asking again goes on for as long as a peer likes:
+    // along the chain as a node does that is catching up, and the same question over and over.
+    const patient = rawPeer(netA.port, a);
+    patient.hello();
+    await until(() => netA.peers().length === 1, 'the handshake');
+    let from = a.genesis.hash;
+    for (let round = 1; round <= 60; round++) {
+      patient.send(MESSAGE.GETHEADERS, ask(from));
+      await until(() => answers(patient).length === round || patient.closed, `answer ${round}`);
+      assert.equal(patient.closed, false, `question ${round}`);
+      const answer = answers(patient)[round - 1];
+      assert.equal(answer.readUInt16LE(0), round === 3 ? 20 : 50, `answer ${round}`);
+      assert.equal(answer.length, 2 + 80 * answer.readUInt16LE(0));
+      // The first three follow the chain to its end; after that it is the first question again.
+      from = round < 3 ? hashHeader(answer.subarray(answer.length - 80)) : a.genesis.hash;
+    }
+    assert.equal(toHex(Buffer.concat(answers(patient).slice(0, 3).map((answer) => answer.subarray(2)))), toHex(a.headers.subarray(80, 80 * 121)));
+
+    // Two questions at once: the second is there before the answer to the first can have gone out.
+    const hasty = rawPeer(netA.port, a);
+    hasty.hello();
+    await until(() => netA.peers().length === 2, 'the handshake');
+    const question = frame(MESSAGE.GETHEADERS, ask(a.genesis.hash));
+    hasty.socket.write(Buffer.concat([question, question]));
+    await until(() => hasty.closed, 'the peer that does not wait to be let go');
+    assert.ok(netA.logs.some((line) => /asked for headers again before its last answer had gone out/.test(line)));
+    assert.ok(answers(hasty).length <= 1);
+    // The one that waits is not touched by it, and neither is a node that catches up in the ordinary way.
+    patient.send(MESSAGE.GETHEADERS, ask(a.genesis.hash));
+    await until(() => answers(patient).length === 61 || patient.closed, 'one more answer');
+    assert.equal(patient.closed, false);
+    patient.socket.destroy();
+    const b = newChain();
+    await start(b, { peers: [at(netA)] });
+    await until(() => b.tip.height === 120, 'an ordinary node to catch up, fifty headers at a time');
+  });
+});
+
+test('a peer that sends a transaction no node would pass on is disconnected; one that is only out of order here is not', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    for (let i = 0; i < 3; i++) mine(a, 'alice');
+    const netA = await start(a);
+    const account = a.state.account(id('alice'));
+    const pay = { type: 'transfer', to: id('bob'), amount: 5n, fee: 2n, born: account.born };
+    const signed = (fields, chainId = a.chainId) => signTx({ ...pay, ...fields }, key('alice'), chainId);
+    const forged = (raw) => {
+      const out = Buffer.from(raw);
+      out[out.length - 1] ^= 1; // the last byte of the signature
+      return out;
+    };
+    let peers = 0;
+    const join = async () => {
+      const peer = rawPeer(netA.port, a);
+      peer.hello();
+      peers += 1;
+      await until(() => netA.peers().length === peers, 'the handshake');
+      return peer;
+    };
+    const dropped = async (peer, reason) => {
+      await until(() => peer.closed, `the peer to be let go: ${reason}`);
+      peers -= 1;
+      await until(() => netA.peers().length === peers, 'the node to have let it go');
+      assert.ok(netA.logs.some((line) => line.includes(reason)), reason);
+    };
+
+    // What a node doing its work can send: a transaction, the same one again, one for a
+    // later turn, one from an address that holds nothing. And a forged one that is out of
+    // order besides: its signature is not looked at, so nothing tells it from the others.
+    const honest = await join();
+    const first = signed({ nonce: account.nonce });
+    honest.send(MESSAGE.TX, first);
+    await until(() => a.mempool.length === 1, 'the transaction to be taken');
+    honest.send(MESSAGE.TX, first);
+    honest.send(MESSAGE.TX, signed({ nonce: account.nonce + 5 }));
+    honest.send(MESSAGE.TX, signTx({ ...pay, nonce: 0, born: 0 }, key('nobody'), a.chainId));
+    honest.send(MESSAGE.TX, forged(signed({ nonce: account.nonce + 5 })));
+    honest.send(MESSAGE.PING, Buffer.alloc(8, 7));
+    await until(() => honest.frames.some((f) => f.type === MESSAGE.PONG), 'all of it to have been read');
+    assert.equal(honest.closed, false);
+    assert.equal(a.mempool.length, 1);
+
+    // Bytes that are no transaction.
+    let peer = await join();
+    peer.send(MESSAGE.TX, Buffer.from('this is not a transaction'));
+    await dropped(peer, 'sent a transaction that cannot be read');
+    peer = await join();
+    peer.send(MESSAGE.TX, first.subarray(0, first.length - 1));
+    await dropped(peer, 'sent a transaction that cannot be read');
+    // One that is in order but for its signature, and one signed for another chain.
+    const next = signed({ nonce: account.nonce + 1 });
+    peer = await join();
+    peer.send(MESSAGE.TX, forged(next));
+    await dropped(peer, 'sent a transaction with a bad signature');
+    peer = await join();
+    peer.send(MESSAGE.TX, signed({ nonce: account.nonce + 1 }, sha256(Buffer.from('another chain'))));
+    await dropped(peer, 'sent a transaction with a bad signature');
+    assert.equal(a.mempool.length, 1);
+    assert.equal(netA.logs.filter((line) => /sent a transaction/.test(line)).length, 4);
+
+    // The peer that sent nothing of the kind is still there, and what it sends is still taken.
+    assert.equal(honest.closed, false);
+    honest.send(MESSAGE.TX, next);
+    await until(() => a.mempool.length === 2, 'the next transaction to be taken');
+    honest.socket.destroy();
   });
 });
 
@@ -567,5 +683,101 @@ test('one address gets a share of the places for callers, and a stranger repeati
     other.destroy();
     for (const peer of extra) peer.socket.destroy();
     same.socket.destroy();
+  });
+});
+
+test('when every place for callers is taken a new caller is let in, and the one that has been of least use makes way', async () => {
+  await withNetworks(async (start) => {
+    const a = newChain();
+    for (let i = 0; i < 3; i++) mine(a, 'alice');
+    const netA = await start(a, { maxInbound: 8 }); // two places for any one address
+    const callers = [];
+    /** A caller from `address` that says hello and nothing after it. */
+    const idle = (address) => {
+      const socket = net.connect({ port: netA.port, host: '127.0.0.1', localAddress: address });
+      const caller = { socket, address, closed: false };
+      socket.on('error', () => {});
+      socket.on('data', () => {}); // read, so that the end of the connection is noticed
+      socket.on('close', () => (caller.closed = true));
+      socket.write(frame(MESSAGE.HELLO, Buffer.from(JSON.stringify({ v: 2, chain: toHex(a.chainId), nonce: toHex(sha256(Buffer.from(`${address}/${callers.length}`))).slice(0, 16), height: 0, work: '0' }))));
+      callers.push(caller);
+      return caller;
+    };
+    const there = () => callers.filter((caller) => !caller.closed);
+    const settled = (count) => until(() => netA.peers().length === count && netA.places.holders.size === count, `${count} callers to hold a place`);
+
+    // Four addresses take every place, a quarter each.
+    const crowd = ['127.0.0.2', '127.0.0.3', '127.0.0.4', '127.0.0.5'];
+    for (const address of crowd) {
+      idle(address);
+      await settled(callers.length);
+      idle(address);
+      await settled(callers.length);
+    }
+    assert.equal(netA.places.holders.size, 8);
+    const over = idle('127.0.0.2'); // its share is two
+    await until(() => over.closed, 'the caller over its address\'s share to be turned away');
+
+    // A node calls. It is let in, the idle caller that has been there longest makes way,
+    // and the node catches up.
+    const b = newChain();
+    const netB = await start(b, { peers: [at(netA)] });
+    await until(() => b.tip.height === 3, 'the node that called to catch up');
+    await until(() => there().length === 7, 'one idle caller to have made way');
+    assert.equal(callers[0].closed, true);
+    assert.ok(netA.logs.some((line) => /made way for a new caller/.test(line)));
+    await settled(8);
+
+    // The four call again, each as soon as it has a place free. Every such call costs one
+    // of their own its place: their addresses hold two, the node's holds one.
+    for (let round = 0; round < 12; round++) {
+      const short = crowd.find((address) => there().filter((caller) => caller.address === address).length < 2);
+      const before = new Set(there());
+      idle(short);
+      await until(() => there().length === 7 && [...before].some((caller) => caller.closed), `call ${round} to push one of their own out`);
+      await settled(8);
+      assert.equal(netB.peers().length, 1, `call ${round}`);
+    }
+    mine(a, 'alice');
+    await until(() => b.tip.height === 4, 'the node to go on getting blocks');
+
+    // A second node calls, from an address of its own, and sends a block this one did not
+    // have. Then callers come from addresses that hold nothing yet, one after another.
+    // The idle ones go first. After them goes the first node, which has sent nothing
+    // new. The second, which has, stays.
+    const c = newChain();
+    for (let h = 1; h <= 4; h++) c.receive(a.rawBlock(h));
+    const netC = new PeerNetwork({ chain: c, port: 0, tickMs: 100, requestMs: 400, retryMs: 50, handshakeMs: 2000 });
+    netC.dial = function dialFrom(target) {
+      // As dial does, from another address of this machine.
+      if (!this.running || target.peer) return;
+      target.peer = this.setup(net.connect({ host: target.host, port: target.port, localAddress: '127.0.0.9' }), target);
+    };
+    await netC.listen();
+    try {
+      netC.connect(at(netA));
+      await until(() => netC.peers().length === 1, 'the second node to connect');
+      mine(c, 'carol');
+      await until(() => a.tip.height === 5, 'its block to arrive');
+      const useful = [...netA.places.holders].filter((place) => place.used !== 0);
+      assert.deepEqual(useful.map((place) => place.address), ['127.0.0.9']);
+      let fresh = 20;
+      for (let round = 0; round < 12 && netB.peers().length === 1; round++) {
+        idle(`127.0.0.${fresh++}`);
+        await sleep(60);
+      }
+      await until(() => netB.logs.some((line) => /disconnected/.test(line)), 'the node that sent nothing new to make way in its turn');
+      for (let round = 0; round < 12; round++) {
+        idle(`127.0.0.${fresh++}`);
+        await sleep(30);
+      }
+      assert.equal(netC.peers().length, 1);
+      assert.ok(netA.places.holders.has(useful[0]));
+      mine(a, 'alice');
+      await until(() => c.tip.height === 6, 'the node that was of use to go on getting blocks');
+    } finally {
+      await netC.close();
+      for (const caller of callers) caller.socket.destroy();
+    }
   });
 });

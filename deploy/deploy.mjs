@@ -6,6 +6,7 @@
 //                                                create the server: a paid Vultr instance
 //   node deploy/deploy.mjs push                  copy the project to the server and (re)start it
 //   node deploy/deploy.mjs site                  copy only the site (web/); the node keeps running
+//   node deploy/deploy.mjs https                 get the site a certificate for the server's address: https from then on
 //   node deploy/deploy.mjs open                 let miners (3333) and other nodes (8443) in: the chain can start
 //   node deploy/deploy.mjs close                 shut them out again
 //   node deploy/deploy.mjs status                is it running, and what block is it on
@@ -14,7 +15,7 @@
 //
 // The Vultr key is read from vultr.txt (VULTR_API_KEY=...) or the environment and is never
 // copied to the server. Neither are wallets, chain data or the other key files: only src,
-// web, deploy, package.json and README.md go up.
+// web, package.json, README.md and the files in deploy that the server uses go up.
 //
 // Logging in to the server uses its own SSH key, ~/.ssh/hashstash_ed25519, made by
 // `create` if it is not there. deploy/server.json remembers which server it is.
@@ -28,7 +29,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_FILE = path.join(ROOT, 'deploy', 'server.json');
 const KEY_FILE = path.join(os.homedir(), '.ssh', 'hashstash_ed25519');
 const DEFAULTS = { plan: 'vhp-2c-4gb-amd', region: 'ewr', os: 2284 }; // 2 vCPU / 4 GB / NVMe, New Jersey, Ubuntu 24.04
-const UPLOAD = ['src', 'web', 'deploy/install.sh', 'deploy/hashstash.service', 'deploy/nginx.conf', 'package.json', 'README.md'];
+const SERVER_FILES = ['install.sh', 'https.sh', 'hashstash.service', 'nginx.conf', 'nginx-https.conf', 'nginx-site.conf'].map((name) => `deploy/${name}`);
+const UPLOAD = ['src', 'web', ...SERVER_FILES, 'package.json', 'README.md'];
+const CERTIFICATE = '/etc/letsencrypt/live/hashstash/fullchain.pem'; // on the server, once `https` has got the site one
 
 const [command, ...rest] = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -91,6 +94,9 @@ async function waitForSsh(ip) {
   throw new Error('the server never accepted an SSH login');
 }
 
+/** The site's address: https if the server has a certificate, plain http if not. */
+const siteAt = async (ip) => `${(await ssh(ip, `test -e ${CERTIFICATE}`, { quiet: true })) === 0 ? 'https' : 'http'}://${ip}/`;
+
 const commands = {
   async plans() {
     const { plans } = await vultr('/plans?per_page=500', { auth: false });
@@ -138,11 +144,11 @@ const commands = {
     for (const entry of UPLOAD) if (!fs.existsSync(path.join(ROOT, entry))) throw new Error(`missing ${entry}`);
     const tar = spawn('tar', ['-czf', '-', ...UPLOAD], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
     // Replace the code, keep everything else (the chain's data is not under /opt at all).
-    const unpack = 'set -e; mkdir -p /opt/hashstash; rm -rf /opt/hashstash/src /opt/hashstash/web /opt/hashstash/deploy; tar -xzf - -C /opt/hashstash; sed -i "s/\\r$//" /opt/hashstash/deploy/install.sh /opt/hashstash/deploy/hashstash.service /opt/hashstash/deploy/nginx.conf';
+    const unpack = `set -e; mkdir -p /opt/hashstash; rm -rf /opt/hashstash/src /opt/hashstash/web /opt/hashstash/deploy; tar -xzf - -C /opt/hashstash; sed -i "s/\\r$//" ${SERVER_FILES.map((file) => `/opt/hashstash/${file}`).join(' ')}`;
     if ((await ssh(ip, unpack, { input: tar.stdout })) !== 0) throw new Error('copying the project to the server failed');
     console.log('project copied; installing');
     if ((await ssh(ip, 'bash /opt/hashstash/deploy/install.sh')) !== 0) throw new Error('the install script failed on the server');
-    console.log(`\nsite:    http://${ip}/\nMiners and other nodes are let in by: node deploy/deploy.mjs open`);
+    console.log(`\nsite:    ${await siteAt(ip)}\nMiners and other nodes are let in by: node deploy/deploy.mjs open`);
   },
 
   /**
@@ -160,7 +166,18 @@ const commands = {
       // A run that stopped between the two moves left no web folder: the next one still goes through.
       'if [ -d web ]; then mv web web.old; fi; mv web.new/web web; rm -rf web.new web.old';
     if ((await ssh(ip, unpack, { input: tar.stdout })) !== 0) throw new Error('copying the site to the server failed');
-    console.log(`site published: http://${ip}/`);
+    console.log(`site published: ${await siteAt(ip)}`);
+  },
+
+  /**
+   * Gets the site a certificate for the server's address, from Let's Encrypt, and has nginx
+   * serve the site over https with it. This accepts Let's Encrypt's subscriber agreement
+   * and opens an account with them that has no email address (deploy/https.sh says all of
+   * it). The node is not touched. Once is enough: the server renews the certificate itself.
+   */
+  async https() {
+    const { ip } = server();
+    if ((await ssh(ip, `bash /opt/hashstash/deploy/https.sh ${ip}`)) !== 0) throw new Error('the site did not get its certificate: see above');
   },
 
   /** Lets miners and other nodes in. From this moment anyone can mine on the server's chain. */
@@ -178,7 +195,8 @@ const commands = {
 
   async status() {
     const { ip } = server();
-    await ssh(ip, 'systemctl is-active hashstash nginx; ufw status | grep -E "3333|8443" || echo "miners and nodes: shut out (not opened yet)"; echo; curl -s -m 5 http://127.0.0.1:8442/status | head -c 1200; echo; echo; curl -s -m 5 http://127.0.0.1:8442/miners');
+    const certificate = `if [ -e ${CERTIFICATE} ]; then echo "certificate good until $(openssl x509 -enddate -noout -in ${CERTIFICATE} | cut -d= -f2)"; else echo "no certificate: the site is on plain http"; fi`;
+    await ssh(ip, `systemctl is-active hashstash nginx; ${certificate}; ufw status | grep -E "3333|8443" || echo "miners and nodes: shut out (not opened yet)"; echo; curl -s -m 5 http://127.0.0.1:8442/status | head -c 1200; echo; echo; curl -s -m 5 http://127.0.0.1:8442/miners`);
   },
 
   async logs() {
@@ -195,7 +213,7 @@ const commands = {
 };
 
 if (!commands[command]) {
-  console.log('usage: node deploy/deploy.mjs plans | create [--plan P] [--region R] | push | site | open | close | status | logs [N] | run "<command>"');
+  console.log('usage: node deploy/deploy.mjs plans | create [--plan P] [--region R] | push | site | https | open | close | status | logs [N] | run "<command>"');
   process.exit(command ? 1 : 0);
 }
 try {

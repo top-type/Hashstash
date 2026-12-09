@@ -10,7 +10,7 @@ import { encodeAddress as webAddress, keyFromSeed as webKey } from '../web/lib/h
 import { keyFromSeed, seedFromPassphrase, encodeAddress, SEED_BYTES } from '../src/keys.js';
 import { signTx, decodeTx, verifyTx } from '../src/tx.js';
 import { sha256, toHex } from '../src/util.js';
-import { buildCold } from '../scripts/build-cold.js';
+import { buildCold, STATED_HASH } from '../scripts/build-cold.js';
 import { eh } from '../test-support/amounts.js';
 
 const CHAIN_RAW = sha256(Buffer.from('a chain'));
@@ -460,4 +460,15 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   element('request').listeners.input();
   assert.equal(element('sign').disabled, true);
   assert.match(element('review').children.at(-1).textContent, /another address/);
+});
+
+test('the README states the SHA-256 of web/cold.html, byte for byte as it is kept, and the cold wallet says where to find it', () => {
+  const kept = fs.readFileSync(fileURLToPath(new URL('../web/cold.html', import.meta.url)));
+  const readme = fs.readFileSync(fileURLToPath(new URL('../README.md', import.meta.url)), 'utf8');
+  const stated = STATED_HASH.exec(readme);
+  assert.ok(stated, 'README.md no longer states the SHA-256 of the cold wallet');
+  assert.equal(stated[2], createHash('sha256').update(kept).digest('hex'), 'README.md states another SHA-256 than web/cold.html has: run node scripts/build-cold.js');
+  // A checkout that changed the file's line endings would change its hash.
+  assert.equal(kept.includes(13), false);
+  assert.match(kept.toString('utf8'), /its SHA-256 is in the README there. Compare it with this file's before you type a passphrase./);
 });

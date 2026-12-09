@@ -23,6 +23,7 @@ import { coinbaseBranch, rootFromBranch } from './merkle.js';
 import { serializeBlock } from './block.js';
 import { decodeAddress } from './keys.js';
 import { BlockError } from './chain.js';
+import { Places, addressOf } from './places.js';
 
 const MAX_LINE = 16 * 1024; // longest message accepted from a miner
 const MAX_JOBS = 256; // jobs remembered per connection for the current block
@@ -66,7 +67,8 @@ export class StratumServer extends EventEmitter {
    *                   rig by its shares and ask pools for one every 10 to 60 seconds.
    * refreshSeconds    how often jobs are re-sent with a fresh timestamp
    * txRefreshMs       delay before new transactions are pushed to miners in a new job
-   * maxConnections    connections accepted at once
+   * maxConnections    places for miners. Who gets one, and who gives one up when they are
+   *                   all taken, is in places.js: the same as for the nodes that call this one.
    * log               function receiving one-line log messages
    */
   constructor({
@@ -96,13 +98,13 @@ export class StratumServer extends EventEmitter {
     this.tag = Buffer.from(chain.params.coinbaseTag);
     if (this.tag.length > 24) throw new Error('coinbaseTag must be at most 24 bytes');
     this.clients = new Set();
+    this.places = new Places(maxConnections);
     this.nextExtranonce = randomBytes(4).readUInt32BE();
     this.template = null;
     this.stats = { shares: 0, rejected: 0, blocks: 0 };
     this.txTimer = null;
     this.tickTimer = null;
     this.server = net.createServer((socket) => this.onConnection(socket));
-    this.server.maxConnections = maxConnections;
     this.onBlock = () => this.guard(() => this.refresh(true));
     this.onTx = () => {
       // Batch bursts of transactions into one job update.
@@ -234,12 +236,21 @@ export class StratumServer extends EventEmitter {
   // Connections
 
   onConnection(socket) {
+    const got = this.places.enter(addressOf(socket));
+    if (got === null) {
+      socket.destroy(); // its address holds its share of the places already
+      return;
+    }
+    // Every place was taken: the miner that has been of least use makes way, one that has
+    // sent no share before any that has.
+    if (got.leaves !== null) got.leaves.who.socket.destroy();
     const extranonce1 = Buffer.alloc(this.en1Size);
     extranonce1.writeUIntBE(this.nextExtranonce % 2 ** (8 * Math.min(this.en1Size, 6)), 0, Math.min(this.en1Size, 6));
     this.nextExtranonce = (this.nextExtranonce + 1) >>> 0;
     const now = Date.now();
     const c = {
       socket,
+      place: got.place, // its place among the miners connected (see places.js)
       remote: `${socket.remoteAddress}:${socket.remotePort}`,
       buffer: '',
       subscribed: false,
@@ -267,6 +278,7 @@ export class StratumServer extends EventEmitter {
       blocks: 0,
       hashes: 0n, // expected hashes behind all accepted shares
     };
+    got.place.who = c;
     this.clients.add(c);
     socket.setEncoding('utf8');
     socket.setNoDelay(true);
@@ -274,6 +286,7 @@ export class StratumServer extends EventEmitter {
     socket.on('error', () => {});
     socket.on('close', () => {
       this.clients.delete(c);
+      this.places.leave(c.place);
       if (c.ready) this.log(`miner ${c.address}${c.worker ? `.${c.worker}` : ''} disconnected (${c.remote})`);
     });
   }
@@ -483,6 +496,7 @@ export class StratumServer extends EventEmitter {
 
     const shareWork = work(job.target);
     c.shares += 1;
+    this.places.used(c.place); // a share: what counts when every place is taken and one is wanted
     c.hashes += shareWork;
     c.windowShares += 1;
     c.windowWork += Number(shareWork);

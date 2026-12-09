@@ -113,7 +113,9 @@ const LINK_ZEROS = '0'.repeat(2 * LINK_ZERO_BYTES);
  *   offset   where the block is in the block file, once it is stored
  *   raw      the block itself, when there is no block file
  *   body     the block, held in memory until the block before it has been checked
- *   header   its 80 bytes, until the block is stored: after that they are read from it
+ *   header   its 80 bytes, until the block is stored: after that they are read from it.
+ *            (The headers of the blocks on the active chain are kept besides, all in one
+ *            piece of memory and not one by one here: see Chain.headers.)
  *   did      what the block credited and charged, until that is written down (see Chain.record)
  *   decided  the numbers of the proposals it closed, while it is on the active chain
  *   logAt, logLength   where its line is in outcomes.log, once it has one
@@ -269,6 +271,11 @@ export class Chain extends EventEmitter {
     this.entries = new Known(); // every known block, by hash
     this.entries.add(this.genesis);
     this.index = [this.genesis]; // the active chain, by height
+    // The headers of the active chain end to end in one piece of memory, 80 bytes a block:
+    // the header of the block at height h starts at byte 80 × h. A node that is catching up
+    // asks for runs of them, as often as it likes, and an answer is a cut of this piece:
+    // nothing is read from disk for it (see extend and headersAfter).
+    this.headers = ownCopy(g.headerBytes); // room for the genesis block's to begin with, and for twice as many whenever it is full
     this.tip = this.genesis; // the last block of the active chain
     this.bestHeader = this.genesis; // the known header with the most work behind it, checked or not
     this.state = new State(); // the ledger after the tip
@@ -281,6 +288,8 @@ export class Chain extends EventEmitter {
     this.recentClosed = []; // the newest of them, kept whole (see archive)
     this.forgotten = 0; // proposals the chain has closed that are too old to be remembered here
     this.mempool = []; // { raw, tx, idHex } in arrival order
+    this.mempoolIds = new Set(); // their ids, and
+    this.mempoolBytes = 0; // their bytes all together: kept, so that neither is counted afresh for every transaction that comes
     this.pending = null; // state with the mempool applied
     this.fd = null;
     this.fileEnd = 0;
@@ -404,7 +413,7 @@ export class Chain extends EventEmitter {
         const below = branch[i];
         // One line at a time: a line holds whole proposals, and only the newest of them are kept (see archive).
         const did = this.outcomeLog.read(below.logged);
-        this.index.push(below);
+        this.extend(below);
         // What it credited and charged stays on its line (see blockSummary).
         below.decided = did.resolved.length > 0 ? did.resolved.map((record) => record.id) : NONE;
         for (const record of did.resolved) this.archive(record);
@@ -1170,7 +1179,7 @@ export class Chain extends EventEmitter {
     let written = false;
     for (const step of steps ?? this.walk(fork, path, null)) {
       const { entry, outcome } = step;
-      this.index.push(entry);
+      this.extend(entry);
       // Written down already unless the block came from disk without it (the line was lost, or the file is new).
       if (entry.logAt === null) {
         entry.did = summaryOf(step);
@@ -1242,7 +1251,28 @@ export class Chain extends EventEmitter {
     return out;
   }
 
-  /** Headers of the active chain after the first hash of `locator` that is on it. */
+  /**
+   * Puts a block at the end of the active chain, and its header at the end of the piece
+   * the chain's headers are kept in. (A switch of branches cuts the chain back first; what
+   * is left in the piece beyond the chain's end is written over as the chain grows again.)
+   */
+  extend(entry) {
+    const at = 80 * this.index.length;
+    if (at + 80 > this.headers.length) {
+      const larger = Buffer.allocUnsafeSlow(2 * this.headers.length); // room for as many again
+      this.headers.copy(larger, 0, 0, at);
+      this.headers = larger;
+    }
+    this.headerOf(entry).copy(this.headers, at); // not on the chain yet: from where it has been kept so far
+    this.index.push(entry);
+  }
+
+  /**
+   * Headers of the active chain after the first hash of `locator` that is on it, `limit`
+   * of them at most, end to end: 80 bytes each. They are a cut of the piece the chain's
+   * headers are kept in, and that piece changes when the chain does. Whoever wants them
+   * for longer than that copies them.
+   */
   headersAfter(locator, limit) {
     let start = 0;
     for (const hash of locator) {
@@ -1252,7 +1282,7 @@ export class Chain extends EventEmitter {
         break;
       }
     }
-    return this.index.slice(start + 1, start + 1 + limit).map((entry) => this.headerOf(entry));
+    return this.headers.subarray(80 * (start + 1), 80 * Math.min(start + 1 + limit, this.index.length));
   }
 
   /** Where on the active chain the block with this hash (64 characters of text) is; undefined when it is not on it. */
@@ -1261,8 +1291,13 @@ export class Chain extends EventEmitter {
     return entry !== undefined && this.index[entry.height] === entry ? entry.height : undefined;
   }
 
-  /** The 80 bytes of a block's header: from memory until the block is stored, from the block after that. */
+  /**
+   * The 80 bytes of a block's header. Of a block on the active chain they are a copy from
+   * the piece the chain's headers are kept in. Of any other they come from memory until
+   * the block is stored, and from the block after that.
+   */
   headerOf(entry) {
+    if (this.index[entry.height] === entry) return ownCopy(this.headers.subarray(80 * entry.height, 80 * entry.height + 80));
     if (entry.header !== null) return entry.header;
     if (entry.raw !== null) return entry.raw.subarray(0, 80);
     const out = Buffer.allocUnsafeSlow(80); // filled in the next line
@@ -1468,6 +1503,8 @@ export class Chain extends EventEmitter {
       }
     }
     this.mempool = kept;
+    this.mempoolIds = new Set(kept.map((entry) => entry.idHex));
+    this.mempoolBytes = bytes;
     this.pending = scratch;
   }
 
@@ -1480,15 +1517,18 @@ export class Chain extends EventEmitter {
     try {
       tx = decodeTx(raw);
     } catch (e) {
-      throw new TxError(`malformed transaction: ${e.message}`);
+      throw new TxError(`malformed transaction: ${e.message}`, 'malformed');
     }
+    // What follows costs the same however many transactions are waiting, up to the
+    // signature, which applyTx checks last: a transaction turned down for anything else
+    // has cost this node next to nothing.
     const idHex = toHex(tx.id);
-    if (this.mempool.some((entry) => entry.idHex === idHex)) throw new TxError('transaction is already waiting');
+    if (this.mempoolIds.has(idHex)) throw new TxError('transaction is already waiting');
     if (this.mempool.length >= MAX_MEMPOOL) throw new TxError('the node has too many waiting transactions');
     // One that no block has room for would wait for ever.
     const longest = this.longestTx();
     if (tx.size > longest) throw new TxError(`the transaction is ${tx.size} bytes, and a block has room for one of ${longest} at most`);
-    if (this.mempool.reduce((sum, entry) => sum + entry.raw.length, 0) + tx.size > this.waitingRoom()) throw new TxError('the node has too many bytes of waiting transactions');
+    if (this.mempoolBytes + tx.size > this.waitingRoom()) throw new TxError('the node has too many bytes of waiting transactions');
     const pending = this.pendingState();
     // The next block charges rent before it takes transactions. An account that cannot pay
     // that is gone by then, and saying "holds nothing" of an account that shows a balance
@@ -1498,6 +1538,8 @@ export class Chain extends EventEmitter {
     }
     applyTx(pending, tx, this.txContext());
     this.mempool.push({ raw: tx.raw, tx, idHex });
+    this.mempoolIds.add(idHex);
+    this.mempoolBytes += tx.raw.length;
     this.emit('tx', tx, source);
     return idHex;
   }

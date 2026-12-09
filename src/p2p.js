@@ -32,6 +32,7 @@ import { hashHeader } from './pow.js';
 import { BlockError } from './chain.js';
 import { TxError } from './consensus.js';
 import { MAX_BLOCK_BYTES } from './block.js';
+import { Places, addressOf } from './places.js';
 
 const MAGIC = Buffer.from('BHP1');
 const HEAD = 9;
@@ -53,9 +54,6 @@ const MAX_REPLY_BYTES = 8 * 1024 * 1024; // blocks sent in answer to one getbloc
 
 /** Message types, by name. */
 export const MESSAGE = { HELLO, GETHEADERS, HEADERS, GETBLOCKS, BLOCK, TX, PING, PONG, TIP };
-
-/** The address a connection comes from or goes to, written one way (an IPv4 address inside an IPv6 one is the IPv4 address). */
-const hostOf = (socket) => String(socket.remoteAddress ?? '').replace(/^::ffff:/, '');
 
 /** One message as it goes over the wire. */
 export function frame(type, payload) {
@@ -100,8 +98,7 @@ export class PeerNetwork extends EventEmitter {
     host = '127.0.0.1',
     port = 0,
     peers = [],
-    maxInbound = 32,
-    maxInboundPerHost = Math.max(1, Math.floor(maxInbound / 4)), // one address gets a share of the places for callers, not all of them
+    maxInbound = 32, // places for nodes that call this one: who gets one, and who gives one up, is in places.js
     maxQueued = null, // bytes that may wait for one peer to read them; by default one answer and two blocks of the size in force
     log = () => {},
     tickMs = 5000, // how often to look for dead peers and stuck requests
@@ -114,10 +111,11 @@ export class PeerNetwork extends EventEmitter {
     headersPerMessage = MAX_HEADERS,
   }) {
     super();
-    Object.assign(this, { chain, host, port, maxInbound, maxInboundPerHost, maxQueued, log, tickMs, requestMs, pingMs, deadMs, handshakeMs, retryMs, window, headersPerMessage });
+    Object.assign(this, { chain, host, port, maxQueued, log, tickMs, requestMs, pingMs, deadMs, handshakeMs, retryMs, window, headersPerMessage });
     this.nonce = crypto.randomBytes(8).toString('hex'); // tells this node apart from the others, and from itself
     this.targets = peers.map((text) => ({ ...parseAddress(text), peer: null, delay: retryMs, timer: null, twin: null }));
     this.connections = new Set();
+    this.places = new Places(maxInbound);
     this.inflight = new Map(); // block hash -> { peer, at, announced, tried }: bodies asked for and not yet here
     this.announcers = new Map(); // block hash -> the peer that sent its header, so it has the block
     this.deferred = new Set(); // block hashes that came when there was no room to keep them: asked for again in their turn
@@ -194,14 +192,21 @@ export class PeerNetwork extends EventEmitter {
   // Connections
 
   accept(socket) {
-    const inbound = [...this.connections].filter((peer) => peer.inbound);
-    const host = hostOf(socket);
-    const full = inbound.length >= this.maxInbound || inbound.filter((peer) => peer.host === host).length >= this.maxInboundPerHost;
-    if (!this.running || full) {
-      socket.destroy();
+    const got = this.running ? this.places.enter(addressOf(socket)) : null;
+    if (got === null) {
+      socket.destroy(); // its address holds its share of the places already
       return;
     }
-    this.setup(socket, null);
+    // Every place was taken: the caller that has been of least use to this node makes way.
+    if (got.leaves !== null) this.drop(got.leaves.who, 'made way for a new caller');
+    const peer = this.setup(socket, null);
+    peer.place = got.place;
+    got.place.who = peer;
+  }
+
+  /** The peer has sent something this node did not have, and took: that counts when its place is wanted. */
+  useful(peer) {
+    if (peer.place !== null) this.places.used(peer.place);
   }
 
   dial(target) {
@@ -218,7 +223,8 @@ export class PeerNetwork extends EventEmitter {
       inbound,
       target,
       address: inbound ? `${socket.remoteAddress}:${socket.remotePort}` : target.name,
-      host: inbound ? hostOf(socket) : null, // set for a dialled peer once it is connected
+      host: inbound ? addressOf(socket) : null, // set for a dialled peer once it is connected
+      place: null, // its place among the callers, if it called (see accept)
       ready: false,
       closed: false,
       reason: null,
@@ -236,6 +242,7 @@ export class PeerNetwork extends EventEmitter {
       retraced: -1, // height its last answer ended at, if that answer held nothing new (see onHeaders)
       more: false, // it has more headers to give than it has sent so far
       answeredAt: 0, // when it last sent a block it had been asked for
+      answering: false, // headers it asked for are on their way out to it (see onGetHeaders)
       lastHeard: Date.now(),
       lastPing: 0,
       handshake: null,
@@ -251,7 +258,7 @@ export class PeerNetwork extends EventEmitter {
     else {
       socket.once('connect', () =>
         this.guard(peer, () => {
-          peer.host = hostOf(socket);
+          peer.host = addressOf(socket);
           this.sendHello(peer);
         }),
       );
@@ -281,6 +288,7 @@ export class PeerNetwork extends EventEmitter {
     peer.closed = true;
     clearTimeout(peer.handshake);
     this.connections.delete(peer);
+    if (peer.place !== null) this.places.leave(peer.place);
     peer.chunks = [];
     for (const [hex, asked] of this.inflight) if (asked.peer === peer.id) asked.at = 0; // ask someone else at once, and not this one again first
     for (const [hex, id] of this.announcers) if (id === peer.id) this.announcers.delete(hex);
@@ -310,9 +318,10 @@ export class PeerNetwork extends EventEmitter {
   // -------------------------------------------------------------------------
   // Messages
 
-  send(peer, type, payload) {
+  /** `sent`, if given, is called once all of the message has been handed on for the peer to read. */
+  send(peer, type, payload, sent = undefined) {
     if (peer.closed) return;
-    peer.socket.write(frame(type, payload));
+    peer.socket.write(frame(type, payload), sent);
     // What a peer has not read yet waits in this node's memory. A peer that goes on
     // asking and reads nothing is let go before that adds up.
     const most = this.maxQueued ?? MAX_REPLY_BYTES + 2 * this.chain.blockBytes();
@@ -503,12 +512,20 @@ export class PeerNetwork extends EventEmitter {
   onGetHeaders(peer, payload) {
     const locator = decodeHashes(payload);
     if (locator === null) return this.drop(peer, 'sent a malformed request');
+    // One question at a time. A node asks, waits for the answer, and asks again from where
+    // that ended (see askHeaders): it never has two questions out. A question that comes
+    // while the answer to the last one is still on its way out is from no such node, and a
+    // few bytes of question would otherwise each fetch a large answer, one after another.
+    if (peer.answering) return this.drop(peer, 'asked for headers again before its last answer had gone out');
     const theirs = locator.length > 0 ? this.chain.entries.get(toHex(locator[0])) : undefined;
     if (theirs && theirs.work > peer.work) peer.work = theirs.work; // the first hash is the best header it knows
-    const headers = this.chain.headersAfter(locator, this.headersPerMessage);
+    const headers = this.chain.headersAfter(locator, this.headersPerMessage); // a cut of what the chain keeps, copied in the lines that follow
     const count = Buffer.alloc(2);
-    count.writeUInt16LE(headers.length);
-    return this.send(peer, HEADERS, Buffer.concat([count, ...headers]));
+    count.writeUInt16LE(headers.length / 80);
+    peer.answering = true;
+    return this.send(peer, HEADERS, Buffer.concat([count, headers]), () => {
+      peer.answering = false;
+    });
   }
 
   onHeaders(peer, payload) {
@@ -622,6 +639,7 @@ export class PeerNetwork extends EventEmitter {
       if (e.code === 'time-too-new') return undefined;
       return this.drop(peer, `sent an invalid block: ${e.message}`);
     }
+    if (result.status === 'tip' || result.status === 'side') this.useful(peer); // a block this node did not have, checked
     if (result.entry.work > peer.work) {
       peer.work = result.entry.work;
       peer.height = result.entry.height;
@@ -638,9 +656,18 @@ export class PeerNetwork extends EventEmitter {
   onTxMessage(peer, payload) {
     try {
       this.chain.addTx(payload, { source: peer.id });
+      this.useful(peer); // a transaction this node did not have, in order
     } catch (e) {
-      if (!(e instanceof TxError)) throw e; // already waiting here, or not valid on this node's chain
+      if (!(e instanceof TxError)) throw e;
+      // A node passes on what it has taken itself, and it takes nothing that cannot be read
+      // or that its sender did not sign. Whoever sends such a thing is no node doing its work.
+      if (e.code === 'malformed') return this.drop(peer, 'sent a transaction that cannot be read');
+      if (e.code === 'bad-signature') return this.drop(peer, 'sent a transaction with a bad signature');
+      // Anything else an honest peer sends too: one that is already waiting here, or that
+      // is in order on its chain and not on this node's, a block apart.
+      return undefined;
     }
+    return undefined;
   }
 
   // -------------------------------------------------------------------------

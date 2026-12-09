@@ -1767,13 +1767,79 @@ test('invalid transactions are rejected without side effects', () => {
   assert.throws(() => applyTx(w.scratch(), wrongNonce, ctx), /nonce must be 1/);
   const otherChain = decodeTx(signTx({ ...transfer, nonce: 1 }, key, sha256(Buffer.from('other'))));
   assert.throws(() => applyTx(w.scratch(), otherChain, ctx), /bad signature/);
-  const tampered = Buffer.from(wrongNonce.raw);
-  tampered[1 + 57 + 8 + 8 + 11] ^= 1; // inside the fee, after the type, the public key, the nonce and the birth block
+  const tampered = Buffer.from(signTx({ ...transfer, nonce: 1 }, key, w.chainId));
+  tampered[1 + 57 + 8 + 8 + 16 + 3] ^= 1; // inside the address that is paid, after the type, the public key, the nonce, the birth block and the fee
   assert.throws(() => applyTx(w.scratch(), decodeTx(tampered), ctx), /bad signature/);
   // Signed for an account created in some other block than alice's, which was block 1.
   const otherLife = decodeTx(signTx({ ...transfer, nonce: 1, born: 2 }, key, w.chainId));
   assert.throws(() => applyTx(w.scratch(), otherLife, ctx), /created in block 1; this transaction was signed for one created in block 2/);
   applyTx(w.scratch(), decodeTx(signTx({ ...transfer, nonce: 1 }, key, w.chainId)), ctx);
+});
+
+test('the signature is the last thing checked, and a transaction its sender did not sign changes nothing', () => {
+  const w = governed({ minFee: 1n }); // a hash for every byte, so that a fee can be too low
+  const backing = minimumBacking(w.state, REWARD, w.params);
+  w.block([propose(w, { backing })]); // proposal 1: taken up straight away
+  w.block([w.tx('bob', { type: 'propose', raise: 500n, mint: 100n, burn: 500n, payments: [], backing })]); // proposal 2: competing
+  assert.equal(w.state.active.id, 1);
+  assert.equal(w.proposal(2).status, 'competing');
+
+  // The same transaction with a signature that is not its sender's: the last byte of it changed.
+  const forged = (tx) => {
+    const raw = Buffer.from(tx.raw);
+    raw[raw.length - 1] ^= 1;
+    return decodeTx(raw);
+  };
+  const turnedDown = (tx, pattern, code) => {
+    const s = w.scratch();
+    const before = digest(s);
+    assert.throws(() => applyTx(s, tx, w.ctx()), (e) => e instanceof TxError && pattern.test(e.message) && e.code === code, `${tx.type}: ${pattern}`);
+    assert.equal(digest(s), before, 'a transaction that is turned down must not change the state');
+  };
+  const from = (name, fields) => w.signed(name, { nonce: w.account(name).nonce, ...fields });
+  const pay = { type: 'transfer', to: w.id('bob'), amount: 1n };
+
+  // Whatever else is wrong with a transaction is found, and said, before its signature is
+  // looked at: these are turned down for what is wrong with them, forged as they are.
+  const flawed = [
+    [from('dave', pay), /holds nothing/], // no account to send from
+    [from('alice', { ...pay, born: 99 }), /created in block 1; this transaction was signed for one created in block 99/],
+    [from('alice', { ...pay, nonce: w.account('alice').nonce + 5 }), /nonce must be/],
+    [from('alice', { ...pay, fee: 0n }), /fee is below the minimum/],
+    [from('alice', { ...pay, amount: 0n }), /positive/],
+    [from('alice', { ...pay, amount: 10n * REWARD }), /not enough hashes/],
+    [from('alice', { type: 'buyback', amount: 10n * REWARD }), /not enough hashes/],
+    [from('carol', { type: 'propose', raise: 10n, mint: 5n, burn: 9n, payments: [], backing }), /add up/],
+    [from('carol', { type: 'back', proposal: 1, key: w.key(1), amount: 5n }), /not competing/],
+    [from('carol', { type: 'bid', proposal: 2, key: w.key(2), auction: 'mint', stash: 1n }), /not under consideration/],
+    [from('bob', { type: 'offer', proposal: 1, key: w.key(1), auction: 'nonmint', stash: 10n * REWARD }), /not enough stash/],
+  ];
+  for (const [tx, pattern] of flawed) {
+    turnedDown(tx, pattern, 'invalid');
+    turnedDown(forged(tx), pattern, 'invalid');
+  }
+
+  // One of each kind with nothing wrong but the signature: that is what it is turned down
+  // for, nothing has been changed by then, and the same transaction signed by its sender goes through.
+  const inOrder = [
+    from('alice', pay),
+    from('alice', { type: 'buyback', amount: 7n }),
+    from('carol', { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], backing }),
+    from('carol', { type: 'back', proposal: 2, key: w.key(2), amount: 5n }),
+    from('carol', { type: 'bid', proposal: 1, key: w.key(1), auction: 'mint', stash: 3n }),
+    from('bob', { type: 'offer', proposal: 1, key: w.key(1), auction: 'nonmint', stash: 3n }),
+  ];
+  assert.deepEqual(inOrder.map((tx) => tx.type), ['transfer', 'buyback', 'propose', 'back', 'bid', 'offer']);
+  for (const tx of inOrder) {
+    turnedDown(forged(tx), /^bad signature$/, 'bad-signature');
+    const s = w.scratch();
+    const before = digest(s);
+    applyTx(s, tx, w.ctx());
+    assert.notEqual(digest(s), before, tx.type);
+  }
+  // Signed for another chain is not signed for this one.
+  const elsewhere = decodeTx(signTx({ ...pay, fee: w.least(pay), nonce: w.account('alice').nonce, born: w.account('alice').born }, keyFromSeed(seedFromPassphrase('seed:alice')), sha256(Buffer.from('other'))));
+  turnedDown(elsewhere, /^bad signature$/, 'bad-signature');
 });
 
 test('the minimum fee is so many hashes for each byte of a transaction, an amount the block reward does not move, and whatever is paid is split between the miner and the buyback', () => {
@@ -1950,13 +2016,16 @@ test('transactions survive an encode/decode round trip', () => {
   assert.throws(() => decodeTx(huge32), /unexpected end of data/);
 
   // The memo is signed like everything else: changing a byte of it, or its length, breaks the signature.
-  const signed = Buffer.from(samples[9].raw);
+  // (Of a transaction that is in order otherwise: the signature is the last thing looked at.)
+  const next = w.signed('alice', { type: 'buyback', amount: 9n, memo: 'c0ffee', nonce: w.account('alice').nonce });
+  applyTx(w.scratch(), next, w.ctx());
+  const signed = Buffer.from(next.raw);
   signed[lengthAt + 2] ^= 1;
   const altered = decodeTx(signed);
   assert.equal(altered.memo, 'c0feee'); // it still reads as a transaction with a memo
   assert.throws(() => applyTx(w.scratch(), altered, w.ctx()), /bad signature/);
   // Cutting the memo out and putting the old signature behind what is left does not pass either.
-  const cut = decodeTx(Buffer.concat([samples[9].raw.subarray(0, lengthAt), Buffer.from([0]), samples[9].raw.subarray(lengthAt + 4)]));
+  const cut = decodeTx(Buffer.concat([next.raw.subarray(0, lengthAt), Buffer.from([0]), next.raw.subarray(lengthAt + 4)]));
   assert.equal(cut.memo, null);
   assert.throws(() => applyTx(w.scratch(), cut, w.ctx()), /bad signature/);
 });

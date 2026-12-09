@@ -1,0 +1,2 @@
+# The cold wallet is compared by its SHA-256, byte for byte: no checkout may change its line endings.
+web/cold.html -text

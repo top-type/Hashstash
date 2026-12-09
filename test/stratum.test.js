@@ -626,3 +626,88 @@ test('when another branch overtakes the chain, miners are told to drop their wor
     await server.close();
   }
 });
+
+test('miners get places as nodes do: one address a quarter at most, and with all of them taken the one that has sent no share makes way', async () => {
+  const chain = new Chain({ params: MEDIUM });
+  const server = new StratumServer({ chain, maxConnections: 8, startDifficulty: LOW_SHARE_DIFFICULTY, minDifficulty: 1e-12, shareSeconds: 1e9 }); // two places for any one address
+  const port = await server.listen();
+  const callers = [];
+  /** A connection from `address` that says nothing. */
+  const idle = (address) => {
+    const socket = net.connect({ port, host: '127.0.0.1', localAddress: address });
+    const caller = { socket, address, closed: false };
+    socket.on('error', () => {});
+    socket.on('data', () => {}); // read, so that the end of the connection is noticed
+    socket.on('close', () => (caller.closed = true));
+    callers.push(caller);
+    return caller;
+  };
+  const there = () => callers.filter((caller) => !caller.closed);
+  const settled = (count) => until(() => server.places.holders.size === count && server.clients.size === count, 5000, `${count} connections to hold a place`);
+  const miner = rawClient(port);
+  try {
+    // The miner connects while there is room, like anyone.
+    await settled(1);
+    // One address gets two of the eight places, with room or without.
+    idle('127.0.0.2');
+    idle('127.0.0.2');
+    await settled(3);
+    const over = idle('127.0.0.2');
+    await until(() => over.closed, 5000, 'the third connection from one address to be turned away');
+    assert.equal(server.places.holders.size, 3);
+    // Three more addresses, and every place is taken.
+    for (const address of ['127.0.0.3', '127.0.0.4', '127.0.0.5']) {
+      idle(address);
+      idle(address);
+    }
+    idle('127.0.0.6');
+    await settled(8);
+    assert.equal(there().length, 7);
+
+    // The miner sends a share. Then callers come from addresses that hold nothing yet, one
+    // after another. Each is let in all the same, and it is a connection that has sent no
+    // share that makes way: never the miner, though it has been there longest.
+    const user = address('rig', MEDIUM);
+    const share = (job, extranonce1, fill) => {
+      const en2 = Buffer.alloc(8, fill);
+      const { share: nonce } = findNonces(job, extranonce1, en2, shareTarget(LOW_SHARE_DIFFICULTY), chain.template().target);
+      return [user, job.id, en2.toString('hex'), job.ntime.toString('hex'), nonce.toString(16).padStart(8, '0')];
+    };
+    const en1 = await miner.login(user);
+    const job = parseNotify((await miner.next('mining.notify')).params);
+    assert.equal((await miner.call('mining.submit', share(job, en1, 3))).result, true);
+    assert.equal([...server.places.holders].filter((place) => place.used !== 0).length, 1);
+    let fresh = 20;
+    for (let round = 0; round < 20; round++) {
+      const before = there().length;
+      idle(`127.0.0.${fresh++}`);
+      await until(() => there().length === before, 5000, `caller ${round} to be let in and an idle connection to make way`);
+      await settled(8);
+      assert.equal(miner.state.closed, false, `caller ${round}`);
+    }
+    // All twenty got in, none of the eight places went to waste, and the miner is still mining.
+    assert.equal(there().length, 7);
+    assert.deepEqual(there().map((caller) => caller.address), [33, 34, 35, 36, 37, 38, 39].map((n) => `127.0.0.${n}`));
+    assert.equal((await miner.call('mining.submit', share(job, en1, 4))).result, true);
+    assert.equal(server.miners()[0].shares, 2);
+
+    // A miner that has sent no share is in the same line as the idle ones.
+    const late = rawClient(port);
+    try {
+      await late.login(user);
+      await settled(8);
+      for (let round = 0; round < 8 && !late.state.closed; round++) {
+        idle(`127.0.0.${fresh++}`);
+        await sleep(40);
+      }
+      await until(() => late.state.closed, 5000, 'the miner without a share to make way in its turn');
+      assert.equal(miner.state.closed, false);
+    } finally {
+      late.close();
+    }
+  } finally {
+    miner.close();
+    for (const caller of callers) caller.socket.destroy();
+    await server.close();
+  }
+});

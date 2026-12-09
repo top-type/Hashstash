@@ -535,7 +535,23 @@ test('of what each block did, a running node holds only where it is written', ()
   });
 });
 
-test('of a block in the block file a running node keeps no bytes: its header and what it did are read when they are asked for', () => {
+/** How many reads from disk `action` makes. */
+function readsDuring(action) {
+  const real = fs.readSync;
+  let reads = 0;
+  fs.readSync = (...args) => {
+    reads += 1;
+    return real(...args);
+  };
+  try {
+    action();
+  } finally {
+    fs.readSync = real;
+  }
+  return reads;
+}
+
+test('of a block in the block file a running node keeps its header, in one piece with all the others, and no other bytes', () => {
   inFolder((dir) => {
     const a = open(dir);
     const blocks = until(a, 150);
@@ -545,7 +561,7 @@ test('of a block in the block file a running node keeps no bytes: its header and
     const told = (chain) => ({
       summaries: text(chain.index.map((entry) => chain.blockSummary(entry.height))),
       headers: chain.index.map((entry) => toHex(chain.headerOf(entry))).join(' '),
-      asked: chain.headersAfter([chain.index[10].hash], 50).map((header) => toHex(header)).join(' '),
+      asked: toHex(chain.headersAfter([chain.index[10].hash], 50)),
       found: chain.index.map((entry) => chain.heightOnChain(entry.hex)).join(' '),
     });
     const light = (chain) => {
@@ -571,21 +587,72 @@ test('of a block in the block file a running node keeps no bytes: its header and
       assert.equal(toHex(hashHeader(header)), entry.hex);
       assert.equal(toHex(entry.hash), entry.hex);
     }
-    assert.equal(whole.asked.split(' ').length, 50);
-    assert.equal(whole.asked.split(' ')[0], toHex(blocks[10].subarray(0, 80))); // after block 10 comes block 11
+    assert.equal(whole.asked.length, 2 * 80 * 50);
+    assert.equal(whole.asked.slice(0, 160), toHex(blocks[10].subarray(0, 80))); // after block 10 comes block 11
     assert.equal(whole.found, a.index.map((entry) => entry.height).join(' '));
+    // The headers of the chain are kept end to end, 80 bytes a block. What another node asks
+    // for is a cut of that: all of them from the start, the last few, none past the end.
+    const piece = (chain) => toHex(chain.headers.subarray(0, 80 * chain.index.length));
+    assert.equal(piece(a), blocks.reduce((all, raw) => all + toHex(raw.subarray(0, 80)), toHex(a.headerOf(a.genesis))));
+    assert.equal(toHex(a.headersAfter([a.genesis.hash], 2000)), piece(a).slice(160));
+    assert.equal(toHex(a.headersAfter([a.index[148].hash], 2000)), piece(a).slice(-320));
+    assert.equal(a.headersAfter([a.tip.hash], 2000).length, 0);
+    assert.equal(toHex(a.headersAfter([sha256(Buffer.from('unknown')), a.index[100].hash], 7)), piece(a).slice(160 * 101, 160 * 108)); // the first hash it knows
+    assert.equal(toHex(a.headersAfter([sha256(Buffer.from('unknown'))], 3)), piece(a).slice(160, 160 * 4)); // none it knows: from the start
+    // Nothing is read from the block file for an answer, however long it is.
+    assert.equal(readsDuring(() => a.headersAfter([a.genesis.hash], 2000)), 0);
+    assert.equal(readsDuring(() => a.headersAfter([a.index[10].hash], 50)), 0);
+    assert.equal(readsDuring(() => a.headerOf(a.index[75])), 0);
+    assert.equal(readsDuring(() => a.rawBlock(75)), 1); // the block itself is
 
     // The same after a stop and a start, and of a block that comes then.
     a.close();
     const b = open(dir);
     light(b);
     assert.deepEqual(told(b), whole);
+    assert.equal(piece(b), piece(m));
+    assert.equal(readsDuring(() => b.headersAfter([b.genesis.hash], 2000)), 0);
     const next = step(b);
     assert.equal(m.receive(next).status, 'tip');
     light(b);
     assert.deepEqual(told(b), told(m));
+    assert.equal(piece(b), piece(m));
     b.close();
   });
+});
+
+test('the piece that holds the headers follows the chain: through more blocks than it had room for, and through a switch of branches', () => {
+  const a = open(null);
+  const b = open(null);
+  const mine = (chain, name, time = chain.tip.time + 60) => {
+    const raw = mineBlock(chain, { minerId: key(name).id, time });
+    assert.equal(chain.receive(raw).status, 'tip');
+    return raw;
+  };
+  const piece = (chain) => toHex(chain.headers.subarray(0, 80 * chain.index.length));
+  const whole = (chain) => chain.index.map((entry) => toHex(entry.height === 0 ? chain.genesis.header : chain.rawBlock(entry.height).subarray(0, 80))).join('');
+  assert.equal(a.headers.length, 80); // room for the genesis block's header, to begin with
+  // Both have the same three blocks. Then each goes its own way: a for five blocks, b for
+  // seventy, by which time the piece has been full and made larger several times over.
+  for (let i = 0; i < 3; i++) b.receive(mine(a, 'alice'));
+  const own = [];
+  for (let i = 0; i < 5; i++) own.push(mine(a, 'alice'));
+  const other = [];
+  for (let i = 0; i < 70; i++) {
+    other.push(mine(b, 'bob'));
+    assert.ok(b.headers.length >= 80 * b.index.length);
+  }
+  assert.equal(b.headers.length, 80 * 128); // 74 headers: twice as much room each time it was full
+  assert.equal(piece(b), whole(b));
+  assert.equal(piece(a), whole(a));
+  // a switches to b's branch: its own five leave the chain, and their headers the piece.
+  for (const raw of other) a.receive(raw);
+  assert.equal(toHex(a.tip.hash), toHex(b.tip.hash));
+  assert.equal(piece(a), piece(b));
+  assert.equal(piece(a), whole(a));
+  for (const raw of own) assert.equal(a.heightOnChain(toHex(hashHeader(raw.subarray(0, 80)))), undefined);
+  assert.equal(toHex(a.headersAfter([hashHeader(own[4].subarray(0, 80)), a.index[3].hash], 2)), piece(b).slice(160 * 4, 160 * 6)); // asked from a block that left the chain, and from one that stayed
+  assert.equal(toHex(a.headerOf(a.entries.get(toHex(hashHeader(own[2].subarray(0, 80)))))), toHex(own[2].subarray(0, 80))); // a block off the chain still has its header
 });
 
 test('the start of a line says what a block credited and charged, however long the proposals after it are', () => {

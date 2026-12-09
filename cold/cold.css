@@ -108,15 +108,11 @@ h2 {
   gap: 10px;
 }
 
+/* The number of a step: a figure in the type of the labels. */
 .n {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  display: inline-grid;
-  place-items: center;
-  font-size: 13px;
-  color: #0b0d11;
-  background: linear-gradient(135deg, var(--hash), var(--stash));
+  font: 600 12px/1 var(--mono);
+  letter-spacing: 0.14em;
+  color: var(--hash);
 }
 
 .line {

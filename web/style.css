@@ -559,21 +559,23 @@ main {
   background: rgba(0, 0, 0, 0.25);
 }
 
+/* The number of a step: a figure in the type of the labels, and a hairline from it to the edge. */
 .steps > div::before {
-  content: counter(step);
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  color: #0b0d11;
-  font: 700 14px var(--display);
-  background: linear-gradient(135deg, var(--hash), var(--stash));
+  content: counter(step, decimal-leading-zero);
+  font: 600 12px/1 var(--mono);
+  letter-spacing: 0.14em;
+  color: var(--hash);
+  padding-bottom: 2px;
+  background: linear-gradient(90deg, var(--line-strong), transparent) no-repeat 34px 50% / calc(100% - 34px) 1px;
 }
 
 .steps p {
   color: var(--muted);
   font-size: 15px;
+}
+/* A figure filled in from the chain, or a market's name: not broken across two lines. */
+.steps p span {
+  white-space: nowrap;
 }
 
 /* ---- numbers ---- */

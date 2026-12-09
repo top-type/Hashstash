@@ -782,7 +782,7 @@ function marketCard(side, p) {
   // what share of a bid would be met if it closed as it stands.
   const stands =
     forSale === 0n
-      ? 'Nothing is offered here, so it counts as filled.'
+      ? 'No holder offers stash here, so the status quo leads.' // only non-mint can have nothing for sale
       : bids >= forSale
         ? `Buyers want more than there is. As it stands, each bid would get ${percent(forSale, bids)} of what it asked for.`
         : `Buyers want ${percent(bids, forSale)} of what is for sale.`;
@@ -793,7 +793,7 @@ function marketCard(side, p) {
   return h(
     'div',
     { class: `card ${side} stack tight` },
-    h('div', { class: 'row spread' }, h('h2', { class: side }, side === 'mint' ? 'Mint' : 'Non-mint', help(means)), h('div', { class: 'row' }, leads ? h('span', { class: `pill ${side}` }, 'leading') : null, h('span', { class: `pill ${a.filled ? side : ''}` }, a.filled ? 'filled' : 'not filled'))),
+    h('div', { class: 'row spread' }, h('h2', { class: side }, side === 'mint' ? 'Mint' : 'Non-mint', help(means)), h('div', { class: 'row' }, leads ? h('span', { class: `pill ${side}` }, 'leading') : null, h('span', { class: `pill ${a.filled ? side : ''}` }, forSale === 0n ? 'nothing offered' : a.filled ? 'filled' : 'not filled'))),
     h('div', { class: `bar ${side}`, title: 'bids against what is for sale' }, h('span', { style: `width:${share}%` })),
     facts([
       ['For sale', side === 'mint' ? [stash(a.forSale), ' · ', amount(a.freshStash, 'stash'), ' fresh, ', amount(a.offeredByHolders, 'stash'), ' offered'] : [stash(a.offeredByHolders), ' offered']],
@@ -909,7 +909,7 @@ function governanceView(root) {
     h(
       'div',
       { class: 'steps' },
-      h('div', null, h('h3', null, 'The competition'), h('p', null, 'Anyone can enter a proposal and back it with hashes, and anyone can add to the backing of one. The best-backed proposal is taken up once it has stayed in front for ', lead, '. The others get their backing back.')),
+      h('div', null, h('h3', null, 'The competition'), h('p', null, 'Anyone can enter a proposal and back it with hashes, and anyone can add to the backing of one. The best-backed proposal is taken up once it has stayed in front for the lead period, now ', lead, '. The others get their backing back.')),
       h(
         'div',
         null,
@@ -920,7 +920,7 @@ function governanceView(root) {
         'div',
         null,
         h('h3', null, 'Which market counts'),
-        h('p', null, 'A market is filled when buyers want at least all the stash that is for sale in it. If non-mint is filled, the status quo wins and nothing is minted. With nothing on offer there it counts as filled, so the status quo stands until holders offer more than buyers will take. If non-mint is not filled and mint is, the mint wins. Whichever leads has to keep leading for ', window_, '. Then it is final, and only that market’s trades take place. Orders in the other one are returned. Both waits are counted only while blocks are coming: if mining stops, they stop with it.'),
+        h('p', null, 'A market is filled when buyers want at least all the stash that is for sale in it. If non-mint is filled, the status quo wins and nothing is minted. If it is not, and mint is, the mint wins. So a mint can win only when holders offer more stash in non-mint than buyers there will take: until they do, the status quo stands. Whichever leads has to keep leading for the stability window, now ', window_, '. Then it is final, and only that market’s trades take place. Orders in the other one are returned. Both waits are counted only while blocks are coming: if mining stops, they stop with it.'),
       ),
       h('div', null, h('h3', null, 'Sharing it out'), h('p', null, 'In the market that counts, buyers want at least as much stash as there is, so everyone gets the same share of what they bid for. With 100 stash for sale and bids for 400, each buyer gets a quarter of their bid, pays for that quarter, and gets the rest of their hashes back. Sellers are paid for all the stash they offered.')),
       h('div', null, h('h3', null, 'If the mint wins'), h('p', null, 'The new stash is made and goes to the buyers. The hashes they paid for it are the raise: it is paid out, or burned, exactly as the proposal said. If the proposal also moves a parameter, that takes effect now.')),
@@ -1230,7 +1230,7 @@ function mineView(root) {
         label('Username: the address to pay'),
         me() ? copyBox(me()) : h('div', null, h('a', { class: 'button small hash', href: '#/wallet' }, 'Get an address')),
         label('Password: anything · d=65536 asks for that share difficulty'),
-        h('p', { class: 'muted' }, 'Solo mining over Stratum v1, with version rolling. A block pays its finder one hash for every hash it was expected to take: 100 TH/s earns 8.64 exahashes (EH) a day. It also credits stash, as much as hashes unless proposals have changed it: that is how stash is first handed out.'),
+        h('p', { class: 'muted' }, 'Solo mining over Stratum v1, with version rolling. A block pays its finder one hash for every hash it was expected to take: 100 TH/s earns 8.64 exahashes (EH) a day. It also credits stash: that is how stash is first handed out.'),
       );
       const speed = hashrateOf(blocks);
       fill(

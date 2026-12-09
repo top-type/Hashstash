@@ -33,7 +33,7 @@ An instruction can pay the raised hashes to listed addresses (up to 32 of them),
 
 **3. The buyback: buy and burn in both markets.** The winning proposal's backing joins the buyback (see [The buyback](#the-buyback)), and none of it is ever returned. The buyback bids in both the mint and the non-mint market. Whichever market settles, the stash the buyback gets there is burned. Its hashes that end up buying nothing are burned as hashes.
 
-With nothing offered in the non-mint market, that market is filled, whether anyone bids there or not, and the status quo wins. The mint can win only once holders offer more stash there than the buyback and the other bidders will take: stash they would sell at the proposal's price if there were no mint, and that nobody buys.
+A market fills when buyers want at least all the stash that is for sale in it. So the mint can win only when holders offer more stash in the non-mint market than the buyback and the other bidders will take: stash they would sell at the proposal's price if there were no mint, and that nobody buys. Until they do, the status quo stands, whether anyone bids in the non-mint market or not.
 
 ## Rent
 

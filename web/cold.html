@@ -118,15 +118,11 @@ h2 {
   gap: 10px;
 }
 
+/* The number of a step: a figure in the type of the labels. */
 .n {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  display: inline-grid;
-  place-items: center;
-  font-size: 13px;
-  color: #0b0d11;
-  background: linear-gradient(135deg, var(--hash), var(--stash));
+  font: 600 12px/1 var(--mono);
+  letter-spacing: 0.14em;
+  color: var(--hash);
 }
 
 .line {
@@ -308,7 +304,7 @@ button:disabled {
   </header>
 
   <section>
-    <h2><span class="n">1</span> Passphrase</h2>
+    <h2><span class="n">01</span> Passphrase</h2>
     <div class="line">
       <input id="phrase" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="your passphrase">
       <button id="show" type="button">Show</button>
@@ -322,13 +318,13 @@ button:disabled {
   </section>
 
   <section>
-    <h2><span class="n">2</span> Request</h2>
+    <h2><span class="n">02</span> Request</h2>
     <textarea id="request" rows="4" spellcheck="false" placeholder="hashstash:tx:…"></textarea>
     <div id="review"></div>
   </section>
 
   <section>
-    <h2><span class="n">3</span> Signed transaction</h2>
+    <h2><span class="n">03</span> Signed transaction</h2>
     <button id="sign" class="go" type="button" disabled>Sign</button>
     <div class="out" id="signed-box" hidden>
       <code id="signed"></code>

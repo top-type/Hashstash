@@ -2,7 +2,7 @@
 
 A proof-of-work chain with two currencies, **hashes** to spend and **stash** to hold, built around the "simple (mint)futarchy" governance mechanism.
 
-- **Mining is Bitcoin's.** Double SHA-256 over the same 80-byte block header, handed to miners over Stratum v1. A Bitcoin ASIC mines this chain by changing its pool URL. Two fields are filled in differently. A header names the block before it by that block's hash with the top 64 bits set to zero, because mining hardware refuses anything else at this difficulty. And the low bits of its version state the block time it was mined for. See [What the hardware insists on](#what-the-hardware-insists-on).
+- **Mining is Bitcoin's.** Double SHA-256 over the same 80-byte block header, handed to miners over Stratum v1. A Bitcoin ASIC mines this chain once it is pointed at a node. Two fields are filled in differently. A header names the block before it by that block's hash with the top 64 bits set to zero, because mining hardware refuses anything else at this difficulty. And the low bits of its version state the block time it was mined for. See [What the hardware insists on](#what-the-hardware-insists-on).
 - **Hashes are the currency.** They are minted according to effort: a block mints exactly the expected number of hashes needed to find it, so 10 expected hashes of work make 10 hashes. The hashes ever mined equal the total work in the chain, and the supply is that less what has been burned (see [Money](#money)). Hashes are the reference currency and medium of exchange.
 - **Stash is the store of value.** A block credits its miner stash on top of the hashes: the same amount of each to begin with. Governance can scale the stash part down or up from there. Apart from mining, new stash exists only when a proposal wins its mint. Stash cannot be transferred: it changes hands only in a proposal's two markets.
 - **Governance decides one proposal at a time**, in the cycle below.
@@ -199,7 +199,7 @@ The files in [web](web) are the whole site: they are served as they are, and not
 - **Wallet.** It watches an address and holds no key. Give it an address, and it shows its hashes and stash, and the rent it owes if it owes any. Sending hashes, like everything else that needs a signature, opens a request for the cold wallet (see below) and broadcasts what it answers. Amounts are in exahashes, cut to four digits, with every digit on hover. The rest is behind "More": the balances to the last hash, paying into the buyback and broadcasting a signed transaction. "Remove", beside the address, stops watching it. The node only ever receives signed transactions. The command line keeps a wallet file of its own and signs with that; the site can watch its address too.
 - **Governance.** The proposal under consideration with its two markets, the competition, forms to enter a proposal, back one, bid and offer, and what past proposals decided.
 - **Explorer.** Recent blocks, any block with its transactions, any address, and the transactions waiting for a block.
-- **Mine.** The pool address and username to put in a miner, the difficulty and what a block pays.
+- **Mine.** The server's address and the username to put in a miner, the difficulty and what a block pays.
 
 The signing code is [web/lib/hashstash.js](web/lib/hashstash.js): SHA-256, SHAKE256, Ed448, addresses and the transaction encoding in plain JavaScript. It asks nothing of the browser's own cryptography, which a page has no access to when it is served over plain http, as a node serves its own site. The cold wallet signs with it, and the site uses it for addresses, amounts and the length of what it asks to have signed. The tests require it to produce the same bytes as the node's code for every kind of transaction, and to agree with the node on which signatures count.
 
@@ -255,7 +255,7 @@ On any other Ubuntu server (x64), copy the folders `src`, `web` and `deploy` and
 ## Pointing an ASIC at it
 
 1. Start the node so it listens on your network: `node src/cli.js node --stratum-host 0.0.0.0`.
-2. In the miner's pool settings use:
+2. In the miner's settings, where it asks for a pool, use:
    - URL: `stratum+tcp://<node address>:3333`
    - Worker / username: your address, optionally followed by `.rigname`
    - Password: anything
@@ -273,11 +273,11 @@ The header's version field carries one more thing. Its low 13 bits state the blo
 
 Everything else about the job passed the same test on that rig unchanged: the height written the short way, coinbase outputs of zero, this chain's difficulty bits, no merkle branches, one-character job ids.
 
-For hashrate rented at MiningRigRentals, [deploy/rigs.mjs](deploy/rigs.mjs) finds rigs, sets the pool up and rents.
+For hashrate rented at MiningRigRentals, [deploy/rigs.mjs](deploy/rigs.mjs) finds rigs, saves the server in the rental account and rents.
 
 ```
 node deploy/rigs.mjs list --min 50 --max 300 --hours 24            # rigs free right now, cheapest per hash first
-node deploy/rigs.mjs profile --host <server> --address <hash1...> --difficulty 524288   # save this chain's pool settings in the rental account
+node deploy/rigs.mjs profile --host <server> --address <hash1...> --difficulty 524288   # save this chain's server, and the address it pays, in the rental account
 node deploy/rigs.mjs profile                                       # what is saved for the server: where a rental mines, and the address it pays
 node deploy/rigs.mjs rent --hours 96                               # rent the cheapest good rig of about 100 TH/s that is free right now
 node deploy/rigs.mjs watch                                         # rentals that are running, and what they deliver

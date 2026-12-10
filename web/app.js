@@ -1219,7 +1219,7 @@ function mineView(root) {
       const port = s.mining ? s.mining.stratumPort : 3333;
       fill(
         settings,
-        label('Pool'),
+        label('Server'),
         copyBox(`stratum+tcp://${location.hostname}:${port}`),
         label('Username: the address to pay'),
         me() ? copyBox(me()) : h('div', null, h('a', { class: 'button small hash', href: '#/wallet' }, 'Get an address')),

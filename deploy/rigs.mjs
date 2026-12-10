@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Rented hashrate from MiningRigRentals: find rigs, save the pool settings, rent, watch a rental.
+// Rented hashrate from MiningRigRentals: find rigs, save the server's settings, rent, watch a rental.
 //
 //   node deploy/rigs.mjs balance
 //   node deploy/rigs.mjs list [--min 50] [--max 500] [--hours 24]   rigs free right now, cheapest first (TH/s)
 //   node deploy/rigs.mjs profile                                    what is saved for this chain's server, and the address it pays
-//   node deploy/rigs.mjs profile --host HOST --address hash1...     save this chain's pool as a profile in the account;
+//   node deploy/rigs.mjs profile --host HOST --address hash1...     save this chain's server as a profile in the account;
 //                        [--port 3333] [--difficulty N] [--name NAME]   saved again, it changes the address that is paid
 //   node deploy/rigs.mjs rent [RIG] [--hours 96] [--min 95] [--max 125]
 //                                                                   rent a rig for this chain's server and pay for it
@@ -135,7 +135,7 @@ const commands = {
     if (!host && !address) {
       const ip = serverIp();
       const saved = profiles.filter((p) => MARKETS.includes(p.algo?.name) && p.pools?.[0]?.host === ip);
-      console.log(saved.length ? saved.map(line).join('\n') : `no saved pool profile points at ${ip}`);
+      console.log(saved.length ? saved.map(line).join('\n') : `no saved profile points at ${ip}`);
       return;
     }
     if (!host || !address) throw new Error('usage: profile [--host HOST --address hash1... [--port 3333] [--difficulty N] [--name NAME]]');
@@ -202,7 +202,7 @@ const commands = {
     const wanted = flag('profile');
     const profiles = await mrr('/account/profile');
     const profile = profiles.find((p) => (wanted ? String(p.id) === String(wanted) : p.algo?.name === rig.type && p.pools?.[0]?.host === ip));
-    if (!profile) throw new Error(`no saved pool profile for ${rig.type} rigs points at ${ip}. Make one first: node deploy/rigs.mjs profile --host ${ip} --address <hash1...>`);
+    if (!profile) throw new Error(`no saved profile for ${rig.type} rigs points at ${ip}. Make one first: node deploy/rigs.mjs profile --host ${ip} --address <hash1...>`);
     const pool = profile.pools[0];
 
     const balance = Number((await mrr('/account/balance')).BTC?.confirmed ?? 0);

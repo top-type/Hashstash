@@ -56,7 +56,7 @@ Wallet
   holds stash: then it stays and owes the rent, which the first hashes it receives pay.
   At the next proposal, just enough of its stash is sold in the auctions to cover it.
 
-Governance: the competition
+Governance: the competition, open while no proposal is under consideration
   propose --raise N --price P   enter a proposal (or give --mint STASH instead of --price)
       --pay ADDR:AMOUNT         pay raised hashes to an address (repeatable)
       --burn AMOUNT             burn raised hashes; pay + burn must equal the raise
@@ -669,9 +669,10 @@ function main(params) {
       if (open.length === 0) say('nothing is under consideration');
       for (const p of open) printProposal(p);
       const g = status.governance;
-      if (competing.length === 0) say('no proposals are competing');
+      if (open.length > 0) say(`new proposals are taken once proposal ${open[0].id} is decided`);
+      else if (competing.length === 0) say('no proposals are competing');
       else {
-        say(`competing for consideration (the leader is taken up after leading for ${span(g.leadSeconds)}, once nothing else is under consideration):`);
+        say(`competing for consideration (the leader is taken up after leading for ${span(g.leadSeconds)}):`);
         for (const p of competing) printProposal(p);
       }
       if (opt('all')) {

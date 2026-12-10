@@ -1307,10 +1307,11 @@ test('a node keeps the memo of the newest 500 closed proposals; an older one is 
   const createdAt = mine('alice').height;
   assert.equal(chain.state.active.id, 1);
   assert.equal(chain.proposal(1).memo, first);
-  // Ten compete at a time. Each time one is taken up the other nine are dropped, and it is decided two blocks later.
+  // Ten compete at a time. Each time one is taken up the other nine are dropped, and it is decided two
+  // blocks later. No new proposal is taken meanwhile: the block after that takes the next ten.
   let kept = true;
   while (chain.closed.size <= 505) {
-    while (chain.pendingState().candidates.size < 10) enter();
+    while (!chain.pendingState().active && chain.pendingState().candidates.size < 10) enter();
     mine('alice');
     // As long as no more than 500 have closed after it, the first one has its memo.
     const record = chain.proposal(1);

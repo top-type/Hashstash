@@ -45,10 +45,11 @@
 //
 // Governance runs as a cycle, one proposal at a time:
 //
-//   1. Competition. Anyone can create a proposal and anyone can back any proposal with
-//      hashes. Once nothing else is under consideration, the proposal that has held the
-//      lead in backing for the lead period is taken under consideration. Every other
-//      proposal is refunded and dropped.
+//   1. Competition. While nothing is under consideration, anyone can create a proposal
+//      and anyone can back any proposal with hashes. The proposal that has held the lead
+//      in backing for the lead period is taken under consideration. Every other proposal
+//      is refunded and dropped, and no new one is taken until this one is decided: the
+//      block after the one that decides it takes proposals again.
 //
 //   2. Consideration ("simple mint-futarchy"). The proposal has a price, a raise
 //      amount and an instruction. Here the price is stated exactly as raise / mint,
@@ -693,6 +694,10 @@ function dropCandidate(state, c, height) {
 }
 
 function checkPropose(state, tx, account, ctx) {
+  // One proposal at a time, and the competition waits its turn too: while a proposal is
+  // under consideration no new one is taken. So nothing competes then, and nothing can be
+  // backed. The block after the one that decides it takes proposals again.
+  if (state.active) throw new TxError(`proposal ${state.active.id} is under consideration: new proposals are taken once it is decided`);
   // The competition has room for so many proposals. Once it is full, a new one gets in
   // only with more backing than the least-backed one there, and that one leaves with its
   // backing returned, like any proposal that loses the competition. Backing decides who
@@ -1292,6 +1297,8 @@ export function audit(state, { tree = true } = {}) {
     hashes += sum;
   }
   if (state.lead && !state.candidates.has(state.lead.id)) throw new Error('audit: the lead names a missing candidate');
+  // Taking a proposal up drops every other, and no new one is taken until it is decided.
+  if (state.active && state.candidates.size > 0) throw new Error('audit: a proposal competes while another is under consideration');
   // The clock of governance only moves forward, and nothing was taken or led at a time it has not reached.
   const reached = (at) => Number.isSafeInteger(at) && at >= 0 && at <= state.clock;
   if (!reached(state.clock)) throw new Error('audit: the clock of governance is not a count of seconds');

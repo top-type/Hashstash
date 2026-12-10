@@ -180,7 +180,7 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.match(out, /proposal 1: competing/);
     assert.match(out, /at 2 hashes per stash/);
     assert.match(out, said(`backed with ${EH(20)}, leading since block 14, for 0 seconds`));
-    assert.match(out, /the leader is taken up after leading for 1 minute, once nothing else is under consideration/);
+    assert.match(out, /competing for consideration \(the leader is taken up after leading for 1 minute\):/);
     // The periods are lengths of time, and the node says how long each is and how much of it has passed.
     let governance = (await get('/status')).governance;
     assert.deepEqual([governance.leadPeriod, governance.leadSeconds, governance.stabilityWindow, governance.windowSeconds, governance.longestGap], [1, 60, 2, 120, 600]);
@@ -204,7 +204,9 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.match(out, /non-mint is leading since block 15, for 0 seconds; locks in after 2 minutes more unless it flips/); // the buyback bids, nobody offers
     let leading = await get('/proposal/1');
     assert.deepEqual([leading.leader, leading.leaderSince, leading.heldFor, leading.locksInAfter], ['nonmint', 15, 0, 120]);
-    assert.match(out, /no proposals are competing/);
+    // One proposal at a time: until this one is decided no new one is taken, so nothing competes and nothing can be backed.
+    assert.match(out, /new proposals are taken once proposal 1 is decided/);
+    assert.match(await fails('alice', 'propose', ...terms, '--backing', eh(20)), /proposal 1 is under consideration: new proposals are taken once it is decided/);
     assert.match(await fails('carol', 'back', '1', '--hashes', eh(1)), /under consideration; this needs a proposal that is competing/);
 
     // --- The two auctions.

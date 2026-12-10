@@ -765,10 +765,19 @@ function proposalTerms(p) {
 /** What the buyback is, for the question mark beside it. */
 const BUYBACK = 'Everything the buyback had collected from fees and rent, with this proposal’s backing added. It bids for stash in both markets. The stash it gets is burned, and so are the hashes it has left over.';
 
+/** The hashes that pay for so much stash at a proposal's price, rounded up the way the chain rounds what a buyer pays. */
+function costAt(p, wanted) {
+  const mint = BigInt(p.mint);
+  return wanted === 0n ? 0n : (wanted * BigInt(p.raise) + mint - 1n) / mint;
+}
+
 function marketCard(side, p) {
   const a = side === 'mint' ? p.mintAuction : p.nonmintAuction;
   const forSale = BigInt(side === 'mint' ? a.forSale : a.offeredByHolders);
   const bids = BigInt(a.bids);
+  // Each side is shown in what it brings: sellers stash, buyers hashes. The buyback brings
+  // all it holds, and the other buyers the hashes that pay for the stash they asked for.
+  const bidHashes = costAt(p, bids - BigInt(p.buybackBidsFor)) + BigInt(p.buyback);
   const share = forSale === 0n ? (bids > 0n ? 100 : 0) : Math.min(100, Number((bids * 1000n) / forSale) / 10);
   const leads = p.leader === side;
   const percent = (part, whole) => `${Number((part * 1000n) / whole) / 10}%`;
@@ -778,8 +787,8 @@ function marketCard(side, p) {
     forSale === 0n
       ? 'No holder offers stash here, so the status quo leads.' // only non-mint can have nothing for sale
       : bids >= forSale
-        ? `Buyers want more than there is. As it stands, each bid would get ${percent(forSale, bids)} of what it asked for.`
-        : `Buyers want ${percent(bids, forSale)} of what is for sale.`;
+        ? `Buyers cover all the stash being sold here. It is shared out among them: as it stands, each would get ${percent(forSale, bids)} of what they asked for.`
+        : `Buyers cover ${percent(bids, forSale)} of the stash being sold here.`;
   const means =
     side === 'mint'
       ? 'The stash this proposal would mint is for sale here, with any stash that holders offer. If this is the market that counts, the stash is minted and the raise is paid out as the proposal says.'
@@ -788,10 +797,10 @@ function marketCard(side, p) {
     'div',
     { class: `card ${side} stack tight` },
     h('div', { class: 'row spread' }, h('h2', { class: side }, side === 'mint' ? 'Mint' : 'Non-mint', help(means)), h('div', { class: 'row' }, leads ? h('span', { class: `pill ${side}` }, 'leading') : null, h('span', { class: `pill ${a.filled ? side : ''}` }, forSale === 0n ? 'nothing offered' : a.filled ? 'filled' : 'not filled'))),
-    h('div', { class: `bar ${side}`, title: 'bids against what is for sale' }, h('span', { style: `width:${share}%` })),
+    h('div', { class: `bar ${side}`, title: 'buying against selling' }, h('span', { style: `width:${share}%` })),
     facts([
-      ['For sale', side === 'mint' ? [stash(a.forSale), ' · ', amount(a.freshStash, 'stash'), ' fresh, ', amount(a.offeredByHolders, 'stash'), ' offered'] : [stash(a.offeredByHolders), ' offered']],
-      ['Bids', [stash(a.bids), ' · ', amount(p.buybackBidsFor, 'stash'), ' from the buyback']],
+      ['Selling', side === 'mint' ? [stash(a.forSale), ' · ', amount(a.freshStash, 'stash'), ' fresh, ', amount(a.offeredByHolders, 'stash'), ' offered'] : [stash(a.offeredByHolders), ' offered']],
+      ['Buying', [hashes(bidHashes), ' · ', amount(p.buyback, 'hashes'), ' from the buyback']],
     ]),
     h('p', { class: 'muted small' }, stands),
   );
@@ -819,7 +828,7 @@ function orderForms(p) {
     h(
       'div',
       { class: 'card stack tight' },
-      h('h2', null, 'Bid'),
+      h('h2', null, 'Buy'),
       actionForm({
         label: 'Buy stash',
         kind: 'hash',
@@ -830,7 +839,7 @@ function orderForms(p) {
     h(
       'div',
       { class: 'card stack tight' },
-      h('h2', null, 'Offer'),
+      h('h2', null, 'Sell'),
       actionForm({
         label: 'Sell stash',
         kind: 'stash',
@@ -903,7 +912,7 @@ function governanceView(root) {
     h(
       'div',
       { class: 'steps' },
-      h('div', null, h('h3', null, 'The competition'), h('p', null, 'Anyone can enter a proposal and back it with hashes, and anyone can add to the backing of one. The best-backed proposal is taken up once it has stayed in front for the lead period, now ', lead, '. The others get their backing back.')),
+      h('div', null, h('h3', null, 'The competition'), h('p', null, 'Anyone can enter a proposal and back it with hashes, and anyone can add to the backing of one. The best-backed proposal is taken up once it has stayed in front for the lead period, now ', lead, '. The others get their backing back, and no new proposal is taken until this one is decided.')),
       h(
         'div',
         null,
@@ -973,9 +982,11 @@ function governanceView(root) {
             )
           : h('p', { class: 'muted' }, 'None.'),
       );
-      if (proposeFor !== mode) {
-        proposeFor = mode;
-        fill(propose, mode === 'none' ? needWallet() : proposeForm(s));
+      // While a proposal is under consideration the chain takes no new one: a line says when it does again.
+      const proposeKey = open.length ? `after ${open[0].id}` : mode;
+      if (proposeFor !== proposeKey) {
+        proposeFor = proposeKey;
+        fill(propose, open.length ? h('p', { class: 'muted' }, 'New proposals are taken once ', proposalLink(open[0].id), ' is decided.') : mode === 'none' ? needWallet() : proposeForm(s));
       }
       const raises = lineUp(closed.map((p) => exaShort(p.raise)));
       fill(
@@ -1044,12 +1055,14 @@ function proposalView(root, id) {
           );
         }
         if (p.bids) {
+          // Like the two markets above them: who sells, in stash, and who buys, in the hashes set aside for it.
+          const setAside = (wanted) => hashes(costAt(p, BigInt(wanted)));
           parts.push(
             h(
               'div',
               { class: 'grid two' },
-              h('div', { class: 'card mint stack tight' }, h('h2', { class: 'mint' }, 'Mint'), facts([['Bids', people(p.bids.mint, stash, 'stash')], ['Offers', people(p.offers.mint, stash, 'stash')]])),
-              h('div', { class: 'card nonmint stack tight' }, h('h2', { class: 'nonmint' }, 'Non-mint'), facts([['Bids', people(p.bids.nonmint, stash, 'stash')], ['Offers', people(p.offers.nonmint, stash, 'stash')]])),
+              h('div', { class: 'card mint stack tight' }, h('h2', { class: 'mint' }, 'Mint'), facts([['Selling', people(p.offers.mint, stash, 'stash')], ['Buying', people(p.bids.mint, setAside, 'stash')]])),
+              h('div', { class: 'card nonmint stack tight' }, h('h2', { class: 'nonmint' }, 'Non-mint'), facts([['Selling', people(p.offers.nonmint, stash, 'stash')], ['Buying', people(p.bids.nonmint, setAside, 'stash')]])),
             ),
           );
           parts.push(h('div', { class: 'card' }, facts([['Backers', people(p.backers ?? [], hashes)]])));

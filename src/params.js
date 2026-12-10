@@ -11,11 +11,11 @@ export const PARAMS = Object.freeze({
   hrp: 'hash', // address prefix
   // The first block of all is fixed by these two. The message names a Bitcoin block mined
   // minutes before it was written, which shows the chain cannot have been started before
-  // then; the time is that Bitcoin block's own. Block timing is anchored at block 1, not here.
-  // Each time the chain was started again from its first block, last on 2026-12-08, these
+  // then; the time is when it was written. Block timing is anchored at block 1, not here.
+  // Each time the chain was started again from its first block, last on 2026-12-10, these
   // changed with it, so that nothing signed for a chain before is good on this one.
-  genesisTime: 1796732436, // 2026-12-08 12:20:36 UTC
-  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 979276, 000000000000000000016788784b69e7966ca5b37bc3bebb25fe73e04520e437',
+  genesisTime: 1796940603, // 2026-12-10 22:10:03 UTC
+  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 979603, 0000000000000000000124310a6be621b9ee3f24c9a6678ffebbc8e1515c9f55',
 
   // Mining
   easiestBits: 0x1d00ffff, // Bitcoin difficulty 1: the easiest a block can ever be

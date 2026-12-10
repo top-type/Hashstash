@@ -44,9 +44,10 @@ function send(chain, name, fields) {
  *   13-17    proposal 1 is entered with a memo, beats a rival, and gets orders in both markets
  *   20       an account the rent deletes two blocks later, and one that is left owing rent
  *   57       proposal 1's mint locks in, and halves the rent
- *   100-107  proposal 3 is taken up, with stash of the account that owes put on sale and
- *            orders from others; two more proposals compete behind it, one of them leading
- *   143      proposal 3 is rejected and the next is taken up in the same block
+ *   100-104  proposal 3 beats a rival and is taken up, with stash of the account that owes
+ *            put on sale and orders from others
+ *   143      proposal 3 is rejected
+ *   144-147  the block after takes proposals again: two compete, and the one that leads is taken up
  */
 function step(chain) {
   const h = chain.tip.height + 1;
@@ -76,8 +77,8 @@ function step(chain) {
     send(chain, 'carol', { type: 'bid', proposal: 3, key: active.key, auction: 'nonmint', stash: 5n });
     send(chain, 'alice', { type: 'offer', proposal: 3, key: active.key, auction: 'mint', stash: 7n });
   }
-  if (h === 106) send(chain, 'dave', { type: 'propose', raise: 20n, mint: 20n, burn: 20n, payments: [], steps: [], backing: 8n });
-  if (h === 107) {
+  if (h === 144) send(chain, 'dave', { type: 'propose', raise: 20n, mint: 20n, burn: 20n, payments: [], steps: [], backing: 8n });
+  if (h === 145) {
     send(chain, 'carol', { type: 'back', proposal: 5, key: keyOf(5), amount: 3n });
     send(chain, 'alice', { type: 'propose', raise: 10n, mint: 10n, burn: 10n, payments: [], steps: [], backing: 9n });
   }
@@ -182,7 +183,7 @@ test('a ledger written as text reads back as the same ledger, whatever it holds'
   // both markets and stash on sale to cover rent owed.
   const seen = { owing: false, halved: false, competing: false, leading: false, open: false, forced: false };
   const written = new Map();
-  for (const height of [12, 15, 18, 22, 60, 102, 105, 128, 144, 150]) {
+  for (const height of [12, 15, 18, 22, 60, 102, 105, 128, 143, 146, 150]) {
     until(chain, height);
     const state = chain.state;
     written.set(height, ledgerText(state));
@@ -694,8 +695,8 @@ test('the start of a line says what a block credited and charged, however long t
 
 test('after a switch of branches the newest 500 closed proposals are whole again: a node says the same of them whichever branches it has seen', () => {
   // A proposal is taken up in the block that enters it, and the nine it beat close in that
-  // block. It is decided two blocks later, and the next is taken up in the same block: ten
-  // proposals close in every other block.
+  // block. It is decided two blocks later, and the block after that takes the next ten: ten
+  // proposals close in every three blocks.
   const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, leadPeriod: 0, stabilityWindow: 2, rentDivisor: 0, minFee: 0n });
   const start = (dataDir) => new Chain({ params, clock: FAR, dataDir });
   const whole = (chain) => [...chain.closed.values()].filter((p) => !p.trimmed).length;
@@ -704,7 +705,8 @@ test('after a switch of branches the newest 500 closed proposals are whole again
     for (let i = 0; i < 4; i++) mine(a, 'alice');
     let entered = 0;
     const fill = () => {
-      while (a.pendingState().candidates.size < 10) {
+      // No new proposal is taken while one is under consideration.
+      while (!a.pendingState().active && a.pendingState().candidates.size < 10) {
         entered += 1;
         send(a, 'alice', { type: 'propose', raise: 1n, mint: 1n, burn: 1n, payments: [], steps: [], backing: 1n, memo: Buffer.from(`proposal ${entered}`).toString('hex') });
       }
@@ -757,7 +759,7 @@ test('after a switch of branches the newest 500 closed proposals are whole again
 });
 
 test('after a switch of branches a node remembers the closed proposals any node on that branch does, also those it had forgotten for being too old', () => {
-  // As in the test before this one, ten proposals close in every other block. These nodes
+  // As in the test before this one, ten proposals close in every three blocks. These nodes
   // remember 540 closed proposals at most (a node on the network: 100,000), and keep the
   // newest 500 of them whole, as every node does.
   const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, leadPeriod: 0, stabilityWindow: 2, rentDivisor: 0, minFee: 0n });
@@ -769,7 +771,7 @@ test('after a switch of branches a node remembers the closed proposals any node 
     for (let i = 0; i < 4; i++) mine(a, 'alice');
     let entered = 0;
     const fill = () => {
-      while (a.pendingState().candidates.size < 10) {
+      while (!a.pendingState().active && a.pendingState().candidates.size < 10) {
         entered += 1;
         send(a, 'alice', { type: 'propose', raise: 1n, mint: 1n, burn: 1n, payments: [], steps: [], backing: 1n, memo: Buffer.from(`proposal ${entered}`).toString('hex') });
       }
@@ -797,7 +799,7 @@ test('after a switch of branches a node remembers the closed proposals any node 
     for (let i = 0; i < 9; i++) branch.push(mine(c, 'carol'));
     const takenBack = a.index.slice(height - 7).reduce((sum, entry) => sum + entry.decided.length, 0);
     const closedInstead = closings(c) - (closings(a) - takenBack);
-    assert.ok(takenBack >= 30 && closedInstead > 0 && closedInstead < takenBack - 10, `${takenBack} closings are taken back, ${closedInstead} come in their place`);
+    assert.ok(takenBack >= 20 && closedInstead > 0 && closedInstead < takenBack - 10, `${takenBack} closings are taken back, ${closedInstead} come in their place`);
     for (const raw of branch) a.receive(raw);
     assert.equal(toHex(a.tip.hash), toHex(c.tip.hash));
     // C never saw the dropped blocks, and remembers the newest 540 its chain closed. A forgot

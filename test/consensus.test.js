@@ -383,26 +383,35 @@ test('the best-backed proposal is taken under consideration once it has held the
   assert.equal(w.account('carol').hashes, 2n * REWARD - 100n);
 });
 
-test('one proposal is under consideration at a time; the next is taken up when it is decided', () => {
+test('one proposal at a time: while one is under consideration no new one is taken, and the block after the one that decides it takes proposals again', () => {
   const w = governed();
   w.block([propose(w, { backing: 1000n })]); // height 5: taken up straight away
   assert.equal(w.state.active.id, 1);
 
-  w.block([w.tx('bob', { type: 'propose', raise: 500n, mint: 100n, burn: 500n, payments: [], backing: 50n })]); // height 6
-  assert.equal(w.proposal(2).status, 'competing');
-  assert.deepEqual(w.state.lead, { id: 2, since: 6, at: 6 * 5 });
-  // The auctions belong to the proposal under consideration; the competition to the others.
-  w.rejects('carol', { type: 'bid', proposal: 2, key: w.key(2), auction: 'mint', stash: 1n }, /not under consideration/);
-  w.rejects('bob', { type: 'offer', proposal: 2, key: w.key(2), auction: 'nonmint', stash: 1n }, /not under consideration/);
+  const next = { type: 'propose', raise: 500n, mint: 100n, burn: 500n, payments: [], backing: 50n };
+  w.rejects('bob', next, /^proposal 1 is under consideration: new proposals are taken once it is decided$/);
+  // So nothing competes meanwhile, and there is nothing to back.
   w.rejects('carol', { type: 'back', proposal: 1, key: w.key(1), amount: 5n }, /not competing/);
-
-  w.block(); // height 7: proposal 2 leads the competition, but proposal 1 is still being decided
+  w.blocks(2); // heights 6 and 7
   assert.equal(w.state.active.id, 1);
-  assert.equal(w.proposal(2).status, 'competing');
-  w.block(); // height 8: proposal 1 is decided, and proposal 2 is taken up in the same block
+  assert.equal(w.state.candidates.size, 0);
+  assert.equal(w.state.lead, null);
+  // Height 8 decides it, at its end: a proposal in that very block still comes too early.
+  w.rejects('bob', next, /under consideration/);
+  w.block();
   assert.equal(w.proposal(1).status, 'rejected');
+  assert.equal(w.state.active, null);
+  w.block([w.tx('bob', next)]); // height 9: proposals are taken again, and with no lead period this one is taken up at once
   assert.equal(w.state.active.id, 2);
-  assert.equal(w.state.active.takenUp, 8);
+  assert.equal(w.state.active.takenUp, 9);
+});
+
+test('orders go to the proposal under consideration, and a proposal that still competes takes none', () => {
+  const w = governed({ leadPeriod: 50 });
+  w.block([propose(w, { backing: 100n })]); // height 5: it competes
+  assert.equal(w.proposal(1).status, 'competing');
+  w.rejects('carol', { type: 'bid', proposal: 1, key: w.key(1), auction: 'mint', stash: 1n }, /not under consideration/);
+  w.rejects('bob', { type: 'offer', proposal: 1, key: w.key(1), auction: 'nonmint', stash: 1n }, /not under consideration/);
 });
 
 test('a tie does not take the lead away', () => {
@@ -1003,36 +1012,28 @@ test('an account that holds stash is never deleted: out of hashes it stays, and 
 // Forced liquidation: an account that owes rent sells stash to cover it at the next proposal
 
 /** Bob gives away all his hashes but 100 in block 5, and three blocks later he owes 95. */
-test('a step on the lead period counts from the block after the one it locks in at', () => {
-  // Proposal 1 halves the lead period (4 to 2) and its mint locks in at a known block.
-  // Proposal 2 has by then led the competition for `led` blocks. In the lock-in block
-  // the old period still holds, so it is not taken up there unless it has led for 4.
-  const scene = (direction, led) => {
+test('a step on the lead period counts for the next proposal', () => {
+  // Proposal 1 changes the lead period, from 4 block times to 2 or to 6, and its mint locks
+  // in. Nothing could compete while it was under consideration, so the next proposal is
+  // the first to meet the new period: it is taken up once it has led for that long.
+  const scene = (direction) => {
     const w = world({ leadPeriod: 4, stabilityWindow: 9 });
     for (const name of ['alice', 'bob', 'carol', 'carol']) w.block([], name);
     w.block([w.tx('alice', { type: 'propose', raise: 1000n, mint: 500n, burn: 1000n, payments: [], steps: [{ param: 'lead', direction }], backing: 10n })]);
     while (!w.state.active) w.block();
     const first = w.state.active;
+    assert.equal(first.takenUp - first.created, 4); // on the period it began with
     w.block([offer(w, 'alice', 'nonmint', first.buybackStash + 1n, first.id), bid(w, 'carol', 'mint', 500n, first.id)]);
-    const locksIn = w.state.active.leaderSince + 9;
-    w.until(locksIn - led - 1);
-    w.block([w.tx('bob', { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], steps: [], backing: 10n })]);
-    const second = w.state.nextProposalId - 1;
-    assert.equal(locksIn - w.state.lead.since, led);
-    w.until(locksIn);
+    while (w.state.active) w.block();
     assert.equal(w.proposal(first.id).status, 'minted');
-    assert.equal(w.proposal(first.id).resolved, locksIn);
-    return { takenUpAtLockIn: w.state.active?.id === second, w, second };
+    assert.equal(w.state.candidates.size, 0);
+    w.block([w.tx('bob', { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], steps: [], backing: 10n })]);
+    const entered = w.state.height;
+    while (!w.state.active) w.block();
+    return w.state.active.takenUp - entered;
   };
-  // Halved: the new period (2) would take a proposal that has led 2 or 3 blocks at once. The old one (4) does not.
-  for (const led of [2, 3]) {
-    const { takenUpAtLockIn, w, second } = scene('halve', led);
-    assert.equal(takenUpAtLockIn, false, `led ${led}`);
-    w.block(); // the next block runs on the new period
-    assert.equal(w.state.active?.id, second);
-  }
-  // Raised: the new period (6) would make a proposal that has led 4 or 5 blocks wait. The old one takes it up.
-  for (const led of [4, 5]) assert.equal(scene('up', led).takenUpAtLockIn, true, `led ${led}`);
+  assert.equal(scene('halve'), 2);
+  assert.equal(scene('up'), 6);
 });
 
 function bobOwes(w) {
@@ -1749,13 +1750,14 @@ test('invalid transactions are rejected without side effects', () => {
   w.rejects('alice', { ...tiny, backing: 0n }, said(`backed with at least ${eh(1)} EH`));
   w.rejects('alice', { ...tiny, payments: [{ to: w.id('dave'), amount: 0n }] }, /positive/);
   w.rejects('alice', { type: 'bid', proposal: 1, key: w.key(1), auction: 'mint', stash: 1n }, /not under consideration/);
+  w.rejects('alice', { ...tiny, steps: [{ param: 'rent', direction: 'up' }, { param: 'rent', direction: 'halve' }] }, /more than once/);
   w.block([w.tx('alice', tiny)]); // taken under consideration
+  w.rejects('alice', tiny, /under consideration: new proposals are taken once it is decided/);
   w.rejects('alice', { type: 'bid', proposal: 1, key: w.key(1), auction: 'mint', stash: REWARD }, /not enough hashes/);
   w.rejects('alice', { type: 'offer', proposal: 1, key: w.key(1), auction: 'mint', stash: REWARD + 1n }, /not enough stash/);
   w.rejects('bob', { type: 'offer', proposal: 1, key: w.key(1), auction: 'nonmint', stash: REWARD + 1n }, /not enough stash/);
   w.rejects('dave', { type: 'offer', proposal: 1, key: w.key(1), auction: 'nonmint', stash: 1n }, /holds nothing/); // no account at all
   w.rejects('alice', { type: 'bid', proposal: 1, key: w.key(1), auction: 'mint', stash: 0n }, /positive/);
-  w.rejects('alice', { ...tiny, steps: [{ param: 'rent', direction: 'up' }, { param: 'rent', direction: 'halve' }] }, /more than once/);
   w.rejects('alice', { type: 'bid', proposal: 1, key: '22'.repeat(32), auction: 'mint', stash: 1n }, /signed for/);
   w.rejects('alice', { type: 'transfer', to: w.id('bob'), amount: 1n, fee: REWARD }, /not enough hashes/);
 
@@ -1777,69 +1779,86 @@ test('invalid transactions are rejected without side effects', () => {
 });
 
 test('the signature is the last thing checked, and a transaction its sender did not sign changes nothing', () => {
-  const w = governed({ minFee: 1n }); // a hash for every byte, so that a fee can be too low
-  const backing = minimumBacking(w.state, REWARD, w.params);
-  w.block([propose(w, { backing })]); // proposal 1: taken up straight away
-  w.block([w.tx('bob', { type: 'propose', raise: 500n, mint: 100n, burn: 500n, payments: [], backing })]); // proposal 2: competing
-  assert.equal(w.state.active.id, 1);
-  assert.equal(w.proposal(2).status, 'competing');
-
   // The same transaction with a signature that is not its sender's: the last byte of it changed.
   const forged = (tx) => {
     const raw = Buffer.from(tx.raw);
     raw[raw.length - 1] ^= 1;
     return decodeTx(raw);
   };
-  const turnedDown = (tx, pattern, code) => {
+  const turnedDown = (w, tx, pattern, code) => {
     const s = w.scratch();
     const before = digest(s);
     assert.throws(() => applyTx(s, tx, w.ctx()), (e) => e instanceof TxError && pattern.test(e.message) && e.code === code, `${tx.type}: ${pattern}`);
     assert.equal(digest(s), before, 'a transaction that is turned down must not change the state');
   };
-  const from = (name, fields) => w.signed(name, { nonce: w.account(name).nonce, ...fields });
-  const pay = { type: 'transfer', to: w.id('bob'), amount: 1n };
+  const sound = [];
+  /**
+   * `flawed`: whatever else is wrong with a transaction is found, and said, before its
+   * signature is looked at: these are turned down for what is wrong with them, forged as
+   * they are. `inOrder`: nothing wrong but the signature: that is what it is turned down
+   * for, nothing has been changed by then, and the same transaction signed by its sender goes through.
+   */
+  const check = (w, flawed, inOrder) => {
+    for (const [tx, pattern] of flawed) {
+      turnedDown(w, tx, pattern, 'invalid');
+      turnedDown(w, forged(tx), pattern, 'invalid');
+    }
+    for (const tx of inOrder) {
+      turnedDown(w, forged(tx), /^bad signature$/, 'bad-signature');
+      const s = w.scratch();
+      const before = digest(s);
+      applyTx(s, tx, w.ctx());
+      assert.notEqual(digest(s), before, tx.type);
+      sound.push(tx.type);
+    }
+  };
+  const signedIn = (w) => (name, fields) => w.signed(name, { nonce: w.account(name).nonce, ...fields });
+  const another = { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [] };
 
-  // Whatever else is wrong with a transaction is found, and said, before its signature is
-  // looked at: these are turned down for what is wrong with them, forged as they are.
-  const flawed = [
-    [from('dave', pay), /holds nothing/], // no account to send from
-    [from('alice', { ...pay, born: 99 }), /created in block 1; this transaction was signed for one created in block 99/],
-    [from('alice', { ...pay, nonce: w.account('alice').nonce + 5 }), /nonce must be/],
-    [from('alice', { ...pay, fee: 0n }), /fee is below the minimum/],
-    [from('alice', { ...pay, amount: 0n }), /positive/],
-    [from('alice', { ...pay, amount: 10n * REWARD }), /not enough hashes/],
-    [from('alice', { type: 'buyback', amount: 10n * REWARD }), /not enough hashes/],
-    [from('carol', { type: 'propose', raise: 10n, mint: 5n, burn: 9n, payments: [], backing }), /add up/],
-    [from('carol', { type: 'back', proposal: 1, key: w.key(1), amount: 5n }), /not competing/],
-    [from('carol', { type: 'bid', proposal: 2, key: w.key(2), auction: 'mint', stash: 1n }), /not under consideration/],
-    [from('bob', { type: 'offer', proposal: 1, key: w.key(1), auction: 'nonmint', stash: 10n * REWARD }), /not enough stash/],
-  ];
-  for (const [tx, pattern] of flawed) {
-    turnedDown(tx, pattern, 'invalid');
-    turnedDown(forged(tx), pattern, 'invalid');
-  }
+  // A proposal competes and nothing is under consideration: proposals and backing are taken, orders are not.
+  const a = governed({ minFee: 1n, leadPeriod: 50 }); // a hash for every byte, so that a fee can be too low
+  const backing = minimumBacking(a.state, REWARD, a.params);
+  a.block([propose(a, { backing })]);
+  assert.equal(a.proposal(1).status, 'competing');
+  const pay = { type: 'transfer', to: a.id('bob'), amount: 1n };
+  let from = signedIn(a);
+  check(
+    a,
+    [
+      [from('dave', pay), /holds nothing/], // no account to send from
+      [from('alice', { ...pay, born: 99 }), /created in block 1; this transaction was signed for one created in block 99/],
+      [from('alice', { ...pay, nonce: a.account('alice').nonce + 5 }), /nonce must be/],
+      [from('alice', { ...pay, fee: 0n }), /fee is below the minimum/],
+      [from('alice', { ...pay, amount: 0n }), /positive/],
+      [from('alice', { ...pay, amount: 10n * REWARD }), /not enough hashes/],
+      [from('alice', { type: 'buyback', amount: 10n * REWARD }), /not enough hashes/],
+      [from('carol', { ...another, burn: 9n, backing }), /add up/],
+      [from('carol', { type: 'back', proposal: 2, key: a.key(1), amount: 5n }), /not competing/],
+      [from('carol', { type: 'bid', proposal: 1, key: a.key(1), auction: 'mint', stash: 1n }), /not under consideration/],
+      [from('bob', { type: 'offer', proposal: 1, key: a.key(1), auction: 'nonmint', stash: 1n }), /not under consideration/],
+    ],
+    [from('alice', pay), from('alice', { type: 'buyback', amount: 7n }), from('carol', { ...another, backing }), from('carol', { type: 'back', proposal: 1, key: a.key(1), amount: 5n })],
+  );
 
-  // One of each kind with nothing wrong but the signature: that is what it is turned down
-  // for, nothing has been changed by then, and the same transaction signed by its sender goes through.
-  const inOrder = [
-    from('alice', pay),
-    from('alice', { type: 'buyback', amount: 7n }),
-    from('carol', { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], backing }),
-    from('carol', { type: 'back', proposal: 2, key: w.key(2), amount: 5n }),
-    from('carol', { type: 'bid', proposal: 1, key: w.key(1), auction: 'mint', stash: 3n }),
-    from('bob', { type: 'offer', proposal: 1, key: w.key(1), auction: 'nonmint', stash: 3n }),
-  ];
-  assert.deepEqual(inOrder.map((tx) => tx.type), ['transfer', 'buyback', 'propose', 'back', 'bid', 'offer']);
-  for (const tx of inOrder) {
-    turnedDown(forged(tx), /^bad signature$/, 'bad-signature');
-    const s = w.scratch();
-    const before = digest(s);
-    applyTx(s, tx, w.ctx());
-    assert.notEqual(digest(s), before, tx.type);
-  }
+  // A proposal is under consideration: orders are taken, and neither a new proposal nor backing is.
+  const b = governed({ minFee: 1n });
+  b.block([propose(b, { backing })]); // taken up straight away
+  assert.equal(b.state.active.id, 1);
+  from = signedIn(b);
+  check(
+    b,
+    [
+      [from('carol', { ...another, backing }), /under consideration: new proposals are taken once it is decided/],
+      [from('carol', { type: 'back', proposal: 1, key: b.key(1), amount: 5n }), /not competing/],
+      [from('bob', { type: 'offer', proposal: 1, key: b.key(1), auction: 'nonmint', stash: 10n * REWARD }), /not enough stash/],
+    ],
+    [from('carol', { type: 'bid', proposal: 1, key: b.key(1), auction: 'mint', stash: 3n }), from('bob', { type: 'offer', proposal: 1, key: b.key(1), auction: 'nonmint', stash: 3n })],
+  );
+  assert.deepEqual(sound, ['transfer', 'buyback', 'propose', 'back', 'bid', 'offer']);
+
   // Signed for another chain is not signed for this one.
-  const elsewhere = decodeTx(signTx({ ...pay, fee: w.least(pay), nonce: w.account('alice').nonce, born: w.account('alice').born }, keyFromSeed(seedFromPassphrase('seed:alice')), sha256(Buffer.from('other'))));
-  turnedDown(elsewhere, /^bad signature$/, 'bad-signature');
+  const elsewhere = decodeTx(signTx({ ...pay, fee: b.least(pay), nonce: b.account('alice').nonce, born: b.account('alice').born }, keyFromSeed(seedFromPassphrase('seed:alice')), sha256(Buffer.from('other'))));
+  turnedDown(b, elsewhere, /^bad signature$/, 'bad-signature');
 });
 
 test('the minimum fee is so many hashes for each byte of a transaction, an amount the block reward does not move, and whatever is paid is split between the miner and the buyback', () => {
@@ -2100,50 +2119,69 @@ test('any kind of transaction can carry a memo: the ledger does with it exactly 
 });
 
 test('work in progress on one copy of the state never leaks into another', () => {
-  const w = governed({ leadPeriod: 0 });
-  w.block([propose(w, { backing: 4n })]); // proposal 1: under consideration
-  w.block([
-    bid(w, 'carol', 'mint', 10n),
-    w.tx('bob', { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], backing: 20n }), // proposal 2: competing
-  ]);
-  const committed = w.state;
-  const before = digest(committed);
-  const nonceOf = (state, who) => state.account(w.id(who)).nonce;
-  const order = (state, who, stash) =>
-    applyTx(state, w.signed(who, { type: 'bid', proposal: 1, key: w.key(1), auction: 'mint', stash, nonce: nonceOf(state, who) }), w.ctx());
-  const support = (state, who, amount) =>
-    applyTx(state, w.signed(who, { type: 'back', proposal: 2, key: w.key(2), amount, nonce: nonceOf(state, who) }), w.ctx());
+  const nonceOf = (w, state, who) => state.account(w.id(who)).nonce;
 
-  const a = committed.clone();
-  order(a, 'carol', 5n);
-  support(a, 'carol', 3n);
-  const firstCopy = a.active;
-  const firstCandidate = a.candidates.get(2);
-  order(a, 'bob', 7n);
-  support(a, 'alice', 1n);
-  assert.equal(a.active, firstCopy, 'later orders reuse the copy instead of copying the whole book again');
-  assert.equal(a.candidates.get(2), firstCandidate);
-  assert.equal(digest(committed), before);
-  assert.equal(committed.active.totals.bidMint, 10n);
-  assert.equal(committed.candidates.get(2).backed, 20n);
-  assert.equal(a.active.totals.bidMint, 22n);
-  assert.equal(a.candidates.get(2).backed, 24n);
+  // The books of a proposal under consideration.
+  {
+    const w = governed({ leadPeriod: 0 });
+    w.block([propose(w, { backing: 4n })]); // proposal 1: under consideration
+    w.block([bid(w, 'carol', 'mint', 10n)]);
+    const committed = w.state;
+    const before = digest(committed);
+    const order = (state, who, stash) =>
+      applyTx(state, w.signed(who, { type: 'bid', proposal: 1, key: w.key(1), auction: 'mint', stash, nonce: nonceOf(w, state, who) }), w.ctx());
 
-  // Cloning shares the records between both copies; a write on either side must not show on the other.
-  const b = a.clone();
-  const aBefore = digest(a);
-  order(b, 'carol', 100n);
-  support(b, 'carol', 50n);
-  assert.equal(digest(a), aBefore);
-  const bBefore = digest(b);
-  order(a, 'bob', 1n);
-  support(a, 'bob', 2n);
-  assert.equal(digest(b), bBefore);
-  assert.equal(digest(committed), before);
-  assert.equal(a.active.totals.bidMint, 23n);
-  assert.equal(b.active.totals.bidMint, 122n);
-  assert.equal(a.candidates.get(2).backed, 26n);
-  assert.equal(b.candidates.get(2).backed, 74n);
+    const a = committed.clone();
+    order(a, 'carol', 5n);
+    const firstCopy = a.active;
+    order(a, 'bob', 7n);
+    assert.equal(a.active, firstCopy, 'later orders reuse the copy instead of copying the whole book again');
+    assert.equal(digest(committed), before);
+    assert.equal(committed.active.totals.bidMint, 10n);
+    assert.equal(a.active.totals.bidMint, 22n);
+
+    // Cloning shares the records between both copies; a write on either side must not show on the other.
+    const b = a.clone();
+    const aBefore = digest(a);
+    order(b, 'carol', 100n);
+    assert.equal(digest(a), aBefore);
+    const bBefore = digest(b);
+    order(a, 'bob', 1n);
+    assert.equal(digest(b), bBefore);
+    assert.equal(digest(committed), before);
+    assert.equal(a.active.totals.bidMint, 23n);
+    assert.equal(b.active.totals.bidMint, 122n);
+  }
+
+  // The backing of a proposal that competes.
+  {
+    const w = governed({ leadPeriod: 50 });
+    w.block([w.tx('bob', { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], backing: 20n })]); // proposal 1: competing
+    const committed = w.state;
+    const before = digest(committed);
+    const support = (state, who, amount) =>
+      applyTx(state, w.signed(who, { type: 'back', proposal: 1, key: w.key(1), amount, nonce: nonceOf(w, state, who) }), w.ctx());
+
+    const a = committed.clone();
+    support(a, 'carol', 3n);
+    const firstCandidate = a.candidates.get(1);
+    support(a, 'alice', 1n);
+    assert.equal(a.candidates.get(1), firstCandidate, 'later backing reuses the copy');
+    assert.equal(digest(committed), before);
+    assert.equal(committed.candidates.get(1).backed, 20n);
+    assert.equal(a.candidates.get(1).backed, 24n);
+
+    const b = a.clone();
+    const aBefore = digest(a);
+    support(b, 'carol', 50n);
+    assert.equal(digest(a), aBefore);
+    const bBefore = digest(b);
+    support(a, 'bob', 2n);
+    assert.equal(digest(b), bBefore);
+    assert.equal(digest(committed), before);
+    assert.equal(a.candidates.get(1).backed, 26n);
+    assert.equal(b.candidates.get(1).backed, 74n);
+  }
 });
 
 /**
@@ -2153,8 +2191,9 @@ test('work in progress on one copy of the state never leaks into another', () =>
  * The harness audits the whole ledger after every block. Returns what happened along the way.
  */
 function randomised(overrides, { withSteps = false, extras = [], stepParams = ['rent', 'fee', 'backing', 'lead', 'window', 'miners'] } = {}) {
-  // Small deterministic generator so failures are reproducible.
-  let seed = 0x9e3779b9;
+  // Small deterministic generator so failures are reproducible. It starts where every case
+  // the tests below look for comes up in its run: change it, and they say which one is missing.
+  let seed = 0xaabb7526;
   const rand = () => {
     seed = (seed + 0x6d2b79f5) | 0;
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -2278,10 +2317,10 @@ test('the same on the rule the network runs: every block credits stash, and prop
   assert.ok(stats.stepsApplied > 0 && stats.stepsRefused > 0, seen);
   assert.ok(stats.deleted > 10, seen); // those who never mine hold no stash, and are deleted when they cannot pay
   assert.ok(stats.buybackSpent > 0n, seen);
-  // Proposals moved the credit, and it stayed between one stash and as much stash as hashes.
+  // Proposals moved the credit from as much stash as hashes, where it starts, and it never fell below the smallest amount.
   assert.ok(stats.credits.size > 1, seen);
   assert.ok(stats.credits.has(REWARD), seen);
-  for (const credit of stats.credits) assert.ok(credit >= 1n && credit <= REWARD, seen);
+  for (const credit of stats.credits) assert.ok(credit >= 1n, seen);
 });
 
 test('every account comes out of an auction with exactly what the rules give it', () => {

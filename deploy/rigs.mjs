@@ -53,7 +53,11 @@ async function mrr(pathname, { method = 'GET', body } = {}) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const json = await response.json().catch(() => null);
-  if (!json?.success) throw new Error(`MiningRigRentals: ${json?.data?.message ?? JSON.stringify(json)?.slice(0, 300) ?? response.status}`);
+  if (!json?.success) {
+    const error = new Error(`MiningRigRentals: ${json?.data?.message ?? JSON.stringify(json)?.slice(0, 300) ?? response.status}`);
+    error.refused = json?.success === false; // the market answered, and its answer was no
+    throw error;
+  }
   return json.data;
 }
 
@@ -72,6 +76,9 @@ function terahashes(h) {
 
 /** How many of each unit of hashrate make one PH/s. A rig's price is per day for one of the unit its owner chose, so two prices compare only through this. */
 const PER_PH = { hash: 1e15, h: 1e15, kh: 1e12, mh: 1e9, gh: 1e6, th: 1e3, ph: 1, eh: 1e-3 };
+
+/** The market shows a price to eight decimals: this many steps to a bitcoin. */
+const PRICE_STEPS = 1e8;
 
 /**
  * Every rig of `min` to `max` TH/s that is free right now and can be rented for `hours`,
@@ -220,8 +227,19 @@ const commands = {
       console.log('Nothing rented.');
       return;
     }
-    // The price is passed along as the most to pay: if the owner raised it a moment ago, the rental fails instead.
-    const rental = await mrr('/rental', { method: 'PUT', body: { rig: Number(rig.id), length: hours, profile: Number(profile.id), currency: 'BTC', rate: { type: rig.price.type, price: Number(price.price) } } });
+    // The price shown is passed along as the most to pay, one step up: if the owner raised it a moment
+    // ago, the rental fails instead. The step is needed because the market holds a price less exactly
+    // than it shows it, and for about half of all prices a hair above: 0.00047400 is held as
+    // 0.000474000017, which "exceeds" a cap of 0.000474. On a rig of 100 TH/s for four days one step
+    // is less than a hundred-millionth of a bitcoin.
+    const most = (Math.round(Number(price.price) * PRICE_STEPS) + 1) / PRICE_STEPS;
+    let rental;
+    try {
+      rental = await mrr('/rental', { method: 'PUT', body: { rig: Number(rig.id), length: hours, profile: Number(profile.id), currency: 'BTC', rate: { type: rig.price.type, price: most } } });
+    } catch (e) {
+      if (e.refused) throw new Error(`${e.message}\nNothing rented and nothing paid. Run the command again: it shows the rig and its price as they are now.`);
+      throw new Error(`${e.message}\nNo clear answer came back, so the rental may have been made. Look before trying again: node deploy/rigs.mjs watch`);
+    }
     console.log(`\nrented: rental ${rental.id}, ${rental.start} to ${rental.end}, paid ${rental.price?.paid ?? '?'} ${rental.price?.currency ?? 'BTC'}`);
     console.log(`rental page  https://www.miningrigrentals.com/rental/${rental.id}`);
     console.log('The rig connects within a minute or two. Follow it with: node deploy/rigs.mjs watch');

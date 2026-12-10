@@ -654,22 +654,16 @@ function balanceCards(a, whole) {
   );
 }
 
-/** An account's rent in full: what it pays, how long that is covered and what follows, or what it owes. */
-function rentInFull(a, status) {
-  if (!a.exists) return null;
-  if (BigInt(a.rentOwed) > 0n) return ['owes ', hashes(a.rentOwed), ' · paid by the first hashes it gets, or by stash sold when a mint wins'];
-  if (a.rentCoversBlocks === null) return null;
-  const covered = BigInt(a.rentCoversBlocks);
-  return [hashes(a.rentPerBlock), ' a block · covered for ', plural(covered, 'block'), status ? ` (${ago(Number(covered) * status.nextBlock.blockTime)}) · then ` : ' · then ', BigInt(a.stash) > 0n ? 'it owes' : 'deleted'];
+/** The rent an account owes, in full. Of an account that owes none, nothing is said about rent. */
+function rentInFull(a) {
+  if (!a.exists || !(BigInt(a.rentOwed) > 0n)) return null;
+  return ['owes ', hashes(a.rentOwed), ' · paid by the first hashes it gets, or by stash sold when a mint wins'];
 }
 
-/** The same in a line, for the wallet: how long the rent is covered, or that it is owed. */
-function rentInShort(a, status) {
-  if (!a.exists) return null;
-  if (BigInt(a.rentOwed) > 0n) return ['Owes ', hashes(a.rentOwed), ' in rent. Stash is offered for it at the next proposal, and sold if the mint wins.'];
-  if (a.rentCoversBlocks === null) return null;
-  const covered = BigInt(a.rentCoversBlocks);
-  return [`Rent is covered for ${status ? ago(Number(covered) * status.nextBlock.blockTime) : plural(covered, 'block')}.`];
+/** The same in a line, for the wallet. */
+function rentInShort(a) {
+  if (!a.exists || !(BigInt(a.rentOwed) > 0n)) return null;
+  return ['Owes ', hashes(a.rentOwed), ' in rent. Stash is offered for it at the next proposal, and sold if the mint wins.'];
 }
 
 /** Where an account's hashes and stash are tied up: behind proposals, and in the two markets. */
@@ -696,24 +690,24 @@ function tiedUp(a) {
 }
 
 /** Everything about an account, as the explorer shows it. */
-function accountBody(a, status) {
-  const rent = rentInFull(a, status);
+function accountBody(a) {
+  const rent = rentInFull(a);
   return [
     balanceCards(a, true),
     rent || a.backing.length || a.locked.length || a.exists ? h('div', { class: 'card' }, facts([rent && ['Rent', rent], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')], ...tiedUp(a)])) : null,
   ];
 }
 
-/** What the wallet shows at first: the balances, the rent in a line, and what is tied up. */
-function walletBody(a, status) {
-  const rent = rentInShort(a, status);
+/** What the wallet shows at first: the balances, the rent it owes if it owes any, and what is tied up. */
+function walletBody(a) {
+  const rent = rentInShort(a);
   const tied = tiedUp(a).filter(Boolean);
   return [balanceCards(a, false), rent ? h('p', { class: 'muted' }, rent) : null, tied.length ? h('div', { class: 'card' }, facts(tied)) : null];
 }
 
-/** And what it keeps behind "More": the whole numbers, the rent in full, and the account's history. */
-function walletMore(a, status) {
-  const rent = rentInFull(a, status);
+/** And what it keeps behind "More": the whole numbers, the rent it owes in full, and the account's history. */
+function walletMore(a) {
+  const rent = rentInFull(a);
   return facts([['Hashes', `${exa(a.hashes)} EH`], ['Stash', `${exa(a.stash)} stash`], rent && ['Rent', rent], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')]]);
 }
 
@@ -731,7 +725,7 @@ function accountView(root, address) {
       }
       if (!alive()) return;
       const mine = me() === address;
-      fill(box, banner('explorer', 'Account', mine ? null : h('button', { class: 'small', type: 'button', onclick: () => (setWallet({ watch: address }), (location.hash = '#/wallet')) }, 'Watch it')), copyBox(address), accountBody(a, app.status));
+      fill(box, banner('explorer', 'Account', mine ? null : h('button', { class: 'small', type: 'button', onclick: () => (setWallet({ watch: address }), (location.hash = '#/wallet')) }, 'Watch it')), copyBox(address), accountBody(a));
     },
   };
 }
@@ -1204,8 +1198,8 @@ function walletView(root) {
       if (walletMode() === 'none') return;
       const a = await api(`account/${me()}`);
       if (!alive()) return;
-      fill(balances, walletBody(a, app.status));
-      fill(more, walletMore(a, app.status));
+      fill(balances, walletBody(a));
+      fill(more, walletMore(a));
     },
   };
 }

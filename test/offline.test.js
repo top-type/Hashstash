@@ -136,22 +136,22 @@ test('a request reads back as what was written, and says what it does in words',
   assert.deepEqual(words(SAMPLES[2]), ['Pay 0.000000000000000001 EH into the buyback', 'Attach the memo below (32 bytes)']);
   assert.deepEqual(words(SAMPLES[3]), [
     'Enter a proposal: raise 0.0000000000001 EH by minting 0.00000000000005 stash, 2 EH per stash',
-    `If the mint wins, pay ${eh(35000)} EH to ${encodeAddress('hash', other('carol'))}`,
-    `If the mint wins, pay ${eh(25000)} EH to ${encodeAddress('hash', other('dave'))}`,
-    `If the mint wins, burn ${eh(40000)} EH`,
-    'If the mint wins, halve the rent',
-    'If the mint wins, raise the stability window by half',
-    'If the mint wins, halve the block time',
-    "If the mint wins, halve the miners' stash per block",
+    `If it passes, pay ${eh(35000)} EH to ${encodeAddress('hash', other('carol'))}`,
+    `If it passes, pay ${eh(25000)} EH to ${encodeAddress('hash', other('dave'))}`,
+    `If it passes, burn ${eh(40000)} EH`,
+    'If it passes, halve the rent',
+    'If it passes, raise the stability window by half',
+    'If it passes, halve the block time',
+    "If it passes, halve the miners' stash per block",
     `Back it with ${eh(5000)} EH`,
   ]);
   assert.match(words(SAMPLES[4])[0], /≈2\.333333333333 EH per stash/);
   // A memo is shown before it is signed, like everything else that gets signed: the last line names it, on every kind.
-  assert.deepEqual(words(SAMPLES[4]).slice(1), [`If the mint wins, burn ${eh(7)} EH`, `Back it with ${eh(1)} EH`, 'Attach the memo below (32 bytes)']);
+  assert.deepEqual(words(SAMPLES[4]).slice(1), [`If it passes, burn ${eh(7)} EH`, `Back it with ${eh(1)} EH`, 'Attach the memo below (32 bytes)']);
   assert.deepEqual(words(SAMPLES[5]), [`Back proposal 4 with ${eh(777)} EH`]);
   const quote = 'Price 2 EH per stash (0.0000000000001 EH for 0.00000000000005 stash)';
-  assert.deepEqual(words(SAMPLES[6]), [`Bid for ${eh(60000)} stash in the mint market of proposal 4`, quote, `If filled in full, pay up to ${eh(120000)} EH before fees`, collateral]);
-  assert.deepEqual(words(SAMPLES[7]), ['Offer 0.000000000000000001 stash for sale in the non-mint market of proposal 4', quote, `If filled in full, receive at least ${eh(2)} EH before fees`, collateral]);
+  assert.deepEqual(words(SAMPLES[6]), [`Bid for ${eh(60000)} stash in the pass market of proposal 4`, quote, `If filled in full, pay up to ${eh(120000)} EH before fees`, collateral]);
+  assert.deepEqual(words(SAMPLES[7]), ['Offer 0.000000000000000001 stash for sale in the fail market of proposal 4', quote, `If filled in full, receive at least ${eh(2)} EH before fees`, collateral]);
   assert.deepEqual(words(SAMPLES[8]), [`Send 0.000000000000000005 EH to ${encodeAddress('hash', other('bob'))}`, 'Attach the memo below (14 bytes)']);
   assert.deepEqual(words(SAMPLES[9]), [`Back proposal 4 with ${eh(777)} EH`, 'Attach the memo below (1 byte)']);
   assert.deepEqual(words(SAMPLES[10]), [...words(SAMPLES[6]), 'Attach the memo below (300 bytes)']);
@@ -555,7 +555,7 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   await opening;
   assert.equal(element('request').value, request);
   assert.deepEqual(lines().slice(0, 7), [
-    ['does', 'Offer 0.000000000000000001 stash for sale in the non-mint market of proposal 4'],
+    ['does', 'Offer 0.000000000000000001 stash for sale in the fail market of proposal 4'],
     ['does', 'Price 2 EH per stash (0.0000000000001 EH for 0.00000000000005 stash)'],
     ['does', 'If filled in full, receive at least 0.000000000000000002 EH before fees'],
     ['does', collateral],

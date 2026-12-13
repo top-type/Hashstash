@@ -6,9 +6,9 @@
 //   3. every account pays rent each block; one that runs out is deleted
 //   4. proposals compete on hash backing; the best-backed one is taken under consideration,
 //      and its backing joins the buyback (all the rent, half of every transaction fee)
-//   5. its two conditional auctions run; mint wins, the buyback buys and burns its share,
-//      and the instruction halves the rent
-//   6. next round: nothing beats the status quo, and the buyback buys and burns from holders
+//   5. its two conditional auctions run, pass and fail; it passes, the buyback buys and
+//      burns its share, and the instruction halves the rent
+//   6. next round: the proposal fails, and the buyback buys and burns from holders
 //
 // Run with: npm run demo
 import { getParams } from '../src/params.js';
@@ -25,6 +25,8 @@ const say = (line = '') => console.log(line);
 // CPU, so they are small ones.
 const eh = (n) => `${exa(n)} EH`;
 const asStash = (n) => `${exa(n)} stash`;
+/** How a proposal ended, in the words people read: the node's own are minted, rejected and unfilled. */
+const ended = (p) => ({ minted: 'has passed', rejected: 'has failed' })[p.status] ?? `is ${p.status}`;
 
 // Measure this machine so the demo chain produces a block every second or two.
 function measureHashrate() {
@@ -194,7 +196,7 @@ try {
 
   say();
   say('5. Under consideration: two conditional auctions at 2 EH per stash.');
-  say(`   The buyback bids for ${asStash(p1.buybackStash)} in both. With nothing offered, non-mint is filled and leads: the status quo is the default.`);
+  say(`   The buyback bids for ${asStash(p1.buybackStash)} in both. With nothing offered, the fail auction is filled and leads: a proposal fails unless holders offer more there than is bid for.`);
   const before1 = { carol: balance('Carol'), dave: balance('Dave').hashes, burned: chain.state.burned, supply: chain.state.stashSupply, height: chain.tip.height };
   /** Stash the blocks after `height` credited their miners. */
   const creditedSince = (height) => {
@@ -205,12 +207,12 @@ try {
   const rentShare = () => params.rentDivisor * 2 ** chain.state.steps.rent.halve; // the rent is the block reward divided by this
   const offered = p1.buybackStash * 2n;
   await transact('Alice', { type: 'offer', proposal: first, key: p1.key, auction: 'nonmint', stash: offered });
-  say(`   Alice offers ${asStash(offered)} in the non-mint auction: more than is bid for there, so it is no longer filled.`);
+  say(`   Alice offers ${asStash(offered)} in the fail auction: more than is bid for there, so it is no longer filled.`);
   await transact('Carol', { type: 'bid', proposal: first, key: p1.key, auction: 'mint', stash: mint });
-  say(`   Carol bids for ${asStash(mint)} in the mint auction. With the buyback's bid it is filled, and mint leads.`);
+  say(`   Carol bids for ${asStash(mint)} in the pass auction. With the buyback's bid it is filled, and pass leads.`);
   const shareBefore = rentShare();
   const done1 = await decided(first);
-  say(`   Block ${done1.resolved}: proposal ${first} is ${done1.status}.`);
+  say(`   Block ${done1.resolved}: proposal ${first} ${ended(done1)}.`);
   say(`   ${asStash(done1.result.stashMinted)} minted. Carol got ${asStash(balance('Carol').stash - before1.carol.stash)} of it.`);
   say(`   The buyback bought the other ${asStash(done1.result.stashBurned)} for ${eh(done1.result.buybackSpent)}, and that stash was burned.`);
   say(`   The ${eh(done1.result.buybackBurned)} of the buyback that bought nothing was burned too.`);
@@ -220,7 +222,7 @@ try {
   }
   say(`   And the rent is halved: 1/${rentShare()} of the block reward instead of 1/${shareBefore}.`);
   say(`   At the current reward that is ${eh(rentNow())} per block instead of ${eh(chain.next.reward / BigInt(shareBefore))}.`);
-  if (done1.status !== 'minted') throw new Error('demo check failed: the first proposal should have minted');
+  if (done1.status !== 'minted') throw new Error('demo check failed: the first proposal should have passed');
   if (chain.state.steps.rent.halve !== 1 || chain.state.steps.rent.up !== 0 || rentPerBlock(chain.state, chain.next.reward, params) !== chain.next.reward / BigInt(params.rentDivisor * 2)) {
     throw new Error('demo check failed: the rent should have been halved');
   }
@@ -236,13 +238,13 @@ try {
   const before2 = { supply: chain.state.stashSupply, burned: chain.state.burned, height: chain.tip.height };
   const selling = p2.buybackStash / 2n;
   await transact('Alice', { type: 'offer', proposal: second, key: p2.key, auction: 'nonmint', stash: selling });
-  say(`   Alice offers ${asStash(selling)} in the non-mint auction. That is within what is bid there, so non-mint stays filled.`);
+  say(`   Alice offers ${asStash(selling)} in the fail auction. That is within what is bid there, so it stays filled.`);
   const done2 = await decided(second);
-  say(`   Block ${done2.resolved}: proposal ${second} is ${done2.status}. Nothing is minted and no instruction runs.`);
+  say(`   Block ${done2.resolved}: proposal ${second} ${ended(done2)}. Nothing is minted and no instruction runs.`);
   say(`   The buyback bought Alice's ${asStash(done2.result.stashBurned)} for ${eh(done2.result.buybackSpent)} and burned it.`);
   say(`   Stash supply: ${asStash(before2.supply)} -> ${asStash(chain.state.stashSupply)}: ${asStash(creditedSince(before2.height))} credited by the blocks since, ${asStash(selling)} burned. The rest of the buyback, ${eh(done2.result.buybackBurned)}, was burned.`);
   if (done2.status !== 'rejected' || chain.state.stashSupply !== before2.supply + creditedSince(before2.height) - selling) {
-    throw new Error('demo check failed: the second proposal should have lost to the status quo');
+    throw new Error('demo check failed: the second proposal should have failed');
   }
 
   say();

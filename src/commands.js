@@ -62,7 +62,7 @@ Governance: the competition, open while no proposal is under consideration
   propose --raise N --price P   P is EH per stash (or give --mint STASH instead of --price)
       --pay ADDR:AMOUNT         pay raised hashes to an address (repeatable)
       --burn AMOUNT             burn raised hashes; pay + burn must equal the raise
-      --up NAME                 also raise a parameter by half if the mint locks in (repeatable)
+      --up NAME                 also raise a parameter by half if the proposal passes (repeatable)
       --halve NAME              or halve one. NAME is one of:
                                   rent       rent every account pays per block
                                   fee        minimum transaction fee
@@ -80,9 +80,9 @@ Governance: the competition, open while no proposal is under consideration
   back ID --hashes N            put more hashes behind a competing proposal
 
 Governance: the proposal under consideration
-  bid ID mint|nonmint           commit to buy in one of its two auctions
+  bid ID pass|fail              commit to buy in one of its two auctions
       --stash N | --hashes N    how much stash to buy, or how many hashes to commit
-  offer ID mint|nonmint         offer stash for sale in one of the two auctions
+  offer ID pass|fail            offer stash for sale in one of the two auctions
       --stash N
 
   proposals [--all]             the proposal under consideration and the competition
@@ -262,6 +262,12 @@ const PARAMETER = {
   blocktime: 'block time',
   blocksize: 'block size',
 };
+// The two markets by the names people read and type, and how a proposal ended in the same
+// words. The node, its API and the transactions keep the mechanism's own names: mint and
+// non-mint for the markets, minted and rejected for the outcomes.
+const MARKETS = new Map([['pass', 'mint'], ['fail', 'nonmint']]);
+const marketName = (auction) => (auction === 'mint' ? 'pass' : 'fail');
+const OUTCOME = { minted: 'passed', rejected: 'failed' };
 const stepText = (step) => (step.direction === 'up' ? `raise the ${PARAMETER[step.param]} by half` : `halve the ${PARAMETER[step.param]}`);
 /** What so many raises by half and so many halvings multiply a number by, to four figures. */
 const stepFactor = ({ up, halve }) => Number((1.5 ** up / 2 ** halve).toPrecision(4));
@@ -396,7 +402,7 @@ function main(params) {
     // What gets signed names the proposal by the number typed here, whatever was answered.
     if (p.id !== Number(idText)) throw new Error(`asked the node about proposal ${idText} and it answered about another one. Nothing was signed.`);
     if (p.status !== wanted) {
-      const now = { competing: 'still competing for consideration', open: 'under consideration' }[p.status] ?? `closed (${p.status})`;
+      const now = { competing: 'still competing for consideration', open: 'under consideration' }[p.status] ?? `closed (${OUTCOME[p.status] ?? p.status})`;
       const need = wanted === 'open' ? 'under consideration' : 'competing for consideration';
       throw new Error(`proposal ${idText} is ${now}; this needs a proposal that is ${need}`);
     }
@@ -457,13 +463,13 @@ function main(params) {
         if (active && active.takenUp === b.height) {
           notes.push(`proposal ${active.id} taken under consideration with a buyback of ${fmt(active.buyback)} EH${active.collected > 0n ? ` (${fmt(active.collected)} EH of it collected before, the rest its backing)` : ''}`);
           // Nobody can place an order before the proposal is taken up, so every order in its books right now is a forced sale.
-          if (active.locks.size) notes.push(`${fmt(active.totals.offerMint)} stash of ${active.locks.size} account(s) that owe rent offered in the mint auction to cover it, sold if the mint locks in`);
+          if (active.locks.size) notes.push(`${fmt(active.totals.offerMint)} stash of ${active.locks.size} account(s) that owe rent offered in the pass auction to cover it, sold if the proposal passes`);
         }
         const dropped = b.resolved.filter((p) => p.status === 'dropped').length;
         if (dropped) notes.push(`${dropped} other proposal(s) refunded`);
         for (const p of b.resolved) {
           if (p.status === 'dropped') continue;
-          notes.push(`proposal ${p.id} ${p.status}`);
+          notes.push(`proposal ${p.id} ${OUTCOME[p.status] ?? p.status}`);
           for (const step of p.result.steps) if (step.applied) notes.push(`${PARAMETER[step.param]} ${step.direction === 'up' ? 'raised by half' : 'halved'}`);
         }
         if (notes.length) say(`${stamp()} block ${b.height}: ${notes.join(', ')}`);
@@ -544,7 +550,7 @@ function main(params) {
       if (a.exists && a.rentCoversBlocks !== null) {
         if (BigInt(a.rentOwed) > 0n) {
           say(`rent     ${fmt(a.rentPerBlock)} EH per block: out of hashes, so it adds up. The account owes ${fmt(a.rentOwed)} EH, and the first hashes it receives pay that`);
-          say('         if it still owes when the next proposal is taken up, enough of its stash to cover it is offered in the mint auction, and sold if the mint locks in');
+          say('         if it still owes when the next proposal is taken up, enough of its stash to cover it is offered in the pass auction, and sold if that proposal passes');
         } else {
           const after = BigInt(a.stash) > 0n ? 'the account stays for its stash and owes its rent' : 'the account is deleted';
           const blocks = BigInt(a.rentCoversBlocks) === 1n ? 'block' : 'blocks';
@@ -637,7 +643,7 @@ function main(params) {
       const memo = memoOption();
       const id = await submit({ type: 'propose', raise, mint, burn, payments, steps, backing, memo }, status);
       say(`proposal entered: raise ${fmt(raise)} EH by minting ${fmt(mint)} stash, backed with ${fmt(backing)} EH${memo ? `, with memo ${shownMemo(memo)}` : ''}`);
-      if (steps.length) say(`if its mint locks in it will also: ${steps.map(stepText).join(', ')}`);
+      if (steps.length) say(`if it passes it will also: ${steps.map(stepText).join(', ')}`);
       say(`transaction ${id}. It gets its number in the next block: node src/cli.js proposals`);
     },
 
@@ -652,8 +658,9 @@ function main(params) {
     },
 
     async bid() {
-      const [idText, auction] = rest;
-      if (!/^\d+$/.test(idText ?? '') || !['mint', 'nonmint'].includes(auction)) throw new Error('usage: bid ID mint|nonmint --stash N | --hashes N');
+      const [idText, market] = rest;
+      const auction = MARKETS.get(market);
+      if (!/^\d+$/.test(idText ?? '') || auction === undefined) throw new Error('usage: bid ID pass|fail --stash N | --hashes N');
       if (opt('stash') !== undefined && opt('hashes') !== undefined) throw new Error('say how much once: --stash N or --hashes N, not both');
       const p = await proposalIn(idText, 'open');
       let stash;
@@ -664,20 +671,21 @@ function main(params) {
       } else throw new Error('say how much: --stash N or --hashes N');
       say(`price ${perStash(p)}. If filled in full, pay up to ${fmt(costOf(p, stash))} EH before fees.`);
       const id = await submit({ type: 'bid', proposal: p.id, key: p.key, auction, stash });
-      say(`bid for ${fmt(stash)} stash in the ${auction} auction of proposal ${idText}`);
+      say(`bid for ${fmt(stash)} stash in the ${market} auction of proposal ${idText}`);
       say(`transaction ${id}`);
     },
 
     async offer() {
-      const [idText, auction] = rest;
-      if (!/^\d+$/.test(idText ?? '') || !['mint', 'nonmint'].includes(auction) || opt('stash') === undefined) {
-        throw new Error('usage: offer ID mint|nonmint --stash N');
+      const [idText, market] = rest;
+      const auction = MARKETS.get(market);
+      if (!/^\d+$/.test(idText ?? '') || auction === undefined || opt('stash') === undefined) {
+        throw new Error('usage: offer ID pass|fail --stash N');
       }
       const p = await proposalIn(idText, 'open');
       const stash = parseAmount(opt('stash'));
       say(`price ${perStash(p)}. If filled in full, receive at least ${fmt(proceedsOf(p, stash))} EH before fees.`);
       const id = await submit({ type: 'offer', proposal: p.id, key: p.key, auction, stash });
-      say(`offered ${fmt(stash)} stash in the ${auction} auction of proposal ${idText}`);
+      say(`offered ${fmt(stash)} stash in the ${market} auction of proposal ${idText}`);
       say(`transaction ${id}`);
     },
 
@@ -705,8 +713,8 @@ function main(params) {
       printProposal(p);
       for (const b of p.backers ?? []) say(`    backer ${b.address}  ${fmt(b.amount)} EH`);
       for (const side of ['mint', 'nonmint']) {
-        for (const b of p.bids?.[side] ?? []) say(`    bid   ${side.padEnd(7)} ${b.address}  ${fmt(b.stash)} stash`);
-        for (const o of p.offers?.[side] ?? []) say(`    offer ${side.padEnd(7)} ${o.address}  ${fmt(o.stash)} stash`);
+        for (const b of p.bids?.[side] ?? []) say(`    bid   ${marketName(side)}  ${b.address}  ${fmt(b.stash)} stash`);
+        for (const o of p.offers?.[side] ?? []) say(`    offer ${marketName(side)}  ${o.address}  ${fmt(o.stash)} stash`);
       }
     },
 
@@ -777,7 +785,7 @@ function main(params) {
     const pays = p.instruction.pay.map((x) => `pay ${fmt(x.amount)} EH to ${x.to}`);
     if (BigInt(p.instruction.burn) > 0n) pays.push(`burn ${fmt(p.instruction.burn)} EH`);
     for (const step of p.instruction.steps) pays.push(stepText(step));
-    const label = { competing: 'competing', dropped: 'dropped (backing returned)', open: 'under consideration', unfilled: 'closed, neither market filled' }[p.status] ?? p.status;
+    const label = { competing: 'competing', dropped: 'dropped (backing returned)', open: 'under consideration', unfilled: 'closed, neither market filled', ...OUTCOME }[p.status] ?? p.status;
     say(`proposal ${p.id}: ${label}`);
     say(`  raise ${fmt(p.raise)} EH at ${perStash(p)} (mints ${fmt(p.mint)} stash)`);
     say(`  instruction: ${pays.join('; ')}`);
@@ -788,11 +796,11 @@ function main(params) {
     }
     const collected = BigInt(p.collected) > 0n ? ` (${fmt(p.collected)} EH of it collected before this proposal)` : '';
     say(`  buyback ${fmt(p.buyback)} EH${collected}: bids for ${fmt(p.buybackBidsFor)} stash in both auctions; what it buys is burned, and so is what it does not spend`);
-    say(`  mint auction      ${fmt(p.mintAuction.bids)} stash bid for ${fmt(p.mintAuction.forSale)} stash on sale (${fmt(p.mintAuction.offeredByHolders)} stash from holders): ${p.mintAuction.filled ? 'filled' : 'not filled'}`);
-    say(`  non-mint auction  ${fmt(p.nonmintAuction.bids)} stash bid for ${fmt(p.nonmintAuction.offeredByHolders)} stash offered: ${p.nonmintAuction.filled ? 'filled' : 'not filled'}`);
+    say(`  pass auction  ${fmt(p.mintAuction.bids)} stash bid for ${fmt(p.mintAuction.forSale)} stash on sale (${fmt(p.mintAuction.offeredByHolders)} stash from holders): ${p.mintAuction.filled ? 'filled' : 'not filled'}`);
+    say(`  fail auction  ${fmt(p.nonmintAuction.bids)} stash bid for ${fmt(p.nonmintAuction.offeredByHolders)} stash offered: ${p.nonmintAuction.filled ? 'filled' : 'not filled'}`);
     if (p.status === 'open') {
       if (p.leader === 'none') say(`  neither market is filled since block ${p.leaderSince}, for ${span(p.heldFor)}; closes with nothing happening after ${span(p.locksInAfter)} more unless that changes`);
-      else say(`  ${p.leader === 'mint' ? 'mint' : 'non-mint'} is leading since block ${p.leaderSince}, for ${span(p.heldFor)}; locks in after ${span(p.locksInAfter)} more unless it flips`);
+      else say(`  ${marketName(p.leader)} is leading since block ${p.leaderSince}, for ${span(p.heldFor)}; locks in after ${span(p.locksInAfter)} more unless it flips`);
     } else {
       say(`  resolved at block ${p.resolved}: ${fmt(p.result.stashSold)} stash sold, ${fmt(p.result.stashMinted)} stash minted, ${fmt(p.result.stashBurned)} stash bought by the buyback and burned`);
       for (const step of p.result.steps) say(`  ${stepText(step)}: ${step.applied ? 'done' : 'not possible, nothing changed'}`);

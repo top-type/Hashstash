@@ -595,7 +595,9 @@ function homeView(root) {
 // ---------------------------------------------------------------------------
 // Explorer
 
-const marketName = (auction) => (auction === 'mint' ? 'mint' : 'non-mint');
+// The two markets by the names people read: what each means for the proposal. The API
+// and the chain's code keep the mechanism's own names for them, mint and non-mint.
+const marketName = (auction) => (auction === 'mint' ? 'Pass' : 'Fail');
 
 /**
  * A memo is bytes of its sender's choosing. If they read as words, the words; otherwise
@@ -989,13 +991,13 @@ function paintBalances(container, detail, account) {
 /** The rent an account owes, in full. Of an account that owes none, nothing is said about rent. */
 function rentInFull(a) {
   if (!a.exists || !(BigInt(a.rentOwed) > 0n)) return null;
-  return ['owes ', hashes(a.rentOwed), ' · paid by the first hashes it gets, or by stash sold when a mint wins'];
+  return ['owes ', hashes(a.rentOwed), ' · paid by the first hashes it gets, or by stash sold when a proposal passes'];
 }
 
 /** The same in a line, for the wallet. */
 function rentInShort(a) {
   if (!a.exists || !(BigInt(a.rentOwed) > 0n)) return null;
-  return ['Owes ', hashes(a.rentOwed), ' in rent. Stash is offered for it at the next proposal, and sold if the mint wins.'];
+  return ['Owes ', hashes(a.rentOwed), ' in rent. Stash is offered for it at the next proposal, and sold if that proposal passes.'];
 }
 
 /** Where an account's hashes and stash are tied up: behind proposals, and in the two markets. */
@@ -1084,8 +1086,8 @@ const STATUS_TEXT = {
   competing: 'Competing',
   dropped: 'Dropped',
   open: 'Under consideration',
-  minted: 'Mint won',
-  rejected: 'Non-mint won',
+  minted: 'Passed',
+  rejected: 'Failed',
   unfilled: 'Neither filled',
 };
 
@@ -1103,7 +1105,7 @@ function proposalTerms(p) {
   return facts([
     ['Raise', [hashes(p.raise), ' for ', stash(p.mint)]],
     ['Price', [h('span', { class: 'coin hashes' }, glyph('hashes'), priceText(p)), ' EH per stash']],
-    ['If Mint wins', instructionText(p)],
+    ['If it passes', instructionText(p)],
     p.memo && ['Memo', memoView(p.memo, p.memoBytes)],
     ['By', [addressLink(p.proposer), ' · ', blockLink(p.created)]],
   ]);
@@ -1155,7 +1157,7 @@ function coverage(part, whole) {
 }
 const percentText = (part, whole) => part > 0n && coverage(part, whole) === 0 ? '<0.1%' : `${coverage(part, whole)}%`;
 
-const marketTitle = (side) => side === 'mint' ? 'Mint' : 'Non-mint';
+const marketTitle = (side) => side === 'mint' ? 'Pass' : 'Fail';
 const leadTitle = (side) => side === 'none' ? 'Neither market fills' : `${marketTitle(side)} leads`;
 
 function marketTotals(p, side) {
@@ -1177,7 +1179,7 @@ function marketCard(side, p, previous) {
   const bidHashes = costAt(p, bids - BigInt(p.buybackBidsFor)) + BigInt(p.buyback);
   const gap = supply - bids;
   const explanation = supply === 0n
-    ? 'No one is selling here. Non-mint counts as filled even with no bids.'
+    ? 'No one is selling here, so Fail leads even with no bids.'
     : gap > 0n
       ? [h('strong', null, `${exa(gap)} more stash`), ' needed in bids to fill this market.']
       : gap < 0n
@@ -1225,11 +1227,11 @@ function myCommitments(p, account) {
     h('div', { class: 'row spread' }, h('h2', null, 'Your commitments'), addressLink(account.address)),
     facts([
       locked && ['Locked now', [hashes(locked.hashes), ' and ', stash(locked.stash)]],
-      ['If Mint wins', outcome('mint')],
-      ['If Non-mint wins', outcome('nonmint')],
+      ['If Pass wins', outcome('mint')],
+      ['If Fail wins', outcome('nonmint')],
     ]),
     locked && h('p', { class: 'hint' }, 'Only confirmed orders are shown. Unused funds return to your account. If neither market fills, all locked amounts return.'),
-    BigInt(account.rentOwed) > 0n && h('p', { class: 'hint' }, `Incoming EH first covers your ${exa(account.rentOwed)} EH of rent owed. Some Mint offers may cover unpaid rent.`),
+    BigInt(account.rentOwed) > 0n && h('p', { class: 'hint' }, `Incoming EH first covers your ${exa(account.rentOwed)} EH of rent owed. Some Pass offers may cover unpaid rent.`),
   );
 }
 
@@ -1237,9 +1239,9 @@ function openProposal(p, status, account, jump, previous) {
   if (previous?.key !== p.key || !previous?.mintAuction) previous = null;
   const leader = p.leader;
   const reason = leader === 'mint'
-    ? 'Only Mint is filled. If this holds, the proposal passes and Mint orders settle.'
+    ? 'Only Pass is filled. If this holds, the proposal passes and Pass orders settle.'
     : leader === 'nonmint'
-      ? 'Non-mint wins whenever it fills, even if Mint fills too. If this holds, the proposal fails and only Non-mint orders settle.'
+      ? 'Fail wins whenever it fills, even if Pass fills too. If this holds, the proposal fails and only Fail orders settle.'
       : 'Both markets need more bids. If this holds, the proposal fails and all orders are refunded.';
   return [
     h('section', { class: 'card stack gov-decision' },
@@ -1304,7 +1306,7 @@ function orderForms(p, previewOnly = false) {
   const balances = h('div', { class: 'hint' });
   function panel(type) {
     const buy = type === 'bid';
-    const market = h('select', { name: 'auction' }, h('option', { value: 'mint' }, 'Mint · pass'), h('option', { value: 'nonmint' }, 'Non-mint · reject'));
+    const market = h('select', { name: 'auction' }, h('option', { value: 'mint' }, marketTitle('mint')), h('option', { value: 'nonmint' }, marketTitle('nonmint')));
     const quantity = amountInput('stash', '0.00');
     const preview = h('div', { class: 'gov-preview', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
     let previous;
@@ -1400,7 +1402,7 @@ function proposeForm(status) {
     fields: [
       h('div', { class: 'fields' }, field('Raise', amountInput('raise', 'EH')), field('Price', amountInput('price', 'EH per stash')), field('Backing', amountInput('backing', `EH, at least ${exaShort(status.minimums.backing, true)}`))),
       h('p', { class: 'hint' }, 'Backing cannot be withdrawn. If your proposal reaches the markets, your backing goes to the buyback. Otherwise it returns to you.'),
-      h('h3', null, 'If Mint wins'),
+      h('h3', null, 'If it passes'),
       h('p', { class: 'hint' }, 'Distribute the full raise between payments and the amount to burn. Leave the recipient blank to burn it all.'),
       payments,
       h('div', { class: 'fields' }, field('Burn in EH', h('input', { name: 'burn', placeholder: '0.00', autocomplete: 'off', inputmode: 'decimal' })), h('div', { class: 'row' }, h('button', { type: 'button', class: 'small', onclick: addPayment }, 'Another payment'))),
@@ -1441,7 +1443,7 @@ function competitionStatus(g, leader, previous) {
       ),
       h('ol', { class: 'gov-phases' },
         step('Propose a change', `Set a price for stash and back your proposal with EH. Keep the most backing for ${governanceTime(g.leadSeconds)} to open trading.`),
-        step('Trade stash', 'Buy or sell at the proposal price. Mint settles if the proposal passes. Non-mint settles if it wins instead.'),
+        step('Trade stash', 'Buy or sell at the proposal price. Pass settles if the proposal passes. Fail settles if it wins instead.'),
         step('Settle orders', `The outcome locks in after ${governanceTime(g.windowSeconds)} in the lead. Unused funds return to each address.`),
       ),
     );
@@ -1546,8 +1548,8 @@ function governanceView(root) {
   const how = h('details', { class: 'card how' }, h('summary', null, 'How a proposal is decided'),
     h('div', { class: 'steps' },
       guide('Choose a proposal', 'Anyone can propose a change or back one with EH. The proposal with the most backing for ', lead, ' goes to market. Other backers get their EH back.'),
-      guide('Trade at one price', 'Every proposal sets a price in EH per stash. Mint sells new stash plus any offered by holders. Non-mint sells only what holders offer. You can place orders in both.'),
-      guide('Compare markets', 'A market fills when bids cover everything for sale. Non-mint wins if it fills, including when no one offers stash. Mint wins only if it fills and Non-mint does not.'),
+      guide('Trade at one price', 'Every proposal sets a price in EH per stash. Pass sells new stash plus any offered by holders. Fail sells only what holders offer. You can place orders in both.'),
+      guide('Compare markets', 'A market fills when bids cover everything for sale. Fail wins if it fills, including when no one offers stash. Pass wins only if it fills and Fail does not.'),
       guide('Wait for a decision', 'The same outcome must lead for ', window_, ' of block time. If neither market fills for that long, no trades happen. A change in the lead restarts the wait.'),
       guide('Settle orders', 'Only the winning market trades. Sellers sell their entire offers. If bids exceed supply, buyers share the stash in proportion to their bids. Unused funds return to each address.'),
       guide('Spend the buyback', 'The buyback bids in both markets using rent, fees and the selected proposal’s backing. It burns the stash it buys and all unspent EH.'),
@@ -1635,8 +1637,8 @@ function proposalView(root, id) {
               { class: 'card' },
               facts([
                 ['Decided', blockLink(p.resolved)],
-                [['Stash sold', help('All the stash that changed hands in the market that counted: new stash, if the mint won, and what holders offered there.')], stash(r.stashSold)],
-                [['Stash minted', help('New stash made by this proposal. None unless the mint won.')], stash(r.stashMinted)],
+                [['Stash sold', help('All the stash that changed hands in the market that counted: new stash, if the proposal passed, and what holders offered there.')], stash(r.stashSold)],
+                [['Stash minted', help('New stash made by this proposal. None unless it passed.')], stash(r.stashMinted)],
                 [['Raise paid out', help('Hashes from the raise that went to the addresses the proposal named.')], hashes(r.paidByInstruction)],
                 [['Raise burned', help('Hashes from the raise that the proposal itself said to destroy.')], hashes(r.burnedByInstruction)],
                 [['Buyback', help(BUYBACK)], [hashes(p.buyback), ' · ', amount(r.buybackSpent, 'hashes'), ' paid for the stash it got, ', amount(r.buybackBurned, 'hashes'), ' left over']],
@@ -1656,8 +1658,8 @@ function proposalView(root, id) {
             h(
               'div',
               { class: 'grid two' },
-              h('div', { class: 'card mint stack tight' }, h('h2', { class: 'mint' }, 'Mint'), facts([['Selling', people(p.offers.mint, stash, 'stash')], ['Buying', people(p.bids.mint, setAside, 'stash')]])),
-              h('div', { class: 'card nonmint stack tight' }, h('h2', { class: 'nonmint' }, 'Non-mint'), facts([['Selling', people(p.offers.nonmint, stash, 'stash')], ['Buying', people(p.bids.nonmint, setAside, 'stash')]])),
+              h('div', { class: 'card mint stack tight' }, h('h2', { class: 'mint' }, marketName('mint')), facts([['Selling', people(p.offers.mint, stash, 'stash')], ['Buying', people(p.bids.mint, setAside, 'stash')]])),
+              h('div', { class: 'card nonmint stack tight' }, h('h2', { class: 'nonmint' }, marketName('nonmint')), facts([['Selling', people(p.offers.nonmint, stash, 'stash')], ['Buying', people(p.bids.nonmint, setAside, 'stash')]])),
             ),
           );
           parts.push(h('div', { class: 'card' }, facts([['Backers', people(p.backers ?? [], hashes)]])));

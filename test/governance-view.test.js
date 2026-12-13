@@ -44,10 +44,10 @@ function view() {
 const flatten = (node) => Array.isArray(node) ? node.flatMap(flatten) : node?.children ? [node, ...flatten(node.children)] : [node];
 const text = (node) => flatten(node).filter((x) => typeof x === 'string').join(' ').replace(/\s+/g, ' ');
 
-test('market summaries distinguish a default Non-mint win, an unfilled outcome and a passing proposal', () => {
+test('market summaries distinguish a default Fail win, an unfilled outcome and a passing proposal', () => {
   const { openProposal, status } = view();
   const first = openProposal(proposal, status, { ...account, locked: [locked] });
-  assert.match(text(first), /Non-mint leads/);
+  assert.match(text(first), /Fail leads/);
   assert.match(text(first), /No offers/);
   assert.match(text(first), /60% covered/);
   assert.match(text(first), /20 more stash/);
@@ -56,7 +56,7 @@ test('market summaries distinguish a default Non-mint win, an unfilled outcome a
   const neither = { ...proposal, leader: 'none', nonmintAuction: { ...proposal.nonmintAuction, filled: false, offeredByHolders: String(unit) } };
   assert.match(text(openProposal(neither, status)), /all orders are refunded/);
   const passing = { ...neither, leader: 'mint', mintAuction: { ...proposal.mintAuction, bids: String(100n * unit), filled: true } };
-  assert.match(text(openProposal(passing, status)), /Mint leads.*about 50%/);
+  assert.match(text(openProposal(passing, status)), /Pass leads.*about 50%/);
 });
 
 test('an order preview updates as the market and pending collateral change without clearing the form', () => {
@@ -70,7 +70,7 @@ test('an order preview updates as the market and pending collateral change witho
   buy.value = '2';
   buy.input();
   assert.match(text(cost), /Full bid cost 4 EH New lock 0 EH Fee 0\.000000000000000258 EH/);
-  assert.match(text(cost), /Mint coverage 60% → 64% Non-mint leads · Clock continues/);
+  assert.match(text(cost), /Pass coverage 60% → 64% Fail leads · Clock continues/);
   market.value = 'nonmint';
   market.change();
   assert.match(text(cost), /New lock 4 EH/);
@@ -78,7 +78,7 @@ test('an order preview updates as the market and pending collateral change witho
   sell.value = '1.25';
   sell.input();
   assert.match(text(proceeds), /Sale proceeds 2.5 EH New lock 1.25 stash/);
-  assert.match(text(proceeds), /Mint coverage 60% → 58.5%/);
+  assert.match(text(proceeds), /Pass coverage 60% → 58.5%/);
   forms.update({ ...account, pending: { ...account, stash: '0', hashes: '0' } });
   assert.equal(buy.value, '2');
   assert.match(text(cost), /does not cover/);
@@ -96,7 +96,7 @@ test('a public preview has market effects and fees without signing or account-sp
   const [buy] = elements.filter((e) => e?.tag === 'input');
   buy.value = '20';
   buy.input();
-  assert.match(text(forms.node), /Full bid cost 40 EH Fee .*Mint coverage 60% → 100% Non-mint leads/);
+  assert.match(text(forms.node), /Full bid cost 40 EH Fee .*Pass coverage 60% → 100% Fail leads/);
   assert.doesNotMatch(text(forms.node), /New lock|Review bid|Review offer|available balance/);
 });
 
@@ -141,9 +141,9 @@ test('incoming blocks reprice the open form and a change in lead resets the proj
   forms.update(account, bid);
   assert.equal(sell.value, '1');
   assert.equal(market.value, 'nonmint');
-  assert.match(text(preview), /Mint leads · Clock resets/);
+  assert.match(text(preview), /Pass leads · Clock resets/);
   forms.update(account, { ...bid, nonmintAuction: { ...bid.nonmintAuction, bids: String(unit) } });
-  assert.match(text(preview), /No offers → 100% Non-mint leads · Clock continues/);
+  assert.match(text(preview), /No offers → 100% Fail leads · Clock continues/);
 });
 
 test('the block clock and coverage bars advance from the preceding confirmed proposal only', () => {
@@ -174,5 +174,5 @@ test('past decisions are expandable, newest first and keyed by the proposal tran
   assert.match(text(rows[0]), /Proposal 4 Dropped.*Block 19.*Backing returned 10/);
   assert.equal(rows[0].open, false);
   assert.equal(rows[1].open, true);
-  assert.match(text(rows[1]), /Proposal 3 Mint won.*Block 14.*Settlement 50.*Raise 100/);
+  assert.match(text(rows[1]), /Proposal 3 Passed.*Block 14.*Settlement 50.*Raise 100/);
 });

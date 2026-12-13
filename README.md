@@ -4,7 +4,7 @@ A proof-of-work chain with two currencies, **hashes** to spend and **stash** to 
 
 - **Mining is Bitcoin's.** Double SHA-256 over the same 80-byte block header, handed to miners over Stratum v1. A Bitcoin ASIC mines this chain once it is pointed at a node. Two fields are filled in differently. A header names the block before it by that block's hash with the top 64 bits set to zero, because mining hardware refuses anything else at this difficulty. And the low bits of its version state the block time it was mined for. See [What the hardware insists on](#what-the-hardware-insists-on).
 - **Hashes are the currency.** They are minted according to effort: a block mints exactly the expected number of hashes needed to find it, so 10 expected hashes of work make 10 hashes. The hashes ever mined equal the total work in the chain, and the supply is that less what has been burned (see [Money](#money)). Hashes are the reference currency and medium of exchange.
-- **Stash is the store of value.** A block credits its miner stash on top of the hashes: the same amount of each to begin with. Governance can scale the stash part down or up from there. Apart from mining, new stash exists only when a proposal wins its mint. Stash cannot be transferred: it changes hands only in a proposal's two markets.
+- **Stash is the store of value.** A block credits its miner stash on top of the hashes: the same amount of each to begin with. Governance can scale the stash part down or up from there. Apart from mining, new stash exists only when a proposal passes. Stash cannot be transferred: it changes hands only in a proposal's two markets.
 - **Governance decides one proposal at a time**, in the cycle below.
 - **State pays rent.** Every account is charged a little every block, with no exceptions. One that cannot pay is deleted, unless it holds stash: then it stays and owes the rent.
 - **Fees are paid by size, and split between miners and the buyback.** A transaction pays for each of its bytes, and can carry a memo of any length a block has room for. Half of every fee goes to the miner and half to the buyback, to start with. The buyback, which also gets all the rent, buys and burns stash through governance.
@@ -27,23 +27,23 @@ This is a first version, written from scratch in Node.js with no dependencies.
 >
 > If non-mint fills, it wins (status quo bias). Otherwise if only mint fills, it wins. If neither fills, nothing happens. A winner only locks in after the leading outcome holds through a stability window; flips reset the clock.
 
-The mechanism says tokens; on this chain they are stash.
+The mechanism says tokens; on this chain they are stash. Its two markets go by what each means for the proposal: Mint is the **pass** market here, and Non-mint the **fail** market. A proposal passes when its pass market is the one that settles, and fails when the fail market is.
 
 An instruction can pay the raised hashes to listed addresses (up to 32 of them), burn them, or both. Like any transaction, a proposal can carry a memo: bytes of its proposer's choosing, such as a few words, a whole text, or the hash of one kept somewhere else (see [Fees and memos](#fees-and-memos)). A node shows the memo with the proposal, and the chain does nothing with it. A proposal can also halve some of the chain's parameters or raise them by half: see [Parameters a proposal can change](#parameters-a-proposal-can-change).
 
-**3. The buyback: buy and burn in both markets.** The winning proposal's backing joins the buyback (see [The buyback](#the-buyback)), and none of it is ever returned. The buyback bids in both the mint and the non-mint market. Whichever market settles, the stash the buyback gets there is burned. Its hashes that end up buying nothing are burned as hashes.
+**3. The buyback: buy and burn in both markets.** The winning proposal's backing joins the buyback (see [The buyback](#the-buyback)), and none of it is ever returned. The buyback bids in both the pass and the fail market. Whichever market settles, the stash the buyback gets there is burned. Its hashes that end up buying nothing are burned as hashes.
 
-A market fills when buyers want at least all the stash that is for sale in it. So the mint can win only when holders offer more stash in the non-mint market than the buyback and the other bidders will take: stash they would sell at the proposal's price if there were no mint, and that nobody buys. Until they do, the status quo stands, whether anyone bids in the non-mint market or not.
+A market fills when buyers want at least all the stash that is for sale in it. So a proposal can pass only when holders offer more stash in the fail market than the buyback and the other bidders will take: stash they would sell at the proposal's price if there were no mint, and that nobody buys. Until they do, the proposal is failing, whether anyone bids in the fail market or not.
 
 ## Rent
 
-State costs every node something for as long as it exists. So every account is charged for as long as it exists, and nobody is let off. One that cannot pay is deleted, unless it holds stash: then it stays and owes what it could not pay, and at the next proposal just enough of its stash is offered to cover it, to be sold if the mint wins.
+State costs every node something for as long as it exists. So every account is charged for as long as it exists, and nobody is let off. One that cannot pay is deleted, unless it holds stash: then it stays and owes what it could not pay, and at the next proposal just enough of its stash is offered to cover it, to be sold if that proposal passes.
 
 - **Every account pays the same rent every block**, in hashes. The rent is a set fraction of the block reward, so it keeps its meaning as difficulty grows.
 - **An account without stash is deleted in the block its hashes no longer cover the rent.** It is never early and never late. What it had left goes to the buyback, and its record leaves the ledger, nonce included.
 - **An account that holds stash is not deleted, and it still owes its rent.** Stash is used in governance and nowhere else, so rent never touches it. When the account's hashes run out it stays, and it goes on being charged like every other account. What it cannot pay, it owes. Hashes it receives, from anyone and for any reason, pay that first, and only what is left over is its balance.
-- **Forced liquidation: at the next proposal, stash is offered to cover what it owes.** When a proposal is taken under consideration, every account that owes rent has stash offered for it in the mint market: just enough, at that proposal's price, to bring in what it owes at that moment, or all it has if that is not enough. From there they are offers like any others in that market. If the mint wins they are sold, and what they sell for is paid to the account, where it pays the rent first. If the status quo wins, or neither market is filled, the stash comes back unsold, the rent stays owed, and the next proposal tries again.
-- **Forced stash is not offered in the non-mint market.** An account that owes rent does not choose the price. In the non-mint market any price low enough finds buyers, the buyback first. Offered there, a proposal priced at next to nothing would take all the stash of every account that owes rent, for the cost of its backing. A mint wins only when holders have offered stash at that price in the non-mint market of their own will, and more than the buyback and the other bidders took. A price nobody would sell at does not get there.
+- **Forced liquidation: at the next proposal, stash is offered to cover what it owes.** When a proposal is taken under consideration, every account that owes rent has stash offered for it in the pass market: just enough, at that proposal's price, to bring in what it owes at that moment, or all it has if that is not enough. From there they are offers like any others in that market. If the proposal passes they are sold, and what they sell for is paid to the account, where it pays the rent first. If it fails, or neither market is filled, the stash comes back unsold, the rent stays owed, and the next proposal tries again.
+- **Forced stash is not offered in the fail market.** An account that owes rent does not choose the price. In the fail market any price low enough finds buyers, the buyback first. Offered there, a proposal priced at next to nothing would take all the stash of every account that owes rent, for the cost of its backing. A proposal passes only when holders have offered stash at that price in the fail market of their own will, and more than the buyback and the other bidders took. A price nobody would sell at does not get there.
 - **An account that has sold all its stash and still cannot pay is deleted.** It holds nothing by then. Stash on offer counts as stash the account holds, so it is not deleted while a sale is still open.
 - **Hashes backing a proposal or locked in an order pay no rent.** They are not in an account. When they are released they are credited to the address, which creates the account again if it is gone.
 - **An address can be funded again later.** That is a new account. Every transaction carries the number of the block in which its sender's account was created, so nothing signed for the address's earlier life can be replayed. That number stays the same for as long as the account lives, so it sets no deadline for a signed transaction.
@@ -62,7 +62,7 @@ Three things to know as a holder:
 
 - **Keep some hashes in an account that holds stash.** `node src/cli.js balance` shows how many blocks of rent your hashes cover, or what the account owes once they have run out.
 - **Unpaid rent is owed, not forgiven.** It adds up every block and comes out of the first hashes the account receives: a transfer, a mining reward, a refund, or what the forced sale of its stash brings in.
-- **A forced sale happens when a mint wins, at that proposal's price.** That is a price holders offered to sell at themselves, and could not all sell at. Until a mint wins, the rent adds up, and the more an account owes, the more of its stash is offered. Paying the rent yourself avoids it: an account that owes nothing when a proposal is taken up has nothing offered.
+- **A forced sale happens when a proposal passes, at that proposal's price.** That is a price holders offered to sell at themselves, and could not all sell at. Until one passes, the rent adds up, and the more an account owes, the more of its stash is offered. Paying the rent yourself avoids it: an account that owes nothing when a proposal is taken up has nothing offered.
 
 ## The buyback
 
@@ -73,7 +73,7 @@ Three things to know as a holder:
 - The buyback is one buyer with one rule. What it buys is burned, and what it does not spend is burned as hashes. It makes no difference which hashes came from the backing and which were there before, and nothing goes back.
 - The buyback then starts again from nothing, for the next proposal.
 
-One effect to know: the bigger the buyback, the bigger its bid in the non-mint market, so the more stash holders have to offer there before a mint can win.
+One effect to know: the bigger the buyback, the bigger its bid in the fail market, so the more stash holders have to offer there before a proposal can pass.
 
 ## Fees and memos
 
@@ -115,7 +115,7 @@ Nine numbers are only starting values. An instruction can carry steps that move 
 
 The two kinds of step do not undo each other: half of one and a half is three quarters. So between them they can take a number as close as anyone likes to any value in its range. From 1, the reachable values are 1/2, 3/4, 3/8, 9/16, 27/32 and so on. The chain stores how many times each number has been raised and how many times halved, and works the number out from its starting value each time, so no rounding is carried from one step to the next.
 
-- Steps apply when the proposal's mint locks in. A proposal that loses to the status quo changes nothing.
+- Steps apply when the proposal passes. One that fails changes nothing.
 - One step per parameter per proposal.
 - A step that would take a number out of its range changes nothing, and the rest of the proposal stands. The same goes for a parameter that is switched off.
 - The stash credit starts at the whole block reward: as much stash as hashes. From there it goes either way. Raised once, a block credits one and a half stash for every hash it mints; halved once, half a stash. The hashes a block pays are not touched by any of this.
@@ -212,7 +212,7 @@ The signing code is [web/lib/hashstash.js](web/lib/hashstash.js): SHA-256, SHAKE
 The site signs nothing, so a key is never on a computer that is online unless its owner puts it there:
 
 - **The cold wallet** is [web/cold.html](web/cold.html). The site saves it with the button "Download cold wallet", which is on the Wallet page before an address is given and on every request for a signature, and "cold wallet" at the foot of every page opens it. It is where a wallet is made and where what it sends is signed. It is one file with everything inside it, it works with no network, and its own policy forbids it any connection. Save it and open the saved file on a computer that is offline.
-- **Its SHA-256** is `aa4b30afd4cddeb5d18ee15f26831fce95347d9f08f8ed50aee739bcf1c518d0`. The same file is in this repository, and a saved copy is that file if it has this hash, wherever it was saved from: compare the two before a passphrase is typed into it. `sha256sum hashstash-cold-wallet.html` prints a file's hash on Linux, `shasum -a 256 hashstash-cold-wallet.html` on a Mac and `certutil -hashfile hashstash-cold-wallet.html SHA256` on Windows. The script that builds the file writes its hash here, and a test fails if the two differ.
+- **Its SHA-256** is `d192d41f7638caf7ffafdefc236ff850399a16917e9865b9906c1cf639967ab3`. The same file is in this repository, and a saved copy is that file if it has this hash, wherever it was saved from: compare the two before a passphrase is typed into it. `sha256sum hashstash-cold-wallet.html` prints a file's hash on Linux, `shasum -a 256 hashstash-cold-wallet.html` on a Mac and `certutil -hashfile hashstash-cold-wallet.html SHA256` on Windows. The script that builds the file writes its hash here, and a test fails if the two differ.
 - **The wallet is a passphrase.** Its key is SHAKE256 of the passphrase's UTF-8 text, exactly as typed: capitals, spaces and every character count. The first 57 bytes of it are the seed of an Ed448 key. Typing the passphrase shows the address, so a new passphrase is a new wallet. Nothing is stored; the same passphrase gives the same key every time. Anyone who guesses the passphrase has the key, so it has to be long and unguessable.
 - **The site watches.** Give the Wallet page your public address. Before requesting a signature, review the transaction, fee, any new locks and the estimated balance after rent and queued transactions. This estimate can change before inclusion.
 - **Signing.** Keep the signing dialog open. Copy the request or choose **Save request** and take `hashstash-request.txt` to the offline device. Paste the request or use **Open request** in the saved cold wallet. Check all details and fees there before signing. The wallet displays the memo separately and signs only for its own address. Copy the reply or use **Save signed reply** to bring `hashstash-signed.txt` back. Anyone holding that reply can broadcast it. Paste it or use **Open signed reply**, then select **Broadcast**. The site checks the signed fields, sender, signature, chain, account and current minimum fee. Direct broadcast under advanced actions skips request matching.
@@ -302,7 +302,7 @@ What has been verified: header hashing against Bitcoin's genesis block and block
 | | Hashes | Stash |
 |---|---|---|
 | Role | reference currency, medium of exchange | store of value |
-| Created by | mining: one per expected hash | mining: credited with the block reward, the same amount unless proposals have changed it; and winning mints |
+| Created by | mining: one per expected hash | mining: credited with the block reward, the same amount unless proposals have changed it; and proposals that pass |
 | Changes hands by | transfers, and the two markets of a proposal | the two markets of a proposal only: holders offer, buyers bid |
 | Destroyed by | instructions that burn, whatever the buyback does not spend buying stash, and the rounding when a market settles (less than one hash for each order) | the buyback: what it buys is burned |
 
@@ -347,7 +347,7 @@ node src/cli.js back 1 --hashes 2               # put 2 EH more behind proposal 
 node src/cli.js proposals                       # what is under consideration, and the competition
 ```
 
-To change a parameter, add steps to a proposal. They take effect only if its mint locks in:
+To change a parameter, add steps to a proposal. They take effect only if it passes:
 
 ```
 node src/cli.js propose --raise 1 --price 1 --burn 1 --backing 5 --halve rent --up window
@@ -356,19 +356,19 @@ node src/cli.js propose --raise 1 --price 1 --burn 1 --backing 5 --halve rent --
 Once a proposal is under consideration:
 
 ```
-node src/cli.js bid 1 mint --hashes 50          # commit 50 EH to buy if the mint happens
-node src/cli.js offer 1 nonmint --stash 10      # sell 10 stash at this price if it does not
+node src/cli.js bid 1 pass --hashes 50          # commit 50 EH to buy if it passes
+node src/cli.js offer 1 fail --stash 10         # sell 10 stash at this price if it fails
 node src/cli.js proposal 1
 ```
 
-`--price` is EH per stash. Raising 100 EH for 50 stash gives a price of 2 EH per stash. An ≈ marks a rounded display price. The exact ratio determines settlement. The proposal mints `raise / price` stash if its mint wins. `--pay` and `--burn` together must account for the whole raise. `--pay` can be given up to 32 times. A memo goes on a proposal as on any transaction: `--memo-text`, `--memo` or `--memo-file`.
+`--price` is EH per stash. Raising 100 EH for 50 stash gives a price of 2 EH per stash. An ≈ marks a rounded display price. The exact ratio determines settlement. The proposal mints `raise / price` stash if it passes. `--pay` and `--burn` together must account for the whole raise. `--pay` can be given up to 32 times. A memo goes on a proposal as on any transaction: `--memo-text`, `--memo` or `--memo-file`.
 
 Rules this version adds where the description above is silent. Most of them live in [src/consensus.js](src/consensus.js):
 
 - Bids are stated in stash wanted and lock the hashes needed to pay for it. `--hashes` converts for you.
-- An auction fills when its bids cover its whole sell side. The buyback counts as a bid. A sell side with nothing on it is covered by no bids at all, so a non-mint market that holders have offered nothing into is filled.
+- An auction fills when its bids cover its whole sell side. The buyback counts as a bid. A sell side with nothing on it is covered by no bids at all, so a fail market that holders have offered nothing into is filled.
 - When the competition is full, the proposal that gives way to a better-backed newcomer is the least backed one, and of several equally backed the newest. It leaves the way every loser of the competition does, with its backing returned in full.
-- The two markets say only what the people trading in them say. A proposer who holds stash can offer some into non-mint, cover the mint alone, and so pass their own proposal if nobody else places an order during the stability window. One order from any holder stops that, if it is bigger than the margin the proposer left: an offer into the mint, or a bid in non-mint. And since a flip restarts the window and a proposal has no expiry, one small order per window keeps a proposal open for as long as nobody trades against it. Somebody who holds stash has to be watching.
+- The two markets say only what the people trading in them say. A proposer who holds stash can offer some into the fail market, cover the pass market alone, and so pass their own proposal if nobody else places an order during the stability window. One order from any holder stops that, if it is bigger than the margin the proposer left: an offer into the pass market, or a bid in the fail market. And since a flip restarts the window and a proposal has no expiry, one small order per window keeps a proposal open for as long as nobody trades against it. Somebody who holds stash has to be watching.
 - Backing and orders cannot be withdrawn or cancelled. Orders stay locked until the proposal is decided, then everything unused is returned.
 - The same hashes or stash back your orders in both auctions, because only one auction can settle.
 - "Neither market is filled" is treated like the other two outcomes: once it has held through the stability window, the proposal closes and nothing happens. Orders are refunded, and the buyback is burned.
@@ -443,7 +443,7 @@ The account's `pending` projection includes the next rent charge and this node's
 
 `/tx/<id>` and `/activity/<address>` cover the queue and the most recent 1,440 blocks or 4 MiB of blocks, whichever limit comes first. The latest block is always included in full. Responses give the inclusive range in `fromHeight` and `tipHeight` and identify the tip by hash. On an empty chain `fromHeight` is null. Transaction status is `pending`, `confirmed` or `unknown`. An unknown ID can be older than the index. Activity lists pending entries first, then confirmed entries, newest first, with a maximum of 100 results. The `more` flag indicates additional entries within the index. Both endpoints preview at most 256 memo bytes.
 
-The proposal response gives `price` as a decimal string in EH per stash and `priceApproximate` as a boolean. Use `raise` and `mint` for exact arithmetic. A proposal's status is `competing`, `dropped` (lost the competition, backing returned), `open` (under consideration), or `minted` / `rejected` / `unfilled` (neither market filled) once decided.
+The proposal response gives `price` as a decimal string in EH per stash and `priceApproximate` as a boolean. Use `raise` and `mint` for exact arithmetic. A proposal's status is `competing`, `dropped` (lost the competition, backing returned), `open` (under consideration), or `minted` (it passed) / `rejected` (it failed) / `unfilled` (neither market filled) once decided. The API keeps the mechanism's own names throughout: `mint` is the pass market and `nonmint` the fail market.
 
 The node stores each checked block in `data/blocks.dat` with its own checksum. At startup it evaluates branches in their original storage order. A checksum error, inconsistent lengths or a later intact record after damage stops startup and leaves the file unchanged. Restore a backup or investigate a separate copy. The node can trim a consistent partial final write or limited zero padding after it has successfully loaded the preceding chain.
 

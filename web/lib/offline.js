@@ -232,14 +232,15 @@ function price(raise, mint) {
 export function describeRequest(request) {
   const { tx } = request;
   const does = [];
-  const market = (auction) => (auction === 'mint' ? 'mint' : 'non-mint');
+  // The two markets by the names people read (the transaction itself names its market by a number).
+  const market = (auction) => (auction === 'mint' ? 'pass' : 'fail');
   if (tx.type === 'transfer') does.push(`Send ${exa(tx.amount)} EH to ${tx.to}`);
   else if (tx.type === 'buyback') does.push(`Pay ${exa(tx.amount)} EH into the buyback`);
   else if (tx.type === 'propose') {
     does.push(`Enter a proposal: raise ${exa(tx.raise)} EH by minting ${exa(tx.mint)} stash, ${price(tx.raise, tx.mint)} EH per stash`);
-    for (const p of tx.payments) does.push(`If the mint wins, pay ${exa(p.amount)} EH to ${p.to}`);
-    if (tx.burn > 0n) does.push(`If the mint wins, burn ${exa(tx.burn)} EH`);
-    for (const s of tx.steps) does.push(s.direction === 'up' ? `If the mint wins, raise the ${PARAMETER[s.param]} by half` : `If the mint wins, halve the ${PARAMETER[s.param]}`);
+    for (const p of tx.payments) does.push(`If it passes, pay ${exa(p.amount)} EH to ${p.to}`);
+    if (tx.burn > 0n) does.push(`If it passes, burn ${exa(tx.burn)} EH`);
+    for (const s of tx.steps) does.push(s.direction === 'up' ? `If it passes, raise the ${PARAMETER[s.param]} by half` : `If it passes, halve the ${PARAMETER[s.param]}`);
     does.push(`Back it with ${exa(tx.backing)} EH`);
   } else if (tx.type === 'back') does.push(`Back proposal ${tx.proposal} with ${exa(tx.amount)} EH`);
   else {

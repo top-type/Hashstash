@@ -91,6 +91,7 @@ h1 .sub {
 
 section {
   background: var(--panel);
+  min-width: 0;
   border: 1px solid var(--line);
   border-radius: 18px;
   padding: 20px;
@@ -117,6 +118,14 @@ h2 {
 
 .line {
   display: flex;
+  gap: 8px;
+}
+
+.request-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
 }
 
@@ -200,6 +209,11 @@ button:disabled {
   overflow: auto;
   font: 14px var(--mono);
   overflow-wrap: anywhere;
+}
+
+.out .note,
+.out .error {
+  width: 100%;
 }
 
 .label {

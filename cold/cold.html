@@ -36,9 +36,13 @@
   </section>
 
   <section>
-    <h2><span class="n">02</span> Request</h2>
-    <textarea id="request" rows="4" spellcheck="false" placeholder="hashstash:tx:… or hashstash:order:…"></textarea>
-    <div id="review"></div>
+    <div class="request-head">
+      <h2 id="request-label"><span class="n">02</span> Request</h2>
+      <input id="request-file" type="file" accept=".txt,text/plain" hidden>
+      <button id="open-request" type="button">Open request</button>
+    </div>
+    <textarea id="request" aria-labelledby="request-label" rows="4" autocomplete="off" spellcheck="false" placeholder="Paste hashstash:tx:… or hashstash:order:…"></textarea>
+    <div id="review" aria-live="polite"></div>
   </section>
 
   <section>
@@ -47,6 +51,9 @@
     <div class="out" id="signed-box" hidden>
       <code id="signed"></code>
       <button id="copy-signed" type="button">Copy</button>
+      <button id="save-signed" type="button">Save signed reply</button>
+      <p class="note">Bring only the signed reply back to the site. Anyone with this reply can broadcast this transaction.</p>
+      <span role="alert" class="error" id="save-error" hidden></span>
     </div>
   </section>
 

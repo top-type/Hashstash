@@ -448,7 +448,7 @@ test('an address has one spelling to the signer, however a request wrote it', ()
   assert.throws(() => readRequest(encode({ chain: CHAIN, from: `${from.slice(0, 10).toUpperCase()}${from.slice(10)}`, tx: { type: 'transfer', nonce: 0, born: 1, fee: '5', to: bob, amount: '10' } })), /sender is not an address/);
 });
 
-test('web/cold.html is the cold wallet the sources build: one file, its own script only, no connections', () => {
+test('web/cold.html is the cold wallet the sources build: one file, its own script only, no connections', async () => {
   const built = buildCold();
   const file = fileURLToPath(new URL('../web/cold.html', import.meta.url));
   assert.equal(fs.readFileSync(file, 'utf8'), built, 'web/cold.html is out of date: run node scripts/build-cold.js');
@@ -489,10 +489,19 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
     }
     return elements.get(id);
   };
-  const document = { getElementById: element, createElement: (tag) => ({ tag, className: '', textContent: '', children: [], append(...nodes) { this.children.push(...nodes); } }) };
+  const downloads = [];
+  const document = {
+    getElementById: element,
+    createElement: (tag) => ({
+      tag, className: '', textContent: '', children: [],
+      append(...nodes) { this.children.push(...nodes); },
+      click() { downloads.push({ name: this.download, blob: this.href }); },
+    }),
+  };
   const timers = [];
-  const run = new Function('document', 'window', 'navigator', 'setTimeout', 'clearTimeout', script);
-  run(document, { addEventListener() {} }, { onLine: false }, (fn) => timers.push(fn), () => {});
+  const urls = { createObjectURL: (blob) => blob, revokeObjectURL() {} };
+  const run = new Function('document', 'window', 'navigator', 'setTimeout', 'clearTimeout', 'URL', script);
+  run(document, { addEventListener() {} }, { onLine: false }, (fn) => timers.push(fn), () => {}, urls);
 
   const phrase = 'frozen solid';
   const reference = keyFromSeed(seedFromPassphrase(phrase));
@@ -528,8 +537,13 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   element('request').value = makeRequest(SAMPLES[9], from, CHAIN);
   element('request').listeners.input();
   assert.deepEqual(lines().slice(-3), [['fact', 'Account created in block: 3'], ['fact', `Proposal entered by: ${KEY}`], ['fact', `Chain: ${CHAIN}`]]);
-  element('request').value = sampleRequest(SAMPLES[11], from);
-  element('request').listeners.input();
+  // Opening a file must clear the previous signing state and review the same fields as pasting.
+  const request = sampleRequest(SAMPLES[11], from);
+  element('request-file').files = [new Blob([request, '\r\n'])];
+  const opening = element('request-file').listeners.change();
+  assert.equal(element('sign').disabled, true);
+  await opening;
+  assert.equal(element('request').value, request);
   assert.deepEqual(lines().slice(0, 7), [
     ['does', 'Offer 0.000000000000000001 stash for sale in the non-mint market of proposal 4'],
     ['does', 'Price 2 EH per stash (0.0000000000001 EH for 0.00000000000005 stash)'],
@@ -544,6 +558,19 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   element('sign').listeners.click();
   assert.equal(element('signed').textContent, `hashstash:signed:${toHex(signTx(SAMPLES[11], reference, CHAIN_RAW))}`);
   assert.equal(decodeTx(Buffer.from(readSigned(element('signed').textContent), 'hex')).memo, hexOf(LONG_WORDS));
+  element('save-signed').listeners.click();
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].name, 'hashstash-signed.txt');
+  const reply = await downloads[0].blob.text();
+  assert.equal(reply, element('signed').textContent);
+  assert.equal(readAnswer(reply, request), toHex(signTx(SAMPLES[11], reference, CHAIN_RAW)));
+  // Trying to load a reply as a request leaves neither a signable request nor a stale answer.
+  element('request-file').files = [downloads[0].blob];
+  await element('request-file').listeners.change();
+  assert.equal(element('sign').disabled, true);
+  assert.equal(element('signed-box').hidden, true);
+  assert.equal(element('signed').textContent, '');
+  assert.match(element('review').children[0].textContent, /Choose the request file/);
 
   // A request for someone else's address cannot be signed.
   element('request').value = makeRequest(fields, webAddress(webKey('11'.repeat(57)).id), CHAIN);

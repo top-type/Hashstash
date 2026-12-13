@@ -2,7 +2,8 @@
 // nothing: it holds no key. Its wallet watches an address, and whatever is sent from it is
 // written out as a request for the cold wallet, which signs it somewhere else.
 import { encodeAddress, decodeAddress, txSize, parseAmount, exa, exaShort, human, toHex, fromHex } from './lib/hashstash.js';
-import { makeRequest, readSigned, readAnswer, memoWords, cutCharacter } from './lib/offline.js';
+import { makeRequest, readRequest, describeRequest, readSigned, readAnswer, memoWords, cutCharacter, readHandoffFile, saveHandoffFile } from './lib/offline.js';
+import { reviewCost, orderLock } from './lib/review.js';
 
 const POLL_MS = 5000;
 const STORE_WATCH = 'hashstash-watch'; // the address this browser watches
@@ -75,7 +76,7 @@ async function api(path, body) {
   } catch {
     throw new Error(`The node answered ${response.status}`);
   }
-  if (!response.ok) throw new Error(data.error ?? `request failed (${response.status})`);
+  if (!response.ok) throw Object.assign(new Error(data.error ?? `request failed (${response.status})`), { status: response.status });
   return data;
 }
 
@@ -323,42 +324,83 @@ const coldWalletButton = () => h('a', { class: 'button small', href: 'cold.html'
  * Asks for a signature made somewhere else: shows the request for the cold wallet, takes
  * the signed transaction back and broadcasts it. Resolves like a transaction sent from here.
  */
-function signElsewhere(request, fee, order) {
+function signElsewhere(request, fee, order, beforeBroadcast) {
   return new Promise((resolve, reject) => {
-    const note = h('div');
-    const answer = h('textarea', { class: 'mono', rows: 4, placeholder: 'hashstash:signed:…', spellcheck: 'false' });
-    const broadcast = h('button', { class: 'hash', type: 'button' }, 'Broadcast');
-    const dialog = h('dialog', { class: 'sheet' });
+    const note = h('div', { role: 'status' });
+    const answer = h('textarea', { class: 'mono', rows: 4, 'aria-label': 'Signed transaction', placeholder: 'Paste hashstash:signed:…', spellcheck: 'false', autocomplete: 'off' });
+    const broadcast = h('button', { class: 'hash', type: 'button', disabled: true }, 'Broadcast');
+    const dialog = h('dialog', { class: 'sheet', 'aria-labelledby': 'sign-title' });
+    const cancel = h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel');
+    const file = h('input', { type: 'file', accept: '.txt,text/plain', hidden: true });
+    const open = h('button', { class: 'small', type: 'button', onclick: () => file.click() }, 'Open signed reply');
+    const save = h('button', { class: 'small', type: 'button' }, 'Save request');
     let done = false;
+    save.addEventListener('click', () => {
+      try {
+        saveHandoffFile(request, 'request');
+      } catch (e) {
+        fill(note, message('error', e.message));
+      }
+    });
+    answer.addEventListener('input', () => {
+      fill(note);
+      broadcast.disabled = !answer.value.trim();
+    });
+    file.addEventListener('change', async () => {
+      const selected = file.files[0];
+      if (!selected) return;
+      file.value = ''; // Allow another attempt with the same file.
+      open.disabled = answer.disabled = broadcast.disabled = true;
+      answer.value = '';
+      fill(note, 'Checking signed reply…');
+      try {
+        const text = await readHandoffFile(selected, 'signed');
+        readAnswer(text, request);
+        answer.value = text;
+        fill(note, message('ok', 'Signature verified. This reply matches your request.'));
+        broadcast.disabled = false;
+      } catch (e) {
+        fill(note, message('error', sentence(e.message)));
+      } finally {
+        open.disabled = answer.disabled = false;
+      }
+    });
+    dialog.addEventListener('cancel', (event) => {
+      if (cancel.disabled) event.preventDefault(); // Escape cannot cancel a submission already in progress.
+    });
     broadcast.addEventListener('click', async () => {
-      broadcast.disabled = true;
+      cancel.disabled = open.disabled = save.disabled = answer.disabled = broadcast.disabled = true;
+      fill(note, 'Checking transaction…');
       try {
         // Only the answer to this request is sent from here: what the page says next (the fee, where it went) is said of this request.
         const hex = readAnswer(answer.value, request);
+        await beforeBroadcast();
         // While a signer is offline, a fork can replace the proposal under this number.
         if (order) {
           const [open] = await api('proposals?status=open');
           if (open?.id !== order.proposal || open.key !== order.key) throw new Error('That market is no longer open. Review the current proposal before placing another order.');
         }
+        fill(note, 'Broadcasting…');
         const { id } = await api('tx', { hex });
         done = true;
         dialog.close();
         resolve({ id, fee });
       } catch (e) {
         fill(note, message('error', sentence(e.message)));
-        broadcast.disabled = false;
+        cancel.disabled = open.disabled = save.disabled = answer.disabled = broadcast.disabled = false;
       }
     });
     dialog.append(
       h(
         'div',
         { class: 'stack' },
-        h('div', { class: 'row spread' }, h('h2', null, 'Sign it offline'), coldWalletButton()),
-        order && h('p', { class: 'muted' }, 'Use the updated cold wallet. Check the price, full order amount and fee offline before signing.'),
-        h('div', { class: 'stack tight' }, label('1 · Request'), copyBox(request, true)),
-        h('div', { class: 'stack tight' }, label('2 · Signed transaction'), answer),
+        h('div', { class: 'row spread' }, h('h2', { id: 'sign-title', tabindex: '-1', autofocus: true }, 'Sign it offline'), coldWalletButton()),
+        h('p', { class: 'muted small' }, 'Keep this window open. Move the request to the offline wallet, review it and sign. Bring back only the signed reply.'),
+        order && h('p', { class: 'muted small' }, 'Use the updated cold wallet. Check the price, full order amount and fee offline before signing.'),
+        h('div', { class: 'stack tight' }, label('1 · Request'), copyBox(request, true, save)),
+        h('div', { class: 'stack tight' }, h('div', { class: 'row spread' }, label('2 · Signed transaction'), open), file, answer),
         note,
-        h('div', { class: 'row' }, broadcast, h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel')),
+        h('div', { class: 'row' }, broadcast, cancel),
       ),
     );
     dialog.addEventListener('close', () => {
@@ -370,26 +412,80 @@ function signElsewhere(request, fee, order) {
   });
 }
 
-/** Sends a transaction from the watched address: writes the request, has it signed elsewhere, and broadcasts what comes back. */
+// Review the very same request that will go to the offline device. Keep the
+// memo in its own bounded area, separate from the wallet's instructions.
+function confirmReview(request, cost) {
+  const { tx, terms } = request;
+  const { does, memo, facts: details } = describeRequest(request);
+  const title = { transfer: 'Transfer', bid: 'Bid', offer: 'Offer', propose: 'Proposal', back: 'Backing', buyback: 'Buyback payment' }[tx.type];
+  const eh = (value) => `${exa(value)} EH`;
+  return new Promise((resolve, reject) => {
+    const dialog = h('dialog', { class: 'sheet review', 'aria-labelledby': 'review-title' });
+    const next = h('button', { type: 'button', class: 'hash', onclick: () => dialog.close('continue') }, 'Continue to offline signing');
+    dialog.append(h('div', { class: 'stack' },
+      h('div', { class: 'stack tight' }, label('Review before signing'), h('h2', { id: 'review-title', tabindex: '-1', autofocus: true }, title)),
+      h('div', { class: 'review-lines stack tight' }, does.map((line) => h('p', null, line))),
+      memo !== null && h('pre', { class: 'review-memo' }, memo),
+      facts([
+        ['From', h('span', { class: 'mono' }, request.from)],
+        ['Network fee', eh(tx.fee)],
+        terms && ['Newly locked', tx.type === 'bid' ? eh(cost.lock.hashes) : `${exa(cost.lock.stash)} stash`],
+        cost.backing > 0n && ['Backing locked', eh(cost.backing)],
+        ['Total debit', h('strong', { class: 'hash' }, eh(cost.total), cost.lock.stash > 0n ? ` + ${exa(cost.lock.stash)} stash` : '')],
+        ['Available after', [eh(cost.remaining), terms && ` · ${exa(cost.remainingStash)} stash`]],
+      ]),
+      h('div', { class: 'stack tight' },
+        cost.self && message('warn', 'This is your own address. The amount returns to you and you pay the fee.'),
+        terms && message('warn', 'Orders cannot be cancelled. Funds stay locked until the proposal is decided.'),
+        (tx.type === 'propose' || tx.type === 'back') && message('warn', 'Backing goes to the buyback if this proposal is selected. Otherwise it returns to you.'),
+        tx.type === 'buyback' && message('warn', 'Payments into the buyback cannot be withdrawn.'),
+        h('p', { class: 'muted small' }, 'Estimate after the next rent charge and pending transactions. Check the details again on the offline device.'),
+        h('details', null, h('summary', null, 'Transaction details'), facts(details.slice(2))),
+      ),
+      h('div', { class: 'row' }, next, h('button', { type: 'button', onclick: () => dialog.close() }, 'Back')),
+    ));
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      if (dialog.returnValue === 'continue') resolve();
+      else reject(new Error('Not signed'));
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+/** Prepare a request from the current account, then recheck it when its signature comes back. */
 async function send(fields) {
   const address = me();
   if (!address) throw new Error('Open a wallet first');
-  const status = await api('status');
-  const account = await api(`account/${address}`);
-  if (!account.exists) throw new Error('This address holds nothing yet, so there is no account to send from');
+  const current = () => Promise.all([api('status'), api(`account/${address}`)]);
+  const [status, account] = await current();
+  if (!account.exists) throw new Error('Receive hashes at this address before sending');
   const tx = { ...fields, nonce: account.nextNonce, born: account.born };
-  // A transaction pays for its length: the smallest the chain takes for each of its bytes.
-  // That rate is an amount of its own and does not move from block to block, so there is
-  // nothing to allow for.
-  const fee = fields.fee ?? BigInt(status.minimums.feePerByte) * BigInt(txSize(tx));
+  const size = txSize(tx);
+  const fee = fields.fee ?? BigInt(status.minimums.feePerByte) * BigInt(size);
   const order = tx.type === 'bid' || tx.type === 'offer';
   const proposalHex = order ? (await api(`proposal/${tx.proposal}/transaction`)).proposalHex : undefined;
-  return signElsewhere(makeRequest({ ...tx, fee }, address, status.chainId, proposalHex), fee, order ? tx : null);
+  const text = makeRequest({ ...tx, fee }, address, status.chainId, proposalHex);
+  const request = readRequest(text);
+  const cost = reviewCost(request, account, status, size);
+  await confirmReview(request, cost);
+  const beforeBroadcast = async () => {
+    const [latest, wallet] = await current();
+    if (address !== me()) throw new Error('The watched address changed. Start a new request');
+    const check = reviewCost(request, wallet, latest, size);
+    if (check.total !== cost.total || check.lock.stash !== cost.lock.stash) throw new Error('Your locked funds changed. Review a new request');
+    if (tx.type === 'back') {
+      const p = await api(`proposal/${tx.proposal}`);
+      if (p.key !== tx.key || p.status !== 'competing') throw new Error('This proposal is no longer competing. Review the current proposals');
+    }
+  };
+  return signElsewhere(text, fee, order ? tx : null, beforeBroadcast);
 }
 
-/** A form that sends something. `run` gets the form and returns the text to show on success. */
+/** Send actions return a link to the receipt even if a block replaces this form during broadcast. */
 function actionForm({ fields, label: text, kind = '', run }) {
-  const note = h('div');
+  const note = h('div', { role: 'status' });
   const button = h('button', { class: kind, type: 'submit' }, text);
   const form = h('form', null, fields, h('div', { class: 'row' }, button), note);
   form.addEventListener('submit', async (event) => {
@@ -407,7 +503,10 @@ function actionForm({ fields, label: text, kind = '', run }) {
   return form;
 }
 
-const sent = ({ id, fee }) => `Sent. Fee ${exaShort(fee)} EH. In the next block. ${id.slice(0, 16)}…`;
+function sent({ id }) {
+  location.hash = `#/tx/${id}`;
+  return h('a', { href: `#/tx/${id}` }, 'Submitted · View transaction');
+}
 const field = (name, input, hint) => h('label', null, name, input, hint ? h('span', { class: 'hint' }, hint) : null);
 const amountInput = (name, placeholder = '') => h('input', { name, required: true, autocomplete: 'off', inputmode: 'decimal', placeholder });
 const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash', href: '#/wallet' }, 'Open a wallet'));
@@ -432,8 +531,8 @@ function homeView(root) {
           { class: 'inner' },
           h('img', { class: 'emblem', src: 'logo-512.png?v=2', alt: '' }),
           h('h1', null, h('span', null, h('span', { class: 'grad-hash' }, 'Hashes'), ' to spend.'), h('br'), h('span', null, h('span', { class: 'grad-stash' }, 'Stash'), ' to hold.')),
-          h('p', null, 'Mined like Bitcoin. Governed by futarchy.'),
-          h('div', { class: 'row' }, h('a', { class: 'button hash', href: '#/wallet' }, 'Open a wallet'), h('a', { class: 'button stash', href: '#/mine' }, 'Mine it')),
+          h('p', null, 'Mine hashes. Trade stash in markets that decide which proposals pass.'),
+          h('div', { class: 'row' }, h('a', { class: 'button hash', href: '#/wallet' }, me() ? 'My wallet' : 'Set up a wallet'), h('a', { class: 'button stash', href: '#/mine' }, 'Start mining')),
         ),
       ),
       stats,
@@ -513,6 +612,76 @@ function memoView(hex, total) {
   return h('details', { class: 'memo' }, h('summary', null, h('code', null, line)), h('pre', null, whole));
 }
 
+const txLink = (id) => h('a', { class: 'mono', href: `#/tx/${id}`, title: id }, short(id));
+const txTypes = { transfer: 'Transfer', bid: 'Buy order', offer: 'Sell order', propose: 'Proposal', back: 'Backing', buyback: 'Buyback payment' };
+const txBadge = (item) => h('span', { class: `pill ${item.status === 'confirmed' ? 'stash' : item.status === 'pending' ? 'hash' : ''}` },
+  item.status === 'confirmed' ? 'Confirmed' : item.status === 'pending' ? 'Pending' : 'Unknown');
+const indexRange = (data) => data.fromHeight === null ? 'No blocks indexed yet.' : `Indexed from block ${full(data.fromHeight)} through ${full(data.tipHeight)}.`;
+
+function activityList(data) {
+  const { address, items } = data;
+  return [
+    items.length ? h('div', { class: 'activity-list' }, items.map((item) => {
+      const { tx } = item;
+      const incoming = tx.from !== address;
+      const self = tx.to === address && !incoming;
+      const transfer = tx.type === 'transfer';
+      const title = transfer && !self ? (incoming ? 'Incoming' : 'Outgoing') : txTypes[tx.type];
+      const other = transfer ? (self ? 'Own address' : short(incoming ? tx.from : tx.to)) : tx.proposal ? `Proposal ${tx.proposal}` : short(item.id);
+      const value = tx.stash !== undefined ? stash(tx.stash) : hashes(tx.amount ?? tx.backing);
+      const state = item.status === 'pending' ? 'Awaiting inclusion' : `Block ${full(item.height)} · ${plural(item.confirmations, 'confirmation')}`;
+      return h('a', { class: 'activity-item', href: `#/tx/${item.id}` },
+        h('div', null, h('strong', null, title), h('div', { class: 'muted mono' }, other)),
+        h('div', { class: 'activity-amount' }, value),
+        h('div', { class: 'activity-state' }, txBadge(item), h('div', { class: 'muted small' }, state)),
+        h('span', { class: 'chevron', 'aria-hidden': 'true' }, '›'));
+    })) : h('p', null, 'No recent transactions for this address.'),
+    h('p', { class: 'muted small' }, 'Signed transactions and direct transfers only. ', indexRange(data), data.more ? ` Showing the latest ${items.length}.` : ''),
+  ];
+}
+
+function transactionView(root, id) {
+  const status = h('div', { role: 'status', class: 'row' }, 'Checking transaction…');
+  const body = h('div', { class: 'stack tight' });
+  root.append(h('div', { class: 'stack' },
+    banner('explorer', 'Transaction'),
+    h('section', { class: 'card stack' }, status, label('Transaction ID'), copyBox(id), body),
+    h('div', { class: 'row' }, me() && h('a', { class: 'button', href: '#/wallet/activity' }, 'Wallet activity'), h('a', { class: 'button', href: '#/explorer' }, 'Explorer')),
+  ));
+  let lastState = '';
+  return {
+    poll: true,
+    async refresh(alive) {
+      const data = await api(`tx/${id}`);
+      if (!alive()) return;
+      const { tx, height, time, confirmations } = data;
+      const state = [data.status, data.blockHash, confirmations, data.fromHeight, data.tipHeight].join('.');
+      if (lastState === state) return;
+      lastState = state;
+      fill(status, txBadge(data), data.status === 'pending' ? 'Submitted to this node. Waiting for a block.' :
+        data.status === 'confirmed' ? [blockLink(height), ` · ${plural(confirmations, 'confirmation')}`] : 'No match in the queue or recent blocks.');
+      if (!tx) {
+        fill(body, message('warn', 'This transaction may have left the queue or be outside this node’s history. Check the ID and the original block before sending again. ', indexRange(data)));
+        return;
+      }
+      fill(body, facts([
+        ['Type', txTypes[tx.type]],
+        ['From', addressLink(tx.from, true)],
+        tx.to && ['To', addressLink(tx.to, true)],
+        tx.proposal && ['Proposal', proposalLink(tx.proposal)],
+        tx.auction && ['Market', marketName(tx.auction)],
+        tx.amount !== undefined && ['Amount', `${exa(tx.amount)} EH`],
+        tx.stash !== undefined && ['Order', `${exa(tx.stash)} stash`],
+        tx.backing !== undefined && ['Backing', `${exa(tx.backing)} EH`],
+        tx.raise !== undefined && ['Raise', `${exa(tx.raise)} EH for ${exa(tx.mint)} stash`],
+        ['Network fee', `${exa(tx.fee)} EH`],
+        time && ['Included', when(time)],
+        tx.memo && ['Memo', memoView(tx.memo, tx.memoBytes)],
+      ]));
+    },
+  };
+}
+
 function txLine(tx) {
   const from = addressLink(tx.from);
   let what;
@@ -524,33 +693,52 @@ function txLine(tx) {
   else what = [from, ' offered ', stash(tx.stash), ` in ${marketName(tx.auction)}, `, proposalLink(tx.proposal)];
   // Any kind of transaction can carry a memo.
   if (tx.memo) what.push(' · ', memoView(tx.memo, tx.memoBytes));
-  return h('div', { class: 'txline' }, h('div', null, what), h('div', { class: 'muted mono' }, `fee ${exaShort(tx.fee)} EH · ${full(tx.size)} bytes · ${tx.id.slice(0, 24)}…`));
+  return h('div', { class: 'txline' }, h('div', null, what), h('div', { class: 'muted mono' }, `fee ${exaShort(tx.fee)} EH · ${full(tx.size)} bytes · `, txLink(tx.id)));
 }
 
 function explorerView(root) {
   let before = null;
   let lowest = 0;
-  const search = h('input', { name: 'q', placeholder: 'block, hash or address', autocomplete: 'off', class: 'mono', spellcheck: 'false' });
+  const search = h('input', { name: 'q', placeholder: 'Block, transaction ID or address', 'aria-label': 'Block, transaction ID or address', autocomplete: 'off', class: 'mono', spellcheck: 'false' });
   const searchNote = h('div');
   const body = h('tbody');
   const waiting = h('div');
   const form = h('form', { class: 'row', style: 'flex:1;min-width:min(100%,320px);max-width:520px' }, h('div', { style: 'flex:1' }, search), h('button', { type: 'submit', class: 'stash' }, 'Find'));
-  form.addEventListener('submit', (event) => {
+  form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const q = search.value.trim();
     fill(searchNote);
-    if (/^\d+$/.test(q) || /^[0-9a-fA-F]{64}$/.test(q)) location.hash = `#/block/${q.toLowerCase()}`;
+    if (/^[0-9a-fA-F]{64}$/.test(q)) {
+      // A block hash and a transaction ID look alike. Prefer a known transaction,
+      // then a known block. Keep unmatched IDs trackable on the receipt page.
+      const id = q.toLowerCase();
+      try {
+        const receipt = await api(`tx/${id}`);
+        let target = `#/tx/${id}`;
+        if (receipt.status === 'unknown') {
+          try {
+            await api(`block/${id}`);
+            target = `#/block/${id}`;
+          } catch (e) {
+            if (e.status !== 404) throw e;
+          }
+        }
+        if (form.isConnected && search.value.trim() === q) location.hash = target;
+      } catch (e) {
+        fill(searchNote, message('error', sentence(e.message)));
+      }
+    } else if (/^\d{1,15}$/.test(q)) location.hash = `#/block/${q}`;
     else {
       try {
         location.hash = `#/account/${encodeAddress(decodeAddress(q))}`;
       } catch {
-        fill(searchNote, message('error', 'Not a block number, a block hash or an address.'));
+        fill(searchNote, message('error', 'Enter a block number, block hash, transaction ID or address.'));
       }
     }
   });
   const page = (direction) => {
     before = direction === 0 ? null : lowest;
-    refresh(() => true);
+    refreshView();
   };
   const older = h('button', { type: 'button', class: 'small', onclick: () => page(-1) }, 'Older');
   const newest = h('button', { type: 'button', class: 'small', onclick: () => page(0) }, 'Newest');
@@ -615,10 +803,8 @@ function explorerView(root) {
 function blockView(root, which) {
   const box = h('div', { class: 'stack' });
   root.append(box);
-  let loaded = null;
   return {
     async refresh(alive) {
-      if (loaded !== null && loaded < app.status.height) return; // a block does not change, apart from getting a next one
       let b;
       try {
         b = await api(`block/${which}`);
@@ -627,7 +813,6 @@ function blockView(root, which) {
         return;
       }
       if (!alive()) return;
-      loaded = b.height;
       fill(
         box,
         banner('explorer', `Block ${full(b.height)}`, h('div', { class: 'row' }, b.height > 0 ? h('a', { class: 'button small', href: `#/block/${b.height - 1}` }, 'Previous') : null, b.height < app.status.height ? h('a', { class: 'button small', href: `#/block/${b.height + 1}` }, 'Next') : null)),
@@ -653,12 +838,12 @@ function blockView(root, which) {
 }
 
 /** An account's two balances. The whole numbers go under the short ones only where asked for. */
-function balanceCards(a, whole) {
+function balanceCards(a, whole, prefix = '') {
   return h(
     'div',
     { class: 'grid two' },
-    h('div', { class: 'card hash stack tight' }, label('Hashes'), h('div', { class: 'big' }, hashes(a.hashes)), whole ? exact(a.hashes, 'hashes') : null),
-    h('div', { class: 'card stash stack tight' }, label('Stash'), h('div', { class: 'big' }, stash(a.stash)), whole ? exact(a.stash, 'stash') : null),
+    h('div', { class: 'card hash stack tight' }, label(prefix + 'Hashes'), h('div', { class: 'big' }, hashes(a.hashes)), whole ? exact(a.hashes, 'hashes') : null),
+    h('div', { class: 'card stash stack tight' }, label(prefix + 'Stash'), h('div', { class: 'big' }, stash(a.stash)), whole ? exact(a.stash, 'stash') : null),
   );
 }
 
@@ -706,17 +891,29 @@ function accountBody(a) {
   ];
 }
 
-/** What the wallet shows at first: the balances, the rent it owes if it owes any, and what is tied up. */
+/** Confirmed funds outside the account are separate from its balances. */
 function walletBody(a) {
-  const rent = rentInShort(a);
   const tied = tiedUp(a).filter(Boolean);
-  return [balanceCards(a, false), rent ? h('p', { class: 'muted' }, rent) : null, tied.length ? h('div', { class: 'card' }, facts(tied)) : null];
-}
-
-/** And what it keeps behind "More": the whole numbers, the rent it owes in full, and the account's history. */
-function walletMore(a) {
-  const rent = rentInFull(a);
-  return facts([['Hashes', `${exa(a.hashes)} EH`], ['Stash', `${exa(a.stash)} stash`], rent && ['Rent', rent], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')]]);
+  const encumbered = [...a.locked, ...a.backing].reduce((n, item) => n + BigInt(item.hashes), 0n);
+  const held = a.locked.reduce((n, item) => n + BigInt(item.stash), 0n);
+  const rent = rentInShort(a);
+  const blocks = a.rentCoversBlocks;
+  const low = blocks != null && BigInt(blocks) < 10n;
+  const coverage = !a.exists ? 'No account yet' : blocks === null ? 'No current rent' : plural(blocks, 'block');
+  const pending = a.pending;
+  const available = pending && a.exists ? pending : a;
+  return [
+    balanceCards(available, true, 'Available '),
+    h('div', { class: 'wallet-ledger' },
+      h('div', null, label('Locked & backing'), h('div', { class: 'row' }, hashes(encumbered), stash(held))),
+      h('div', null, label('Rent covered'), h('strong', { class: low ? 'hash' : '' }, coverage)),
+      h('div', null, label('Rent per block'), hashes(a.rentPerBlock))),
+    !a.exists ? message('ok', pending?.exists ? 'An incoming transaction is waiting for a block.' : 'Ready to receive. This address will appear on the ledger when it receives funds.') :
+      rent ? message('warn', rent) : low && message('warn', 'Low rent coverage. ', BigInt(a.stash) || held ? 'Add hashes to avoid falling behind on rent.' : 'Add hashes to keep the account open.'),
+    pending && a.exists && (BigInt(pending.hashes) !== BigInt(a.hashes) || BigInt(pending.stash) !== BigInt(a.stash)) &&
+      h('p', { class: 'muted small' }, 'Confirmed balance of ', hashes(a.hashes), ' and ', stash(a.stash), '. Available amounts reflect the next rent charge and queued transactions.'),
+    tied.length > 0 && h('div', { class: 'card' }, facts(tied)),
+  ];
 }
 
 function accountView(root, address) {
@@ -733,7 +930,10 @@ function accountView(root, address) {
       }
       if (!alive()) return;
       const mine = me() === address;
-      fill(box, banner('explorer', 'Account', mine ? null : h('button', { class: 'small', type: 'button', onclick: () => (setWallet({ watch: address }), (location.hash = '#/wallet')) }, 'Watch it')), copyBox(address), accountBody(a));
+      const recent = await api(`activity/${address}?limit=20`);
+      if (!alive()) return;
+      fill(box, banner('explorer', 'Account', mine ? null : h('button', { class: 'small', type: 'button', onclick: () => (setWallet({ watch: a.address }), (location.hash = '#/wallet')) }, 'Watch address')),
+        copyBox(a.address), accountBody(a), h('div', { class: 'card stack' }, h('h2', null, 'Recent transactions'), activityList(recent)));
     },
   };
 }
@@ -764,14 +964,14 @@ function proposalTerms(p) {
   return facts([
     ['Raise', [hashes(p.raise), ' for ', stash(p.mint)]],
     ['Price', [h('span', { class: 'coin hashes' }, glyph('hashes'), priceText(p)), ' EH per stash']],
-    ['If mint wins', instructionText(p)],
+    ['If Mint wins', instructionText(p)],
     p.memo && ['Memo', memoView(p.memo, p.memoBytes)],
     ['By', [addressLink(p.proposer), ' · ', blockLink(p.created)]],
   ]);
 }
 
 /** What the buyback is, for the question mark beside it. */
-const BUYBACK = 'Everything the buyback had collected from fees and rent, with this proposal’s backing added. It bids for stash in both markets. The stash it gets is burned, and so are the hashes it has left over.';
+const BUYBACK = 'The buyback bids in both markets using fees, rent and this proposal’s backing. It burns the stash it gets and all unspent EH.';
 
 /** The hashes that pay for so much stash at a proposal's price, rounded up the way the chain rounds what a buyer pays. */
 function costAt(p, wanted) {
@@ -779,88 +979,203 @@ function costAt(p, wanted) {
   return wanted === 0n ? 0n : (wanted * BigInt(p.raise) + mint - 1n) / mint;
 }
 
+/** The ledger rounds down the proceeds of a sale, and rounds a buyer's cost up. */
+const saleAt = (p, quantity) => (quantity * BigInt(p.raise)) / BigInt(p.mint);
+
+function governanceProgress(name, side, percent) {
+  return h('div', { class: `bar ${side}`, role: 'progressbar', 'aria-label': name, 'aria-valuenow': percent }, h('span', { style: `width:${percent}%` }));
+}
+
+// Show exactly how long a lead still has to hold, even near the end of the window.
+function governanceTime(seconds) {
+  const n = Math.max(0, seconds);
+  const units = [[Math.floor(n / 86400), 'd'], [Math.floor(n / 3600) % 24, 'h'], [Math.floor(n / 60) % 60, 'min'], [n % 60, 's']];
+  return units.filter(([count]) => count).map(([count, unit]) => `${count} ${unit}`).join(' ') || '0 s';
+}
+
+/** Keep even a very small gap visible, without converting ledger quantities to floats. */
+function coverage(part, whole) {
+  if (part >= whole) return 100;
+  return Number((part * 1000n) / whole) / 10;
+}
+const percentText = (part, whole) => part > 0n && coverage(part, whole) === 0 ? '<0.1%' : `${coverage(part, whole)}%`;
+
 function marketCard(side, p) {
-  const a = side === 'mint' ? p.mintAuction : p.nonmintAuction;
-  const forSale = BigInt(side === 'mint' ? a.forSale : a.offeredByHolders);
+  const mint = side === 'mint';
+  const name = mint ? 'Mint' : 'Non-mint';
+  const a = mint ? p.mintAuction : p.nonmintAuction;
+  const forSale = BigInt(mint ? a.forSale : a.offeredByHolders);
   const bids = BigInt(a.bids);
-  // Each side is shown in what it brings: sellers stash, buyers hashes. The buyback brings
-  // all it holds, and the other buyers the hashes that pay for the stash they asked for.
+  // The buyback offers its whole balance. Other buyers bid in stash.
   const bidHashes = costAt(p, bids - BigInt(p.buybackBidsFor)) + BigInt(p.buyback);
-  const share = forSale === 0n ? (bids > 0n ? 100 : 0) : Math.min(100, Number((bids * 1000n) / forSale) / 10);
-  const leads = p.leader === side;
-  const percent = (part, whole) => `${Number((part * 1000n) / whole) / 10}%`;
-  // What the two totals mean for a buyer, in words: how far the market is from filled, or
-  // what share of a bid would be met if it closed as it stands.
-  const stands =
-    forSale === 0n
-      ? 'No holder offers stash here, so the status quo leads.' // only non-mint can have nothing for sale
-      : bids >= forSale
-        ? `Buyers cover all the stash being sold here. It is shared out among them: as it stands, each would get ${percent(forSale, bids)} of what they asked for.`
-        : `Buyers cover ${percent(bids, forSale)} of the stash being sold here.`;
-  const means =
-    side === 'mint'
-      ? 'The stash this proposal would mint is for sale here, with any stash that holders offer. If this is the market that counts, the stash is minted and the raise is paid out as the proposal says.'
-      : 'Only stash that holders offer is for sale here, at the proposal’s price. If buyers want all of it, the status quo wins and nothing is minted. A mint can win only while holders offer more here than buyers take.';
+  const gap = forSale - bids;
+  const explanation = forSale === 0n
+    ? 'No one is selling here. Non-mint counts as filled even with no bids.'
+    : gap > 0n
+      ? [h('strong', null, `${exa(gap)} more stash`), ' needed in bids to fill this market.']
+      : gap < 0n
+        ? `At current demand, buyers would get about ${percentText(forSale, bids)} of each bid if this market wins.`
+        : 'Bids cover exactly the amount for sale.';
   return h(
-    'div',
-    { class: `card ${side} stack tight` },
-    h('div', { class: 'row spread' }, h('h2', { class: side }, side === 'mint' ? 'Mint' : 'Non-mint', help(means)), h('div', { class: 'row' }, leads ? h('span', { class: `pill ${side}` }, 'leading') : null, h('span', { class: `pill ${a.filled ? side : ''}` }, forSale === 0n ? 'nothing offered' : a.filled ? 'filled' : 'not filled'))),
-    h('div', { class: `bar ${side}`, title: 'buying against selling' }, h('span', { style: `width:${share}%` })),
+    'section',
+    { class: `gov-market card ${side} stack tight` },
+    h('div', { class: 'row spread' },
+      h('h2', { class: side }, name),
+      h('span', { class: `pill ${a.filled ? side : ''}` }, p.leader === side ? 'Leading' : a.filled ? 'Filled' : 'Needs bids'),
+    ),
+    h('p', { class: 'muted' }, mint ? 'Pass the proposal and create new stash.' : 'Reject the proposal and trade only existing stash.'),
+    h('div', { class: 'gov-coverage' }, h('strong', { class: side }, forSale === 0n ? 'No offers' : `${percentText(bids, forSale)} covered`), h('span', null, `${exaShort(bids)} stash bid`)),
+    forSale > 0n && governanceProgress(`${name} supply covered by bids`, side, coverage(bids, forSale)),
     facts([
-      ['Selling', side === 'mint' ? [stash(a.forSale), ' · ', amount(a.freshStash, 'stash'), ' fresh, ', amount(a.offeredByHolders, 'stash'), ' offered'] : [stash(a.offeredByHolders), ' offered']],
+      ['Selling', [stash(forSale), mint && [` · ${exaShort(a.freshStash)} new, ${exaShort(a.offeredByHolders)} existing`]]],
       ['Buying', [hashes(bidHashes), ' · ', amount(p.buyback, 'hashes'), ' from the buyback']],
     ]),
-    h('p', { class: 'muted small' }, stands),
+    h('p', { class: 'gov-gap' }, explanation),
   );
 }
 
-function openProposal(p, status) {
-  // How long the leading outcome has to hold, and how much of that is still to come: both
-  // in seconds, counted while blocks are coming.
-  const window_ = status.governance.windowSeconds;
-  const held = Math.min(100, Math.max(0, (1 - p.locksInAfter / window_) * 100));
-  const leader = p.leader === 'none' ? 'Neither market is filled' : p.leader === 'mint' ? [h('span', { class: 'mint' }, 'Mint'), ' leads'] : [h('span', { class: 'nonmint' }, 'Non-mint'), ' leads'];
+/** What the watched address has committed so far, separate from any unconfirmed order. */
+function myCommitments(p, account) {
+  if (!account) return null;
+  const locked = account.locked.find((l) => l.proposal === p.id);
+  const payment = p.instruction.pay.reduce((sum, x) => x.to === account.address ? sum + BigInt(x.amount) : sum, 0n);
+  if (!locked && !payment) return null;
+  const outcome = (side) => {
+    const bid = BigInt(locked?.bids[side] ?? 0);
+    const offer = BigInt(locked?.offers[side] ?? 0);
+    const trades = [];
+    if (bid) trades.push(`You bid for up to ${exa(bid)} stash at a maximum cost of ${exa(costAt(p, bid))} EH.`);
+    if (offer) trades.push(`You sell ${exa(offer)} stash for ${exa(saleAt(p, offer))} EH.`);
+    if (side === 'mint' && payment) trades.push(`The proposal pays you ${exa(payment)} EH.`);
+    return trades.length ? trades.join(' ') : 'No trade for your address.';
+  };
+  return h('section', { class: 'card stack tight gov-position' },
+    h('div', { class: 'row spread' }, h('h2', null, 'Your commitments'), addressLink(account.address)),
+    facts([
+      locked && ['Locked now', [hashes(locked.hashes), ' and ', stash(locked.stash)]],
+      ['If Mint wins', outcome('mint')],
+      ['If Non-mint wins', outcome('nonmint')],
+    ]),
+    locked && h('p', { class: 'hint' }, 'Only confirmed orders are shown. Unused funds return to your account. If neither market fills, all locked amounts return.'),
+    BigInt(account.rentOwed) > 0n && h('p', { class: 'hint' }, `Incoming EH first covers your ${exa(account.rentOwed)} EH of rent owed. Some Mint offers may cover unpaid rent.`),
+  );
+}
+
+function openProposal(p, status, account, jump) {
+  const duration = status.governance.windowSeconds;
+  const elapsed = Math.min(duration, Math.max(0, duration - p.locksInAfter));
+  const leader = p.leader;
+  const title = leader === 'none' ? 'Neither market fills' : leader === 'mint' ? 'Mint leads' : 'Non-mint leads';
+  const reason = leader === 'mint'
+    ? 'Only Mint is filled. If this holds, the proposal passes and Mint orders settle.'
+    : leader === 'nonmint'
+      ? 'Non-mint wins whenever it fills, even if Mint fills too. If this holds, the proposal fails and only Non-mint orders settle.'
+      : 'Both markets need more bids. If this holds, the proposal fails and all orders are refunded.';
   return [
-    h('div', { class: 'card stack' }, h('div', { class: 'row spread' }, h('h2', null, proposalLink(p.id), ' · under consideration'), h('span', { class: 'row' }, h('span', { class: 'pill' }, `buyback ${exaShort(p.buyback)} EH`), help(BUYBACK))), proposalTerms(p)),
+    h('section', { class: 'card stack gov-decision' },
+      h('div', { class: 'gov-head' },
+        h('div', { class: 'stack tight' },
+          h('div', { class: 'row' }, proposalLink(p.id), h('span', { class: 'pill live' }, 'Markets open')),
+          h('h2', { class: leader }, title),
+          h('p', null, reason),
+        ),
+        h('div', { class: 'stack tight gov-clock' },
+          h('div', { class: 'row spread' }, h('strong', null, `${governanceTime(p.locksInAfter)} left`), h('span', { class: 'hint' }, `${governanceTime(elapsed)} of ${governanceTime(duration)}`)),
+          governanceProgress('Time with this outcome in the lead', leader, Math.floor(elapsed / duration * 1000) / 10),
+          h('p', { class: 'hint' }, 'Time advances with blocks. A change in the leading outcome restarts the timer.'),
+        ),
+      ),
+      h('div', { class: 'gov-terms' },
+        proposalTerms(p),
+        h('div', { class: 'stack tight gov-actions' },
+          jump ? h('button', { class: 'stash', type: 'button', onclick: jump }, 'Buy or sell stash') : h('a', { class: 'button stash', href: '#/governance' }, 'View markets'),
+          h('div', { class: 'hint' }, `Buyback ${exaShort(p.buyback)} EH`, help(BUYBACK)),
+        ),
+      ),
+    ),
     h('div', { class: 'grid two' }, marketCard('mint', p), marketCard('nonmint', p)),
-    h('div', { class: 'card stack tight' }, h('div', { class: 'row spread' }, h('div', null, leader, ` · locks in after ${ago(window_)}`), h('span', { class: 'muted' }, `${ago(p.locksInAfter)} to go`)), h('div', { class: `bar ${p.leader === 'mint' ? 'mint' : p.leader === 'nonmint' ? 'nonmint' : 'none'}` }, h('span', { style: `width:${held}%` }))),
+    myCommitments(p, account),
   ];
 }
 
+/** Preserve both forms through block refreshes, but reprice their locks against pending orders. */
 function orderForms(p) {
-  if (walletMode() === 'none') return needWallet();
-  const market = () => h('select', { name: 'auction' }, h('option', { value: 'mint' }, 'Mint'), h('option', { value: 'nonmint' }, 'Non-mint'));
-  return h(
-    'div',
-    { class: 'grid two' },
-    h(
-      'div',
-      { class: 'card stack tight' },
-      h('h2', null, 'Buy'),
-      actionForm({
-        label: 'Buy stash',
-        kind: 'hash',
-        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash'), perStash(p))),
-        run: async (form) => sent(await send({ type: 'bid', proposal: p.id, key: p.key, auction: form.auction.value, stash: parseAmount(form.stash.value) })),
-      }),
+  let wallet;
+  const balances = h('div', { class: 'hint' });
+  function panel(type) {
+    const buy = type === 'bid';
+    const market = h('select', { name: 'auction' }, h('option', { value: 'mint' }, 'Mint · pass'), h('option', { value: 'nonmint' }, 'Non-mint · reject'));
+    const quantity = amountInput('stash', '0.00');
+    const preview = h('div', { class: 'gov-preview', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
+    const order = () => {
+      const size = parseAmount(quantity.value);
+      if (size === 0n) throw new Error('Enter more than zero stash.');
+      return { type, proposal: p.id, key: p.key, auction: market.value, stash: size };
+    };
+    const update = () => {
+      if (!quantity.value.trim()) {
+        fill(preview, h('p', { class: 'hint' }, buy ? 'Enter an amount to see the maximum cost and additional EH locked.' : 'Enter an amount to see proceeds and additional stash locked.'));
+        return;
+      }
+      try {
+        const tx = order();
+        const fee = BigInt(app.status.minimums.feePerByte) * BigInt(txSize(tx));
+        const added = orderLock(tx, p, wallet.locked);
+        const value = buy ? costAt(p, tx.stash) : saleAt(p, tx.stash);
+        const short = added.hashes + fee > BigInt(wallet.hashes) || added.stash > BigInt(wallet.stash);
+        fill(preview,
+          facts([
+            [buy ? 'Full bid cost' : 'Sale proceeds', `${exa(value)} EH`],
+            ['New lock', buy ? `${exa(added.hashes)} EH` : `${exa(added.stash)} stash`],
+            ['Fee', `${exa(fee)} EH`],
+          ]),
+          short && h('p', { class: 'gov-caution' }, 'Your available balance does not cover this lock and fee.'),
+          !buy && !value && h('p', { class: 'gov-caution' }, 'This sale rounds down to zero EH on its own.'),
+        );
+      } catch (e) {
+        fill(preview, h('p', { class: 'gov-caution' }, sentence(e.message)));
+      }
+    };
+    quantity.addEventListener('input', update);
+    market.addEventListener('change', update);
+    const form = actionForm({
+      label: buy ? 'Review bid' : 'Review offer',
+      kind: buy ? 'hash' : 'stash',
+      fields: [h('div', { class: 'fields' }, field('Market', market), field('Amount in stash', quantity)), preview],
+      run: async () => sent(await send(order())),
+    });
+    return {
+      node: h('div', { class: 'card stack tight gov-order' },
+        h('h3', null, buy ? 'Buy stash' : 'Sell stash'),
+        h('p', { class: 'hint' }, buy ? 'Your bid can fill partially if buyers ask for more than is for sale.' : 'Your whole offer sells if the selected market wins.'),
+        form,
+      ),
+      update,
+    };
+  }
+
+  const panels = [panel('bid'), panel('offer')];
+  return {
+    node: h('div', { class: 'stack tight' },
+      h('div', { class: 'row spread' }, h('h2', null, 'Trade stash'), h('strong', { class: 'gov-price' }, perStash(p))),
+      balances,
+      h('p', { class: 'gov-policy' }, h('strong', null, 'Orders cannot be cancelled. '), 'Only one market can settle, so the same funds can cover both. The larger commitment stays locked until a decision. Fees apply even if your order never trades.'),
+      h('div', { class: 'grid two' }, panels.map((panel) => panel.node)),
     ),
-    h(
-      'div',
-      { class: 'card stack tight' },
-      h('h2', null, 'Sell'),
-      actionForm({
-        label: 'Sell stash',
-        kind: 'stash',
-        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash'), perStash(p))),
-        run: async (form) => sent(await send({ type: 'offer', proposal: p.id, key: p.key, auction: form.auction.value, stash: parseAmount(form.stash.value) })),
-      }),
-    ),
-  );
+    update(account) {
+      wallet = account.pending ?? account;
+      const lock = wallet.locked.find((l) => l.proposal === p.id);
+      fill(balances, 'Available ', hashes(wallet.hashes), ' and ', stash(wallet.stash),
+        lock && [' · Locked ', hashes(lock.hashes), ' and ', stash(lock.stash)],
+        account.pending && ' · After rent and pending transactions');
+      for (const panel of panels) panel.update();
+    },
+  };
 }
 
 function proposeForm(status) {
   const payments = h('div', { class: 'stack tight' });
-  const addPayment = () => payments.append(h('div', { class: 'fields' }, h('input', { name: 'payTo', class: 'mono', placeholder: 'pay to hash1…', autocomplete: 'off', spellcheck: 'false' }), h('input', { name: 'payAmount', placeholder: 'EH', autocomplete: 'off', inputmode: 'decimal' })));
+  const addPayment = () => payments.append(h('div', { class: 'fields' }, field('Recipient', h('input', { name: 'payTo', class: 'mono', placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' })), field('Payment in EH', h('input', { name: 'payAmount', placeholder: '0.00', autocomplete: 'off', inputmode: 'decimal' }))));
   addPayment();
   const steps = h(
     'div',
@@ -868,13 +1183,15 @@ function proposeForm(status) {
     Object.entries(PARAMETERS).map(([param, name]) => field(name, h('select', { name: `step-${param}` }, h('option', { value: '' }, '—'), h('option', { value: 'up' }, 'up 50%'), h('option', { value: 'halve' }, 'halve')))),
   );
   return actionForm({
-    label: 'Enter proposal',
+    label: 'Review proposal',
     kind: 'hash',
     fields: [
       h('div', { class: 'fields' }, field('Raise', amountInput('raise', 'EH')), field('Price', amountInput('price', 'EH per stash')), field('Backing', amountInput('backing', `EH, at least ${exaShort(status.minimums.backing, true)}`))),
-      label('If the mint wins'),
+      h('p', { class: 'hint' }, 'Backing cannot be withdrawn. If your proposal reaches the markets, your backing goes to the buyback. Otherwise it returns to you.'),
+      h('h3', null, 'If Mint wins'),
+      h('p', { class: 'hint' }, 'Distribute the full raise between payments and the amount to burn. Leave the recipient blank to burn it all.'),
       payments,
-      h('div', { class: 'fields' }, h('input', { name: 'burn', placeholder: 'burn (EH)', autocomplete: 'off', inputmode: 'decimal' }), h('div', null, h('button', { type: 'button', class: 'small', onclick: addPayment }, 'Another payment'))),
+      h('div', { class: 'fields' }, field('Burn in EH', h('input', { name: 'burn', placeholder: '0.00', autocomplete: 'off', inputmode: 'decimal' })), h('div', { class: 'row' }, h('button', { type: 'button', class: 'small', onclick: addPayment }, 'Another payment'))),
       // Most proposals only raise and pay. What else one can carry is closed until asked for.
       h('details', null, h('summary', null, 'Parameters and memo'), h('div', { class: 'stack tight' }, steps, h('div', { class: 'fields' }, memoField()))),
     ],
@@ -902,99 +1219,117 @@ function proposeForm(status) {
   });
 }
 
-function governanceView(root) {
-  const top = h('div', { class: 'stack' });
-  const orders = h('div');
-  const competition = h('div', { class: 'stack tight' });
-  const decided = h('div');
-  const propose = h('div', { class: 'card stack' });
-  let ordersFor = null;
-  let proposeFor = null;
-  // How a proposal is decided, for whoever wants it: closed until asked for.
-  const lead = h('span', null, '…');
-  const window_ = h('span', null, '…');
-  const how = h(
-    'details',
-    { class: 'card how' },
-    h('summary', null, 'How a proposal is decided'),
-    h(
-      'div',
-      { class: 'steps' },
-      h('div', null, h('h3', null, 'The competition'), h('p', null, 'Anyone can enter a proposal and back it with hashes, and anyone can add to the backing of one. The best-backed proposal is taken up once it has stayed in front for the lead period, now ', lead, '. The others get their backing back, and no new proposal is taken until this one is decided.')),
-      h(
-        'div',
-        null,
-        h('h3', null, 'Two markets, one price'),
-        h('p', null, 'A proposal says how many hashes it wants to raise, and at what price it would mint stash for them. When it is taken up, two markets open at that price. In ', h('span', { class: 'mint' }, 'mint'), ' the new stash is for sale, with any stash that holders offer there. In ', h('span', { class: 'nonmint' }, 'non-mint'), ' only stash that holders offer is for sale. Buyers bid in either: they say how much stash they want and set aside the hashes to pay for it.'),
-      ),
-      h(
-        'div',
-        null,
-        h('h3', null, 'Which market counts'),
-        h('p', null, 'A market is filled when buyers want at least all the stash that is for sale in it. If non-mint is filled, the status quo wins and nothing is minted. If it is not, and mint is, the mint wins. So a mint can win only when holders offer more stash in non-mint than buyers there will take: until they do, the status quo stands. Whichever leads has to keep leading for the stability window, now ', window_, '. Then it is final, and only that market’s trades take place. Orders in the other one are returned. Both waits are counted only while blocks are coming: if mining stops, they stop with it.'),
-      ),
-      h('div', null, h('h3', null, 'Sharing it out'), h('p', null, 'In the market that counts, buyers want at least as much stash as there is, so everyone gets the same share of what they bid for. With 100 stash for sale and bids for 400, each buyer gets a quarter of their bid, pays for that quarter, and gets the rest of their hashes back. Sellers are paid for all the stash they offered.')),
-      h('div', null, h('h3', null, 'If the mint wins'), h('p', null, 'The new stash is made and goes to the buyers. The hashes they paid for it are the raise: it is paid out, or burned, exactly as the proposal said. If the proposal also moves a parameter, that takes effect now.')),
-      h(
-        'div',
-        null,
-        h('h3', null, 'The buyback, and what is burned'),
-        h('p', null, 'Part of every fee, and the rent accounts pay, collect in the buyback. When a proposal is taken up, its backing is added, and the whole buyback bids in both markets for as much stash as it can pay for. In the market that counts it gets its share like everyone else, and the hashes it pays go where every buyer’s go: to the holders who sold, and for new stash into the raise. The stash it gets is burned. The hashes it has left over are burned too, so the next buyback starts from nothing. If neither market is filled, it buys nothing and all of it is burned.'),
-      ),
+function competitionStatus(g, leader) {
+  return h('section', { class: 'card stack tight gov-contest' },
+    label('Proposal competition'),
+    h('h2', null, leader ? [proposalLink(leader.id), ' leads with ', hashes(leader.backing)] : 'No open market yet'),
+    h('p', null, leader
+      ? `Trading opens if this proposal keeps the lead for another ${governanceTime(g.leadSeconds - leader.ledFor)}.`
+      : `Buy and sell stash when a proposal holds the most backing for ${governanceTime(g.leadSeconds)}. You can enter a proposal to start the competition.`),
+    leader && governanceProgress('Time with the most backing', 'hash', Math.min(100, Math.floor(100 * leader.ledFor / Math.max(1, g.leadSeconds)))),
+    !me() && needWallet(),
+  );
+}
+
+/** Keep fields and focus while the amount backed and time in the lead change. */
+function candidateCard(p) {
+  const heading = h('div', { class: 'row spread' });
+  const mine = h('div', { class: 'hint' });
+  const node = h('div', { class: 'card stack tight' },
+    heading,
+    h('div', null, 'Raise ', hashes(p.raise), ' for ', stash(p.mint), ` · ${perStash(p)}`),
+    h('div', { class: 'muted' }, instructionText(p)),
+    p.memo && memoView(p.memo, p.memoBytes),
+    mine,
+    me() && h('details', null,
+      h('summary', null, 'Back this proposal'),
+      actionForm({
+        label: 'Review backing',
+        kind: 'hash',
+        fields: [
+          field('Backing in EH', amountInput('hashes')),
+          h('p', { class: 'hint' }, 'You cannot withdraw backing. It goes to the buyback if the proposal reaches the markets and returns to you if it drops out.'),
+        ],
+        run: async (form) => sent(await send({ type: 'back', proposal: p.id, key: p.key, amount: parseAmount(form.hashes.value) })),
+      }),
     ),
   );
-  root.append(h('div', { class: 'stack' }, banner('governance', 'Governance'), how, top, orders, h('h2', null, 'Competition'), competition, h('h2', null, 'New proposal'), propose, h('h2', null, 'Decided'), decided));
+  return {
+    node,
+    update(current, account) {
+      fill(heading, h('div', { class: 'row' }, h('h2', null, proposalLink(current.id)), current.leading && h('span', { class: 'pill hash' }, `Leading for ${ago(current.ledFor)}`)), hashes(current.backing));
+      const backing = account?.backing.find((x) => x.proposal === p.id);
+      fill(mine, backing && [`You’ve backed this proposal with ${exa(backing.hashes)} EH.`]);
+    },
+  };
+}
+
+function governanceView(root) {
+  const top = h('div', { class: 'stack' });
+  const orders = h('section', { class: 'gov-trade', tabindex: '-1', 'aria-label': 'Trade stash' });
+  const jump = () => {
+    orders.focus({ preventScroll: true });
+    orders.scrollIntoView({ block: 'start' });
+  };
+  const competition = h('div', { class: 'stack tight gov-list' });
+  const decided = h('div');
+  const propose = h('div', { class: 'stack tight gov-list' });
+  let trading = null;
+  let ordersFor = null;
+  let candidatesFor = null;
+  let cards = [];
+  let generation = 0;
+  const lead = h('span');
+  const window_ = h('span');
+  const guide = (title, ...text) => h('div', null, h('h3', null, title), h('p', null, ...text));
+  const how = h('details', { class: 'card how' }, h('summary', null, 'How a proposal is decided'),
+    h('div', { class: 'steps' },
+      guide('Choose a proposal', 'Anyone can propose a change or back one with EH. The proposal with the most backing for ', lead, ' goes to market. Other backers get their EH back.'),
+      guide('Trade at one price', 'Every proposal sets a price in EH per stash. Mint sells new stash plus any offered by holders. Non-mint sells only what holders offer. You can place orders in both.'),
+      guide('Compare markets', 'A market fills when bids cover everything for sale. Non-mint wins if it fills, including when no one offers stash. Mint wins only if it fills and Non-mint does not.'),
+      guide('Wait for a decision', 'The same outcome must lead for ', window_, ' of block time. If neither market fills for that long, no trades happen. A change in the lead restarts the wait.'),
+      guide('Settle orders', 'Only the winning market trades. Sellers sell their entire offers. If bids exceed supply, buyers share the stash in proportion to their bids. Unused funds return to each address.'),
+      guide('Spend the buyback', 'The buyback bids in both markets using rent, fees and the selected proposal’s backing. It burns the stash it buys and all unspent EH.'),
+    ),
+  );
+  root.append(h('div', { class: 'stack gov-page' }, banner('governance', 'Governance'), top, orders, competition, propose, how, h('h2', null, 'Decided'), decided));
   return {
     async refresh(alive) {
+      const current = ++generation;
       const s = app.status;
-      const [open, competing, closed] = await Promise.all([api('proposals?status=open'), api('proposals?status=competing&limit=50'), api('proposals?status=closed&limit=20')]);
-      if (!alive()) return;
+      const address = me();
+      const [open, competing, closed, account] = await Promise.all([
+        api('proposals?status=open'), api('proposals?status=competing&limit=50'), api('proposals?status=closed&limit=20'),
+        address ? api(`account/${address}`).catch(() => null) : null,
+      ]);
+      if (!alive() || current !== generation || address !== me()) return;
       const g = s.governance;
-      lead.textContent = ago(g.leadSeconds);
-      window_.textContent = ago(g.windowSeconds);
-      fill(
-        top,
-        open.length ? openProposal(open[0], s) : g.leader ? h('div', { class: 'card' }, proposalLink(g.leader.proposal), ' leads with ', hashes(g.leader.backing), ` · taken up after leading for ${ago(g.leadSeconds)} · ${ago(g.leadSeconds - g.leader.ledFor)} to go`) : null,
-      );
-      // Forms are rebuilt only when what they act on changes, so typing is not lost to a new block.
-      const mode = walletMode();
-      const openId = open.length ? `${open[0].id}:${open[0].key}:${mode}` : mode;
+      const p = open[0];
+      lead.textContent = governanceTime(g.leadSeconds);
+      window_.textContent = governanceTime(g.windowSeconds);
+      fill(top, p ? openProposal(p, s, account, jump) : competitionStatus(g, competing.find((x) => x.leading)));
+      const openId = p ? `${p.id}:${p.key}:${account?.address ?? ''}` : null;
       if (openId !== ordersFor) {
         ordersFor = openId;
-        fill(orders, open.length ? orderForms(open[0]) : null);
+        trading = p && account ? orderForms(p) : null;
+        fill(orders, p && (trading?.node ?? (address
+          ? message('error', 'Your balance could not be loaded. Refresh before placing an order.')
+          : h('div', { class: 'card row spread' }, h('p', null, 'Open your wallet to buy or sell stash in either market.'), needWallet()))));
       }
-      fill(
-        competition,
-        competing.length
-          ? competing.map((p) =>
-              h(
-                'div',
-                { class: 'card stack tight' },
-                h('div', { class: 'row spread' }, h('div', { class: 'row' }, h('h2', null, proposalLink(p.id)), p.leading ? h('span', { class: 'pill hash' }, `leading for ${ago(p.ledFor)}`) : null), h('div', { class: 'big', style: 'font-size:26px' }, hashes(p.backing))),
-                h('div', null, 'raise ', hashes(p.raise), ' for ', stash(p.mint), ` · ${perStash(p)}`),
-                h('div', { class: 'muted' }, instructionText(p)),
-                mode !== 'none'
-                  ? h(
-                      'details',
-                      null,
-                      h('summary', null, 'Back it'),
-                      actionForm({
-                        label: 'Back',
-                        kind: 'hash',
-                        fields: field('Exahashes', amountInput('hashes')),
-                        run: async (form) => sent(await send({ type: 'back', proposal: p.id, key: p.key, amount: parseAmount(form.hashes.value) })),
-                      }),
-                    )
-                  : null,
-              ),
-            )
-          : h('p', { class: 'muted' }, 'None.'),
-      );
-      // While a proposal is under consideration the chain takes no new one: a line says when it does again.
-      const proposeKey = open.length ? `after ${open[0].id}` : mode;
-      if (proposeFor !== proposeKey) {
-        proposeFor = proposeKey;
-        fill(propose, open.length ? h('p', { class: 'muted' }, 'New proposals are taken once ', proposalLink(open[0].id), ' is decided.') : mode === 'none' ? needWallet() : proposeForm(s));
+      trading?.update(account);
+
+      const entries = p ? [] : competing;
+      const candidateKey = [address, ...entries.map((c) => `${c.id}:${c.key}`)].join('/');
+      if (candidatesFor !== candidateKey) {
+        candidatesFor = candidateKey;
+        cards = entries.map(candidateCard);
+        fill(competition, cards.map((card) => card.node));
+      }
+      cards.forEach((card, i) => card.update(entries[i], account));
+      if (p || !address) fill(propose);
+      else {
+        if (!propose.firstChild) fill(propose, h('h2', null, 'New proposal'), h('div', { class: 'card' }, proposeForm(s)));
+        propose.querySelector('[name=backing]').placeholder = `EH, at least ${exaShort(s.minimums.backing, true)}`;
       }
       const raises = lineUp(closed.map((p) => exaShort(p.raise)));
       fill(
@@ -1021,7 +1356,7 @@ function governanceView(root) {
 }
 
 function proposalView(root, id) {
-  const box = h('div', { class: 'stack' });
+  const box = h('div', { class: 'stack gov-page' });
   root.append(box);
   const people = (list, mark, key = 'amount') => (list.length ? list.map((x) => h('div', null, addressLink(x.address), ' ', mark(x[key]))) : h('span', { class: 'muted' }, '—'));
   return {
@@ -1033,9 +1368,10 @@ function proposalView(root, id) {
         if (alive()) fill(box, banner('governance', 'Proposal'), message('error', sentence(e.message)));
         return;
       }
+      const account = me() && p.status === 'open' ? await api(`account/${me()}`).catch(() => null) : null;
       if (!alive()) return;
       const parts = [banner('governance', `Proposal ${p.id}`, statusPill(p))];
-      if (p.status === 'open') parts.push(...openProposal(p, app.status));
+      if (p.status === 'open') parts.push(...openProposal(p, app.status, account));
       else parts.push(h('div', { class: 'card' }, proposalTerms(p)));
       if (p.status === 'competing' || p.status === 'dropped') {
         parts.push(h('div', { class: 'card' }, facts([['Backing', hashes(p.backing)], p.leading && ['Leading since', [blockLink(p.leadingSince), ` · for ${ago(p.ledFor)}`]], p.resolved && ['Dropped', blockLink(p.resolved)], p.backers && ['Backers', people(p.backers, hashes)]])));
@@ -1107,120 +1443,130 @@ function memoField() {
   return field('Memo', box);
 }
 
-function walletView(root) {
-  const box = h('div', { class: 'stack' });
-  root.append(box);
-  const balances = h('div', { class: 'stack' });
-  const more = h('div'); // the account's details, inside the fold: refilled without closing it
-  let built = null;
+function walletSetup(root) {
+  const note = h('div', { role: 'alert' });
+  const address = h('input', { class: 'mono', required: true, placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' });
+  const watch = (event) => {
+    event.preventDefault();
+    try {
+      setWallet({ watch: encodeAddress(decodeAddress(address.value.trim())) });
+      if (location.hash === '#/wallet') route();
+      else location.hash = '#/wallet';
+    } catch (e) {
+      fill(note, message('error', sentence(e.message)));
+    }
+  };
+  root.append(h('div', { class: 'stack' },
+    banner('wallet', 'Wallet'),
+    h('div', { class: 'grid two setup' },
+      h('section', { class: 'card hash stack' },
+        h('h2', null, 'Create a wallet offline'),
+        h('ol', null,
+          h('li', null, 'Download the cold wallet and check it against the ', h('a', { href: COLD_ON_GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'file on GitHub'), '.'),
+          h('li', null, 'Open the file on an offline device. Create your address there and verify it before receiving funds.'),
+          h('li', null, 'Bring only your public address back here and choose Watch address.')),
+        h('div', { class: 'row' }, h('a', { class: 'button hash', href: 'cold.html', download: 'hashstash-cold-wallet.html' }, 'Download cold wallet'))),
+      h('form', { class: 'card stash stack', onsubmit: watch },
+        h('h2', null, 'Watch an existing address'),
+        h('p', { class: 'muted' }, 'Track balances and prepare transactions here. Your passphrase stays on your offline device.'),
+        field('Public address', address, 'This browser remembers the address until you stop watching.'),
+        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address')), note))));
+  return { refresh() {} };
+}
 
-  function open(wallet) {
-    setWallet(wallet);
-    build();
-    tick(true);
-  }
+// These are links so that Back always returns to the dashboard or the last receipt.
+function walletActions(selected) {
+  const links = [
+    ['receive', 'Receive', 'M5 5v14h14M5 19 19 5'],
+    ['send', 'Send', 'M5 19 19 5M5 5h14v14'],
+    ['governance', 'Buy stash', 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M8 12h8M12 8v8'],
+    ['activity', 'Activity', 'M2 12h5l3-8 4 16 3-8h5'],
+  ];
+  return h('div', { class: 'wallet-actions', role: 'group', 'aria-label': 'Wallet actions' },
+    links.map(([name, title, d]) => {
+      const icon = document.createElementNS(SVG, 'svg');
+      icon.setAttribute('viewBox', '0 0 24 24');
+      icon.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS(SVG, 'path');
+      path.setAttribute('d', d);
+      icon.append(path);
+      return h('a', { href: name === 'governance' ? '#/governance' : `#/wallet/${name}`, 'aria-current': selected === name ? 'page' : null }, icon, title);
+    }));
+}
 
-  function buildEmpty() {
-    const note = h('div');
-    const address = h('input', { class: 'mono', placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' });
-    const watch = (event) => {
-      event.preventDefault();
-      try {
-        open({ watch: encodeAddress(decodeAddress(address.value.trim())) }); // kept in its one spelling, however it was typed
-      } catch (e) {
-        fill(note, message('error', sentence(e.message)));
-      }
-    };
-    fill(
-      box,
-      banner('wallet', 'Wallet'),
-      h(
-        'form',
-        { class: 'card stash stack', onsubmit: watch },
-        h('h2', null, 'Your address'),
-        address,
-        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch'), coldWalletButton()),
-        h(
-          'p',
-          { class: 'muted small' },
-          'The site holds no key. Your wallet is made in the cold wallet: a passphrase there gives you your address, and signs what you send from here. The same file is ',
-          h('a', { href: COLD_ON_GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'on GitHub'),
-          '.',
-        ),
-        note,
-      ),
-    );
-  }
+function transferForm() {
+  const to = h('input', { name: 'to', class: 'mono', required: true, placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' });
+  const amount = amountInput('amount', '0.00');
+  const estimate = h('div', { class: 'hint', role: 'status' });
+  const form = actionForm({
+    label: 'Review transfer',
+    kind: 'hash',
+    fields: [field('Recipient address', to), field('Amount in EH', amount), memoField(), estimate],
+    run: async (form) => sent(await send({ type: 'transfer', to: decodeAddress(to.value.trim()), amount: parseAmount(amount.value), memo: memoHex(form.memo.value) })),
+  });
+  const update = () => {
+    fill(estimate);
+    if (!amount.value || !app.status) return;
+    try {
+      const value = parseAmount(amount.value);
+      const size = txSize({ type: 'transfer', to: '00'.repeat(20), amount: value, memo: memoHex(form.memo.value) });
+      const fee = BigInt(app.status.minimums.feePerByte) * BigInt(size);
+      fill(estimate, `Estimated fee ${exa(fee)} EH · Total ${exa(value + fee)} EH`);
+    } catch {
+      // Show the exact validation error on submit, not on each keystroke.
+    }
+  };
+  form.addEventListener('input', update);
+  return { form, update };
+}
 
-  function build() {
-    built = walletMode();
-    if (built === 'none') return buildEmpty();
-    const address = me();
-    const raw = h('textarea', { class: 'mono', rows: 3, placeholder: 'hashstash:signed:…', spellcheck: 'false' });
-    fill(
-      box,
-      banner('wallet', 'Wallet'),
-      // The address, and beside it the way to let go of it: the site keeps nothing else of a wallet.
-      copyBox(address, false, h('button', { class: 'small', type: 'button', onclick: () => open() }, 'Remove')),
-      balances,
-      h(
-        'div',
-        { class: 'card stack tight' },
-        h('h2', null, 'Send'),
-        actionForm({
-          label: 'Send',
-          kind: 'hash',
-          fields: [field('To', h('input', { name: 'to', class: 'mono', required: true, placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' })), field('Exahashes', amountInput('amount')), memoField()],
-          run: async (form) => sent(await send({ type: 'transfer', to: decodeAddress(form.to.value.trim()), amount: parseAmount(form.amount.value), memo: memoHex(form.memo.value) })),
-        }),
-      ),
-      // What few come for: closed until asked for.
-      h(
-        'details',
-        { class: 'card how' },
-        h('summary', null, 'More'),
-        h(
-          'div',
-          { class: 'stack' },
-          more,
-          h(
-            'div',
-            { class: 'grid two' },
-            h(
-              'div',
-              { class: 'stack tight' },
-              h('h2', null, 'Into the buyback'),
-              actionForm({
-                label: 'Pay',
-                fields: [field('Exahashes', amountInput('amount')), memoField()],
-                run: async (form) => sent(await send({ type: 'buyback', amount: parseAmount(form.amount.value), memo: memoHex(form.memo.value) })),
-              }),
-            ),
-            h(
-              'div',
-              { class: 'stack tight' },
-              h('h2', null, 'Broadcast'),
-              actionForm({
-                label: 'Broadcast',
-                fields: raw,
-                run: async () => `Sent. ${(await api('tx', { hex: readSigned(raw.value) })).id.slice(0, 16)}…`,
-              }),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  build();
+function walletView(root, panel) {
+  const address = me();
+  if (!address) return walletSetup(root);
+  const balances = h('div', { class: 'stack tight' }, 'Loading balance…');
+  const recent = h('div', { class: 'stack tight' }, 'Looking for transactions…');
+  const account = h('div');
+  const stop = h('button', { type: 'button', class: 'small', onclick: () => {
+    setWallet();
+    if (location.hash === '#/wallet') route();
+    else location.hash = '#/wallet';
+  } }, 'Stop watching');
+  const raw = h('textarea', { class: 'mono', rows: 3, required: true, placeholder: 'hashstash:signed:…', spellcheck: 'false' });
+  const transfer = panel === 'send' ? transferForm() : null;
+  const back = h('a', { href: '#/wallet', class: 'back-link' }, '← Overview');
+  const activity = !panel || panel === 'activity';
+  const title = { receive: 'Receive hashes', send: 'Send hashes', activity: 'Activity' }[panel] ?? 'Wallet';
+  root.append(h('div', { class: 'stack wallet-desk' },
+    banner('wallet', title, panel ? back : h('span', { class: 'pill' }, 'Watch only')),
+    walletActions(panel),
+    panel === 'receive' && h('section', { class: 'card stack' }, h('h2', null, 'Your public address'), copyBox(address),
+      h('p', { class: 'muted' }, 'Share this address to receive hashes or mining rewards. Check it against the address on your offline device. Stash cannot be sent directly.')),
+    !panel && copyBox(address, false, stop),
+    (!panel || panel === 'send') && balances,
+    transfer && h('section', { class: 'card stack tight' }, h('h2', null, 'Transfer'), transfer.form),
+    activity && h('section', { class: 'card stack' },
+      h('div', { class: 'row spread' }, h('h2', null, panel ? 'Transactions' : 'Recent activity'),
+        !panel && h('a', { class: 'button small', href: '#/wallet/activity' }, 'View activity')), recent),
+    !panel && h('details', { class: 'card how' }, h('summary', null, 'Account details & advanced actions'),
+      h('div', { class: 'stack' }, account,
+        h('div', { class: 'grid two' },
+          h('div', { class: 'stack tight' }, h('h2', null, 'Pay into the buyback'),
+            actionForm({ label: 'Review payment', fields: [field('Amount in EH', amountInput('amount')), memoField()],
+              run: async (form) => sent(await send({ type: 'buyback', amount: parseAmount(form.amount.value), memo: memoHex(form.memo.value) })) })),
+          h('div', { class: 'stack tight' }, h('h2', null, 'Broadcast a signed transaction'),
+            h('p', { class: 'muted small' }, 'For a transaction already reviewed and signed offline. This form sends it directly without matching it to a request.'),
+            actionForm({ label: 'Broadcast signed transaction', fields: field('Signed transaction', raw),
+              run: async () => sent(await api('tx', { hex: readSigned(raw.value) })) })))))));
   return {
     async refresh(alive) {
-      if (built !== walletMode()) build();
-      if (walletMode() === 'none') return;
-      const a = await api(`account/${me()}`);
+      const [a, data] = await Promise.all([api(`account/${address}`), activity ? api(`activity/${address}?limit=${panel ? 100 : 5}`) : null]);
       if (!alive()) return;
-      fill(balances, walletBody(a));
-      fill(more, walletMore(a));
+      fill(balances, transfer ? h('div', { class: 'row spread send-balance' },
+        h('span', { class: 'mono' }, 'From ', short(address)),
+        h('span', null, 'Available after rent and pending transfers · ', hashes(a.pending?.hashes ?? a.hashes))) : walletBody(a));
+      transfer?.update();
+      if (activity) fill(recent, activityList(data));
+      fill(account, facts([['Watching', addressLink(address, true)], ['Confirmed hashes', `${exa(a.hashes)} EH`], ['Confirmed stash', `${exa(a.stash)} stash`], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')]]));
     },
   };
 }
@@ -1265,7 +1611,8 @@ function mineView(root) {
 
 const ROUTES = [
   [/^$/, homeView, ''],
-  [/^wallet$/, walletView, 'wallet'],
+  [/^wallet(?:\/(receive|send|activity))?$/, walletView, 'wallet'],
+  [/^tx\/([0-9a-f]{64})$/, transactionView, 'explorer'],
   [/^governance$/, governanceView, 'governance'],
   [/^proposal\/(\d{1,10})$/, proposalView, 'governance'],
   [/^explorer$/, explorerView, 'explorer'],
@@ -1277,6 +1624,7 @@ const ROUTES = [
 function route() {
   const path = location.hash.replace(/^#\/?/, '');
   const root = document.getElementById('view');
+  for (const dialog of document.querySelectorAll('dialog.sheet[open]')) dialog.close();
   root.replaceChildren();
   hideTip(); // an explanation left up would belong to nothing on the new page
   app.mounted += 1;
@@ -1295,10 +1643,28 @@ function route() {
   refreshView();
 }
 
-function refreshView() {
+let refreshing = 0;
+function connectionMessage(text) {
+  const target = document.getElementById('connection');
+  if (target.dataset.note === text) return;
+  target.dataset.note = text;
+  fill(target, text ? message('warn', text, h('button', { type: 'button', class: 'small', onclick: () => tick(true) }, 'Retry')) : null);
+}
+
+async function refreshView() {
   if (!app.view || !app.status) return;
-  const token = app.mounted;
-  Promise.resolve(app.view.refresh(() => app.mounted === token)).catch(() => {});
+  const token = ++refreshing;
+  const mounted = app.mounted;
+  const alive = () => mounted === app.mounted && token === refreshing;
+  try {
+    await app.view.refresh(alive);
+    if (alive() && app.online) connectionMessage('');
+  } catch (e) {
+    if (alive()) {
+      last = '';
+      connectionMessage(`Could not update this page. ${sentence(e.message)} Displayed values may be out of date.`);
+    }
+  }
 }
 
 function paintTip() {
@@ -1312,25 +1678,35 @@ function paintTip() {
   const s = app.status;
   if (!s) return;
   dot.className = `dot ${s.height > 0 && Date.now() / 1000 - s.tipTime < 3600 ? 'live' : ''}`;
-  text.textContent = s.height > 0 ? `block ${full(s.height)} · ${since(s.tipTime)}` : 'waiting for the first block';
+  text.textContent = s.sync?.behind ? `syncing · ${full(s.height)} / ${full(s.sync.headers)}` : s.height > 0 ? `block ${full(s.height)} · ${since(s.tipTime)}` : 'waiting for first block';
   const chain = document.getElementById('chain');
   chain.textContent = `chain ${s.chainId.slice(0, 12)}…`;
   chain.title = s.chainId;
 }
 
 let last = '';
+let ticking = null;
 async function tick(force = false) {
+  if (ticking && !force) return;
+  const token = Symbol();
+  ticking = token;
   try {
     const s = await api('status');
+    if (token !== ticking) return;
     app.status = s;
     app.online = true;
     const now = `${s.tip}:${s.mempool}`;
-    if (force === true || now !== last) {
+    if (force === true || now !== last || app.view?.poll) {
       last = now;
       refreshView();
     }
   } catch {
+    if (token !== ticking) return;
     app.online = false;
+    last = '';
+    connectionMessage('Cannot reach the node. Displayed values may be out of date.');
+  } finally {
+    if (token === ticking) ticking = null;
   }
   paintTip();
 }

@@ -1,6 +1,6 @@
 // The cold wallet's page. The functions it uses (keyFromPassphrase, encodeAddress,
 // readRequest, describeRequest, signRequest) come from web/lib, which the build puts in
-// the same file. Nothing here reads or writes anything but the page itself.
+// the same file. Only a request or a signed reply travels between the two pages.
 const $ = (id) => document.getElementById(id);
 let key = null;
 let pending = null;
@@ -24,12 +24,14 @@ function readPhrase() {
   }, 150);
 }
 
-/** Shows what the pasted request does, or why it cannot be signed. */
+/** Shows what the pasted or imported request does, or why it cannot be signed. */
 function review() {
   const box = $('review');
   const text = $('request').value.trim();
   box.replaceChildren();
   $('signed-box').hidden = true;
+  $('signed').textContent = '';
+  $('save-error').hidden = true;
   $('sign').disabled = true;
   if (!text) return;
   let request;
@@ -89,6 +91,24 @@ async function copy(button, text) {
 
 $('phrase').addEventListener('input', readPhrase);
 $('request').addEventListener('input', review);
+$('open-request').addEventListener('click', () => $('request-file').click());
+$('request-file').addEventListener('change', async () => {
+  const file = $('request-file').files[0];
+  if (!file) return;
+  $('request-file').value = '';
+  $('open-request').disabled = $('request').disabled = true;
+  $('request').value = '';
+  review(); // Never leave the previous request ready to sign while another is opening.
+  $('review').append(el('div', 'note', 'Opening request…'));
+  try {
+    $('request').value = await readHandoffFile(file, 'request');
+    review();
+  } catch (e) {
+    $('review').replaceChildren(el('div', 'error', e.message));
+  } finally {
+    $('open-request').disabled = $('request').disabled = false;
+  }
+});
 $('sign').addEventListener('click', sign);
 $('show').addEventListener('click', () => {
   const hidden = $('phrase').type === 'password';
@@ -97,6 +117,15 @@ $('show').addEventListener('click', () => {
 });
 $('copy-address').addEventListener('click', () => copy($('copy-address'), $('address').textContent));
 $('copy-signed').addEventListener('click', () => copy($('copy-signed'), $('signed').textContent));
+$('save-signed').addEventListener('click', () => {
+  $('save-error').hidden = true;
+  try {
+    saveHandoffFile($('signed').textContent, 'signed');
+  } catch (e) {
+    $('save-error').textContent = e.message;
+    $('save-error').hidden = false;
+  }
+});
 
 // Say so when the computer is online: a cold wallet is meant to be used offline.
 function connection() {

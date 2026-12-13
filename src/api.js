@@ -3,6 +3,8 @@
 //
 //   GET  /status              chain, supply, rent, the buyback, governance and mining overview
 //   GET  /account/<address>   balances, rent, next nonce, amounts backing or locked in proposals
+//   GET  /activity/<address>  recent transactions signed by or transferred to this address  ?limit=20
+//   GET  /tx/<id>             pending, confirmed or unknown within the reported recent window
 //   GET  /block/<n|latest>    one block (also accepts a block hash), with its transactions and their memos whole
 //   GET  /blocks              summaries of recent blocks, newest first  ?limit=20  ?before=<height>
 //   GET  /proposals           proposals, newest first
@@ -12,8 +14,8 @@
 //   GET  /proof/<address>     the account's balances (or absence) with a proof against the tip block
 //   GET  /mempool             transactions waiting for a block
 //
-// A memo can be as long as a block has room for. The two lists, /proposals and /mempool,
-// give the first 256 bytes of one that is longer; memoBytes always says how long it is.
+// A memo can be as long as a block has room for. /proposals, /mempool, /activity and
+// /tx give the first 256 bytes of one that is longer. memoBytes says how long it is.
 //   GET  /miners              connected Stratum miners
 //   GET  /peers               connected nodes
 //   POST /tx  {"hex": "..."}  submit a signed transaction
@@ -32,6 +34,7 @@ import { standing, priceQuote, compareCandidates, rentPerBlock, leadPeriod, stab
 import { parseBlock, MAX_BLOCK_BYTES } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { decodeTx } from './tx.js';
+import { RecentTransactions } from './activity.js';
 
 // A transaction is posted as hex inside a little JSON: twice its bytes, and a bit. One can be as long as a block has room for.
 const bodyLimit = (chain) => 2 * chain.blockBytes() + 1024;
@@ -42,7 +45,8 @@ const MAX_DETAIL = 1000; // most backers or orders listed for one proposal
 const MEMO_IN_LIST = 256; // bytes of a memo given where many proposals or transactions are listed at once
 const MAX_BLOCKS = 100; // most block summaries returned by one request
 const MAX_KEPT = 16 * 1024 * 1024; // characters of ready-made answers kept
-const TAKES_ARGUMENT = new Set(['account', 'block', 'proposal', 'proof']); // the routes with something after their name
+const MAX_ACTIVITY = 100;
+const TAKES_ARGUMENT = new Set(['account', 'activity', 'tx', 'block', 'proposal', 'proof']); // the routes with something after their name
 
 /** A number in a query: digits, or left out. Anything else is refused, not guessed at. */
 function numberIn(query, name) {
@@ -56,7 +60,22 @@ function numberIn(query, name) {
 function memoView(memo, whole) {
   if (!memo) return { memo: null, memoBytes: 0 };
   const memoBytes = memo.length / 2;
-  return { memo: whole || memoBytes <= MEMO_IN_LIST ? memo : memo.slice(0, 2 * MEMO_IN_LIST), memoBytes };
+  // Copy a preview so an indexed transaction cannot retain the rest of a large memo.
+  const preview = whole || memoBytes <= MEMO_IN_LIST ? memo : Buffer.from(memo.slice(0, 2 * MEMO_IN_LIST), 'hex').toString('hex');
+  return { memo: preview, memoBytes };
+}
+
+function lockedIn(state, id) {
+  const p = state.active;
+  const lock = p?.locks.get(id);
+  if (!lock) return [];
+  return [{
+    proposal: p.id,
+    hashes: lock.hashes,
+    stash: lock.stash,
+    bids: { mint: p.bids.mint.get(id) ?? 0n, nonmint: p.bids.nonmint.get(id) ?? 0n },
+    offers: { mint: p.offers.mint.get(id) ?? 0n, nonmint: p.offers.nonmint.get(id) ?? 0n },
+  }];
 }
 
 /**
@@ -71,7 +90,7 @@ class Ready {
   }
 }
 
-const ROUTES = new Set(['status', 'account', 'block', 'blocks', 'proposals', 'proposal', 'proof', 'mempool', 'miners', 'peers', 'tx']);
+const ROUTES = new Set(['status', 'account', 'activity', 'block', 'blocks', 'proposals', 'proposal', 'proof', 'mempool', 'miners', 'peers', 'tx']);
 const WEB_DIR = fileURLToPath(new URL('../web', import.meta.url));
 const WEB_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -114,6 +133,7 @@ export class ApiServer {
     this.kept = new Map(); // block hash -> its answer, oldest first
     this.keptSize = 0;
     this.waiting = null; // the answer for the waiting transactions, and what it was made from
+    this.recent = new RecentTransactions(chain, (tx) => this.txView(tx, false));
     this.orderTerms = null; // one signed proposal, identified by the transaction ID, even across forks
     this.server = http.createServer((req, res) => {
       this.handle(req, res).catch(() => res.destroy());
@@ -224,6 +244,14 @@ export class ApiServer {
         return this.status();
       case 'account':
         return this.account(second);
+      case 'activity': {
+        const address = this.address(this.accountId(second));
+        const limit = Math.min(Math.max(numberIn(query, 'limit') ?? 20, 1), MAX_ACTIVITY);
+        return this.recent.activity(address, limit);
+      }
+      case 'tx':
+        if (!/^[0-9a-fA-F]{64}$/.test(second ?? '')) throw new HttpError(400, 'a transaction ID is 64 hexadecimal characters');
+        return this.recent.status(second.toLowerCase());
       case 'block':
         return this.block(second ?? 'latest');
       case 'blocks':
@@ -273,6 +301,14 @@ export class ApiServer {
     return encodeAddress(this.chain.params.hrp, id);
   }
 
+  accountId(address) {
+    try {
+      return toHex(decodeAddress(this.chain.params.hrp, address ?? ''));
+    } catch (e) {
+      throw new HttpError(400, `bad address: ${e.message}`);
+    }
+  }
+
   status() {
     const { chain } = this;
     const { state, params } = chain;
@@ -290,6 +326,7 @@ export class ApiServer {
         stash: chain.stashReward(), // stash its miner is credited on top: the reward divided by the governed divisor
         blockTime: chain.blockTime(), // seconds between blocks the difficulty aims for
         maxBytes: chain.blockBytes(), // the most bytes it may have
+        maxTxBytes: chain.longestTx(), // room for one signed transaction including its memo
       },
       minimums: chain.minimums(), // for the next block: the fee for each byte of a transaction, and the backing of a new proposal
       rent: {
@@ -342,12 +379,7 @@ export class ApiServer {
   }
 
   account(address) {
-    let id;
-    try {
-      id = toHex(decodeAddress(this.chain.params.hrp, address ?? ''));
-    } catch (e) {
-      throw new HttpError(400, `bad address: ${e.message}`);
-    }
+    const id = this.accountId(address);
     const { state } = this.chain;
     const account = state.account(id);
     const backing = [];
@@ -355,20 +387,10 @@ export class ApiServer {
       const amount = c.backing.get(id);
       if (amount) backing.push({ proposal: c.id, hashes: amount });
     }
-    const locked = [];
-    const p = state.active;
-    const lock = p ? p.locks.get(id) : null;
-    if (lock) {
-      locked.push({
-        proposal: p.id,
-        hashes: lock.hashes,
-        stash: lock.stash,
-        bids: { mint: p.bids.mint.get(id) ?? 0n, nonmint: p.bids.nonmint.get(id) ?? 0n },
-        offers: { mint: p.offers.mint.get(id) ?? 0n, nonmint: p.offers.nonmint.get(id) ?? 0n },
-      });
-    }
     const rent = this.chain.rent();
     const pending = this.chain.pendingState();
+    const next = pending.account(id);
+    const existsNext = pending.accounts.has(id);
     return {
       address,
       exists: state.accounts.has(id), // false: the address holds nothing, so there is no account
@@ -384,9 +406,18 @@ export class ApiServer {
       rentOwed: state.owed(id),
       // Counts transactions still waiting. An account that cannot pay the next block's
       // rent is gone before anything it sends could be mined: its number stays as it is.
-      nextNonce: pending.accounts.has(id) ? pending.account(id).nonce : account.nonce,
+      nextNonce: existsNext ? next.nonce : account.nonce,
+      // The next block has charged rent and applied the node's waiting transactions.
+      // These are projected balances, before any miner reward or market settlement.
+      pending: {
+        exists: existsNext,
+        born: existsNext ? next.born : null,
+        hashes: next.hashes,
+        stash: next.stash,
+        locked: lockedIn(pending, id),
+      },
       backing, // hashes behind proposals still competing (returned if another one is taken up)
-      locked, // orders in the auctions of the proposal under consideration
+      locked: lockedIn(state, id), // orders in the auctions of the proposal under consideration
     };
   }
 
@@ -432,12 +463,7 @@ export class ApiServer {
 
   /** Balances as of the tip, or the fact that the address has no account, with everything needed to verify it (see proof.js). */
   proof(address) {
-    let id;
-    try {
-      id = toHex(decodeAddress(this.chain.params.hrp, address ?? ''));
-    } catch (e) {
-      throw new HttpError(400, `bad address: ${e.message}`);
-    }
+    const id = this.accountId(address);
     const p = this.chain.balanceProof(id);
     if (!p) throw new HttpError(404, 'no proof yet: no block has been mined');
     return {

@@ -304,6 +304,54 @@ export function signRequest(text, key) {
 export function readSigned(text) {
   const clean = String(text).trim().toLowerCase();
   const hex = clean.startsWith(SIGNED) ? clean.slice(SIGNED.length) : clean;
-  if (!/^([0-9a-f]{2})+$/.test(hex)) throw new Error(`that is not a signed transaction: one starts with ${SIGNED}`);
+  if (hex.length % 2 || !/^[0-9a-f]+$/.test(hex)) throw new Error(`that is not a signed transaction: one starts with ${SIGNED}`);
   return hex;
+}
+
+// Files contain exactly the text that can be copied between the two pages. Check the
+// size before loading a file. At the largest block size a reply is 32 MiB in hex, and
+// an order can include both a memo and a proposal of that size, wrapped in base64url.
+const BLOCK_BYTES = 32 * 1024 * 1024;
+function checkFileSize(size, kind) {
+  const limit = kind === 'signed' ? 2 * BLOCK_BYTES + 64 : Math.ceil((4 * BLOCK_BYTES + 8192) * 4 / 3);
+  if (!Number.isSafeInteger(size) || size <= 0) throw new Error('The selected file is empty.');
+  if (size > limit) throw new Error(`The file is too large for a Hashstash ${kind === 'signed' ? 'signed reply' : 'request'}.`);
+}
+
+function checkFileKind(text, kind) {
+  if (kind === 'request' && (text.startsWith(REQUEST) || text.startsWith(ORDER))) return;
+  if (kind === 'signed' && text.startsWith(SIGNED)) return;
+  throw new Error(kind === 'request' ? 'Choose the request file saved by the site.' : 'Choose the signed reply saved by the cold wallet.');
+}
+
+/** Check the envelope here. Both pages then use the same checks as for pasted text. */
+export async function readHandoffFile(file, kind) {
+  checkFileSize(file.size, kind);
+  let text;
+  try {
+    text = (await file.text()).trim();
+  } catch {
+    throw new Error('Could not read the file. Choose it again or paste the text.');
+  }
+  checkFileKind(text, kind);
+  return text;
+}
+
+/** Only the request or the signed reply belongs in a download. */
+export function saveHandoffFile(text, kind) {
+  checkFileSize(text.length, kind);
+  checkFileKind(text, kind);
+  try {
+    const link = document.createElement('a');
+    link.download = `hashstash-${kind}.txt`;
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    try {
+      link.href = url;
+      link.click();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+  } catch {
+    throw new Error('Could not save the file. Use Copy to transfer the text.');
+  }
 }

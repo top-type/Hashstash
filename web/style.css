@@ -366,7 +366,7 @@ main {
 
 .banner {
   position: relative;
-  min-height: 250px;
+  min-height: 174px;
   border-radius: 24px;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -399,7 +399,7 @@ main {
 }
 
 .banner h1 {
-  font-size: clamp(34px, 6vw, 58px);
+  font-size: clamp(28px, 5vw, 46px);
   text-shadow: 0 2px 24px rgba(0, 0, 0, 0.8);
 }
 
@@ -418,7 +418,7 @@ main {
   /* The row of bowls, the fullest one running over into the pool, and the spheres in the water:
      taller than the other banners, because this picture is the page's subject. */
   background-position: center 68%;
-  min-height: 350px;
+  min-height: 204px;
 }
 
 .banner.explorer {
@@ -1291,6 +1291,187 @@ dialog.sheet::backdrop {
   backdrop-filter: blur(6px);
 }
 
+/* Wallet and transaction receipts */
+:focus-visible {
+  outline: 2px solid var(--stash-light);
+  outline-offset: 4px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.small:not(button, .button) {
+  font-size: 14px;
+}
+
+.setup > .card {
+  color: var(--text);
+  align-content: start;
+}
+
+.setup .card:has(ol) { grid-template-rows: auto 1fr auto; }
+.setup .card:has(ol) > .row { align-self: end; }
+.setup form [role="alert"]:empty { display: none; }
+.setup .hash h2 { color: var(--hash-light); }
+.setup .stash h2 { color: var(--stash-light); }
+.setup ol {
+  padding-left: 23px;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.setup li { padding-left: 6px; }
+.setup li::marker { color: var(--hash-light); font-weight: bold; }
+.setup label, .setup .hint { line-height: 1.5; }
+.wallet-desk .banner { min-height: 132px; }
+.send-balance { font-size: 14px; color: var(--muted); }
+.sheet h2[tabindex="-1"]:focus-visible { outline: none; }
+.sheet .stack { align-content: start; }
+
+.wallet-desk .back-link, .wallet-desk .pill, .activity-item .pill {
+  background-color: rgba(7, 9, 12, 0.85);
+}
+
+.back-link {
+  padding: 10px 14px;
+  border-radius: 12px;
+  color: var(--text);
+}
+
+.wallet-actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.wallet-actions a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px 6px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  transition: background 0.15s ease;
+}
+
+.wallet-actions svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: var(--stash);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wallet-actions a:nth-child(2) svg { stroke: var(--hash); }
+.wallet-actions a:hover, .activity-item:hover { background: var(--panel-strong); }
+.wallet-actions a[aria-current] {
+  border-color: var(--stash);
+  background: color-mix(in srgb, var(--stash) 10%, transparent);
+}
+
+.wallet-ledger {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 12px;
+  padding: 15px 20px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.wallet-ledger .label { margin-bottom: 6px; }
+.wallet-desk, .activity-item, .review, .sheet, .message, .txline, .card {
+  overflow-wrap: anywhere;
+}
+
+.activity-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+  color: var(--text);
+}
+
+.activity-state { text-align: right; }
+.activity-item .chevron { font-size: 24px; color: var(--muted); }
+.activity-item .muted { margin-top: 4px; }
+.activity-item .activity-amount { font-variant-numeric: tabular-nums; }
+.review-memo, .review-lines {
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px solid var(--line);
+  padding: 14px;
+  border-radius: 12px;
+}
+
+.review-memo {
+  margin: 0;
+  max-height: 160px;
+  white-space: pre-wrap;
+  overflow: auto;
+}
+
+#connection:empty { display: none; }
+#connection { margin-bottom: 14px; }
+#connection button { margin-left: 8px; }
+.sheet { max-height: 90dvh; overscroll-behavior: contain; }
+.sheet .copybox.tall span { user-select: all; }
+
+@media (max-width: 740px) {
+  .wallet-desk .banner { min-height: 92px; }
+  .wallet-actions { gap: 6px; }
+  .wallet-actions a {
+    flex-direction: column;
+    gap: 6px;
+    font-size: clamp(12px, 3.3vw, 15px);
+    padding: 12px 2px;
+  }
+
+  .wallet-ledger { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 14px; }
+  .wallet-ledger > :first-child { grid-column: 1 / -1; }
+  .wallet-ledger .coin, .activity-item .coin, .card .coin.long {
+    max-width: 100%;
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
+  .activity-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+  }
+
+  .activity-state {
+    text-align: left;
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .activity-item .muted { margin: 0; font-size: 12px; }
+  .activity-item .chevron { display: none; }
+  .activity-amount { max-width: 38vw; text-align: right; }
+  .activity-amount:has(.long) { grid-column: 1 / -1; max-width: none; text-align: left; }
+  .activity-amount .coin.long, .wallet-ledger .coin.long {
+    display: inline;
+    font-size: 14px;
+  }
+
+  .activity-amount .coin.long svg, .wallet-ledger .coin.long svg { margin-right: 5px; }
+  .activity-amount .coin.long .unit, .wallet-ledger .coin.long .unit { margin-left: 4px; }
+  .wallet-ledger:has(.long) { grid-template-columns: 1fr; }
+}
+
 footer {
   border-top: 1px solid var(--line);
   color: var(--muted);
@@ -1319,6 +1500,9 @@ footer a:hover {
     position: static;
   }
 
+  .top .wrap { column-gap: 8px; }
+  .top .tip { min-height: 34px; }
+
   .brand {
     font-size: 20px;
   }
@@ -1342,10 +1526,6 @@ footer a:hover {
     font-size: 11.5px;
   }
 
-  nav a {
-    padding: 6px 10px;
-    font-size: 12.5px;
-  }
 
   /* On a narrow screen the words stand over the fall, and the frame goes on below them far
      enough to show the drops sinking and the spheres on the bottom of the pool. */
@@ -1355,13 +1535,13 @@ footer a:hover {
   }
 
   .hero .inner {
-    padding: 24px 20px 190px;
+    padding: 24px 20px 100px;
     gap: 14px;
   }
 
   .hero .emblem {
-    width: 92px;
-    height: 92px;
+    width: 60px;
+    height: 60px;
     margin: -6px 0 -4px -8px;
   }
 
@@ -1377,31 +1557,55 @@ footer a:hover {
     background: linear-gradient(180deg, rgba(7, 9, 12, 0.84) 0%, rgba(7, 9, 12, 0.74) 52%, rgba(7, 9, 12, 0.08) 76%, rgba(7, 9, 12, 0) 100%);
   }
 
-  /* On a narrow screen a banner shows its whole picture, as wide as the banner, and the title
-     stands at the picture's foot instead of over it. The pictures are 21 wide to 9 high. */
   .banner,
   .banner.governance {
-    --picture: calc((100vw - 32px) * 9 / 21);
-    min-height: 0;
-    padding-top: calc(var(--picture) - 34px);
-    background-size: 100% auto;
-  }
-
-  .banner.wallet,
-  .banner.governance,
-  .banner.explorer,
-  .banner.mine {
-    background-position: center top;
-  }
-
-  .banner::before {
-    background: linear-gradient(180deg, rgba(11, 13, 17, 0) 0, rgba(11, 13, 17, 0) calc(var(--picture) - 56px), #0b0d11 var(--picture));
+    min-height: 102px;
+    border-radius: 16px;
   }
 
   .banner .inner {
-    padding: 16px 18px;
+    padding: 14px 16px;
   }
 
+  .banner.explorer .inner {
+    background: linear-gradient(0deg, var(--bg), transparent);
+  }
+
+  input, select, textarea, input.mono, textarea.mono {
+    font-size: 16px;
+  }
+
+  button, .button, input, select, textarea, nav a {
+    min-height: 44px;
+  }
+
+  nav a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 4px;
+    font-size: clamp(11px, 3vw, 13px);
+    letter-spacing: 0.06em;
+  }
+
+  .stack {
+    gap: 14px;
+  }
+
+  .copybox .buttons {
+    flex-wrap: wrap;
+  }
+
+  main { padding-top: 12px; }
+
+  dialog.sheet { padding: 18px; }
+
+  .sheet .row > button:not(.small) { flex: 1 1 auto; }
+
+  .sheet .row { gap: 8px; }
+
+  .banner.explorer form > div { min-width: 0; }
+  .banner.explorer form input { font-size: 16px; }
   .card {
     padding: 18px;
   }
@@ -1432,5 +1636,173 @@ footer a:hover {
   * {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* Governance */
+.gov-page {
+  overflow-wrap: anywhere;
+}
+
+.gov-page .gov-list:empty,
+.gov-page .gov-trade:empty,
+.gov-page .hint:empty,
+.gov-page form > div:empty {
+  display: none;
+}
+
+@media (min-width: 641px) {
+  .gov-page .banner.governance {
+    min-height: clamp(160px, 17vw, 220px);
+  }
+}
+
+.gov-head,
+.gov-terms {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(265px, 1fr);
+  gap: 18px 36px;
+  align-items: center;
+}
+
+.gov-head h2,
+.gov-contest h2 {
+  font-size: clamp(25px, 3.5vw, 34px);
+  letter-spacing: 0.03em;
+}
+
+.gov-head p,
+.gov-market p,
+.gov-contest p {
+  font-size: 15px;
+}
+
+.gov-clock {
+  background: rgba(0, 0, 0, 0.27);
+  padding: 16px 18px;
+  border-radius: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gov-clock strong,
+.gov-coverage strong,
+.gov-order h3 {
+  font: 700 21px/1.15 var(--display);
+  letter-spacing: 0.02em;
+}
+
+.gov-terms {
+  grid-template-columns: minmax(0, 1fr) auto;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+
+.gov-actions {
+  justify-items: center;
+}
+
+.gov-page .coin.long {
+  max-width: 100%;
+  flex-wrap: wrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.gov-coverage {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 8px 0 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+
+.gov-page .bar {
+  height: 8px;
+}
+
+.gov-gap {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  margin-top: 2px;
+}
+
+.gov-trade {
+  scroll-margin-top: 118px;
+}
+
+.gov-trade:focus-visible {
+  outline: 2px solid var(--line-strong);
+  outline-offset: 6px;
+  border-radius: var(--radius);
+}
+
+.gov-price {
+  color: var(--hash-light);
+  font-variant-numeric: tabular-nums;
+}
+
+.gov-policy {
+  font-size: 14px;
+  color: var(--muted);
+  max-width: 95ch;
+}
+
+.gov-policy strong {
+  color: var(--text);
+}
+
+.gov-order form {
+  margin-top: 4px;
+}
+
+.gov-preview {
+  display: grid;
+  gap: 6px;
+  border-block: 1px solid var(--line);
+  padding: 12px 0;
+}
+
+.gov-preview dl.facts {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+}
+
+.gov-preview dl.facts dd {
+  margin-bottom: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.gov-caution {
+  color: var(--error);
+  font-size: 14px;
+}
+
+@media (max-width: 760px) {
+  .gov-head,
+  .gov-terms {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 13px;
+  }
+
+  .gov-actions {
+    justify-items: start;
+  }
+
+  .gov-clock {
+    padding: 12px 14px;
+  }
+
+  .gov-page input,
+  .gov-page select {
+    font-size: 16px;
+  }
+
+  .gov-order button,
+  .gov-actions button {
+    width: 100%;
   }
 }

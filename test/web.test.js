@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as web from '../web/lib/hashstash.js';
+import { reviewCost } from '../web/lib/review.js';
 import { keyFromPassphrase, makeRequest, readRequest, describeRequest, signRequest, readAnswer } from '../web/lib/offline.js';
 import { ED448_VECTORS } from '../test-support/ed448-vectors.js';
 import * as reference from '../test-support/ed448-reference.js';
@@ -852,7 +853,17 @@ test('the site obtains the whole signed proposal and the node accepts the result
     // Drive the same request builder as the page. Substitute just the dialog and the local wallet.
     const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
     const sendCode = /^async function send\([\s\S]*?^}/m.exec(page)[0];
-    const send = new Function('api', 'me', 'txSize', 'makeRequest', 'signElsewhere', `${sendCode}\nreturn send;`)(api, () => address, web.txSize, makeRequest, (request) => request);
+    let reviewed;
+    const send = new Function('api', 'me', 'txSize', 'makeRequest', 'readRequest', 'reviewCost', 'confirmReview', 'signElsewhere', `${sendCode}\nreturn send;`)(
+      api, () => address, web.txSize, makeRequest, readRequest, reviewCost,
+      (request, cost) => { reviewed = cost; },
+      async (request, fee, order, beforeBroadcast) => {
+        assert.equal(reviewed.lock.hashes, 12n);
+        assert.equal(reviewed.total, 12n + fee);
+        await beforeBroadcast();
+        return request;
+      },
+    );
     const request = await send(fields);
     const review = describeRequest(readRequest(request)).does.join(' ');
     assert.ok(review.includes(p.price + ' EH per stash'));

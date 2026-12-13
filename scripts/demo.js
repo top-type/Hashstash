@@ -179,7 +179,7 @@ try {
     steps: [{ param: 'rent', direction: 'halve' }],
     backing: raise / 10n,
   });
-  say(`   Proposal ${first} (Bob): raise ${eh(raise)} at 2 hashes per stash, pay ${eh(toDave)} to Dave, burn the rest, and halve the rent.`);
+  say(`   Proposal ${first} (Bob): raise ${eh(raise)} at 2 EH per stash, pay ${eh(toDave)} to Dave, burn the rest, and halve the rent.`);
   say(`   Backed with ${eh(raise / 10n)}.`);
   const rival = await enter('Carol', { raise: 1000n, mint: 1000n, burn: 1000n, payments: [], steps: [], backing: raise / 8n });
   say(`   Proposal ${rival} (Carol): raise ${eh(1000n)} and burn it. Backed with ${eh(raise / 8n)}: it takes the lead.`);
@@ -193,7 +193,7 @@ try {
   if (balance('Carol').hashes <= carolBefore || p1.buyback === 0n) throw new Error('demo check failed: the rival should be refunded and what the buyback held should be part of it');
 
   say();
-  say('5. Under consideration: two conditional auctions at 2 hashes per stash.');
+  say('5. Under consideration: two conditional auctions at 2 EH per stash.');
   say(`   The buyback bids for ${asStash(p1.buybackStash)} in both. With nothing offered, non-mint is filled and leads: the status quo is the default.`);
   const before1 = { carol: balance('Carol'), dave: balance('Dave').hashes, burned: chain.state.burned, supply: chain.state.stashSupply, height: chain.tip.height };
   /** Stash the blocks after `height` credited their miners. */
@@ -230,7 +230,7 @@ try {
   say('6. The next round.');
   const backing2 = balance('Carol').hashes / 5n;
   const second = await enter('Carol', { raise, mint, burn: raise, payments: [], steps: [], backing: backing2 });
-  say(`   Proposal ${second} (Carol): raise ${eh(raise)} at 2 hashes per stash and burn it. Backed with ${eh(backing2)}.`);
+  say(`   Proposal ${second} (Carol): raise ${eh(raise)} at 2 EH per stash and burn it. Backed with ${eh(backing2)}.`);
   const p2 = await consider(second);
   say(`   Block ${p2.takenUp}: it is taken under consideration. Its buyback of ${eh(p2.buyback)}, ${eh(p2.collected)} of it collected before, bids for ${asStash(p2.buybackStash)} in both auctions.`);
   const before2 = { supply: chain.state.stashSupply, burned: chain.state.burned, height: chain.tip.height };

@@ -31,9 +31,8 @@ const MEANINGS = {
   blocktime: 'The seconds between blocks that the difficulty aims for.',
   blocksize: 'The most bytes a block may hold.',
 };
-/** A price in words: "1 hash per stash", "2 hashes per stash". */
-const perStash = (price) => `${price} ${String(price) === '1' ? 'hash' : 'hashes'} per stash`;
-const atPrice = (price) => `at ${perStash(price)}`;
+const priceText = (p) => `${p.priceApproximate ? '≈' : ''}${p.price}`;
+const perStash = (p) => `${priceText(p)} EH per stash`;
 const stepText = (step) => (step.direction === 'up' ? `raise the ${PARAMETERS[step.param]} by half` : `halve the ${PARAMETERS[step.param]}`);
 
 const app = { status: null, online: null, view: null, mounted: 0, watch: null };
@@ -324,7 +323,7 @@ const coldWalletButton = () => h('a', { class: 'button small', href: 'cold.html'
  * Asks for a signature made somewhere else: shows the request for the cold wallet, takes
  * the signed transaction back and broadcasts it. Resolves like a transaction sent from here.
  */
-function signElsewhere(request, fee) {
+function signElsewhere(request, fee, order) {
   return new Promise((resolve, reject) => {
     const note = h('div');
     const answer = h('textarea', { class: 'mono', rows: 4, placeholder: 'hashstash:signed:…', spellcheck: 'false' });
@@ -335,7 +334,13 @@ function signElsewhere(request, fee) {
       broadcast.disabled = true;
       try {
         // Only the answer to this request is sent from here: what the page says next (the fee, where it went) is said of this request.
-        const { id } = await api('tx', { hex: readAnswer(answer.value, request) });
+        const hex = readAnswer(answer.value, request);
+        // While a signer is offline, a fork can replace the proposal under this number.
+        if (order) {
+          const [open] = await api('proposals?status=open');
+          if (open?.id !== order.proposal || open.key !== order.key) throw new Error('That market is no longer open. Review the current proposal before placing another order.');
+        }
+        const { id } = await api('tx', { hex });
         done = true;
         dialog.close();
         resolve({ id, fee });
@@ -349,6 +354,7 @@ function signElsewhere(request, fee) {
         'div',
         { class: 'stack' },
         h('div', { class: 'row spread' }, h('h2', null, 'Sign it offline'), coldWalletButton()),
+        order && h('p', { class: 'muted' }, 'Use the updated cold wallet. Check the price, full order amount and fee offline before signing.'),
         h('div', { class: 'stack tight' }, label('1 · Request'), copyBox(request, true)),
         h('div', { class: 'stack tight' }, label('2 · Signed transaction'), answer),
         note,
@@ -376,7 +382,9 @@ async function send(fields) {
   // That rate is an amount of its own and does not move from block to block, so there is
   // nothing to allow for.
   const fee = fields.fee ?? BigInt(status.minimums.feePerByte) * BigInt(txSize(tx));
-  return signElsewhere(makeRequest({ ...tx, fee }, address, status.chainId), fee);
+  const order = tx.type === 'bid' || tx.type === 'offer';
+  const proposalHex = order ? (await api(`proposal/${tx.proposal}/transaction`)).proposalHex : undefined;
+  return signElsewhere(makeRequest({ ...tx, fee }, address, status.chainId, proposalHex), fee, order ? tx : null);
 }
 
 /** A form that sends something. `run` gets the form and returns the text to show on success. */
@@ -755,7 +763,7 @@ function instructionText(p) {
 function proposalTerms(p) {
   return facts([
     ['Raise', [hashes(p.raise), ' for ', stash(p.mint)]],
-    ['Price', [h('span', { class: 'coin hashes' }, glyph('hashes'), p.price), ' per stash']],
+    ['Price', [h('span', { class: 'coin hashes' }, glyph('hashes'), priceText(p)), ' EH per stash']],
     ['If mint wins', instructionText(p)],
     p.memo && ['Memo', memoView(p.memo, p.memoBytes)],
     ['By', [addressLink(p.proposer), ' · ', blockLink(p.created)]],
@@ -832,7 +840,7 @@ function orderForms(p) {
       actionForm({
         label: 'Buy stash',
         kind: 'hash',
-        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash', atPrice(p.price)))),
+        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash'), perStash(p))),
         run: async (form) => sent(await send({ type: 'bid', proposal: p.id, key: p.key, auction: form.auction.value, stash: parseAmount(form.stash.value) })),
       }),
     ),
@@ -843,7 +851,7 @@ function orderForms(p) {
       actionForm({
         label: 'Sell stash',
         kind: 'stash',
-        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash', atPrice(p.price)))),
+        fields: h('div', { class: 'fields' }, field('Market', market()), field('Stash', amountInput('stash'), perStash(p))),
         run: async (form) => sent(await send({ type: 'offer', proposal: p.id, key: p.key, auction: form.auction.value, stash: parseAmount(form.stash.value) })),
       }),
     ),
@@ -863,7 +871,7 @@ function proposeForm(status) {
     label: 'Enter proposal',
     kind: 'hash',
     fields: [
-      h('div', { class: 'fields' }, field('Raise', amountInput('raise', 'EH')), field('Price', h('input', { name: 'price', required: true, placeholder: 'hashes per stash', autocomplete: 'off', inputmode: 'decimal' })), field('Backing', amountInput('backing', `EH, at least ${exaShort(status.minimums.backing, true)}`))),
+      h('div', { class: 'fields' }, field('Raise', amountInput('raise', 'EH')), field('Price', amountInput('price', 'EH per stash')), field('Backing', amountInput('backing', `EH, at least ${exaShort(status.minimums.backing, true)}`))),
       label('If the mint wins'),
       payments,
       h('div', { class: 'fields' }, h('input', { name: 'burn', placeholder: 'burn (EH)', autocomplete: 'off', inputmode: 'decimal' }), h('div', null, h('button', { type: 'button', class: 'small', onclick: addPayment }, 'Another payment'))),
@@ -873,7 +881,7 @@ function proposeForm(status) {
     run: async (form) => {
       const raise = parseAmount(form.raise.value);
       const m = /^(\d+)(?:\.(\d+))?$/.exec(form.price.value.trim());
-      if (!m) throw new Error('The price is a number of hashes per stash, like 2 or 0.25');
+      if (!m) throw new Error('Enter the price in EH per stash, like 2 or 0.25');
       const scaled = BigInt(m[1] + (m[2] ?? ''));
       if (scaled === 0n) throw new Error('The price must be greater than zero');
       const mint = (raise * 10n ** BigInt((m[2] ?? '').length)) / scaled;
@@ -950,7 +958,7 @@ function governanceView(root) {
       );
       // Forms are rebuilt only when what they act on changes, so typing is not lost to a new block.
       const mode = walletMode();
-      const openId = open.length ? `${open[0].id}:${mode}` : mode;
+      const openId = open.length ? `${open[0].id}:${open[0].key}:${mode}` : mode;
       if (openId !== ordersFor) {
         ordersFor = openId;
         fill(orders, open.length ? orderForms(open[0]) : null);
@@ -963,7 +971,7 @@ function governanceView(root) {
                 'div',
                 { class: 'card stack tight' },
                 h('div', { class: 'row spread' }, h('div', { class: 'row' }, h('h2', null, proposalLink(p.id)), p.leading ? h('span', { class: 'pill hash' }, `leading for ${ago(p.ledFor)}`) : null), h('div', { class: 'big', style: 'font-size:26px' }, hashes(p.backing))),
-                h('div', null, 'raise ', hashes(p.raise), ' for ', stash(p.mint), ` · ${perStash(p.price)}`),
+                h('div', null, 'raise ', hashes(p.raise), ' for ', stash(p.mint), ` · ${perStash(p)}`),
                 h('div', { class: 'muted' }, instructionText(p)),
                 mode !== 'none'
                   ? h(
@@ -1001,8 +1009,8 @@ function governanceView(root) {
                 h(
                   'table',
                   null,
-                  h('thead', null, h('tr', null, h('th', null, 'Proposal'), h('th', null, 'Outcome'), h('th', { class: 'num' }, 'Raise'), h('th', { class: 'num' }, 'Price'), h('th', null, 'Decided'))),
-                  h('tbody', null, closed.map((p, i) => h('tr', null, h('td', null, proposalLink(p.id)), h('td', null, statusPill(p)), h('td', { class: 'num' }, coin(p.raise, 'hashes', raises[i])), h('td', { class: 'num' }, p.price), h('td', null, blockLink(p.resolved))))),
+                  h('thead', null, h('tr', null, h('th', null, 'Proposal'), h('th', null, 'Outcome'), h('th', { class: 'num' }, 'Raise'), h('th', { class: 'num' }, 'EH per stash'), h('th', null, 'Decided'))),
+                  h('tbody', null, closed.map((p, i) => h('tr', null, h('td', null, proposalLink(p.id)), h('td', null, statusPill(p)), h('td', { class: 'num' }, coin(p.raise, 'hashes', raises[i])), h('td', { class: 'num' }, priceText(p)), h('td', null, blockLink(p.resolved))))),
                 ),
               ),
             )

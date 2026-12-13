@@ -727,6 +727,57 @@ test('a damaged block file stops the node instead of silently losing blocks', ()
   }
 });
 
+test('ambiguous record boundaries and checksum errors leave the entire block file untouched', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-recovery-'));
+  try {
+    const { chain, mine } = setup({ dataDir: dir });
+    for (let i = 0; i < 4; i++) mine('alice');
+    const third = chain.index[3];
+    const last = chain.index[4];
+    chain.close();
+    const file = path.join(dir, 'blocks.dat');
+    const whole = fs.readFileSync(file);
+    const refuses = (bytes, offset, reason) => {
+      fs.writeFileSync(file, bytes);
+      assert.throws(() => new Chain({ params: PARAMS, dataDir: dir }), (error) => {
+        assert.match(error.message, new RegExp(`damaged at byte ${offset}\\b`));
+        assert.match(error.message, reason);
+        return true;
+      });
+      assert.deepEqual(fs.readFileSync(file), bytes);
+    };
+
+    // One bit in block 3's coinbase length points into the record for block 4.
+    const internal = Buffer.from(whole);
+    internal[third.offset + 81] ^= 1;
+    assert.ok(internal.subarray(last.offset - 12).equals(whole.subarray(last.offset - 12)));
+    refuses(internal, third.offset - 12, /checksum mismatch.*intact blocks/);
+
+    // Neither a complete record with a bad checksum nor a complete block whose
+    // record claims more bytes than the file holds is a partial write.
+    const checksum = Buffer.from(whole);
+    checksum[last.offset - 1] ^= 1;
+    refuses(checksum, last.offset - 12, /checksum mismatch/);
+    const tooLong = Buffer.from(whole);
+    tooLong.writeUInt32LE(last.length + 1, last.offset - 8);
+    refuses(tooLong, last.offset - 12, /incomplete record/);
+    refuses(tooLong.subarray(0, -1), last.offset - 12, /incomplete record/);
+    const impossible = Buffer.from(whole.subarray(0, last.offset - 3));
+    impossible.writeUInt32LE(0xffffffff, last.offset - 8);
+    refuses(impossible, last.offset - 12, /incomplete record/);
+    refuses(Buffer.concat([whole, Buffer.from('bad')]), whole.length, /damaged/);
+
+    // The same cut with consistent lengths is recoverable.
+    fs.writeFileSync(file, whole.subarray(0, -1));
+    const recovered = new Chain({ params: PARAMS, dataDir: dir });
+    assert.equal(recovered.tip.height, 3);
+    recovered.close();
+    assert.deepEqual(fs.readFileSync(file), whole.subarray(0, last.offset - 12));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the minimum fee does not move with difficulty: a waiting transaction that pays it stays good when blocks come faster', () => {
   // Blocks of 65,537 hashes here, and a minimum fee of 2 hashes a byte.
   const params = scaled({ initialBits: 0x1f00ffff, targetSpacing: 60, asertHalflife: 600, minFee: 2n, minBackingDivisor: 4, rentDivisor: 0 });

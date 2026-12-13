@@ -2,16 +2,21 @@
 // a request; a signer that holds the key, the cold wallet, answers with the signed
 // transaction, which any node will take.
 //
-//   request   hashstash:tx:<base64url of JSON>   { chain, from, tx }
+//   request   hashstash:tx:<base64url of JSON>      { chain, from, tx }
+//   order     hashstash:order:<base64url of JSON>   { chain, from, tx, proposalHex }
 //   answer    hashstash:signed:<the signed transaction as hex>
 //
 // A request names addresses and whole-number amounts, never the transaction's bytes ready
 // made. The signer builds those itself from the same fields it shows the person, so what
 // gets signed is what was read. It also puts in its own public key, which is why an
-// address is all a watching wallet needs to know.
-import { shake256, keyFromSeed, encodeAddress, decodeAddress, signTx, senderOf, fromHex, exa, SEED_BYTES } from './hashstash.js';
+// address is all a watching wallet needs to know. A bid or offer also carries the signed
+// proposal so that the signer can verify the order's price.
+import { shake256, keyFromSeed, encodeAddress, decodeAddress, signTx, senderOf, proposalTerms, fromHex, exa, SEED_BYTES } from './hashstash.js';
 
 const REQUEST = 'hashstash:tx:';
+// An older signer must reject an order, since it would silently omit the price.
+const ORDER = 'hashstash:order:';
+const isOrder = (type) => type === 'bid' || type === 'offer';
 const SIGNED = 'hashstash:signed:';
 const AUCTIONS = ['mint', 'nonmint'];
 const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize'];
@@ -38,9 +43,10 @@ function fromBase64Url(text) {
 /**
  * Writes the request for a transaction. `tx` is what signTx takes (account ids for
  * recipients, amounts as BigInt or decimal strings), `from` the address that is to sign,
- * `chain` the chain id as GET /status gives it.
+ * `chain` the chain id as GET /status gives it. For a bid or offer, `proposalHex` is
+ * the signed transaction that entered the proposal, in hex.
  */
-export function makeRequest(tx, from, chain) {
+export function makeRequest(tx, from, chain, proposalHex) {
   // Any kind of transaction can carry a memo: bytes of the sender's choosing, as hex.
   const out = { type: tx.type, nonce: tx.nonce, born: tx.born, fee: String(tx.fee), memo: tx.memo ?? null };
   if (tx.type === 'transfer') Object.assign(out, { to: encodeAddress(tx.to), amount: String(tx.amount) });
@@ -55,9 +61,11 @@ export function makeRequest(tx, from, chain) {
       steps: (tx.steps ?? []).map((s) => ({ param: s.param, direction: s.direction })),
     });
   } else if (tx.type === 'back') Object.assign(out, { proposal: tx.proposal, key: tx.key, amount: String(tx.amount) });
-  else if (tx.type === 'bid' || tx.type === 'offer') Object.assign(out, { proposal: tx.proposal, key: tx.key, auction: tx.auction, stash: String(tx.stash) });
+  else if (isOrder(tx.type)) Object.assign(out, { proposal: tx.proposal, key: tx.key, auction: tx.auction, stash: String(tx.stash) });
   else throw new Error(`unknown transaction type: ${tx.type}`);
-  const request = REQUEST + toBase64Url(JSON.stringify({ chain, from, tx: out }));
+  const body = { chain, from, tx: out };
+  if (isOrder(tx.type)) body.proposalHex = proposalHex;
+  const request = (isOrder(tx.type) ? ORDER : REQUEST) + toBase64Url(JSON.stringify(body));
   readRequest(request); // refuse to hand out a request the signer would not accept
   return request;
 }
@@ -107,15 +115,18 @@ function addressOf(value, name) {
 /** Reads a request and checks every field. Amounts come back as BigInt, addresses in their one spelling. */
 export function readRequest(text) {
   const clean = String(text).trim();
-  if (!clean.startsWith(REQUEST)) throw new Error(`that is not a signing request: one starts with ${REQUEST}`);
+  const prefix = clean.startsWith(ORDER) ? ORDER : REQUEST;
+  if (!clean.startsWith(prefix)) throw new Error(`that is not a signing request: one starts with ${REQUEST} or ${ORDER}`);
   let body;
   try {
-    body = JSON.parse(fromBase64Url(clean.slice(REQUEST.length)));
+    body = JSON.parse(fromBase64Url(clean.slice(prefix.length)));
   } catch {
     throw new Error('the request is damaged: copy all of it again');
   }
   if (!body || typeof body !== 'object' || !body.tx || typeof body.tx !== 'object') throw new Error('the request is damaged: copy all of it again');
   const t = body.tx;
+  if (prefix === REQUEST && isOrder(t.type)) throw new Error(`bids and offers need a new ${ORDER} request from the updated site to verify the price`);
+  if (prefix === ORDER && !isOrder(t.type)) throw new Error(`only bids and offers can use ${ORDER}`);
   const tx = { type: t.type, nonce: countOf(t.nonce, 'transaction number'), born: countOf(t.born, 'account block'), fee: amountOf(t.fee, 'fee'), memo: memoOf(t.memo) };
   if (t.type === 'transfer') Object.assign(tx, { to: addressOf(t.to, 'recipient'), amount: amountOf(t.amount, 'amount') });
   else if (t.type === 'buyback') Object.assign(tx, { amount: amountOf(t.amount, 'amount') });
@@ -133,11 +144,16 @@ export function readRequest(text) {
       }),
     });
   } else if (t.type === 'back') Object.assign(tx, { proposal: proposalOf(t.proposal), key: hexOf(t.key, 'proposal key'), amount: amountOf(t.amount, 'amount') });
-  else if (t.type === 'bid' || t.type === 'offer') {
+  else if (isOrder(t.type)) {
     if (!AUCTIONS.includes(t.auction)) throw new Error("the request's market is unknown");
     Object.assign(tx, { proposal: proposalOf(t.proposal), key: hexOf(t.key, 'proposal key'), auction: t.auction, stash: amountOf(t.stash, 'stash') });
   } else throw new Error('the request is for a kind of transaction this signer does not know');
-  return { chain: hexOf(body.chain, 'chain'), from: addressOf(body.from, 'sender'), tx };
+  const request = { chain: hexOf(body.chain, 'chain'), from: addressOf(body.from, 'sender'), tx };
+  if (isOrder(tx.type)) {
+    if (!tx.stash || !tx.proposal) throw new Error('an order needs a positive stash amount and proposal number');
+    request.terms = proposalTerms(body.proposalHex, tx.key, request.chain);
+  }
+  return request;
 }
 
 const full = (value) => BigInt(value).toLocaleString('en-US');
@@ -191,13 +207,15 @@ export function memoShown(memo) {
   return { text: words === null ? memo : `"${words}"`, length: `${full(bytes.length)} ${bytes.length === 1 ? 'byte' : 'bytes'}` };
 }
 
-/** raise / mint as a decimal, to at most six places. */
+/** EH per stash. Keep small prices visible, and mark a price whose digits were cut. */
 function price(raise, mint) {
   if (mint === 0n) return '?';
-  const scaled = (raise * 1000000n) / mint;
-  const whole = scaled / 1000000n;
-  const fraction = (scaled % 1000000n).toString().padStart(6, '0').replace(/0+$/, '');
-  return fraction ? `${full(whole)}.${fraction}` : full(whole);
+  const places = 12 + Math.max(0, mint.toString().length - raise.toString().length);
+  const scale = 10n ** BigInt(places);
+  const scaled = (raise * scale) / mint;
+  const fraction = (scaled % scale).toString().padStart(places, '0').replace(/0+$/, '');
+  const approx = (raise * scale) % mint === 0n ? '' : '≈';
+  return `${approx}${scaled / scale}${fraction ? `.${fraction}` : ''}`;
 }
 
 /**
@@ -218,14 +236,24 @@ export function describeRequest(request) {
   if (tx.type === 'transfer') does.push(`Send ${exa(tx.amount)} EH to ${tx.to}`);
   else if (tx.type === 'buyback') does.push(`Pay ${exa(tx.amount)} EH into the buyback`);
   else if (tx.type === 'propose') {
-    does.push(`Enter a proposal: raise ${exa(tx.raise)} EH by minting ${exa(tx.mint)} stash, ${price(tx.raise, tx.mint)} hashes per stash`);
+    does.push(`Enter a proposal: raise ${exa(tx.raise)} EH by minting ${exa(tx.mint)} stash, ${price(tx.raise, tx.mint)} EH per stash`);
     for (const p of tx.payments) does.push(`If the mint wins, pay ${exa(p.amount)} EH to ${p.to}`);
     if (tx.burn > 0n) does.push(`If the mint wins, burn ${exa(tx.burn)} EH`);
     for (const s of tx.steps) does.push(s.direction === 'up' ? `If the mint wins, raise the ${PARAMETER[s.param]} by half` : `If the mint wins, halve the ${PARAMETER[s.param]}`);
     does.push(`Back it with ${exa(tx.backing)} EH`);
   } else if (tx.type === 'back') does.push(`Back proposal ${tx.proposal} with ${exa(tx.amount)} EH`);
-  else if (tx.type === 'bid') does.push(`Bid for ${exa(tx.stash)} stash in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
-  else does.push(`Offer ${exa(tx.stash)} stash for sale in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
+  else {
+    const { raise, mint } = request.terms;
+    const value = tx.stash * raise;
+    const bid = tx.type === 'bid';
+    if (bid) does.push(`Bid for ${exa(tx.stash)} stash in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
+    else does.push(`Offer ${exa(tx.stash)} stash for sale in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
+    does.push(`Price ${price(raise, mint)} EH per stash (${exa(raise)} EH for ${exa(mint)} stash)`);
+    // The ledger combines orders per address in each market before rounding.
+    if (bid) does.push(`If filled in full, pay up to ${exa((value + mint - 1n) / mint)} EH before fees`);
+    else does.push(`If filled in full, receive at least ${exa(value / mint)} EH before fees`);
+    does.push('The two markets share collateral. Existing orders can reduce the extra amount locked.');
+  }
   let memo = null;
   if (tx.memo) {
     const { text, length } = memoShown(tx.memo);
@@ -252,11 +280,11 @@ export function describeRequest(request) {
  */
 export function readAnswer(text, request) {
   const hex = readSigned(text);
-  const { from, tx } = readRequest(request);
+  const { from, tx, chain } = readRequest(request);
   const fields = { ...tx };
   if (fields.type === 'transfer') fields.to = decodeAddress(fields.to);
   if (fields.type === 'propose') fields.payments = fields.payments.map((p) => ({ to: decodeAddress(p.to), amount: p.amount }));
-  const sender = senderOf(fields, hex);
+  const sender = senderOf(fields, hex, chain);
   if (sender === null || encodeAddress(sender) !== from) throw new Error('that signed transaction is not the one this request asks for');
   return hex;
 }

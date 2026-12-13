@@ -178,7 +178,7 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     out = await cli('alice', 'proposals');
     assert.match(out, /nothing is under consideration/);
     assert.match(out, /proposal 1: competing/);
-    assert.match(out, /at 2 hashes per stash/);
+    assert.match(out, /at 2 EH per stash/);
     assert.match(out, said(`backed with ${EH(20)}, leading since block 14, for 0 seconds`));
     assert.match(out, /competing for consideration \(the leader is taken up after leading for 1 minute\):/);
     // The periods are lengths of time, and the node says how long each is and how much of it has passed.
@@ -210,7 +210,16 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.match(await fails('carol', 'back', '1', '--hashes', eh(1)), /under consideration; this needs a proposal that is competing/);
 
     // --- The two auctions.
-    assert.match(await cli('carol', 'bid', '1', 'mint', '--hashes', eh(200)), said(`bid for ${STASH(100)}`));
+    // A quote must agree with the signed proposal before converting an EH budget into stash.
+    const badQuote = await lyingNode(h.api(), { '/proposal/1': (p) => p.raise ? { ...p, raise: '100' } : p });
+    try {
+      assert.match(await h.failsAt(badQuote.url, 'carol', 'bid', '1', 'mint', '--hashes', eh(200)), /signed proposal.*Nothing was signed/);
+    } finally {
+      await badQuote.close();
+    }
+    const bought = await cli('carol', 'bid', '1', 'mint', '--hashes', eh(200));
+    assert.match(bought, said(`bid for ${STASH(100)}`));
+    assert.match(bought, said(`pay up to ${EH(200)} before fees`));
     out = await cli('alice', 'offer', '1', 'nonmint', '--stash', eh(30), '--memo-text', 'thirty, and not one more');
     assert.match(out, said(`memo "thirty, and not one more"\noffered ${STASH(30)}`)); // a memo of words is said back as words
     assert.match(await fails('bob', 'bid', '1', 'mint', '--stash', eh(50)), /not enough hashes/);
@@ -842,6 +851,37 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
   });
 });
 
+test('automatic fees retry a changing tip but refuse a stale proof or inconsistent account', async () => {
+  await withNode(scaled(BASE), async (h) => {
+    const { alice } = await h.wallets('alice');
+    h.mine(alice);
+    const old = await h.get(`/proof/${alice}`);
+    h.mine();
+    for (const changes of [
+      { '/proof/': () => old },
+      { '/status': (s) => ({ ...s, tip: '00'.repeat(32) }) },
+      { '/account/': (a) => ({ ...a, born: a.born + 1 }) },
+    ]) {
+      const different = await lyingNode(h.api(), changes);
+      try {
+        assert.match(await h.failsAt(different.url, 'alice', 'buyback', eh(1)), /do not agree.*Nothing was signed/);
+      } finally {
+        await different.close();
+      }
+    }
+    assert.equal((await h.get('/mempool')).length, 0);
+    let requests = 0;
+    const moving = await lyingNode(h.api(), { '/proof/': (p) => (++requests === 1 ? old : p) });
+    try {
+      await h.cliAt(moving.url, 'alice', 'buyback', eh(1));
+      assert.equal(requests, 2);
+      assert.equal((await h.get('/mempool')).length, 1);
+    } finally {
+      await moving.close();
+    }
+  });
+});
+
 test('the command line pays the minimum fee unasked, also after a proposal has raised it, but not one that has run away', async () => {
   // The minimum fee is 300 hashes a byte here: 72,300 for a transfer, more than a block pays its miner.
   const params = scaled({ ...PAYING, minFee: 300n });
@@ -942,4 +982,108 @@ test('a second node is not started on a data folder that a running node is using
     await again.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a junction or symbolic link to a locked data folder cannot start a second writer', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-alias-'));
+  const dataDir = path.join(dir, 'data');
+  const alias = path.join(dir, 'alias');
+  const options = { params: scaled(BASE), apiPort: 0, stratumPort: 0, p2pPort: 0 };
+  let first;
+  let second;
+  try {
+    first = await startNode({ ...options, dataDir });
+    fs.symlinkSync(dataDir, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    await assert.rejects(async () => {
+      second = await startNode({ ...options, dataDir: alias });
+    }, { code: 'FOLDER_IN_USE' });
+  } finally {
+    await second?.close();
+    await first?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a lock setup error prevents opening any chain files', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-lock-'));
+  try {
+    const failure = Object.assign(new Error('cannot create lock socket'), { code: 'EACCES' });
+    t.mock.method(net.Server.prototype, 'listen', function () {
+      process.nextTick(() => this.emit('error', failure));
+      return this;
+    });
+    await assert.rejects(startNode({ dataDir, apiPort: 0, stratumPort: 0, p2pPort: 0 }), { code: 'EACCES' });
+    assert.deepEqual(fs.readdirSync(dataDir), []);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Unix locks respect existing files and legacy listeners, and only Linux recovers stale sockets', { skip: process.platform === 'win32' }, async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-lock-'));
+  const name = path.join(dataDir, 'in-use.sock');
+  const nodes = [];
+  const tryStart = async () => {
+    nodes.push(await startNode({ dataDir, apiPort: 0, stratumPort: 0, p2pPort: 0 }));
+  };
+  try {
+    fs.writeFileSync(name, 'keep');
+    await assert.rejects(tryStart, { code: 'FOLDER_IN_USE' });
+    assert.equal(fs.readFileSync(name, 'utf8'), 'keep');
+    assert.deepEqual(fs.readdirSync(dataDir), ['in-use.sock']);
+
+    fs.unlinkSync(name);
+    const legacy = net.createServer((socket) => socket.destroy());
+    await new Promise((resolve, reject) => legacy.once('error', reject).listen(name, resolve));
+    try {
+      const live = fs.lstatSync(name);
+      await assert.rejects(tryStart, { code: 'FOLDER_IN_USE' });
+      assert.equal(fs.lstatSync(name).ino, live.ino);
+    } finally {
+      await new Promise((resolve) => legacy.close(resolve));
+    }
+
+    // Leave a genuine socket behind by exiting without closing the listener.
+    await run(process.execPath, ['-e', "require('node:net').createServer().listen(process.argv[1], () => process.exit(0))", name]);
+    const stale = fs.lstatSync(name);
+    assert.ok(stale.isSocket());
+    if (process.platform === 'linux') {
+      const attempts = await Promise.allSettled([tryStart(), tryStart()]);
+      assert.equal(nodes.length, 1);
+      assert.equal(attempts.find((r) => r.status === 'rejected').reason.code, 'FOLDER_IN_USE');
+      await assert.rejects(tryStart, { code: 'FOLDER_IN_USE' });
+    } else {
+      await assert.rejects(tryStart, { code: 'FOLDER_IN_USE' });
+      assert.equal(fs.lstatSync(name).ino, stale.ino);
+      assert.deepEqual(fs.readdirSync(dataDir), ['in-use.sock']);
+    }
+  } finally {
+    for (const node of nodes) await node.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('miner and peer details require a direct local request on a loopback listener', async (t) => {
+  await withNode(scaled(BASE), async (h) => {
+    const api = h.node.api;
+    const request = (name, remoteAddress) => api.route({ method: 'GET', headers: { host: 'localhost' }, socket: { remoteAddress } }, [name]);
+    for (const name of ['miners', 'peers']) {
+      for (const addr of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) assert.deepEqual(await request(name, addr), []);
+      for (const addr of ['192.0.2.1', '2001:db8::1', '::ffff:192.0.2.1', undefined]) {
+        await assert.rejects(request(name, addr), { status: 404 });
+      }
+      for (const header of ['Forwarded', 'Via', 'X-Real-IP', 'X-Forwarded-For', 'X-Forwarded-Host']) {
+        const res = await fetch(`${h.api()}/api/${name}`, { headers: { [header]: '127.0.0.1' } });
+        assert.equal(res.status, 404, header);
+        assert.deepEqual(await res.json(), { error: 'not found' });
+      }
+    }
+    // Exercise wildcard and network bindings without opening a public port.
+    let address;
+    t.mock.method(api.server, 'address', () => ({ address }));
+    for (address of ['0.0.0.0', '::', '192.0.2.2']) {
+      for (const name of ['miners', 'peers']) await assert.rejects(request(name, '127.0.0.1'), { status: 404 });
+      assert.equal((await h.get('/api/status')).height, 0);
+    }
+  });
 });

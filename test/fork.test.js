@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { scaled } from '../test-support/scaled.js';
 import { Chain, BlockError, builtOn } from '../src/chain.js';
+import { ApiServer } from '../src/api.js';
 import { mineBlock, solve } from '../src/mining.js';
 import { serializeBlock, parseBlock } from '../src/block.js';
 import { hashHeader, parentLink } from '../src/pow.js';
@@ -266,7 +267,11 @@ test('a branch of the same length does not take over by dating its blocks early,
   assert.equal(watcher.receive(h1).status, 'tip');
   assert.equal(watcher.receive(h2).status, 'tip');
   assert.equal(watcher.receive(e1).status, 'side');
+  const api = new ApiServer({ chain: watcher });
+  watcher.addHeader(e2.subarray(0, 80));
+  assert.equal(api.status().sync.behind, true);
   assert.equal(watcher.receive(e2).status, 'side'); // more work, but not by half a block
+  assert.equal(api.status().sync.behind, false);
   assert.equal(toHex(watcher.tip.hash), blockHash(h2));
   const e3 = datedEarly();
   assert.equal(watcher.receive(e3).status, 'tip'); // a block more than the chain has

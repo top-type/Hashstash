@@ -3,7 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { generateSeed, keyFromSeed, encodeAddress, decodeAddress, SEED_BYTES } from './keys.js';
-import { signTx, txSize, STEP_PARAMS } from './tx.js';
+import { decodeTx, signTx, txSize, verifyTx, STEP_PARAMS } from './tx.js';
+import { costOf, proceedsOf, priceQuote, feePerByte } from './consensus.js';
+import { verifyBalanceProof } from './proof.js';
 import { genesis } from './block.js';
 import { displayHash } from './pow.js';
 import { parseAmount, exa, human, fromHex, toHex } from './util.js';
@@ -57,7 +59,7 @@ Wallet
   At the next proposal, just enough of its stash is sold in the auctions to cover it.
 
 Governance: the competition, open while no proposal is under consideration
-  propose --raise N --price P   enter a proposal (or give --mint STASH instead of --price)
+  propose --raise N --price P   P is EH per stash (or give --mint STASH instead of --price)
       --pay ADDR:AMOUNT         pay raised hashes to an address (repeatable)
       --burn AMOUNT             burn raised hashes; pay + burn must equal the raise
       --up NAME                 also raise a parameter by half if the mint locks in (repeatable)
@@ -165,6 +167,10 @@ const opt = (name, fallback) => (args.flags.has(name) ? args.flags.get(name).at(
 const opts = (name) => args.flags.get(name) ?? [];
 // An amount as it is printed: in exahashes, to the last hash. "EH" follows hashes, "stash" follows stash.
 const fmt = (value) => exa(value);
+const perStash = (p) => {
+  const { price, priceApproximate } = priceQuote({ raise: BigInt(p.raise), mint: BigInt(p.mint) });
+  return `${priceApproximate ? '≈' : ''}${price} EH per stash`;
+};
 /**
  * The fee paid when none is named: the smallest the latest block allows for a transaction
  * of `size` bytes, at `perByte` for each. A rate of more than ten times what the chain
@@ -319,40 +325,39 @@ function main(params) {
   const myAddress = () => encodeAddress(params.hrp, wallet().id);
   const accountOf = (address) => toHex(decodeAddress(params.hrp, address));
 
+  /** Read one consistent view for automatic fees. Retry once if a block arrived between requests. */
+  async function signingContext(address, chainId, size, initialStatus) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const status = attempt === 0 && initialStatus ? initialStatus : await api('/status');
+      if (status.chainId !== displayHash(chainId)) {
+        throw new Error(`the node at ${apiBase} is on another chain than this program: its first block is ${status.chainId}, and ours is ${displayHash(chainId)}. Nothing was signed.`);
+      }
+      const account = await api(`/account/${address}`);
+      if (!account.exists) {
+        throw new Error(`your address ${address} holds nothing on this chain, so there is no account to send from. If hashes are on their way to it, wait for the block that carries them.`);
+      }
+      // Pending transactions count toward nextNonce. The proof covers confirmed transactions only.
+      const counters = { nonce: account.nextNonce, born: account.born };
+      if (opt('fee') !== undefined) return { ...counters, fee: parseAmount(opt('fee')) };
+      const proof = verifyBalanceProof(await api(`/proof/${address}`), params, address);
+      if (proof.blockHash !== status.tip || proof.asOfBlock !== status.height || !proof.exists ||
+          proof.born !== account.born || proof.nonce !== account.nonce) continue;
+      const rate = feePerByte({ steps: proof.steps }, proof.work, params);
+      return { ...counters, fee: unaskedFee(rate, size, params) };
+    }
+    throw new Error('the fee proof, account and reported tip do not agree. Nothing was signed. Try again with a synchronized node.');
+  }
+
   /** Signs with the wallet and submits. Returns the transaction id. */
   async function submit(fields, status) {
     const key = wallet();
     const address = encodeAddress(params.hrp, key.id);
-    // A signature counts on one chain, and this program knows which: the one its own
-    // parameters start. A node on any other chain is not given a transaction.
     const chainId = genesis(params).hash;
-    status ??= await api('/status');
-    if (status.chainId !== displayHash(chainId)) {
-      throw new Error(`the node at ${apiBase} is on another chain than this program: its first block is ${status.chainId}, and ours is ${displayHash(chainId)}. Nothing was signed.`);
-    }
-    const account = await api(`/account/${address}`);
-    if (!account.exists) {
-      throw new Error(`your address ${address} holds nothing on this chain, so there is no account to send from. If hashes are on their way to it, wait for the block that carries them.`);
-    }
     // A memo can go on any transaction. The commands that say something about theirs hand it over themselves.
     if (fields.memo === undefined) fields = { ...fields, memo: memoOption() };
-    // A transaction names the block its account was created in: if the account runs out
-    // of rent and the address is funded again later, this signature is no use there.
-    fields = { nonce: account.nextNonce, born: account.born, ...fields };
     const size = txSize(fields);
-    let fee;
-    if (opt('fee') !== undefined) fee = parseAmount(opt('fee'));
-    else {
-      // Without --fee, pay the smallest fee the latest block allows for a transaction of
-      // this length. Whatever is paid is split between the miner and the buyback. The
-      // rate is worked out here: it is the amount for a byte this program's own parameters
-      // start from, moved by the steps the ledger totals record, which the block commits to.
-      const { verifyBalanceProof } = await import('./proof.js');
-      const { feePerByte } = await import('./consensus.js');
-      const latest = verifyBalanceProof(await api(`/proof/${address}`), params, address);
-      fee = unaskedFee(feePerByte({ steps: latest.steps }, latest.work, params), size, params);
-    }
-    const raw = signTx({ ...fields, fee }, key, chainId);
+    const { fee, born, nonce } = await signingContext(address, chainId, size, status);
+    const raw = signTx({ ...fields, fee, born, nonce }, key, chainId);
     if (fee > 0n) say(`fee ${fmt(fee)} EH for ${size} bytes`);
     if (fields.memo && fields.type !== 'buyback' && fields.type !== 'propose') say(`memo ${shownMemo(fields.memo)}`);
     const { id } = await api('/tx', { hex: toHex(raw) });
@@ -394,6 +399,17 @@ function main(params) {
       const now = { competing: 'still competing for consideration', open: 'under consideration' }[p.status] ?? `closed (${p.status})`;
       const need = wanted === 'open' ? 'under consideration' : 'competing for consideration';
       throw new Error(`proposal ${idText} is ${now}; this needs a proposal that is ${need}`);
+    }
+    if (wanted === 'open') {
+      // An order names the original transaction. Derive the price and any --hashes
+      // conversion from that transaction, even when a node quotes different terms.
+      const { proposalHex } = await api(`/proposal/${p.id}/transaction`);
+      const terms = decodeTx(fromHex(proposalHex));
+      if (terms.type !== 'propose' || toHex(terms.id) !== p.key || !verifyTx(terms, genesis(params).hash) ||
+          terms.raise <= 0n || terms.mint <= 0n || String(terms.raise) !== p.raise || String(terms.mint) !== p.mint) {
+        throw new Error('the signed proposal does not match the quoted terms on this chain. Nothing was signed.');
+      }
+      return { ...p, raise: terms.raise, mint: terms.mint };
     }
     return p;
   }
@@ -542,7 +558,6 @@ function main(params) {
     },
 
     async proof() {
-      const { verifyBalanceProof } = await import('./proof.js');
       const address = rest[0] ?? myAddress();
       decodeAddress(params.hrp, address);
       const proof = await api(`/proof/${address}`);
@@ -589,12 +604,12 @@ function main(params) {
       if (opt('mint') !== undefined) mint = parseAmount(opt('mint'));
       else if (opt('price') !== undefined) {
         const m = /^(\d+)(?:\.(\d+))?$/.exec(String(opt('price')));
-        if (!m) throw new Error('--price must be a number of hashes per stash, like 2 or 0.25');
+        if (!m) throw new Error('--price must be in EH per stash, like 2 or 0.25');
         const decimals = (m[2] ?? '').length;
         const scaled = BigInt(m[1] + (m[2] ?? ''));
         if (scaled === 0n) throw new Error('--price must be greater than zero');
         mint = (raise * 10n ** BigInt(decimals)) / scaled;
-      } else throw new Error('give the price with --price P (hashes per stash), or the stash to mint with --mint N');
+      } else throw new Error('give the price with --price P (EH per stash), or the stash to mint with --mint N');
       if (mint < 1n) throw new Error('at that price the raise mints no stash at all');
       const payments = opts('pay').map((entry) => {
         const cut = String(entry).lastIndexOf(':');
@@ -644,9 +659,10 @@ function main(params) {
       let stash;
       if (opt('stash') !== undefined) stash = parseAmount(opt('stash'));
       else if (opt('hashes') !== undefined) {
-        stash = (parseAmount(opt('hashes')) * BigInt(p.mint)) / BigInt(p.raise);
-        if (stash < 1n) throw new Error(`that buys no stash at all: the price is ${p.price} hashes per stash`);
+        stash = (parseAmount(opt('hashes')) * p.mint) / p.raise;
+        if (stash < 1n) throw new Error(`that buys no stash at all: the price is ${perStash(p)}`);
       } else throw new Error('say how much: --stash N or --hashes N');
+      say(`price ${perStash(p)}. If filled in full, pay up to ${fmt(costOf(p, stash))} EH before fees.`);
       const id = await submit({ type: 'bid', proposal: p.id, key: p.key, auction, stash });
       say(`bid for ${fmt(stash)} stash in the ${auction} auction of proposal ${idText}`);
       say(`transaction ${id}`);
@@ -659,6 +675,7 @@ function main(params) {
       }
       const p = await proposalIn(idText, 'open');
       const stash = parseAmount(opt('stash'));
+      say(`price ${perStash(p)}. If filled in full, receive at least ${fmt(proceedsOf(p, stash))} EH before fees.`);
       const id = await submit({ type: 'offer', proposal: p.id, key: p.key, auction, stash });
       say(`offered ${fmt(stash)} stash in the ${auction} auction of proposal ${idText}`);
       say(`transaction ${id}`);
@@ -762,7 +779,7 @@ function main(params) {
     for (const step of p.instruction.steps) pays.push(stepText(step));
     const label = { competing: 'competing', dropped: 'dropped (backing returned)', open: 'under consideration', unfilled: 'closed, neither market filled' }[p.status] ?? p.status;
     say(`proposal ${p.id}: ${label}`);
-    say(`  raise ${fmt(p.raise)} EH at ${p.price} hashes per stash (mints ${fmt(p.mint)} stash)`);
+    say(`  raise ${fmt(p.raise)} EH at ${perStash(p)} (mints ${fmt(p.mint)} stash)`);
     say(`  instruction: ${pays.join('; ')}`);
     if (p.memo) say(`  memo ${shownMemo(p.memo, p.memoBytes)}`);
     if (p.status === 'competing' || p.status === 'dropped') {

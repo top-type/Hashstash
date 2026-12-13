@@ -2,6 +2,7 @@
 // each prefixed with its length.
 import { Writer, Reader, sha256d } from './util.js';
 import { parseHeader, serializeHeader, hashHeader } from './pow.js';
+import { parseCoinbase } from './coinbase.js';
 import { MIN_TX_BYTES } from './tx.js';
 
 /**
@@ -52,17 +53,40 @@ export function parseBlock(raw) {
 /**
  * How long the block is that starts at the beginning of `bytes`, going by its own layout:
  * its length in bytes, or null when the bytes run out before the block does. Throws when
- * what is there cannot be the start of a block.
+ * what is there cannot be the start of a block. During file recovery, the length in
+ * the record must also agree with every length the partial block already states.
  */
-export function blockLength(bytes) {
+export function blockLength(bytes, recordLength) {
   const r = new Reader(bytes);
+  // A coinbase with one-byte height, one-byte extranonce and no tag is 137 bytes.
+  const minimumCoinbase = 137;
+  if (recordLength !== undefined && recordLength < 80 + 2 + minimumCoinbase) throw new Error('block record is too short');
   try {
     r.bytes(80);
     const count = r.varint();
     if (count < 1) throw new Error('a block needs a coinbase');
-    r.varbytes(1000);
-    for (let i = 1; i < count; i++) {
-      if (r.varbytes().length < MIN_TX_BYTES) throw new Error('a transaction in it is shorter than any transaction can be');
+    if (recordLength !== undefined && r.pos + 1 + minimumCoinbase + (count - 1) * (MIN_TX_BYTES + 1) > recordLength) {
+      throw new Error('more transactions than fit in the block record');
+    }
+    for (let i = 0; i < count; i++) {
+      const length = r.varint();
+      if (i === 0 && length > 1000) throw new Error('coinbase too long');
+      if (i > 0 && length < MIN_TX_BYTES) throw new Error('a transaction in it is shorter than any transaction can be');
+      if (recordLength !== undefined) {
+        const left = count - i - 1;
+        const available = recordLength - r.pos - length;
+        if (available < left * (MIN_TX_BYTES + 1) || (left === 0 && available !== 0)) throw new Error('inconsistent block lengths');
+        if (i === 0 && length < minimumCoinbase) throw new Error('coinbase too short');
+      }
+      const field = r.bytes(length);
+      if (i === 0 && recordLength !== undefined) {
+        try {
+          parseCoinbase(field);
+        } catch {
+          // The entire declared field was present. A short field inside it is damage.
+          throw new Error('invalid coinbase in block record');
+        }
+      }
     }
   } catch (e) {
     if (e.message === 'unexpected end of data') return null;

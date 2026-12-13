@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getParams } from '../src/params.js';
+import { ledgerFromText, ledgerText } from '../src/ledgerfile.js';
 import { scaled } from '../test-support/scaled.js';
 import { eh, said } from '../test-support/amounts.js';
 import {
@@ -17,6 +18,7 @@ import {
   costOf,
   proceedsOf,
   priceString,
+  priceQuote,
   feePerByte,
   minimumBacking,
   rentPerBlock,
@@ -347,6 +349,33 @@ test('transfers move hashes, their fees are split between the miner and the buyb
 
 // ---------------------------------------------------------------------------
 // The competition: which proposal gets under consideration
+
+test('restoring a candidate map in a different order cannot change a tied election or the next root', () => {
+  const w = governed({ leadPeriod: 10 });
+  w.block([10n, 5n, 5n].map((backing) => propose(w, { backing })));
+  const txs = [2, 3].map((id) => back(w, 'carol', 10n, id));
+  const original = w.state;
+  w.block(txs);
+  assert.equal(w.state.lead.id, 2);
+  for (const order of [[3, 2, 1], [1, 3, 2], [2, 3, 1]]) {
+    const copy = original.clone();
+    copy.candidates = new Map(order.map((id) => [id, original.candidates.get(id)]));
+    const restored = ledgerFromText(ledgerText(copy));
+    assert.deepEqual(restored.root(), original.root());
+    processBlock(restored, { height: original.height + 1, minerId: w.id('miner'), target: TARGET, txs }, w);
+    assert.equal(restored.lead.id, 2);
+    assert.deepEqual(restored.root(), w.state.root());
+  }
+});
+
+test('quoted prices stay positive across the amount range and mark inexact decimals', () => {
+  assert.deepEqual(priceQuote({ raise: 100n, mint: 50n }), { price: '2', priceApproximate: false });
+  assert.deepEqual(priceQuote({ raise: 1n, mint: 10n ** 13n }), { price: '0.0000000000001', priceApproximate: false });
+  const tiny = priceQuote({ raise: 1n, mint: 2n ** 128n - 1n });
+  assert.match(tiny.price, /^0\.0{38}2/);
+  assert.ok(tiny.priceApproximate);
+  assert.deepEqual(priceQuote({ raise: 7n, mint: 3n }), { price: '2.333333333333', priceApproximate: true });
+});
 
 test('the best-backed proposal is taken under consideration once it has held the lead', () => {
   const w = governed({ leadPeriod: 3 });

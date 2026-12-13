@@ -8,6 +8,7 @@
 //   GET  /proposals           proposals, newest first
 //                             ?status=competing|open|closed|all (default all)  ?limit=50  ?before=<number>
 //   GET  /proposal/<number>   one proposal with its backers and order books, and its memo whole
+//   GET  /proposal/<number>/transaction   original signed proposal needed to review an order offline
 //   GET  /proof/<address>     the account's balances (or absence) with a proof against the tip block
 //   GET  /mempool             transactions waiting for a block
 //
@@ -20,13 +21,14 @@
 // Every route also answers under /api (GET /api/status and so on). Any other path is a
 // file of the website in the web folder, which is how the node serves its own site.
 import http from 'node:http';
+import { isIPv4 } from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { toJson, toHex, fromHex } from './util.js';
+import { toJson, toHex, fromHex, sha256d } from './util.js';
 import { difficulty, displayHash } from './pow.js';
 import { encodeAddress, decodeAddress } from './keys.js';
-import { standing, priceString, rentPerBlock, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
+import { standing, priceQuote, compareCandidates, rentPerBlock, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
 import { parseBlock, MAX_BLOCK_BYTES } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { decodeTx } from './tx.js';
@@ -94,6 +96,12 @@ class HttpError extends Error {
   }
 }
 
+function loopback(address) {
+  if (address === '::1') return true;
+  const ip = address?.replace(/^::ffff:/, '');
+  return isIPv4(ip) && ip.startsWith('127.');
+}
+
 export class ApiServer {
   /** `webDir` is the folder of the website to serve next to the API; null serves the API alone. */
   constructor({ chain, stratum = null, p2p = null, host = '127.0.0.1', port = 0, webDir = WEB_DIR }) {
@@ -106,6 +114,7 @@ export class ApiServer {
     this.kept = new Map(); // block hash -> its answer, oldest first
     this.keptSize = 0;
     this.waiting = null; // the answer for the waiting transactions, and what it was made from
+    this.orderTerms = null; // one signed proposal, identified by the transaction ID, even across forks
     this.server = http.createServer((req, res) => {
       this.handle(req, res).catch(() => res.destroy());
     });
@@ -208,6 +217,7 @@ export class ApiServer {
     if (req.method === 'POST' && parts.length === 1 && parts[0] === 'tx') return this.postTx(req);
     if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
     const [first = 'status', second] = parts;
+    if (parts.length === 3 && first === 'proposal' && parts[2] === 'transaction') return this.proposalTransaction(second);
     if (parts.length > 2 || (second !== undefined && !TAKES_ARGUMENT.has(first))) throw new HttpError(404, 'not found');
     switch (first) {
       case 'status':
@@ -238,14 +248,17 @@ export class ApiServer {
   }
 
   /**
-   * Who is mining here and which nodes are connected, with their addresses, is told only
-   * to a request addressed to this machine itself. One that names another host was
-   * passed on by a proxy (the site's), or comes from a web page that pointed a name of
-   * its own at this machine.
+   * Only direct loopback requests on a loopback listener may see connection details.
+   * A wildcard listener can also receive local requests. Check the actual bind address
+   * as well as the caller. Keep the Host check and refuse forwarded requests. A proxy
+   * that removes all forwarding headers must still deny these routes itself.
    */
   onlyHere(req) {
     const host = String(req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) throw new HttpError(404, 'not found');
+    const forwarded = Object.keys(req.headers).some((name) => name === 'forwarded' || name === 'via' || name === 'x-real-ip' || name.startsWith('x-forwarded-'));
+    if (!loopback(this.server.address()?.address) || !loopback(req.socket.remoteAddress) || forwarded || !['localhost', '127.0.0.1', '[::1]'].includes(host)) {
+      throw new HttpError(404, 'not found');
+    }
   }
 
   /** The waiting transactions, written out once for as long as the list stays the same. */
@@ -320,9 +333,8 @@ export class ApiServer {
       },
       mempool: chain.mempool.length,
       peers: this.p2p ? this.p2p.peers().length : 0,
-      // The last block this node has checked, and the furthest header it has heard of.
-      // They differ while it is catching up with the network.
-      sync: { blocks: chain.tip.height, headers: chain.bestHeader.height, behind: chain.bestHeader.work > chain.tip.work },
+      // A fully checked branch may have more work without clearing the switching margin.
+      sync: { blocks: chain.tip.height, headers: chain.bestHeader.height, behind: chain.bestHeader.status === 'header' && chain.bestHeader.work > chain.tip.work },
       mining: this.stratum
         ? { stratumPort: this.stratum.port, miners: miners.length, hashrate: miners.reduce((sum, m) => sum + m.hashrate, 0) }
         : null,
@@ -486,7 +498,7 @@ export class ApiServer {
     if (filter === 'competing') {
       // Best backed first: the order that decides which one is taken up.
       return [...state.candidates.values()]
-        .sort((a, b) => (a.backed === b.backed ? a.id - b.id : a.backed > b.backed ? -1 : 1))
+        .sort((a, b) => compareCandidates(a, b, state.lead?.id))
         .slice(0, limit)
         .map((c) => this.proposalView(c, false));
     }
@@ -499,6 +511,19 @@ export class ApiServer {
       out.push(this.proposalView(p, false));
     }
     return out;
+  }
+
+  /** Only an open proposal can receive orders. Fetch its exact bytes on demand, including the signed memo. */
+  proposalTransaction(idText) {
+    const p = this.chain.state.active;
+    if (!p || String(p.id) !== idText) throw new HttpError(404, 'this proposal is not open for orders');
+    if (this.orderTerms?.key === p.key) return this.orderTerms.answer;
+    const block = parseBlock(this.chain.rawBlock(p.created));
+    const raw = block.txs.find((bytes) => toHex(sha256d(bytes)) === p.key);
+    if (!raw) throw new Error('the open proposal is missing from its block');
+    const answer = new Ready(toJson({ proposalHex: toHex(raw) }));
+    this.orderTerms = answer.text.length <= MAX_KEPT ? { key: p.key, answer } : null;
+    return answer;
   }
 
   proposal(idText) {
@@ -520,7 +545,7 @@ export class ApiServer {
       key: p.key, // id of the transaction that created it; backing, bids and offers must quote it
       status: p.status,
       proposer: this.address(p.proposer),
-      price: priceString(p), // hashes per stash = raise / mint
+      ...priceQuote(p), // EH per displayed stash, rounded for display only
       raise: p.raise,
       mint: p.mint,
       instruction: {

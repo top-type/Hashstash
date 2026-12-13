@@ -442,12 +442,19 @@ export function proceedsOf(p, stash) {
   return (stash * p.raise) / p.mint;
 }
 
-/** The proposal's price in hashes per stash, as a decimal string. */
+/** Both balances use 10^18 base units. Keep at least 12 significant digits even below one EH per stash. */
+export function priceQuote({ raise, mint }) {
+  const places = 12 + Math.max(0, mint.toString().length - raise.toString().length);
+  const scale = 10n ** BigInt(places);
+  const numerator = raise * scale;
+  const scaled = numerator / mint;
+  const fraction = (scaled % scale).toString().padStart(places, '0').replace(/0+$/, '');
+  const price = fraction ? `${scaled / scale}.${fraction}` : `${scaled / scale}`;
+  return { price, priceApproximate: numerator % mint !== 0n };
+}
+
 export function priceString(p) {
-  const scale = 10n ** 12n;
-  const scaled = (p.raise * scale) / p.mint;
-  const fraction = (scaled % scale).toString().padStart(12, '0').replace(/0+$/, '');
-  return fraction ? `${scaled / scale}.${fraction}` : `${scaled / scale}`;
+  return priceQuote(p).price;
 }
 
 // ---------------------------------------------------------------------------
@@ -856,15 +863,19 @@ export function applyTx(state, tx, ctx) {
 // ---------------------------------------------------------------------------
 // Governance: the competition
 
-/** The best-backed candidate. On a tie the current leader keeps the lead, then the older proposal. */
+/** A snapshot commits to candidate IDs, never their iteration order. A tied leader stays ahead. */
+export function compareCandidates(a, b, leaderId) {
+  if (a.backed !== b.backed) return a.backed > b.backed ? -1 : 1;
+  if (a.id === b.id) return 0;
+  if (a.id === leaderId) return -1;
+  if (b.id === leaderId) return 1;
+  return a.id - b.id;
+}
+
 function bestBacked(state) {
   let best = null;
   for (const c of state.candidates.values()) {
-    if (!best || c.backed > best.backed) best = c;
-  }
-  if (best && state.lead) {
-    const current = state.candidates.get(state.lead.id);
-    if (current && current.backed === best.backed) return current;
+    if (!best || compareCandidates(c, best, state.lead?.id) < 0) best = c;
   }
   return best;
 }

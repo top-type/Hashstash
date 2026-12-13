@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as web from '../web/lib/hashstash.js';
-import { keyFromPassphrase } from '../web/lib/offline.js';
+import { keyFromPassphrase, makeRequest, readRequest, describeRequest, signRequest, readAnswer } from '../web/lib/offline.js';
 import { ED448_VECTORS } from '../test-support/ed448-vectors.js';
 import * as reference from '../test-support/ed448-reference.js';
 import { scaled } from '../test-support/scaled.js';
@@ -100,7 +100,7 @@ const HEADERS = [
 test('the library offers exactly what a page needs', () => {
   assert.deepEqual(
     Object.keys(web).sort(),
-    ['PUBLIC_KEY_BYTES', 'SEED_BYTES', 'SIGNATURE_BYTES', 'decodeAddress', 'encodeAddress', 'exa', 'exaShort', 'fromHex', 'generateSeed', 'human', 'keyFromSeed', 'parseAmount', 'senderOf', 'sha256', 'sha256d', 'shake256', 'sign', 'signTx', 'toHex', 'txId', 'txSize', 'verify'],
+    ['PUBLIC_KEY_BYTES', 'SEED_BYTES', 'SIGNATURE_BYTES', 'decodeAddress', 'encodeAddress', 'exa', 'exaShort', 'fromHex', 'generateSeed', 'human', 'keyFromSeed', 'parseAmount', 'proposalTerms', 'senderOf', 'sha256', 'sha256d', 'shake256', 'sign', 'signTx', 'toHex', 'txId', 'txSize', 'verify'],
   );
   assert.deepEqual([web.SEED_BYTES, web.PUBLIC_KEY_BYTES, web.SIGNATURE_BYTES], [SEED_BYTES, PUBLIC_KEY_BYTES, SIGNATURE_BYTES]);
   assert.deepEqual([web.SEED_BYTES, web.PUBLIC_KEY_BYTES, web.SIGNATURE_BYTES], [57, 57, 114]);
@@ -804,6 +804,66 @@ test('a running node takes what a page signs, fetched and posted the way a page 
     assert.equal((await get(`/account/${friend}`)).hashes, '100');
     const after = await get(`/account/${address}`);
     assert.deepEqual([after.hashes, after.nonce, after.nextNonce], [String(65537n - 100n - 7n - feeFor(sending) - feeFor(paying)), 2, 2]);
+  } finally {
+    await node.close();
+  }
+});
+
+test('the site obtains the whole signed proposal and the node accepts the resulting offline order', async () => {
+  const params = scaled({ initialBits: 0x2000ffff, leadPeriod: 2, stabilityWindow: 20, minFee: 0n, rentDivisor: 0 });
+  const node = await startNode({ params, apiPort: 0, stratumPort: 0, p2pPort: 0 });
+  const base = `http://127.0.0.1:${node.api.port}/api/`;
+  const api = async (path) => {
+    const res = await fetch(base + path);
+    assert.equal(res.status, 200, path);
+    return res.json();
+  };
+  try {
+    const key = web.keyFromSeed(new Uint8Array(57).fill(5));
+    const minerId = Buffer.from(key.id, 'hex');
+    const address = web.encodeAddress(key.id);
+    const mine = () => node.chain.addBlock(mineBlock(node.chain, { minerId, time: node.chain.tip.time + params.targetSpacing }));
+    const { chainId } = await api('status');
+    const queue = (tx) => {
+      const raw = web.signTx({ born: 1, fee: 0n, ...tx }, key, chainId);
+      node.chain.addTx(Buffer.from(raw, 'hex'));
+      return raw;
+    };
+    mine();
+    const proposal = { type: 'propose', raise: 7n, mint: 3n, burn: 7n, payments: [], memo: 'ab'.repeat(510) };
+    queue({ ...proposal, backing: 3n, nonce: 0 });
+    const original = queue({ ...proposal, backing: 4n, nonce: 1 });
+    mine();
+    assert.equal((await fetch(base + 'proposal/2/transaction')).status, 404);
+    queue({ type: 'back', proposal: 1, key: node.chain.proposal(1).key, amount: 1n, nonce: 2 });
+    mine();
+    const [leader] = await api('proposals?status=competing&limit=1');
+    assert.equal(leader.id, 2);
+    assert.equal(leader.leading, true);
+    for (let i = 0; !node.chain.state.active && i < 10; i++) mine();
+    const [p] = await api('proposals?status=open');
+    assert.equal(p.id, 2);
+    assert.equal(p.priceApproximate, true);
+    assert.equal(p.memo.length, 512);
+    assert.equal((await fetch(base + 'proposal/1/transaction')).status, 404);
+    const { proposalHex } = await api('proposal/2/transaction');
+    assert.equal(proposalHex, original);
+    const fields = { type: 'bid', proposal: p.id, key: p.key, auction: 'mint', stash: 5n };
+    // Drive the same request builder as the page. Substitute just the dialog and the local wallet.
+    const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+    const sendCode = /^async function send\([\s\S]*?^}/m.exec(page)[0];
+    const send = new Function('api', 'me', 'txSize', 'makeRequest', 'signElsewhere', `${sendCode}\nreturn send;`)(api, () => address, web.txSize, makeRequest, (request) => request);
+    const request = await send(fields);
+    const review = describeRequest(readRequest(request)).does.join(' ');
+    assert.ok(review.includes(p.price + ' EH per stash'));
+    assert.ok(review.includes('0.000000000000000012 EH'));
+    const hex = readAnswer(signRequest(request, key), request);
+    assert.equal(hex, web.signTx({ ...fields, nonce: 3, born: 1, fee: 0n }, key, chainId));
+    const res = await fetch(base + 'tx', { method: 'POST', body: JSON.stringify({ hex }) });
+    assert.equal(res.status, 200);
+    mine();
+    assert.equal((await api(`account/${address}`)).locked[0].hashes, '12');
+    await assert.rejects(send({ ...fields, key: '00'.repeat(32) }), /proposal key/);
   } finally {
     await node.close();
   }

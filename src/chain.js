@@ -295,6 +295,7 @@ export class Chain extends EventEmitter {
     this.fileEnd = 0;
     this.stored = 0; // blocks in the block file
     this.ledgers = new Map(); // ledgers on disk: block hash -> { height, file }
+    this.ledgerCleanup = new Set(); // obsolete files whose removal is retried on the next block
     this.outcomeLog = null; // where it is written down what each block did
     this.dataDir = dataDir;
     this.refreshNext();
@@ -329,18 +330,15 @@ export class Chain extends EventEmitter {
         pos += RECORD_HEAD + record.length;
       }
       if (problem !== null) {
-        // A crash can leave one unfinished record at the very end, which is safe to
-        // trim. Damage with intact blocks after it is not: stop instead of dropping them.
-        // "After it" starts where the broken record ends. What lies inside it is its own
-        // content, and a transaction in it can spell a whole record that looks intact.
-        const from = this.endOfBrokenRecord(fd, pos, size);
-        if (from < size && this.findRecordAfter(fd, from, size)) {
+        // Neither a damaged record's length nor its internal fields can be trusted to
+        // locate the next one. A later intact block makes even an apparent cut ambiguous.
+        const later = this.findRecordAfter(fd, pos + 1, size);
+        if (later || !this.unfinishedTail(fd, pos, size, problem)) {
           throw new Error(
-            `${file} is damaged at byte ${pos} (${problem}) and has intact blocks after that point. ` +
-              'Restore the file from a backup, or remove it to start the chain over.',
+            `${file} is damaged at byte ${pos} (${problem})${later ? ' and has intact blocks after that point' : ''}. ` +
+              'The file was left unchanged. Restore a backup or attempt recovery on a separate copy.',
           );
         }
-        fs.ftruncateSync(fd, pos);
       }
       this.fileEnd = pos;
       // What was written down beside the blocks: what each of them did, and the ledger
@@ -355,7 +353,7 @@ export class Chain extends EventEmitter {
       }
       this.outcomeLog.lines.clear();
       const onDisk = new Map();
-      for (const found of listLedgers(this.dataDir)) onDisk.set(`${found.height}:${found.start}`, found.file);
+      for (const found of listLedgers(this.dataDir, (file) => this.removeLedger(file))) onDisk.set(`${found.height}:${found.start}`, found.file);
       for (const entry of this.entries.values()) {
         if (onDisk.size === 0) break;
         if (entry.height % LEDGER_EVERY !== 0 || entry.status !== 'valid') continue;
@@ -364,7 +362,7 @@ export class Chain extends EventEmitter {
         this.ledgers.set(entry.hex, { height: entry.height, file: onDisk.get(name) });
         onDisk.delete(name);
       }
-      for (const file of onDisk.values()) fs.rmSync(file, { force: true }); // ledgers of blocks that are not stored here
+      for (const file of onDisk.values()) this.removeLedger(file); // ledgers of blocks that are not stored here
       // The chain is chosen again the way it was chosen while the node ran: the stored
       // blocks are gone through in the order they were checked, and a branch takes the
       // place of the one chosen so far on the same terms as then (see displaces). So a
@@ -384,6 +382,8 @@ export class Chain extends EventEmitter {
           throw new Error(`stored block ${e.entry ? this.ordinalOf(e.entry) : '?'} in ${file} is invalid: ${e.message}`);
         }
       }
+      // Even a clear partial write is trimmed only after the preceding chain loaded.
+      if (problem !== null) fs.ftruncateSync(fd, pos);
     } catch (e) {
       this.close();
       throw e;
@@ -465,20 +465,35 @@ export class Chain extends EventEmitter {
     if (!ledgerHeights(tipHeight).has(entry.height)) return;
     try {
       const file = writeLedger(this.dataDir, { chainId: toHex(this.chainId), height: entry.height, hex: entry.hex }, state);
+      // A replay or a switch back to an old branch can replace a file queued for removal.
+      this.ledgerCleanup.delete(file);
+      this.ledgerCleanup.delete(`${file}.tmp`);
       this.ledgers.set(entry.hex, { height: entry.height, file });
     } catch (e) {
       this.log(`could not write the ledger of block ${entry.height} to disk: ${e.message}`);
     }
   }
 
+  /** An obsolete or unreadable file must not interrupt block acceptance or replay. */
+  removeLedger(file) {
+    try {
+      fs.rmSync(file, { force: true });
+      this.ledgerCleanup.delete(file);
+    } catch (e) {
+      if (!this.ledgerCleanup.has(file)) this.log(`could not remove ${file} (will retry): ${e.message}`);
+      this.ledgerCleanup.add(file);
+    }
+  }
+
   /** Removes the ledgers on disk that are no longer among those kept: closer together than their age calls for, or of blocks the chain has left. */
   pruneLedgers() {
+    for (const file of this.ledgerCleanup) this.removeLedger(file);
     if (this.ledgers.size === 0) return;
     const keep = ledgerHeights(this.tip.height);
     for (const [hex, { height, file }] of this.ledgers) {
       if (keep.has(height) && this.index[height] !== undefined && this.index[height].hex === hex) continue;
       this.ledgers.delete(hex);
-      fs.rmSync(file, { force: true });
+      this.removeLedger(file);
     }
   }
 
@@ -500,7 +515,7 @@ export class Chain extends EventEmitter {
     } catch (e) {
       this.log(`the ledger of block ${entry.height} on disk is not used: ${e.message}`);
       this.ledgers.delete(entry.hex);
-      fs.rmSync(known.file, { force: true });
+      this.removeLedger(known.file);
       return null;
     }
   }
@@ -545,43 +560,34 @@ export class Chain extends EventEmitter {
     return raw;
   }
 
-  /**
-   * Where the record that starts at `pos` and cannot be read ends: the first place a
-   * later record could start. `size` (the end of the file) when the record is cut off.
-   *
-   * The record's own length cannot simply be believed, since it may be what is damaged.
-   * A block says how long it is by its layout, so that is asked as well:
-   *   - the block runs past the end of the file: it was being written when the node
-   *     stopped, and nothing comes after it;
-   *   - a whole block is there: the record ends where the block ends, whatever length
-   *     the record states;
-   *   - what is there is no block at all: the end is not known, and everything after
-   *     the record's first byte is looked at, as it always was.
-   */
-  endOfBrokenRecord(fd, pos, size) {
-    if (size - pos < RECORD_HEAD) return size; // not even a whole record head: cut off
-    const head = Buffer.alloc(RECORD_HEAD);
-    readFully(fd, head, pos);
-    if (!head.subarray(0, 4).equals(RECORD_MAGIC)) return pos + 1;
-    const start = pos + RECORD_HEAD;
-    const bytes = Buffer.alloc(Math.min(size - start, MAX_BLOCK_BYTES));
-    readFully(fd, bytes, start);
-    let length;
+  /** Only a plausible prefix of a single record, or zero padding after valid blocks, is safe to trim. */
+  unfinishedTail(fd, pos, size, problem) {
+    if (size - pos > RECORD_HEAD + MAX_BLOCK_BYTES) return false;
+    if (problem !== 'incomplete record' && problem !== 'not a block record') return false;
+    const tail = Buffer.alloc(size - pos);
+    readFully(fd, tail, pos);
+    if (pos > 0 && tail.every((byte) => byte === 0)) return true;
+    if (!tail.subarray(0, RECORD_MAGIC.length).equals(RECORD_MAGIC.subarray(0, tail.length))) return false;
+    if (tail.length >= 8 && tail.readUInt32LE(4) > MAX_BLOCK_BYTES) return false;
+    if (tail.length < RECORD_HEAD) return true;
+    const length = tail.readUInt32LE(4);
+    const body = tail.subarray(RECORD_HEAD);
     try {
-      length = blockLength(bytes);
+      if (body.length >= 80) this.checkedHeader(body.subarray(0, 80), false);
+      // A complete body with a record length extending past EOF is corruption.
+      // Every length already present must agree with the declared record size.
+      return blockLength(body, length) === null;
     } catch {
-      return pos + 1;
+      return false;
     }
-    if (length === null) return start + bytes.length === size ? size : pos + 1;
-    return start + length;
   }
 
   /** True if an intact block record starts anywhere at or after `from`. */
   findRecordAfter(fd, from, size) {
     const chunk = Buffer.alloc(1 << 20);
     for (let base = from; base < size; base += chunk.length - 3) {
-      const n = fs.readSync(fd, chunk, 0, Math.min(chunk.length, size - base), base);
-      const view = chunk.subarray(0, n);
+      const view = chunk.subarray(0, Math.min(chunk.length, size - base));
+      readFully(fd, view, base);
       for (let at = view.indexOf(RECORD_MAGIC); at >= 0; at = view.indexOf(RECORD_MAGIC, at + 1)) {
         const raw = this.readRecord(fd, base + at, size);
         if (typeof raw !== 'string' && this.looksLikeBlock(raw)) return true;
@@ -598,7 +604,9 @@ export class Chain extends EventEmitter {
    */
   looksLikeBlock(raw) {
     try {
-      const { headerBytes, header } = parseBlock(raw);
+      const { headerBytes, header, coinbase, txs } = parseBlock(raw);
+      parseCoinbase(coinbase);
+      if (!merkleRoot([sha256d(coinbase), ...txs.map((tx) => sha256d(tx))]).equals(header.merkleRoot)) return false;
       const target = bitsToTarget(header.bits);
       return target <= this.limit && leToBigInt(hashHeader(headerBytes)) <= target;
     } catch {
@@ -779,6 +787,24 @@ export class Chain extends EventEmitter {
     const hex = toHex(hash);
     const known = this.entries.get(hex);
     if (known) return known;
+    const entry = this.checkedHeader(headerBytes, live, hash, hex);
+    // Kept until its block is stored, which for a header that comes to nothing is as long
+    // as the header is known: in memory of its own.
+    entry.header = ownCopy(headerBytes);
+    this.entries.add(entry);
+    adopt(entry.prev, entry);
+    if (entry.work > this.bestHeader.work) this.bestHeader = entry;
+    if (this.entries.size > this.pruneAt) {
+      this.prune();
+      // It may have been this very header that went: a branch with so little work behind it
+      // that there are fifty thousand better ones to keep.
+      if (entry.status === 'forgotten') throw new BlockError('low-work', 'too little work stands behind this branch for its headers to be kept');
+    }
+    return entry;
+  }
+
+  /** Check a new header without adding it to the tree, including during file recovery. */
+  checkedHeader(headerBytes, live, hash = hashHeader(headerBytes), hex = toHex(hash)) {
     const header = parseHeader(headerBytes);
     const prev = this.entries.named(header.prevHash);
     if (!prev) throw new BlockError('orphan', 'the block it builds on is not known');
@@ -804,20 +830,7 @@ export class Chain extends EventEmitter {
       throw new BlockError('time-too-new', 'timestamp is too far in the future');
     }
 
-    const entry = new Entry(hex, prev, header.time, bits, seconds, prev.work + work(target));
-    // Kept until its block is stored, which for a header that comes to nothing is as long
-    // as the header is known: in memory of its own.
-    entry.header = ownCopy(headerBytes);
-    this.entries.add(entry);
-    adopt(prev, entry);
-    if (entry.work > this.bestHeader.work) this.bestHeader = entry;
-    if (this.entries.size > this.pruneAt) {
-      this.prune();
-      // It may have been this very header that went: a branch with so little work behind it
-      // that there are fifty thousand better ones to keep.
-      if (entry.status === 'forgotten') throw new BlockError('low-work', 'too little work stands behind this branch for its headers to be kept');
-    }
-    return entry;
+    return new Entry(hex, prev, header.time, bits, seconds, prev.work + work(target));
   }
 
   /**

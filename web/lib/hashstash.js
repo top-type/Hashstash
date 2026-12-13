@@ -582,6 +582,11 @@ export function txSize(fields) {
   return encodeUnsigned({ fee: 0n, nonce: 0, born: 0, ...fields, publicKey: new Uint8Array(PUBLIC_KEY_BYTES) }).length + SIGNATURE_BYTES;
 }
 
+function signingMessage(chainId, unsigned) {
+  // The API shows the chain id byte-reversed, as it shows block hashes. What is signed is the hash itself.
+  return concat(SIGNING_DOMAIN, fromHex(chainId, 32).reverse(), unsigned);
+}
+
 /**
  * Builds and signs a transaction, and returns it as hex, ready for POST /tx. `fields` are
  * those of src/tx.js: addresses go in as account ids (see decodeAddress), amounts as
@@ -589,9 +594,7 @@ export function txSize(fields) {
  */
 export function signTx(fields, key, chainId) {
   const unsigned = encodeUnsigned({ ...fields, publicKey: key.publicKey });
-  // The API shows the chain id byte-reversed, as it shows block hashes. What is signed is the hash itself.
-  const message = concat(SIGNING_DOMAIN, fromHex(chainId, 32).reverse(), unsigned);
-  return toHex(concat(unsigned, sign(key, message)));
+  return toHex(concat(unsigned, sign(key, signingMessage(chainId, unsigned))));
 }
 
 /** The id the node knows a signed transaction by. Unlike a block hash it is not shown reversed. */
@@ -601,16 +604,76 @@ export function txId(signedHex) {
 
 /**
  * The account id a signed transaction is from, if it states exactly these fields, and
- * null if it states anything else. Whether its signature counts is for a node to say.
+ * null if it states anything else. With a chain id, also require a valid signature for it.
  */
-export function senderOf(fields, signedHex) {
+export function senderOf(fields, signedHex, chainId) {
   const signed = fromHex(signedHex);
   if (signed.length < 1 + PUBLIC_KEY_BYTES + SIGNATURE_BYTES) return null;
   const publicKey = signed.slice(1, 1 + PUBLIC_KEY_BYTES);
   const unsigned = encodeUnsigned({ ...fields, publicKey });
   if (unsigned.length + SIGNATURE_BYTES !== signed.length) return null;
   for (let i = 0; i < unsigned.length; i++) if (unsigned[i] !== signed[i]) return null;
+  if (chainId !== undefined && !verify(publicKey, signingMessage(chainId, unsigned), signed.subarray(unsigned.length))) return null;
   return toHex(sha256(publicKey).subarray(0, 20));
+}
+
+/**
+ * Read the price from the signed proposal an order names. The order commits to its
+ * transaction id, so the page cannot supply a different price for the same order.
+ * This checks the transaction itself. Only the node knows if its markets are open.
+ */
+export function proposalTerms(signedHex, key, chainId) {
+  if (typeof signedHex !== 'string' || !signedHex) throw new Error('this order needs the signed proposal. Get a new request from the site');
+  // A proposal must fit in a block, even at the largest size (MAX_BLOCK_BYTES in src/block.js).
+  if (signedHex.length > 2 * 32 * 1024 * 1024 || signedHex.length % 2 || !/^[0-9a-f]+$/.test(signedHex)) throw new Error('invalid signed proposal hex');
+  const signed = fromHex(signedHex);
+  if (toHex(sha256d(signed)) !== key) throw new Error('the signed proposal does not match the proposal key in this order');
+  if (signed[0] !== TYPE_CODES.propose) throw new Error('the transaction named by this order is not a proposal');
+  const unsigned = signed.subarray(0, -SIGNATURE_BYTES);
+  let at = 1;
+  const take = (n) => {
+    if (at + n > unsigned.length) throw new Error('the signed proposal is cut short');
+    const part = unsigned.subarray(at, at + n);
+    at += n;
+    return part;
+  };
+  const amount = () => leToBigInt(take(16));
+  const byte = () => take(1)[0];
+  const publicKey = take(PUBLIC_KEY_BYTES);
+  const nonce = leToBigInt(take(8));
+  const born = leToBigInt(take(8));
+  if (nonce > Number.MAX_SAFE_INTEGER || born > Number.MAX_SAFE_INTEGER) throw new Error('invalid proposal account counters');
+  take(16); // fee
+  const raise = amount();
+  const mint = amount();
+  let total = amount(); // burn
+  const backing = amount();
+  if (!raise || !mint || !backing) throw new Error('the proposal needs a positive raise, mint and backing');
+
+  // Check the whole layout from src/tx.js, including the instruction and memo boundary.
+  const payments = byte();
+  if (payments > 32) throw new Error('too many proposal payments');
+  for (let i = 0; i < payments; i++) {
+    take(20); // recipient
+    const payment = amount();
+    if (!payment) throw new Error('a proposal payment must be positive');
+    total += payment;
+  }
+  if (total !== raise) throw new Error('proposal payments and burn do not match the raise');
+  const steps = byte();
+  const seen = new Set();
+  for (let i = 0; i < steps; i++) {
+    const param = byte();
+    const direction = byte();
+    if (param >= STEP_PARAMS.length || direction >= STEP_DIRECTIONS.length || seen.has(param)) throw new Error('invalid proposal step');
+    seen.add(param);
+  }
+  // CompactSize has no eight-byte lengths within the block size limit.
+  const code = byte();
+  const n = code < 0xfd ? code : Number(leToBigInt(take(code === 0xfd ? 2 : 4)));
+  if (code === 0xff || (code === 0xfe && n <= 0xffff) || (code === 0xfd && n < 0xfd) || at + n !== unsigned.length) throw new Error('invalid proposal memo length');
+  if (!verify(publicKey, signingMessage(chainId, unsigned), signed.subarray(unsigned.length))) throw new Error('the proposal signature is invalid for this chain');
+  return { raise, mint };
 }
 
 // --- Amounts.

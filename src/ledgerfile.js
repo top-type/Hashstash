@@ -162,10 +162,10 @@ const LEDGER_NAME = /^ledger-(\d{1,15})-([0-9a-f]{16})\.json$/;
 const ledgerName = (height, hex) => `ledger-${height}-${hex.slice(0, 16)}.json`;
 
 /** The ledger files in a data folder: [{ height, start, file }], where `start` is how the block's hash begins. Unfinished ones are removed. */
-export function listLedgers(dir) {
+export function listLedgers(dir, remove = (file) => fs.rmSync(file, { force: true })) {
   const found = [];
   for (const name of fs.readdirSync(dir)) {
-    if (/^ledger-.*\.tmp$/.test(name)) fs.rmSync(path.join(dir, name), { force: true }); // a write that was cut off
+    if (name.endsWith('.tmp') && LEDGER_NAME.test(name.slice(0, -4))) remove(path.join(dir, name)); // a write that was cut off
     const match = LEDGER_NAME.exec(name);
     if (match) found.push({ height: Number(match[1]), start: match[2], file: path.join(dir, name) });
   }

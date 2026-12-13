@@ -278,6 +278,75 @@ test('a node starts from the newest ledger on disk and runs only the blocks afte
   });
 });
 
+// Simulate a temporary filesystem error only for the files under test.
+function withoutRemoval(files, action) {
+  const remove = fs.rmSync;
+  try {
+    fs.rmSync = (file, ...args) => {
+      if (files.includes(file)) throw Object.assign(new Error('simulated cleanup failure'), { code: 'EACCES' });
+      return remove(file, ...args);
+    };
+    return action();
+  } finally {
+    fs.rmSync = remove;
+  }
+}
+
+test('failed ledger pruning leaves the tip, mempool and notifications in sync and is retried', () => {
+  inFolder((dir) => {
+    const lines = [];
+    const chain = open(dir, lines);
+    try {
+      until(chain, 191);
+      const obsolete = chain.ledgers.get(chain.index[64].hex).file;
+      const nonce = chain.state.account(id('alice')).nonce;
+      send(chain, 'alice', { type: 'buyback', amount: 1n });
+      const tips = [];
+      chain.on('tip', ({ entry }) => tips.push(entry.height));
+      withoutRemoval([obsolete], () => step(chain));
+      assert.equal(chain.tip.height, 192);
+      assert.equal(chain.state.account(id('alice')).nonce, nonce + 1);
+      assert.equal(chain.mempool.length, 0);
+      assert.equal(chain.pendingState().height, 193);
+      assert.deepEqual(tips, [192]);
+      assert.ok(fs.existsSync(obsolete));
+      assert.ok(lines.some((line) => /could not remove .*ledger-64-.*simulated cleanup failure/.test(line)));
+
+      step(chain);
+      assert.deepEqual(tips, [192, 193]);
+      assert.deepEqual(ledgersIn(dir), [128, 192]);
+      audit(chain.state);
+    } finally {
+      chain.close();
+    }
+  });
+});
+
+test('cleanup retries skip a ledger rebuilt during recovery', () => {
+  inFolder((dir) => {
+    const first = open(dir);
+    until(first, 65);
+    const ledger = first.ledgers.get(first.index[64].hex).file;
+    const before = picture(first);
+    first.close();
+    const original = fs.readFileSync(ledger);
+    const orphan = path.join(dir, 'ledger-128-0123456789abcdef.json');
+    const leftovers = [orphan, `${orphan}.tmp`];
+    for (const file of [ledger, ...leftovers]) fs.writeFileSync(file, 'incomplete');
+    const chain = withoutRemoval([ledger, ...leftovers], () => open(dir));
+    try {
+      assert.deepEqual(picture(chain), before);
+      assert.deepEqual(fs.readFileSync(ledger), original);
+      assert.ok(leftovers.every((file) => fs.existsSync(file)));
+      step(chain);
+      assert.deepEqual(ledgersIn(dir), [64]);
+      assert.deepEqual(fs.readFileSync(ledger), original);
+    } finally {
+      chain.close();
+    }
+  });
+});
+
 test('a ledger on disk that is damaged, or is not what its block commits to, is not used', () => {
   inFolder((dir) => {
     const a = open(dir);

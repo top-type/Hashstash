@@ -9,14 +9,20 @@ import { keyFromPassphrase, makeRequest, readRequest, describeRequest, signReque
 import { encodeAddress as webAddress, keyFromSeed as webKey } from '../web/lib/hashstash.js';
 import { keyFromSeed, seedFromPassphrase, encodeAddress, SEED_BYTES } from '../src/keys.js';
 import { signTx, decodeTx, verifyTx } from '../src/tx.js';
-import { sha256, toHex } from '../src/util.js';
+import { sha256, sha256d, toHex } from '../src/util.js';
 import { buildCold, STATED_HASH } from '../scripts/build-cold.js';
 import { eh } from '../test-support/amounts.js';
 
 const CHAIN_RAW = sha256(Buffer.from('a chain'));
 const CHAIN = Buffer.from(CHAIN_RAW).reverse().toString('hex'); // as GET /status shows it
 const other = (name) => toHex(keyFromSeed(seedFromPassphrase(name)).id);
-const KEY = '77'.repeat(32);
+const proposer = keyFromSeed(seedFromPassphrase('a proposer'));
+const PROPOSAL = { type: 'propose', nonce: 0, born: 1, fee: 1n, raise: 100000n, mint: 50000n, burn: 100000n, backing: 5000n, payments: [] };
+const PROPOSAL_HEX = toHex(signTx(PROPOSAL, proposer, CHAIN_RAW));
+const proposalId = (hex) => toHex(sha256d(Buffer.from(hex, 'hex')));
+const KEY = proposalId(PROPOSAL_HEX);
+const sampleRequest = (tx, from) => makeRequest(tx, from, CHAIN, PROPOSAL_HEX);
+const collateral = 'The two markets share collateral. Existing orders can reduce the extra amount locked.';
 const hexOf = (words) => Buffer.from(words, 'utf8').toString('hex');
 const LONG_WORDS = 'what is signed is what was shown. '.repeat(2400); // 81,600 bytes: more than fits in 16 bits
 
@@ -83,8 +89,9 @@ test('a request signed by the cold wallet is the transaction the node itself wou
   const reference = keyFromSeed(seedFromPassphrase(phrase));
   const from = webAddress(cold.id);
   for (const fields of SAMPLES) {
-    const request = makeRequest(fields, from, CHAIN);
-    assert.match(request, /^hashstash:tx:[A-Za-z0-9_-]+$/);
+    const request = sampleRequest(fields, from);
+    const order = fields.type === 'bid' || fields.type === 'offer';
+    assert.match(request, order ? /^hashstash:order:[A-Za-z0-9_-]+$/ : /^hashstash:tx:[A-Za-z0-9_-]+$/);
     const answer = signRequest(request, cold);
     assert.match(answer, /^hashstash:signed:[0-9a-f]+$/);
     const hex = readSigned(answer);
@@ -100,7 +107,7 @@ test('a request signed by the cold wallet is the transaction the node itself wou
 test('a request reads back as what was written, and says what it does in words', () => {
   const from = webAddress(keyFromPassphrase('reader').id);
   for (const fields of SAMPLES) {
-    const request = readRequest(makeRequest(fields, from, CHAIN));
+    const request = readRequest(sampleRequest(fields, from));
     assert.equal(request.chain, CHAIN);
     assert.equal(request.from, from);
     assert.equal(request.tx.type, fields.type);
@@ -117,18 +124,18 @@ test('a request reads back as what was written, and says what it does in words',
     if (named) assert.deepEqual(facts.find(([name]) => name === 'Proposal entered by'), ['Proposal entered by', KEY]);
   }
   // Two requests that differ in one signed field never read the same.
-  const read = (fields) => JSON.stringify(describeRequest(readRequest(makeRequest(fields, from, CHAIN))));
+  const read = (fields) => JSON.stringify(describeRequest(readRequest(sampleRequest(fields, from))));
   assert.notEqual(read(SAMPLES[0]), read({ ...SAMPLES[0], born: 4000000 }));
   assert.notEqual(read(SAMPLES[5]), read({ ...SAMPLES[5], key: '88'.repeat(32) }));
-  assert.notEqual(read(SAMPLES[6]), read({ ...SAMPLES[6], key: '88'.repeat(32) }));
-  const words = (fields) => describeRequest(readRequest(makeRequest(fields, from, CHAIN))).does;
+  assert.throws(() => read({ ...SAMPLES[6], key: '88'.repeat(32) }), /proposal key/);
+  const words = (fields) => describeRequest(readRequest(sampleRequest(fields, from))).does;
   // Hashes are shown in exahashes (EH) and stash in stash, to the last unit: a request
   // carries them as whole numbers of single hashes, and the signer writes them as people read them.
   assert.deepEqual(words(SAMPLES[0]), [`Send 123456789012.34567890123456789 EH to ${encodeAddress('hash', other('bob'))}`]);
   assert.deepEqual(words(SAMPLES[1]), ['Pay 0.000000000000001234 EH into the buyback']);
   assert.deepEqual(words(SAMPLES[2]), ['Pay 0.000000000000000001 EH into the buyback', 'Attach the memo below (32 bytes)']);
   assert.deepEqual(words(SAMPLES[3]), [
-    'Enter a proposal: raise 0.0000000000001 EH by minting 0.00000000000005 stash, 2 hashes per stash',
+    'Enter a proposal: raise 0.0000000000001 EH by minting 0.00000000000005 stash, 2 EH per stash',
     `If the mint wins, pay ${eh(35000)} EH to ${encodeAddress('hash', other('carol'))}`,
     `If the mint wins, pay ${eh(25000)} EH to ${encodeAddress('hash', other('dave'))}`,
     `If the mint wins, burn ${eh(40000)} EH`,
@@ -138,31 +145,101 @@ test('a request reads back as what was written, and says what it does in words',
     "If the mint wins, halve the miners' stash per block",
     `Back it with ${eh(5000)} EH`,
   ]);
-  assert.match(words(SAMPLES[4])[0], /2\.333333 hashes per stash/);
+  assert.match(words(SAMPLES[4])[0], /≈2\.333333333333 EH per stash/);
   // A memo is shown before it is signed, like everything else that gets signed: the last line names it, on every kind.
   assert.deepEqual(words(SAMPLES[4]).slice(1), [`If the mint wins, burn ${eh(7)} EH`, `Back it with ${eh(1)} EH`, 'Attach the memo below (32 bytes)']);
   assert.deepEqual(words(SAMPLES[5]), [`Back proposal 4 with ${eh(777)} EH`]);
-  assert.deepEqual(words(SAMPLES[6]), [`Bid for ${eh(60000)} stash in the mint market of proposal 4`]);
-  assert.deepEqual(words(SAMPLES[7]), ['Offer 0.000000000000000001 stash for sale in the non-mint market of proposal 4']);
+  const quote = 'Price 2 EH per stash (0.0000000000001 EH for 0.00000000000005 stash)';
+  assert.deepEqual(words(SAMPLES[6]), [`Bid for ${eh(60000)} stash in the mint market of proposal 4`, quote, `If filled in full, pay up to ${eh(120000)} EH before fees`, collateral]);
+  assert.deepEqual(words(SAMPLES[7]), ['Offer 0.000000000000000001 stash for sale in the non-mint market of proposal 4', quote, `If filled in full, receive at least ${eh(2)} EH before fees`, collateral]);
   assert.deepEqual(words(SAMPLES[8]), [`Send 0.000000000000000005 EH to ${encodeAddress('hash', other('bob'))}`, 'Attach the memo below (14 bytes)']);
   assert.deepEqual(words(SAMPLES[9]), [`Back proposal 4 with ${eh(777)} EH`, 'Attach the memo below (1 byte)']);
-  assert.deepEqual(words(SAMPLES[10]), [`Bid for ${eh(60000)} stash in the mint market of proposal 4`, 'Attach the memo below (300 bytes)']);
-  assert.deepEqual(words(SAMPLES[11]), ['Offer 0.000000000000000001 stash for sale in the non-mint market of proposal 4', 'Attach the memo below (81,600 bytes)']);
+  assert.deepEqual(words(SAMPLES[10]), [...words(SAMPLES[6]), 'Attach the memo below (300 bytes)']);
+  assert.deepEqual(words(SAMPLES[11]), [...words(SAMPLES[7]), 'Attach the memo below (81,600 bytes)']);
   for (const fields of SAMPLES.filter((sample) => !sample.memo)) assert.ok(!words(fields).some((line) => /memo/i.test(line)), fields.type);
   // And an amount of the size people hold reads the way the site shows it.
   assert.deepEqual(words({ ...SAMPLES[0], amount: 1500000000000000000n }), [`Send 1.5 EH to ${encodeAddress('hash', other('bob'))}`]);
   assert.deepEqual(describeRequest(readRequest(makeRequest({ ...SAMPLES[0], fee: 12092260946n }, from, CHAIN))).facts[0], ['Fee', '0.000000012092260946 EH']);
 });
 
+test('the signer checks the proposal named in an order and calculates the price and full-fill amounts itself', () => {
+  const from = webAddress(keyFromPassphrase('buyer').id);
+  const review = (proposal, type, stash) => {
+    const signed = toHex(signTx(proposal, proposer, CHAIN_RAW));
+    const order = { ...SAMPLES[6], type, key: proposalId(signed), stash };
+    const request = readRequest(makeRequest(order, from, CHAIN, signed));
+    assert.deepEqual(request.terms, { raise: proposal.raise, mint: proposal.mint });
+    const { does, facts } = describeRequest(request);
+    assert.deepEqual(facts[0], ['Fee', `${eh(order.fee)} EH`]);
+    return does;
+  };
+  const unit = 10n ** 18n;
+  const human = { ...PROPOSAL, raise: 100n * unit, burn: 100n * unit, mint: 50n * unit };
+  assert.deepEqual(review(human, 'bid', unit).slice(1), ['Price 2 EH per stash (100 EH for 50 stash)', 'If filled in full, pay up to 2 EH before fees', collateral]);
+  const tiny = { ...PROPOSAL, raise: 1n, burn: 1n, mint: unit };
+  assert.equal(review(tiny, 'offer', unit)[1], 'Price 0.000000000000000001 EH per stash (0.000000000000000001 EH for 1 stash)');
+  assert.match(review({ ...tiny, mint: 2n ** 128n - 1n }, 'bid', 1n)[1], /^Price ≈0\.0+[1-9]/);
+  // At 7/3, a single unit costs three hashes to buy and returns two to sell.
+  assert.equal(review(SAMPLES[4], 'bid', 1n)[2], `If filled in full, pay up to ${eh(3)} EH before fees`);
+  assert.equal(review(SAMPLES[4], 'offer', 1n)[2], `If filled in full, receive at least ${eh(2)} EH before fees`);
+  // Include payments, steps and each size of memo prefix possible in a block.
+  for (const size of [0, 252, 253, 65535, 65536]) {
+    assert.match(review({ ...SAMPLES[3], memo: 'ab'.repeat(size) }, 'bid', 5n)[1], /^Price 2 EH per stash/);
+  }
+});
+
+test('an order needs its original signed proposal, even on direct input to the offline signer', () => {
+  const cold = keyFromPassphrase('trader');
+  const from = webAddress(cold.id);
+  const order = SAMPLES[6];
+  const original = sampleRequest(order, from);
+  const body = JSON.parse(Buffer.from(original.slice('hashstash:order:'.length), 'base64url'));
+  assert.equal(body.proposalHex, PROPOSAL_HEX);
+  const encode = (data) => 'hashstash:order:' + Buffer.from(JSON.stringify(data)).toString('base64url');
+  const refuse = (proposalHex, pattern, key = KEY) => {
+    const changed = encode({ ...body, proposalHex, tx: { ...body.tx, key } });
+    assert.throws(() => signRequest(changed, cold), pattern);
+  };
+  for (const tx of [SAMPLES[6], SAMPLES[7]]) {
+    assert.throws(() => makeRequest(tx, from, CHAIN), /needs the signed proposal/);
+    assert.throws(() => readRequest(sampleRequest(tx, from).replace('hashstash:order:', 'hashstash:tx:')), /need a new hashstash:order:/);
+  }
+  assert.throws(() => readRequest(sampleRequest(SAMPLES[0], from).replace('hashstash:tx:', 'hashstash:order:')), /only bids and offers/);
+  refuse(undefined, /needs the signed proposal/);
+  for (const hex of [PROPOSAL_HEX.toUpperCase(), '123', 'xx']) refuse(hex, /invalid signed proposal hex/);
+  refuse(toHex(signTx(SAMPLES[3], proposer, CHAIN_RAW)), /proposal key/);
+  assert.throws(() => signRequest(encode({ ...body, chain: '11'.repeat(32) }), cold), /signature is invalid for this chain/);
+  const altered = PROPOSAL_HEX.slice(0, -2) + 'ff';
+  refuse(altered, /signature is invalid/, proposalId(altered));
+  const trimmed = PROPOSAL_HEX.slice(0, -2);
+  refuse(trimmed, /cut short/, proposalId(trimmed));
+  const extra = PROPOSAL_HEX + '00';
+  refuse(extra, /invalid proposal memo length/, proposalId(extra));
+  const wrong = (fields, pattern) => {
+    const hex = toHex(signTx(fields, proposer, CHAIN_RAW));
+    refuse(hex, pattern, proposalId(hex));
+  };
+  wrong(SAMPLES[0], /not a proposal/);
+  wrong({ ...PROPOSAL, raise: 0n }, /positive raise/);
+  wrong({ ...PROPOSAL, mint: 0n }, /positive raise/);
+  wrong({ ...PROPOSAL, burn: 1n }, /do not match the raise/);
+  wrong({ ...PROPOSAL, payments: [{ to: other('bob'), amount: 0n }] }, /payment must be positive/);
+  const step = { param: 'lead', direction: 'up' };
+  wrong({ ...PROPOSAL, steps: [step, step] }, /invalid proposal step/);
+  // Extra price fields from the site never affect the verified terms.
+  const substituted = encode({ ...body, terms: { raise: '1', mint: '1' }, tx: { ...body.tx, price: '1' } });
+  assert.deepEqual(describeRequest(readRequest(substituted)), describeRequest(readRequest(original)));
+});
+
 test('a memo is shown whole before it is signed, apart from the lines: its words if it reads as words, otherwise its hex', () => {
   const from = webAddress(keyFromPassphrase('reader').id);
   /** The line that names the memo, and the memo as it stands below the lines. */
   const shown = (memo, fields = SAMPLES[0]) => {
-    const { does, memo: below } = describeRequest(readRequest(makeRequest({ ...fields, memo }, from, CHAIN)));
+    const { does, memo: below } = describeRequest(readRequest(sampleRequest({ ...fields, memo }, from)));
     return [does.at(-1), below];
   };
   const count = (words) => `${Buffer.byteLength(words).toLocaleString('en-US')} ${Buffer.byteLength(words) === 1 ? 'byte' : 'bytes'}`;
-  for (const fields of SAMPLES.filter((sample) => !sample.memo)) assert.equal(describeRequest(readRequest(makeRequest(fields, from, CHAIN))).memo, null);
+  for (const fields of SAMPLES.filter((sample) => !sample.memo)) assert.equal(describeRequest(readRequest(sampleRequest(fields, from))).memo, null);
 
   // Words stand in quotes, and the length is the count of bytes, which is what the fee is paid on.
   assert.deepEqual(shown(hexOf('rent for March')), ['Attach the memo below (14 bytes)', '"rent for March"']);
@@ -277,26 +354,36 @@ test('an answer is taken for a request only if it is that request, signed', () =
   const cold = keyFromPassphrase('the cold one');
   const from = webAddress(cold.id);
   for (const fields of SAMPLES) {
-    const request = makeRequest(fields, from, CHAIN);
+    const request = sampleRequest(fields, from);
     const answer = signRequest(request, cold);
     assert.equal(readAnswer(answer, request), readSigned(answer), fields.type);
     assert.equal(readAnswer(readSigned(answer), request), readSigned(answer), fields.type); // bare hex is taken too
     // The answer to any other request is not: one field apart is enough.
     for (const change of [{ fee: fields.fee + 1n }, { nonce: fields.nonce + 1 }, { born: fields.born + 1 }, { memo: fields.memo ? null : '00' }]) {
-      assert.throws(() => readAnswer(signRequest(makeRequest({ ...fields, ...change }, from, CHAIN), cold), request), /not the one this request asks for/, `${fields.type} ${Object.keys(change)[0]}`);
+      assert.throws(() => readAnswer(signRequest(sampleRequest({ ...fields, ...change }, from), cold), request), /not the one this request asks for/, `${fields.type} ${Object.keys(change)[0]}`);
     }
     for (const sample of SAMPLES.filter((sample) => sample !== fields)) {
-      assert.throws(() => readAnswer(signRequest(makeRequest(sample, from, CHAIN), cold), request), /not the one this request asks for/, `${fields.type} for ${sample.type}`);
+      assert.throws(() => readAnswer(signRequest(sampleRequest(sample, from), cold), request), /not the one this request asks for/, `${fields.type} for ${sample.type}`);
     }
     // Nor the same fields signed by another key: the request names who sends.
     const stranger = keyFromPassphrase('a stranger');
-    assert.throws(() => readAnswer(signRequest(makeRequest(fields, webAddress(stranger.id), CHAIN), stranger), request), /not the one this request asks for/, fields.type);
+    assert.throws(() => readAnswer(signRequest(sampleRequest(fields, webAddress(stranger.id)), stranger), request), /not the one this request asks for/, fields.type);
     // Nor a piece of it, nor anything that is no transaction.
     assert.throws(() => readAnswer(readSigned(answer).slice(0, -2), request), /not the one this request asks for/);
     assert.throws(() => readAnswer(`${readSigned(answer)}00`, request), /not the one this request asks for/);
     assert.throws(() => readAnswer('00', request), /not the one this request asks for/);
     assert.throws(() => readAnswer('hashstash:signed:xyz', request), /not a signed transaction/);
   }
+});
+
+test('answers are verified against the requested chain and signature before broadcast', () => {
+  const cold = keyFromPassphrase('the cold one');
+  const from = webAddress(cold.id);
+  const request = makeRequest(SAMPLES[0], from, CHAIN);
+  const answer = signRequest(request, cold);
+  const otherChain = makeRequest(SAMPLES[0], from, '44'.repeat(32));
+  assert.throws(() => readAnswer(answer, otherChain), /not the one this request asks for/);
+  assert.throws(() => readAnswer(answer.slice(0, -2) + 'ff', request), /not the one this request asks for/);
 });
 
 test('the signer refuses a request for another address, and anything that is not a sound request', () => {
@@ -441,15 +528,18 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   element('request').value = makeRequest(SAMPLES[9], from, CHAIN);
   element('request').listeners.input();
   assert.deepEqual(lines().slice(-3), [['fact', 'Account created in block: 3'], ['fact', `Proposal entered by: ${KEY}`], ['fact', `Chain: ${CHAIN}`]]);
-  element('request').value = makeRequest(SAMPLES[11], from, CHAIN);
+  element('request').value = sampleRequest(SAMPLES[11], from);
   element('request').listeners.input();
-  assert.deepEqual(lines().slice(0, 4), [
+  assert.deepEqual(lines().slice(0, 7), [
     ['does', 'Offer 0.000000000000000001 stash for sale in the non-mint market of proposal 4'],
+    ['does', 'Price 2 EH per stash (0.0000000000001 EH for 0.00000000000005 stash)'],
+    ['does', 'If filled in full, receive at least 0.000000000000000002 EH before fees'],
+    ['does', collateral],
     ['does', 'Attach the memo below (81,600 bytes)'],
     ['memo', `"${LONG_WORDS}"`],
     ['fact', 'Fee: 0.000000000000000012 EH'],
   ]);
-  assert.equal(element('review').children[2].tag, 'pre');
+  assert.equal(element('review').children[5].tag, 'pre');
   assert.equal(element('sign').disabled, false);
   element('sign').listeners.click();
   assert.equal(element('signed').textContent, `hashstash:signed:${toHex(signTx(SAMPLES[11], reference, CHAIN_RAW))}`);

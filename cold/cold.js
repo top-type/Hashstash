@@ -130,7 +130,7 @@ $('save-signed').addEventListener('click', () => {
 // Say so when the computer is online: a cold wallet is meant to be used offline.
 function connection() {
   const online = navigator.onLine;
-  $('offline').textContent = online ? 'this computer is online: disconnect it before typing a passphrase' : 'offline: this page cannot connect to anything';
+  $('offline').textContent = online ? 'Browser reports online. Disconnect before entering your passphrase.' : 'Browser reports offline. Confirm this computer is disconnected.';
   $('offline').classList.toggle('bad', online);
 }
 window.addEventListener('online', connection);

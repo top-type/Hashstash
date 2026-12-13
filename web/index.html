@@ -5,16 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>hashstash</title>
   <meta name="description" content="A proof-of-work chain that mines like Bitcoin. Hashes to spend, stash to hold, and governance by two markets.">
-  <meta name="theme-color" content="#07090c">
+  <meta name="theme-color" content="#090b0f">
   <link rel="icon" href="logo-64.png?v=2" type="image/png">
+  <link rel="preload" href="fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="metrics.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
   <header class="top">
     <div class="wrap">
       <a class="brand" href="#/"><img src="logo-128.png?v=2" alt=""><span><span class="h">hash</span><span class="s">stash</span></span></a>
-      <nav id="nav">
+      <nav id="nav" aria-label="Main">
         <a href="#/wallet" data-route="wallet">Wallet</a>
         <a href="#/governance" data-route="governance">Governance</a>
         <a href="#/explorer" data-route="explorer">Explorer</a>
@@ -31,8 +34,8 @@
   </main>
   <footer>
     <div class="wrap">
-      <span>hashes to spend · stash to hold</span>
-      <span><a href="cold.html" target="_blank" rel="noopener">cold wallet</a> · <a href="api/status">api</a> · <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer">github</a> · <span id="chain"></span></span>
+      <span>Hashes to spend · Stash to hold</span>
+      <span><a href="cold.html" target="_blank" rel="noopener">Cold wallet</a> · <a href="api/status">API</a> · <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer">GitHub</a> · <span id="chain"></span></span>
     </div>
   </footer>
 </body>

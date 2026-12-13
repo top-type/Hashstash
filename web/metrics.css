@@ -1,0 +1,266 @@
+/* Explorer and Mine share the current chain, charts and inspection controls. */
+.hs-search {
+  width: min(100%, 470px);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.hs-search-message:empty { display: none; }
+.hs-section-head, .hs-chart-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+.hs-stream .hs-section-head, .hs-trends .hs-section-head { margin-bottom: 12px; }
+.hs-bounds, .hs-measure { color: var(--muted); font-size: 12px; }
+.hs-strip-controls, .hs-page-actions, .hs-range {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.hs-strip-controls button.small { padding: 4px 10px; font-size: 17px; }
+
+/* The tip is always the first tile. Keep the remaining tiles scrollable by touch. */
+.hs-block-strip {
+  --gap: 18px;
+  display: flex;
+  gap: var(--gap);
+  overflow-x: auto;
+  overflow-anchor: none;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.hs-block-strip::-webkit-scrollbar { display: none; }
+.hs-block-tile {
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 9px;
+  min-width: 154px;
+  padding: 13px 16px;
+  background: var(--panel);
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font: 12px/1.3 var(--sans);
+  white-space: nowrap;
+  transition: border-color 180ms;
+}
+.hs-block-tile + .hs-block-tile::before {
+  content: '';
+  position: absolute;
+  right: 100%;
+  height: 1px;
+  width: var(--gap);
+  top: 50%;
+  background: var(--line-strong);
+}
+.hs-block-tile svg { width: 23px; height: 26px; color: #83a2d2; }
+.hs-block-tile strong { font: 600 16px var(--mono); color: var(--text); }
+.hs-block-tile time { text-align: right; }
+.hs-block-tile:first-child { border-color: #a55524; background: #211811; }
+.hs-block-tile:first-child svg { color: var(--hash); }
+.hs-block-tile:first-child strong { color: var(--hash-light); }
+.hs-block-tile:hover { border-color: var(--stash-light); color: var(--text); }
+.hs-block-tile:focus-visible { outline-offset: -3px; }
+.hs-arrivals { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .hs-just-mined { animation: hs-arrival 1.3s ease-out; }
+}
+@keyframes hs-arrival {
+  0% { opacity: 0; transform: translateX(-55%) scale(0.92); }
+  28% { opacity: 1; transform: none; background: #633413; border-color: var(--hash-light); }
+}
+
+/* The axes are HTML, so their type stays the same size as the SVG plot resizes. */
+.hs-range {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 2px;
+  border-radius: 10px;
+  gap: 2px;
+}
+.hs-range button.small {
+  color: var(--muted);
+  border: 0;
+  background: none;
+  border-radius: 7px;
+  padding: 5px 12px;
+  transform: none;
+}
+.hs-range button:is([aria-pressed="true"], :hover) { color: var(--text); background: var(--panel-strong); }
+.hs-graphs, .hs-mine-info {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.hs-chart.card { padding: 17px 20px; }
+.hs-hashrate { --ink: var(--hash); }
+.hs-difficulty { --ink: var(--stash); }
+.hs-chart-caption { gap: 4px 8px; }
+.hs-chart-caption + .hs-chart-caption { margin-block: 5px 14px; align-items: baseline; }
+.hs-reading { font: 650 27px/1.25 var(--display); letter-spacing: -0.04em; }
+.hs-cursor-link { font: 12px/1.5 var(--mono); margin-left: auto; }
+.hs-scale, .hs-axis {
+  display: flex;
+  justify-content: space-between;
+  font: 11px/1 var(--mono);
+  color: var(--muted);
+}
+.hs-scale {
+  flex-direction: column;
+  text-align: right;
+  padding-block: 4px;
+  white-space: nowrap;
+}
+.hs-middle { margin-block: auto; }
+.hs-axis { grid-column: 2; gap: 5px; }
+.hs-graph {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: clamp(110px, 10vw, 138px) auto;
+  gap: 10px;
+  margin-right: 5px;
+}
+.hs-plot {
+  position: relative;
+  background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+}
+.hs-plot::before {
+  content: '';
+  position: absolute;
+  inset: 7% 0;
+  border-block: 1px dashed var(--line);
+}
+.hs-plot-ink, .hs-plot-ink svg, .hs-plot input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.hs-line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hs-area { fill: var(--ink); opacity: 0.095; }
+.hs-guide {
+  position: absolute;
+  height: 100%;
+  border-left: 1px dashed var(--muted);
+}
+.hs-guide > span {
+  position: absolute;
+  left: -1px;
+  transform: translate(-50%, -50%);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text);
+  background: var(--ink);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.hs-plot input[type="range"] {
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  min-width: 0;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.hs-plot:focus-within { outline: 2px solid var(--ink); outline-offset: 4px; }
+.hs-no-data {
+  min-height: 130px;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* A compact summary row reveals full values on every screen size. */
+.hs-ledger > .hs-section-head { padding: 14px 18px; }
+.hs-blocks { font-size: 13px; }
+.hs-blocks th, .hs-summary td { padding: 5px 11px; }
+.hs-blocks th { background: #10131a; padding-block: 8px; border-top: 1px solid var(--line); }
+.hs-blocks :is(th, td):first-child { padding-left: 18px; }
+.hs-blocks :is(th, td):last-child { padding-right: 18px; }
+.hs-summary td:first-child, .hs-summary td.num { font: 13px var(--mono); }
+.hs-summary td:nth-child(2) { color: var(--muted); }
+.hs-summary .coin { font-size: 12.5px; }
+.hs-summary .coin.long { font-size: 11.5px; }
+button.hs-details {
+  background: none;
+  padding: 5px;
+  width: 34px;
+  border-color: transparent;
+  color: var(--muted);
+}
+.hs-details:hover, .hs-details[aria-expanded="true"] { color: var(--text); background: var(--panel-strong); }
+.hs-details[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.hs-expanded td {
+  background: #0e1118;
+  padding-block: 16px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.hs-expanded dl.facts, .hs-mine-stats dl.facts { font-size: 14px; }
+.hs-queue.card, .hs-parameters.card { padding: 16px 18px; }
+:is(.hs-queue, .hs-parameters, .hs-payout) > summary {
+  margin: 0;
+  font: 600 16px/1.4 var(--display);
+  letter-spacing: -0.015em;
+  text-transform: none;
+  color: var(--text);
+}
+:is(.hs-queue, .hs-parameters, .hs-payout)[open] > summary { margin-bottom: 14px; }
+.hs-more { margin: 14px 18px; }
+.hs-mine-stats dl.facts { grid-template-columns: max-content minmax(0, 1fr); gap: 10px; }
+.hs-mine-stats dl.facts dd { text-align: right; margin: 0; }
+.hs-mine-stats .coin.long { white-space: normal; flex-wrap: wrap; justify-content: flex-end; }
+.hs-payout { padding-top: 16px; border-top: 1px solid var(--line); }
+
+@media (max-width: 1100px) {
+  .hs-blocks :is(th, .hs-summary > td):nth-child(7) { display: none; }
+}
+@media (max-width: 930px) {
+  .hs-blocks :is(th, .hs-summary > td):is(:nth-child(5), :nth-child(6)) { display: none; }
+  .hs-chart.card { padding: 16px; }
+  .hs-cursor-link { font-size: 11px; }
+}
+@media (max-width: 790px) {
+  .hs-graphs, .hs-mine-info { grid-template-columns: minmax(0, 1fr); }
+  .hs-graph { grid-template-rows: clamp(108px, 22vw, 144px) auto; }
+}
+@media (max-width: 640px) {
+  .hs-search { width: 100%; }
+  .hs-trends .hs-bounds { order: 1; width: 100%; }
+  .hs-block-strip { --gap: 12px; }
+  .hs-block-tile { min-width: 138px; padding: 11px 12px; }
+  .hs-stream .hs-section-head, .hs-trends .hs-section-head { margin-bottom: 9px; }
+  .hs-strip-controls button.small, .hs-range button.small { min-width: 40px; padding-inline: 8px; }
+  .hs-page-actions { width: 100%; }
+  .hs-page-actions button { flex: 1; }
+  .hs-blocks :is(th, .hs-summary > td):nth-child(3) { display: none; }
+  .hs-blocks th, .hs-summary td { padding-inline: 6px; }
+  .hs-blocks :is(th, td):first-child { padding-left: 12px; }
+  .hs-blocks :is(th, td):last-child { padding-right: 12px; }
+  button.hs-details { width: 44px; }
+  .hs-graph { gap: 7px; }
+  .hs-scale, .hs-axis { font-size: 10px; }
+  .hs-axis span:last-child { text-align: right; }
+}
+@media (max-width: 425px) {
+  .hs-search button { padding-inline: 13px; }
+  .hs-section-head h2 { font-size: 18px; }
+  .hs-chart-caption { gap: 4px; }
+  .hs-chart-caption h3 { font-size: 16px; }
+  .hs-cursor-link { font-size: 10.5px; }
+  .hs-mine-stats dl.facts dt { font-size: 10px; }
+  .hs-mine-stats dl.facts dd { font-size: 13px; }
+}

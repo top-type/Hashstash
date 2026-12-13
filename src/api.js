@@ -103,6 +103,7 @@ const WEB_TYPES = {
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
 };
 // The site's pages run only their own scripts and talk only to this node. A page that
 // writes what people go on to sign should not be able to load anything else.

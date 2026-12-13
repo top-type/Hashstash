@@ -40,6 +40,12 @@ test('the node serves the site, and the API both at the top and under /api', asy
     assert.match(script.headers.get('content-type'), /^text\/javascript/);
     assert.equal(script.headers.get('x-content-type-options'), 'nosniff');
     assert.equal((await get('/lib/hashstash.js')).status, 200);
+    for (const font of ['space-grotesk', 'inter']) {
+      const response = await get(`/fonts/${font}.woff2`);
+      assert.equal(response.headers.get('content-type'), 'font/woff2');
+      assert.equal(Buffer.from(await response.arrayBuffer()).subarray(0, 4).toString(), 'wOF2');
+    }
+    assert.equal((await get('/metrics.css')).status, 200);
     const picture = await get('/art/hero.webp');
     assert.equal(picture.headers.get('content-type'), 'image/webp');
     assert.match(picture.headers.get('cache-control'), /max-age=86400/);

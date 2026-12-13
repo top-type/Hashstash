@@ -4,6 +4,7 @@
 import { encodeAddress, decodeAddress, txSize, parseAmount, exa, exaShort, human, toHex, fromHex } from './lib/hashstash.js';
 import { makeRequest, readRequest, describeRequest, readSigned, readAnswer, memoWords, cutCharacter, readHandoffFile, saveHandoffFile } from './lib/offline.js';
 import { reviewCost, orderLock } from './lib/review.js';
+import { networkHistory, blockStream, trendCharts } from './lib/metrics.js';
 
 const POLL_MS = 5000;
 const STORE_WATCH = 'hashstash-watch'; // the address this browser watches
@@ -93,7 +94,6 @@ const short = (address) => (address.length > 22 ? `${address.slice(0, 12)}…${a
  * cannot see it. Each shows what its thing is for. The glowing liquid is hashes, a blue
  * sphere is stash and a stone bowl is an account, in every one of them. A sphere is the
  * liquid gone cold in water: that is the only way one comes to be, in any picture.
- * (The pictures at the top of each page are set in style.css.)
  */
 const PICTURES = {
   hashes: 'One person tips a stone bowl and pours glowing liquid into the bowl another person holds out.',
@@ -104,6 +104,41 @@ const PICTURES = {
 };
 /** One of them. Browsers keep a picture for a day, so the number goes up when pictures are replaced. */
 const picture = (name, wide = false) => h('img', { class: wide ? 'art wide' : 'art', src: `art/${name}.webp?v=7`, alt: PICTURES[name], loading: 'lazy' });
+
+// All action symbols share a single stroke width and keep their text labels.
+const paths = {
+  wallet: 'M19 8V5a2 2 0 0 0-2-2L5 6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1H3m18 5h-5a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h5',
+  governance: 'M3 9 12 3l9 6H3Zm2 3v6m7-6v6m7-6v6M3 21h18',
+  explorer: 'M3 7l9-5 9 5v10l-9 5-9-5V7Zm0 0 9 5 9-5m-9 5v10',
+  mine: 'M3 21 16 8M8 4q6-3 11 4 4 5 1 10L8 4Z',
+  receive: 'M5 5v14h14M5 19 19 5',
+  send: 'M5 19 19 5M5 5h14v14',
+  buy: 'M3 7h17l-4-4m5 14H4l4 4',
+  activity: 'M2 12h5l3-8 4 16 3-8h5',
+  copy: 'M8 10a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9Zm7-6V3H5a2 2 0 0 0-2 2v10h1',
+  check: 'm4 12 5 5L20 6',
+  eye: 'M2 12Q12-4 22 12 12 28 2 12ZM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z',
+  offline: 'M4 10h16v11H4ZM7 10V7a5 5 0 0 1 10 0v3m-5 5v2',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+  right: 'M3 12h17m-7-7 7 7-7 7',
+  next: 'm9 6 6 6-6 6',
+};
+
+function icon(name) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'icon');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', paths[name]);
+  svg.append(path);
+  return svg;
+}
+
+function skeleton(label, count = 1) {
+  return h('div', { class: 'skeleton', role: 'status', 'aria-label': label },
+    Array.from({ length: count }, () => h('span', { 'aria-hidden': 'true' })));
+}
 
 /** The mark of a coin: a hexagon for hashes, a sphere for stash. */
 function glyph(kind) {
@@ -248,7 +283,7 @@ const label = (text) => h('div', { class: 'label' }, text);
 /** Text with a Copy button beside it, and after that any other buttons that belong to the same thing. */
 function copyBox(text, tall = false, ...others) {
   const shown = h('span', null, text);
-  const button = h('button', { class: 'small', type: 'button' }, 'Copy');
+  const button = h('button', { class: 'small', type: 'button' }, icon('copy'), 'Copy');
   button.addEventListener('click', async () => {
     let copied = false;
     try {
@@ -268,8 +303,8 @@ function copyBox(text, tall = false, ...others) {
       }
       if (copied) getSelection().removeAllRanges();
     }
-    button.textContent = copied ? 'Copied' : 'Selected';
-    setTimeout(() => (button.textContent = 'Copy'), 1500);
+    fill(button, icon('check'), copied ? 'Copied' : 'Selected');
+    setTimeout(() => fill(button, icon('copy'), 'Copy'), 1500);
   });
   // With more than one button they stay together, and on a narrow screen go below the text.
   if (others.length) return h('div', { class: `copybox wraps${tall ? ' tall' : ''}` }, shown, h('div', { class: 'buttons' }, button, others));
@@ -517,58 +552,42 @@ const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash
 // The first page says what this is and where to go. How things work is on the page where they
 // are used: mining numbers on Mine, how a proposal is decided on Governance.
 function homeView(root) {
-  const stats = h('div', { class: 'grid stats' });
-  const artCard = (name, title, tone, text) => h('div', { class: 'card flat' }, picture(name), h('div', { class: 'body' }, h('h2', { class: tone }, title), h('p', { class: 'muted' }, text)));
-  root.append(
-    h(
-      'div',
-      { class: 'stack' },
-      h(
-        'section',
-        { class: 'hero' },
-        h(
-          'div',
-          { class: 'inner' },
-          h('img', { class: 'emblem', src: 'logo-512.png?v=2', alt: '' }),
-          h('h1', null, h('span', null, h('span', { class: 'grad-hash' }, 'Hashes'), ' to spend.'), h('br'), h('span', null, h('span', { class: 'grad-stash' }, 'Stash'), ' to hold.')),
+  const stats = h('div', { class: 'grid stats' }, skeleton('Loading network totals', 4));
+  const artCard = (name, title, tone, text, route) => h('a', { class: 'card flat story', href: '#/' + route, 'aria-label': title },
+    picture(name, name === 'pool' || name === 'buyback'),
+    h('div', { class: 'body' },
+      h('div', { class: 'row' }, h('h2', { class: tone }, title), icon('send')),
+      h('p', { class: 'muted' }, text)));
+  root.append(h('div', { class: 'stack landing' },
+    h('div', { class: 'landing-top' },
+      h('section', { class: 'hero' },
+        h('div', { class: 'inner' },
+          h('h1', null, h('span', { class: 'grad-hash' }, 'Hashes'), ' to spend.', h('br'), h('span', { class: 'grad-stash' }, 'Stash'), ' to hold.'),
           h('p', null, 'Mine hashes. Trade stash in markets that decide which proposals pass.'),
-          h('div', { class: 'row' }, h('a', { class: 'button hash', href: '#/wallet' }, me() ? 'My wallet' : 'Set up a wallet'), h('a', { class: 'button stash', href: '#/mine' }, 'Start mining')),
-        ),
-      ),
-      stats,
-      h(
-        'div',
-        { class: 'grid three' },
-        artCard('hashes', 'Hashes', 'grad-hash', 'One for every hash of work.'),
-        artCard('stash', 'Stash', 'grad-stash', 'Bought when a proposal is decided. It cannot be sent.'),
-        artCard('rig', 'Mining', '', 'Point a Bitcoin ASIC at it.'),
-      ),
-      h(
-        'section',
-        { class: 'card flat' },
-        picture('pool', true),
-        h(
-          'div',
-          { class: 'body stack' },
-          h('h2', null, 'One proposal at a time'),
-          h('p', { class: 'muted' }, 'Proposals compete for backing. The leader is put to the market at its own price. It passes only if buyers will pay that price for stash with the proposal, and will not without it.'),
-          h('div', { class: 'row' }, h('a', { class: 'button', href: '#/governance' }, 'Proposals')),
-        ),
-      ),
-      h('section', { class: 'card flat' }, picture('buyback', true), h('div', { class: 'body' }, h('h2', null, 'The buyback'), h('p', { class: 'muted' }, 'Part of every fee collects here. It buys stash and burns it.'))),
-    ),
-  );
+          h('div', { class: 'row' },
+            h('a', { class: 'button hash', href: '#/wallet' }, me() ? 'My wallet' : 'Set up a wallet', icon('right')),
+            h('a', { class: 'button', href: '#/mine' }, icon('mine'), 'Start mining')))),
+      stats),
+    h('section', { class: 'stack' },
+      h('div', { class: 'row section-heading' }, h('h2', null, 'How Hashstash works'), h('a', { class: 'inline-link', href: '#/explorer' }, 'Explore the chain', icon('right'))),
+      h('div', { class: 'grid three' },
+        artCard('hashes', 'Hashes', 'grad-hash', 'Send hashes, pay fees and back proposals. Balances are shown in exahashes (EH).', 'wallet'),
+        artCard('stash', 'Stash', 'grad-stash', 'Hold stash or trade it when a proposal is decided. It cannot be transferred directly.', 'governance'),
+        artCard('rig', 'Mining', '', 'Connect a Bitcoin ASIC. Each block rewards its miner with hashes and stash.', 'mine')),
+      h('div', { class: 'grid two' },
+        artCard('pool', 'One proposal at a time', '', 'Proposals compete for backing. The leader goes to two markets that decide whether new stash is created.', 'governance'),
+        artCard('buyback', 'The buyback', '', 'Rent, a share of fees and the selected proposal’s backing fund the buyback. It buys stash and burns it.', 'governance'))),
+  ));
   return {
-    async refresh() {
+    refresh() {
       const s = app.status;
       const g = s.governance;
-      fill(
-        stats,
-        stat('Hashes', hashes(s.hashes.circulating)),
-        stat('Stash', stash(s.stash.supply)),
+      fill(stats,
+        stat('Circulating hashes', hashes(s.hashes.circulating)),
+        stat('Stash supply', stash(s.stash.supply)),
         stat('Buyback', hashes(s.buyback)),
-        stat('Proposals', g.underConsideration ? `#${g.underConsideration}` : full(g.competing), g.underConsideration ? 'under consideration' : 'competing'),
-      );
+        stat(g.underConsideration ? 'Open proposal' : 'Proposals competing',
+          h('a', { class: 'inline-link', href: '#/governance' }, g.underConsideration ? `#${g.underConsideration}` : full(g.competing), icon('right'))));
     },
   };
 }
@@ -630,18 +649,20 @@ function activityList(data) {
       const other = transfer ? (self ? 'Own address' : short(incoming ? tx.from : tx.to)) : tx.proposal ? `Proposal ${tx.proposal}` : short(item.id);
       const value = tx.stash !== undefined ? stash(tx.stash) : hashes(tx.amount ?? tx.backing);
       const state = item.status === 'pending' ? 'Awaiting inclusion' : `Block ${full(item.height)} · ${plural(item.confirmations, 'confirmation')}`;
+      const symbol = transfer && !self ? incoming ? 'receive' : 'send' : tx.stash !== undefined ? 'buy' : 'governance';
       return h('a', { class: 'activity-item', href: `#/tx/${item.id}` },
-        h('div', null, h('strong', null, title), h('div', { class: 'muted mono' }, other)),
+        h('div', { class: 'activity-who' }, h('span', { class: 'action-symbol ' + symbol }, icon(symbol)),
+          h('div', null, h('strong', null, title), h('div', { class: 'muted mono' }, other))),
         h('div', { class: 'activity-amount' }, value),
         h('div', { class: 'activity-state' }, txBadge(item), h('div', { class: 'muted small' }, state)),
-        h('span', { class: 'chevron', 'aria-hidden': 'true' }, '›'));
+        h('span', { class: 'chevron', 'aria-hidden': 'true' }, icon('next')));
     })) : h('p', null, 'No recent transactions for this address.'),
     h('p', { class: 'muted small' }, 'Signed transactions and direct transfers only. ', indexRange(data), data.more ? ` Showing the latest ${items.length}.` : ''),
   ];
 }
 
 function transactionView(root, id) {
-  const status = h('div', { role: 'status', class: 'row' }, 'Checking transaction…');
+  const status = h('div', { role: 'status', class: 'row' }, skeleton('Checking transaction'));
   const body = h('div', { class: 'stack tight' });
   root.append(h('div', { class: 'stack' },
     banner('explorer', 'Transaction'),
@@ -699,11 +720,11 @@ function txLine(tx) {
 function explorerView(root) {
   let before = null;
   let lowest = 0;
-  const search = h('input', { name: 'q', placeholder: 'Block, transaction ID or address', 'aria-label': 'Block, transaction ID or address', autocomplete: 'off', class: 'mono', spellcheck: 'false' });
-  const searchNote = h('div');
+  const search = h('input', { name: 'q', placeholder: 'Block, tx ID or address', 'aria-label': 'Block, transaction ID or address', autocomplete: 'off', spellcheck: 'false', required: true });
+  const searchNote = h('div', { class: 'hs-search-message', role: 'alert' });
   const body = h('tbody');
   const waiting = h('div');
-  const form = h('form', { class: 'row', style: 'flex:1;min-width:min(100%,320px);max-width:520px' }, h('div', { style: 'flex:1' }, search), h('button', { type: 'submit', class: 'stash' }, 'Find'));
+  const form = h('form', { class: 'hs-search', role: 'search' }, search, h('button', { type: 'submit', class: 'stash' }, 'Find'));
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const q = search.value.trim();
@@ -736,72 +757,163 @@ function explorerView(root) {
       }
     }
   });
+  const helpers = { h, fill, full, when, since, rate, difficultyText, help };
+  const stream = blockStream(helpers);
+  const charts = trendCharts(helpers);
+  const numbers = h('div');
+  const parametersBox = h('details', { class: 'hs-parameters card' },
+    h('summary', null, 'Chain parameters'), numbers,
+    h('p', { class: 'muted small' }, 'A proposal can halve any of these or raise it by half.'));
+  const range = h('span', { class: 'hs-bounds' });
+  const previous = [];
   const page = (direction) => {
-    before = direction === 0 ? null : lowest;
+    if (direction === 0) {
+      before = null;
+      previous.length = 0;
+    } else if (direction < 0) {
+      previous.push(before);
+      before = lowest;
+    } else before = previous.pop() ?? null;
+    older.disabled = newer.disabled = true;
     refreshView();
   };
-  const older = h('button', { type: 'button', class: 'small', onclick: () => page(-1) }, 'Older');
-  const newest = h('button', { type: 'button', class: 'small', onclick: () => page(0) }, 'Newest');
-  // What the chain is set to now. Open where there is room for it, one line on a small screen.
-  const numbers = h('div');
-  let numbersFor = null; // what the cells were last made from: they are made anew only when a number has changed
-  const set = h('details', { class: 'section', open: innerWidth >= 700 }, h('summary', null, 'Parameters'), numbers, h('p', { class: 'muted small' }, 'A proposal can halve any of these, or raise it by half.'));
-  root.append(
-    h(
-      'div',
-      { class: 'stack' },
-      banner('explorer', 'Explorer', form),
-      searchNote,
-      set,
-      h(
-        'div',
-        { class: 'card flat' },
-        h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Block'), h('th', null, 'Found'), h('th', null, 'Miner'), h('th', { class: 'num' }, 'Txs'), h('th', { class: 'num' }, 'Hashes'), h('th', { class: 'num' }, 'Stash'), h('th', { class: 'num' }, 'Difficulty'))), body)),
-      ),
-      h('div', { class: 'row' }, newest, older),
-      h('h2', null, 'Waiting'),
-      waiting,
-    ),
-  );
+  const older = h('button', { type: 'button', class: 'small', onclick: () => page(-1), disabled: true }, 'Older');
+  const newer = h('button', { type: 'button', class: 'small', onclick: () => page(1), disabled: true }, 'Newer');
+  const newest = h('button', { type: 'button', class: 'small', onclick: () => page(0), disabled: true }, 'Newest');
+  const columns = ['Block', 'Found', 'Miner', 'Txs', 'Hashes', 'Stash', 'Difficulty', 'Details'];
+  const head = h('thead', null, h('tr', null, columns.map((name, i) =>
+    h('th', { scope: 'col', class: i >= 3 ? 'num' : '' }, name))));
+  const queue = h('summary');
+  const loading = skeleton('Loading block history', 3);
+  const content = h('div', { class: 'hs-monitor stack', hidden: true },
+    stream.element, charts.element,
+    h('section', { class: 'card flat hs-ledger' },
+      h('div', { class: 'hs-section-head' }, h('h2', null, 'Blocks'), range,
+        h('div', { class: 'hs-page-actions' }, newest, newer, older)),
+      h('div', { class: 'scroll' }, h('table', { class: 'hs-blocks', 'aria-label': 'Blocks on the active chain' }, head, body))),
+    h('details', { class: 'card hs-queue' }, queue, waiting), parametersBox);
+  root.append(h('div', { class: 'stack hs-explorer' }, banner('explorer', 'Explorer', form), searchNote, loading, content));
+
+  // Keep open details and focused links in place while new blocks arrive.
+  let rows = new Map();
+  function blockRow(b) {
+    const detailsId = `block-details-${b.height}`;
+    const age = h('td', { title: when(b.time) });
+    const detail = h('tr', { class: 'hs-expanded', id: detailsId, hidden: true },
+      h('td', { colspan: columns.length },
+        facts([
+          ['Block hash', h('span', { class: 'mono' }, b.hash)],
+          ['Found', when(b.time)],
+          b.miner && ['Miner', addressLink(b.miner, true)],
+          b.height > 0 && ['Reward', `${exa(b.reward)} EH · ${exa(b.stash)} stash`],
+          b.height > 0 && ['Miner fees', `${exa(b.fees)} EH`],
+          b.height > 0 && ['Difficulty', String(b.difficulty)],
+          b.height > 0 && ['Expected work', `${full(b.expectedHashes)} hashes`],
+        ])));
+    const toggle = h('button', { type: 'button', class: 'small hs-details', 'aria-label': `Details for block ${full(b.height)}`,
+      'aria-expanded': 'false', 'aria-controls': detailsId }, icon('next'));
+    toggle.addEventListener('click', () => {
+      detail.hidden = !detail.hidden;
+      toggle.setAttribute('aria-expanded', String(!detail.hidden));
+    });
+    const reward = h('td', { class: 'num' });
+    const credit = h('td', { class: 'num' });
+    const main = h('tr', { class: 'hs-summary' },
+      h('td', null, h('a', { href: `#/block/${b.height}` }, `#${full(b.height)}`)), age,
+      h('td', null, b.miner ? addressLink(b.miner) : '—'),
+      h('td', { class: 'num' }, full(b.transactions)),
+      reward, credit,
+      h('td', { class: 'num', title: String(b.difficulty) }, b.height ? difficultyText(b.difficulty) : '—'),
+      h('td', { class: 'num' }, toggle));
+    return { main, detail, age, reward, credit };
+  }
+
+  function updateTable(blocks) {
+    const next = new Map();
+    const rewards = lineUp(blocks.map((b) => exaShort(b.reward)));
+    const credits = lineUp(blocks.map((b) => exaShort(b.stash)));
+    for (const [i, b] of blocks.entries()) {
+      const row = rows.get(b.hash) ?? blockRow(b);
+      if (row.rewardText !== rewards[i]) {
+        row.rewardText = rewards[i];
+        fill(row.reward, coin(b.reward, 'hashes', rewards[i]));
+      }
+      if (row.creditText !== credits[i]) {
+        row.creditText = credits[i];
+        fill(row.credit, coin(b.stash, 'stash', credits[i]));
+      }
+      row.age.textContent = b.height ? since(b.time) : 'Genesis';
+      next.set(b.hash, row);
+    }
+    for (const [id, row] of rows) if (!next.has(id)) {
+      row.main.remove();
+      row.detail.remove();
+    }
+    let anchor = body.firstElementChild;
+    for (const row of next.values()) {
+      if (row.main === anchor) anchor = row.detail.nextElementSibling;
+      else {
+        body.insertBefore(row.main, anchor);
+        body.insertBefore(row.detail, anchor);
+      }
+    }
+    rows = next;
+    lowest = blocks.at(-1)?.height ?? 0;
+    range.textContent = blocks.length ? `#${full(blocks[0].height)} – #${full(lowest)}` : 'No blocks in this range';
+    older.disabled = lowest <= 0;
+    newer.disabled = previous.length === 0;
+    newest.disabled = before === null;
+  }
+
+  let latest, historical, lastPage, tip, queueAt, numbersFor;
+  let queueLimit = 20;
+  function showQueue(pool) {
+    fill(queue, `Waiting for a block · ${full(pool.length)}`);
+    const more = h('button', { type: 'button', class: 'small', onclick: () => {
+      queueLimit += 20;
+      showQueue(pool);
+    } }, 'Show more');
+    fill(waiting, pool.length ? [pool.slice(0, queueLimit).map(txLine), pool.length > queueLimit && more]
+      : h('p', { class: 'muted small' }, 'No transactions are waiting.'));
+  }
+
   async function refresh(alive) {
-    const [blocks, mempool] = await Promise.all([api(`blocks?limit=25${before === null ? '' : `&before=${before}`}`), api('mempool')]);
-    if (!alive()) return;
     const s = app.status;
+    const changed = !latest || tip !== s.tip;
+    const queueKey = `${s.tip}:${s.mempool}`;
+    const [recent, past, pool] = await Promise.all([
+      changed ? api('blocks?limit=100') : latest,
+      before !== null && (changed || lastPage !== before) ? api(`blocks?limit=25&before=${before}`) : historical,
+      queueAt !== queueKey ? api('mempool') : null,
+    ]);
+    if (!alive()) return;
+    latest = recent;
+    historical = past;
+    lastPage = before;
+    tip = recent[0]?.hash;
+    loading.remove();
+    content.hidden = false;
+    stream.update(recent);
+    if (changed) charts.update(networkHistory(recent));
+    updateTable(before === null ? recent.slice(0, 25) : past);
+    if (pool) {
+      showQueue(pool);
+      queueAt = queueKey;
+    }
     const made = JSON.stringify([s.rent.perBlock, s.minimums, s.governance.leadPeriod, s.governance.stabilityWindow, s.feeSplit, s.nextBlock.stash, s.nextBlock.reward, s.nextBlock.blockTime, s.nextBlock.maxBytes, s.steps]);
     if (made !== numbersFor) {
       numbersFor = made;
       fill(numbers, parameters(s));
     }
-    lowest = blocks.length ? blocks.at(-1).height : 0;
-    older.disabled = lowest <= 0;
-    newest.disabled = before === null;
-    // The numbers of a column are written to the same number of places, so that they line up.
-    const rewards = lineUp(blocks.map((b) => exaShort(b.reward)));
-    const stashes = lineUp(blocks.map((b) => exaShort(b.stash)));
-    const difficulties = lineUp(blocks.map((b) => difficultyText(b.difficulty)));
-    fill(
-      body,
-      blocks.map((b, i) =>
-        h(
-          'tr',
-          null,
-          h('td', null, h('a', { href: `#/block/${b.height}` }, full(b.height))),
-          h('td', { title: when(b.time) }, b.height === 0 ? 'start' : since(b.time)),
-          h('td', null, b.miner ? addressLink(b.miner) : '—'),
-          h('td', { class: 'num' }, full(b.transactions)),
-          h('td', { class: 'num' }, coin(b.reward, 'hashes', rewards[i])),
-          h('td', { class: 'num' }, coin(b.stash, 'stash', stashes[i])),
-          h('td', { class: 'num' }, difficulties[i]),
-        ),
-      ),
-    );
-    fill(waiting, mempool.length ? h('div', { class: 'card flat' }, mempool.map(txLine)) : h('p', { class: 'muted' }, 'Nothing.'));
   }
-  return { refresh };
+  return { refresh, poll: true };
 }
 
 function blockView(root, which) {
-  const box = h('div', { class: 'stack' });
+  const nav = h('div', { class: 'row' });
+  const box = h('div', { class: 'stack hs-block-view' }, skeleton('Loading block', 3));
+  const count = h('span', { class: 'hs-bounds' });
+  let displayed;
   root.append(box);
   return {
     async refresh(alive) {
@@ -809,42 +921,69 @@ function blockView(root, which) {
       try {
         b = await api(`block/${which}`);
       } catch (e) {
-        if (alive()) fill(box, banner('explorer', 'Block'), message('error', sentence(e.message)));
+        if (alive()) {
+          displayed = undefined;
+          fill(box, banner('explorer', 'Block'), message('error', sentence(e.message)), h('a', { href: '#/explorer' }, 'Back to explorer'));
+        }
         return;
       }
       if (!alive()) return;
-      fill(
-        box,
-        banner('explorer', `Block ${full(b.height)}`, h('div', { class: 'row' }, b.height > 0 ? h('a', { class: 'button small', href: `#/block/${b.height - 1}` }, 'Previous') : null, b.height < app.status.height ? h('a', { class: 'button small', href: `#/block/${b.height + 1}` }, 'Next') : null)),
-        h(
-          'div',
-          { class: 'card' },
+      fill(nav, h('a', { class: 'button small', href: '#/explorer' }, 'Explorer'),
+        b.height > 0 && h('a', { class: 'button small', href: `#/block/${b.height - 1}` }, 'Previous'),
+        b.height < app.status.height && h('a', { class: 'button small', href: `#/block/${b.height + 1}` }, 'Next'));
+      count.textContent = b.height ? plural(Math.max(1, app.status.height - b.height + 1), 'confirmation') : 'Genesis';
+      if (displayed === b.hash) return;
+      displayed = b.hash;
+      const txs = h('div', { class: 'card flat' });
+      let loaded = 0;
+      const more = h('button', { class: 'small hs-more', type: 'button', onclick: showMore }, 'Show more transactions');
+      function showMore() {
+        more.remove();
+        const next = b.txs.slice(loaded, loaded + 25);
+        for (const tx of next) txs.append(txLine(tx));
+        loaded += next.length;
+        if (loaded < b.txs.length) txs.append(more);
+      }
+      showMore();
+      fill(box,
+        banner('explorer', `Block ${full(b.height)}`, nav),
+        h('section', { class: 'card stack' },
+          h('div', { class: 'hs-section-head' }, h('h2', null, 'Block details'), count),
           facts([
-            ['Hash', h('span', { class: 'mono' }, b.hash)],
-            ['Found', b.height === 0 ? 'the start of the chain' : `${when(b.time)} · ${since(b.time)}`],
+            ['Hash', copyBox(b.hash)],
+            ['Found', b.height ? when(b.time) : 'Start of the chain'],
             b.miner && ['Miner', addressLink(b.miner, true)],
-            ['Difficulty', difficultyText(b.difficulty)],
-            b.height > 0 && ['Credited to the miner', [hashes(b.reward), ' and ', stash(b.stash)]],
-            b.height > 0 && ['Fees', hashes(b.fees)],
+            b.height > 0 && ['Difficulty', String(b.difficulty)],
+            b.height > 0 && ['Expected work', `${full(b.expectedHashes)} hashes`],
+            b.height > 0 && ['Reward', [hashes(b.reward), ' and ', stash(b.stash)]],
+            b.height > 0 && ['Miner fees', hashes(b.fees)],
             b.height > 0 && ['Rent', [hashes(b.rent), ' per account', b.accountsDeleted ? ` · ${plural(b.accountsDeleted, 'account')} deleted` : '']],
-            b.stateRoot && ['Ledger root', h('span', { class: 'mono' }, b.stateRoot)],
-          ]),
-        ),
+            b.stateRoot && ['Ledger root', copyBox(b.stateRoot)],
+          ])),
         h('h2', null, plural(b.txs.length, 'transaction')),
-        b.txs.length ? h('div', { class: 'card flat' }, b.txs.map(txLine)) : null,
-      );
+        b.txs.length > 0 && txs);
     },
   };
 }
 
 /** An account's two balances. The whole numbers go under the short ones only where asked for. */
 function balanceCards(a, whole, prefix = '') {
-  return h(
-    'div',
-    { class: 'grid two' },
-    h('div', { class: 'card hash stack tight' }, label(prefix + 'Hashes'), h('div', { class: 'big' }, hashes(a.hashes)), whole ? exact(a.hashes, 'hashes') : null),
-    h('div', { class: 'card stash stack tight' }, label(prefix + 'Stash'), h('div', { class: 'big' }, stash(a.stash)), whole ? exact(a.stash, 'stash') : null),
-  );
+  const asset = (kind, name, tone) => h('div', { class: `card balance ${tone} stack tight`, 'data-asset': kind, 'data-amount': a[kind] },
+    h('div', { class: 'balance-title' }, h('span', { class: 'asset-mark', 'aria-hidden': 'true' }), label(prefix + name)),
+    h('div', { class: 'big' }, coin(a[kind], kind)), whole ? exact(a[kind], kind) : null);
+  return h('div', { class: 'grid two balance-pair' }, asset('hashes', 'hashes', 'hash'), asset('stash', 'stash', 'stash'));
+}
+
+/** Highlight changes without interpolating through balances the user never had. */
+function paintBalances(container, detail, account) {
+  const previous = new Map(Array.from(container.querySelectorAll('[data-asset]'), (card) => [card.dataset.asset, card.dataset.amount]));
+  const [balances, ...notes] = walletBody(account);
+  fill(container, balances);
+  fill(detail, notes);
+  for (const card of container.querySelectorAll('[data-asset]')) {
+    const { asset, amount } = card.dataset;
+    if (previous.has(asset) && previous.get(asset) !== amount) card.classList.add('balance-changed');
+  }
 }
 
 /** The rent an account owes, in full. Of an account that owes none, nothing is said about rent. */
@@ -942,12 +1081,12 @@ function accountView(root, address) {
 // Governance
 
 const STATUS_TEXT = {
-  competing: 'competing',
-  dropped: 'dropped',
-  open: 'under consideration',
-  minted: 'mint won',
-  rejected: 'status quo kept',
-  unfilled: 'neither filled',
+  competing: 'Competing',
+  dropped: 'Dropped',
+  open: 'Under consideration',
+  minted: 'Mint won',
+  rejected: 'Non-mint won',
+  unfilled: 'Neither filled',
 };
 
 const statusPill = (p) => h('span', { class: `pill ${p.status === 'minted' ? 'mint' : p.status === 'rejected' ? 'nonmint' : p.status === 'competing' || p.status === 'open' ? 'live' : ''}` }, STATUS_TEXT[p.status] ?? p.status);
@@ -982,8 +1121,10 @@ function costAt(p, wanted) {
 /** The ledger rounds down the proceeds of a sale, and rounds a buyer's cost up. */
 const saleAt = (p, quantity) => (quantity * BigInt(p.raise)) / BigInt(p.mint);
 
-function governanceProgress(name, side, percent) {
-  return h('div', { class: `bar ${side}`, role: 'progressbar', 'aria-label': name, 'aria-valuenow': percent }, h('span', { style: `width:${percent}%` }));
+// Blocks replace the market cards. Start each new bar at its last confirmed value.
+function governanceProgress(name, side, percent, from = 0) {
+  return h('div', { class: `gov-meter ${side}`, role: 'progressbar', 'aria-label': name, 'aria-valuenow': percent },
+    h('span', { style: `--from:${from}%;width:${percent}%` }));
 }
 
 // Show exactly how long a lead still has to hold, even near the end of the window.
@@ -993,6 +1134,20 @@ function governanceTime(seconds) {
   return units.filter(([count]) => count).map(([count, unit]) => `${count} ${unit}`).join(' ') || '0 s';
 }
 
+// A wall clock would count down even when the ledger is stalled.
+function governanceClock(title, side, seconds, duration, previous) {
+  const left = Math.max(0, seconds);
+  const days = Math.floor(left / 86400);
+  const digits = [3600, 60, 1].map((n) => String(Math.floor(left / n) % (n === 3600 ? 24 : 60)).padStart(2, '0')).join(':');
+  const progress = (remaining) => Math.max(0, Math.min(100, Math.floor((duration - remaining) * 1000 / Math.max(1, duration)) / 10));
+  return h('div', { class: 'gov-clock stack tight' },
+    h('div', { class: 'row spread' }, h('span', null, title), h('span', { class: 'hint' }, `${governanceTime(duration)} window`)),
+    h('strong', { class: 'gov-digits', 'aria-label': governanceTime(left) }, days > 0 && h('small', null, `${days}d `), digits),
+    governanceProgress(`${title} · elapsed`, side, progress(left), previous == null ? 0 : progress(previous)),
+    h('p', { class: 'hint' }, 'Updates with blocks. A change in the lead resets the clock.'),
+  );
+}
+
 /** Keep even a very small gap visible, without converting ledger quantities to floats. */
 function coverage(part, whole) {
   if (part >= whole) return 100;
@@ -1000,21 +1155,33 @@ function coverage(part, whole) {
 }
 const percentText = (part, whole) => part > 0n && coverage(part, whole) === 0 ? '<0.1%' : `${coverage(part, whole)}%`;
 
-function marketCard(side, p) {
+const marketTitle = (side) => side === 'mint' ? 'Mint' : 'Non-mint';
+const leadTitle = (side) => side === 'none' ? 'Neither market fills' : `${marketTitle(side)} leads`;
+
+function marketTotals(p, side) {
+  const a = side === 'mint' ? p.mintAuction : p.nonmintAuction;
+  return { bids: BigInt(a.bids), supply: BigInt(side === 'mint' ? a.forSale : a.offeredByHolders) };
+}
+
+const marketPercent = ({ bids, supply }) => supply === 0n ? 0 : coverage(bids, supply);
+const marketReadout = ({ bids, supply }) => supply === 0n ? 'No offers' : percentText(bids, supply);
+
+function marketCard(side, p, previous) {
   const mint = side === 'mint';
-  const name = mint ? 'Mint' : 'Non-mint';
+  const name = marketTitle(side);
   const a = mint ? p.mintAuction : p.nonmintAuction;
-  const forSale = BigInt(mint ? a.forSale : a.offeredByHolders);
-  const bids = BigInt(a.bids);
+  const totals = marketTotals(p, side);
+  const { bids, supply } = totals;
+  const from = previous ? marketPercent(marketTotals(previous, side)) : 0;
   // The buyback offers its whole balance. Other buyers bid in stash.
   const bidHashes = costAt(p, bids - BigInt(p.buybackBidsFor)) + BigInt(p.buyback);
-  const gap = forSale - bids;
-  const explanation = forSale === 0n
+  const gap = supply - bids;
+  const explanation = supply === 0n
     ? 'No one is selling here. Non-mint counts as filled even with no bids.'
     : gap > 0n
       ? [h('strong', null, `${exa(gap)} more stash`), ' needed in bids to fill this market.']
       : gap < 0n
-        ? `At current demand, buyers would get about ${percentText(forSale, bids)} of each bid if this market wins.`
+        ? `At current demand, buyers would get about ${percentText(supply, bids)} of each bid if this market wins.`
         : 'Bids cover exactly the amount for sale.';
   return h(
     'section',
@@ -1024,10 +1191,15 @@ function marketCard(side, p) {
       h('span', { class: `pill ${a.filled ? side : ''}` }, p.leader === side ? 'Leading' : a.filled ? 'Filled' : 'Needs bids'),
     ),
     h('p', { class: 'muted' }, mint ? 'Pass the proposal and create new stash.' : 'Reject the proposal and trade only existing stash.'),
-    h('div', { class: 'gov-coverage' }, h('strong', { class: side }, forSale === 0n ? 'No offers' : `${percentText(bids, forSale)} covered`), h('span', null, `${exaShort(bids)} stash bid`)),
-    forSale > 0n && governanceProgress(`${name} supply covered by bids`, side, coverage(bids, forSale)),
+    h('div', { class: 'gov-coverage' },
+      h('div', null, h('strong', null, marketReadout(totals)), supply > 0n && h('span', null, 'covered')),
+      h('span', null, `${exaShort(bids)} stash bid`),
+    ),
+    supply > 0n
+      ? governanceProgress(`${name} supply covered by bids`, side, marketPercent(totals), from)
+      : h('div', { class: 'gov-meter empty', 'aria-hidden': 'true' }),
     facts([
-      ['Selling', [stash(forSale), mint && [` · ${exaShort(a.freshStash)} new, ${exaShort(a.offeredByHolders)} existing`]]],
+      ['Selling', [stash(supply), mint && [` · ${exaShort(a.freshStash)} new, ${exaShort(a.offeredByHolders)} existing`]]],
       ['Buying', [hashes(bidHashes), ' · ', amount(p.buyback, 'hashes'), ' from the buyback']],
     ]),
     h('p', { class: 'gov-gap' }, explanation),
@@ -1061,11 +1233,9 @@ function myCommitments(p, account) {
   );
 }
 
-function openProposal(p, status, account, jump) {
-  const duration = status.governance.windowSeconds;
-  const elapsed = Math.min(duration, Math.max(0, duration - p.locksInAfter));
+function openProposal(p, status, account, jump, previous) {
+  if (previous?.key !== p.key || !previous?.mintAuction) previous = null;
   const leader = p.leader;
-  const title = leader === 'none' ? 'Neither market fills' : leader === 'mint' ? 'Mint leads' : 'Non-mint leads';
   const reason = leader === 'mint'
     ? 'Only Mint is filled. If this holds, the proposal passes and Mint orders settle.'
     : leader === 'nonmint'
@@ -1076,30 +1246,60 @@ function openProposal(p, status, account, jump) {
       h('div', { class: 'gov-head' },
         h('div', { class: 'stack tight' },
           h('div', { class: 'row' }, proposalLink(p.id), h('span', { class: 'pill live' }, 'Markets open')),
-          h('h2', { class: leader }, title),
+          h('h2', { class: leader }, leadTitle(leader)),
           h('p', null, reason),
         ),
-        h('div', { class: 'stack tight gov-clock' },
-          h('div', { class: 'row spread' }, h('strong', null, `${governanceTime(p.locksInAfter)} left`), h('span', { class: 'hint' }, `${governanceTime(elapsed)} of ${governanceTime(duration)}`)),
-          governanceProgress('Time with this outcome in the lead', leader, Math.floor(elapsed / duration * 1000) / 10),
-          h('p', { class: 'hint' }, 'Time advances with blocks. A change in the leading outcome restarts the timer.'),
-        ),
+        governanceClock('Time to decision', leader, p.locksInAfter, status.governance.windowSeconds, previous?.locksInAfter),
       ),
       h('div', { class: 'gov-terms' },
         proposalTerms(p),
         h('div', { class: 'stack tight gov-actions' },
-          jump ? h('button', { class: 'stash', type: 'button', onclick: jump }, 'Buy or sell stash') : h('a', { class: 'button stash', href: '#/governance' }, 'View markets'),
+          jump ? h('button', { class: 'stash', type: 'button', onclick: jump }, account ? 'Buy or sell stash' : 'Preview a trade') : h('a', { class: 'button stash', href: '#/governance' }, 'View markets'),
           h('div', { class: 'hint' }, `Buyback ${exaShort(p.buyback)} EH`, help(BUYBACK)),
         ),
       ),
     ),
-    h('div', { class: 'grid two' }, marketCard('mint', p), marketCard('nonmint', p)),
+    h('div', { class: 'grid two gov-markets' }, marketCard('mint', p, previous), marketCard('nonmint', p, previous)),
     myCommitments(p, account),
   ];
 }
 
+// The API includes the buyback in both bid totals. Apply just this order to the
+// confirmed book and use the same fill and tie rules as standing() on the node.
+function projectedOrder(p, tx) {
+  const before = marketTotals(p, tx.auction);
+  const after = { ...before };
+  if (tx.type === 'bid') after.bids += tx.stash;
+  else after.supply += tx.stash;
+  const filled = after.bids >= after.supply;
+  const mint = tx.auction === 'mint' ? filled : p.mintAuction.filled;
+  const nonmint = tx.auction === 'nonmint' ? filled : p.nonmintAuction.filled;
+  return { before, after, leader: nonmint ? 'nonmint' : mint ? 'mint' : 'none' };
+}
+
+function orderImpact(p, tx, projection, previous) {
+  const { before, after, leader } = projection;
+  const name = marketTitle(tx.auction);
+  const gap = after.supply - after.bids;
+  const from = previous?.side === tx.auction ? previous.percent : marketPercent(before);
+  return h('div', { class: 'gov-impact' },
+    h('p', { class: 'hint' }, 'If this order were next on the confirmed markets'),
+    h('div', { class: 'row spread' },
+      h('span', null, `${name} coverage`),
+      h('strong', { class: tx.auction }, after.supply ? `${marketReadout(before)} → ${marketReadout(after)}` : 'No offers'),
+    ),
+    after.supply
+      ? governanceProgress(`${name} coverage after this order`, tx.auction, marketPercent(after), from)
+      : h('div', { class: 'gov-meter empty', 'aria-hidden': 'true' }),
+    h('p', null, h('strong', { class: leader }, leadTitle(leader)), leader === p.leader ? ' · Clock continues' : ' · Clock resets'),
+    h('p', { class: 'hint' }, gap > 0n ? `Bids for ${exa(gap)} more stash would fill ${name}.` : !after.supply
+      ? 'With no sellers, your bid would buy no stash.'
+      : after.bids > after.supply ? `Buyers would get about ${percentText(after.supply, after.bids)} of each bid if ${name} wins.` : 'Bids would cover supply exactly.'),
+  );
+}
+
 /** Preserve both forms through block refreshes, but reprice their locks against pending orders. */
-function orderForms(p) {
+function orderForms(p, previewOnly = false) {
   let wallet;
   const balances = h('div', { class: 'hint' });
   function panel(type) {
@@ -1107,6 +1307,7 @@ function orderForms(p) {
     const market = h('select', { name: 'auction' }, h('option', { value: 'mint' }, 'Mint · pass'), h('option', { value: 'nonmint' }, 'Non-mint · reject'));
     const quantity = amountInput('stash', '0.00');
     const preview = h('div', { class: 'gov-preview', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
+    let previous;
     const order = () => {
       const size = parseAmount(quantity.value);
       if (size === 0n) throw new Error('Enter more than zero stash.');
@@ -1114,34 +1315,40 @@ function orderForms(p) {
     };
     const update = () => {
       if (!quantity.value.trim()) {
-        fill(preview, h('p', { class: 'hint' }, buy ? 'Enter an amount to see the maximum cost and additional EH locked.' : 'Enter an amount to see proceeds and additional stash locked.'));
+        previous = null;
+        fill(preview, h('p', { class: 'hint' }, buy ? 'Enter a quantity to preview cost and market impact.' : 'Enter a quantity to preview proceeds and market impact.'));
         return;
       }
       try {
         const tx = order();
         const fee = BigInt(app.status.minimums.feePerByte) * BigInt(txSize(tx));
-        const added = orderLock(tx, p, wallet.locked);
+        const added = wallet && orderLock(tx, p, wallet.locked);
         const value = buy ? costAt(p, tx.stash) : saleAt(p, tx.stash);
-        const short = added.hashes + fee > BigInt(wallet.hashes) || added.stash > BigInt(wallet.stash);
+        const short = added && (added.hashes + fee > BigInt(wallet.hashes) || added.stash > BigInt(wallet.stash));
+        const projection = projectedOrder(p, tx);
         fill(preview,
           facts([
             [buy ? 'Full bid cost' : 'Sale proceeds', `${exa(value)} EH`],
-            ['New lock', buy ? `${exa(added.hashes)} EH` : `${exa(added.stash)} stash`],
+            added && ['New lock', buy ? `${exa(added.hashes)} EH` : `${exa(added.stash)} stash`],
             ['Fee', `${exa(fee)} EH`],
           ]),
           short && h('p', { class: 'gov-caution' }, 'Your available balance does not cover this lock and fee.'),
           !buy && !value && h('p', { class: 'gov-caution' }, 'This sale rounds down to zero EH on its own.'),
+          orderImpact(p, tx, projection, previous),
         );
+        previous = { side: tx.auction, percent: marketPercent(projection.after) };
       } catch (e) {
+        previous = null;
         fill(preview, h('p', { class: 'gov-caution' }, sentence(e.message)));
       }
     };
     quantity.addEventListener('input', update);
     market.addEventListener('change', update);
-    const form = actionForm({
+    const fields = [h('div', { class: 'fields' }, field('Market', market), field('Amount in stash', quantity)), preview];
+    const form = previewOnly ? h('div', { class: 'stack tight' }, fields) : actionForm({
       label: buy ? 'Review bid' : 'Review offer',
       kind: buy ? 'hash' : 'stash',
-      fields: [h('div', { class: 'fields' }, field('Market', market), field('Amount in stash', quantity)), preview],
+      fields,
       run: async () => sent(await send(order())),
     });
     return {
@@ -1157,17 +1364,22 @@ function orderForms(p) {
   const panels = [panel('bid'), panel('offer')];
   return {
     node: h('div', { class: 'stack tight' },
-      h('div', { class: 'row spread' }, h('h2', null, 'Trade stash'), h('strong', { class: 'gov-price' }, perStash(p))),
+      h('div', { class: 'row spread' }, h('h2', null, previewOnly ? 'Preview a trade' : 'Trade stash'), h('strong', { class: 'gov-price' }, perStash(p))),
+      previewOnly && !me() && h('div', { class: 'row spread' }, h('p', null, 'Open a wallet to see what you would lock and place an order.'), needWallet()),
       balances,
       h('p', { class: 'gov-policy' }, h('strong', null, 'Orders cannot be cancelled. '), 'Only one market can settle, so the same funds can cover both. The larger commitment stays locked until a decision. Fees apply even if your order never trades.'),
-      h('div', { class: 'grid two' }, panels.map((panel) => panel.node)),
+      h('div', { class: 'grid two gov-orders' }, panels.map((panel) => panel.node)),
+      !previewOnly && h('p', { class: 'hint' }, 'Pending transactions affect your balance and lock. Each market preview adds one order to the confirmed totals.'),
     ),
-    update(account) {
-      wallet = account.pending ?? account;
-      const lock = wallet.locked.find((l) => l.proposal === p.id);
-      fill(balances, 'Available ', hashes(wallet.hashes), ' and ', stash(wallet.stash),
-        lock && [' · Locked ', hashes(lock.hashes), ' and ', stash(lock.stash)],
-        account.pending && ' · After rent and pending transactions');
+    update(account, current = p) {
+      p = current;
+      wallet = account?.pending ?? account;
+      if (wallet) {
+        const lock = wallet.locked.find((l) => l.proposal === p.id);
+        fill(balances, 'Available ', hashes(wallet.hashes), ' and ', stash(wallet.stash),
+          lock && [' · Locked ', hashes(lock.hashes), ' and ', stash(lock.stash)],
+          account.pending && ' · After rent and pending transactions');
+      }
       for (const panel of panels) panel.update();
     },
   };
@@ -1219,15 +1431,30 @@ function proposeForm(status) {
   });
 }
 
-function competitionStatus(g, leader) {
-  return h('section', { class: 'card stack tight gov-contest' },
-    label('Proposal competition'),
-    h('h2', null, leader ? [proposalLink(leader.id), ' leads with ', hashes(leader.backing)] : 'No open market yet'),
-    h('p', null, leader
-      ? `Trading opens if this proposal keeps the lead for another ${governanceTime(g.leadSeconds - leader.ledFor)}.`
-      : `Buy and sell stash when a proposal holds the most backing for ${governanceTime(g.leadSeconds)}. You can enter a proposal to start the competition.`),
-    leader && governanceProgress('Time with the most backing', 'hash', Math.min(100, Math.floor(100 * leader.ledFor / Math.max(1, g.leadSeconds)))),
-    !me() && needWallet(),
+function competitionStatus(g, leader, previous) {
+  if (!leader) {
+    const step = (title, text) => h('li', null, h('h3', null, title), h('p', { class: 'muted' }, text));
+    return h('section', { class: 'card stack gov-contest' },
+      h('div', { class: 'row spread' },
+        h('div', { class: 'stack tight' }, label('Proposal competition'), h('h2', null, 'Waiting for a proposal')),
+        !me() && needWallet(),
+      ),
+      h('ol', { class: 'gov-phases' },
+        step('Propose a change', `Set a price for stash and back your proposal with EH. Keep the most backing for ${governanceTime(g.leadSeconds)} to open trading.`),
+        step('Trade stash', 'Buy or sell at the proposal price. Mint settles if the proposal passes. Non-mint settles if it wins instead.'),
+        step('Settle orders', `The outcome locks in after ${governanceTime(g.windowSeconds)} in the lead. Unused funds return to each address.`),
+      ),
+    );
+  }
+  const prior = previous?.key === leader.key && previous?.ledFor != null ? g.leadSeconds - previous.ledFor : null;
+  return h('section', { class: 'card gov-head gov-contest' },
+    h('div', { class: 'stack tight' },
+      label('Proposal competition'),
+      h('h2', null, proposalLink(leader.id), ' leads with ', hashes(leader.backing)),
+      h('p', null, 'Trading opens if this proposal keeps the most backing. Other proposals drop out and their backers get their EH back.'),
+      !me() && needWallet(),
+    ),
+    governanceClock('Time to trading', 'hash', g.leadSeconds - leader.ledFor, g.leadSeconds, prior),
   );
 }
 
@@ -1264,6 +1491,38 @@ function candidateCard(p) {
   };
 }
 
+function decisionTimeline(closed, expanded) {
+  if (!closed.length) return h('p', { class: 'card muted' }, 'Proposals will appear here when they settle or drop out.');
+  const newest = [...closed].sort((a, b) => b.resolved - a.resolved || b.id - a.id);
+  return h('ol', { class: 'card gov-history' }, newest.map((p) => {
+    const result = p.result;
+    const outcome = p.status === 'minted' ? 'mint' : p.status === 'rejected' ? 'nonmint' : 'none';
+    return h('li', { class: outcome },
+      h('details', { 'data-key': p.key, open: expanded.has(p.key) },
+        h('summary', null,
+          h('strong', null, `Proposal ${p.id}`),
+          statusPill(p),
+          h('span', { class: 'gov-request' }, `${exaShort(p.raise)} EH requested · ${perStash(p)}`),
+          h('span', { class: 'gov-block' }, `Block ${full(p.resolved)}`),
+        ),
+        h('div', { class: 'gov-settlement stack tight' },
+          facts([
+            ['Proposed by', [addressLink(p.proposer), ' · ', blockLink(p.created)]],
+            ['Requested', [hashes(p.raise), ' for ', stash(p.mint)]],
+            ['Instruction', instructionText(p)],
+            p.status === 'dropped' && ['Backing returned', hashes(p.backing)],
+            p.status === 'unfilled' && ['Settlement', 'Neither market filled. All orders were refunded.'],
+            result && p.status !== 'unfilled' && ['Settlement', [stash(result.stashSold), ' sold, ', stash(result.stashMinted), ' newly minted']],
+            p.status === 'minted' && ['Raise', [hashes(result.paidByInstruction), ' paid out, ', hashes(result.burnedByInstruction), ' burned']],
+            result && ['Buyback burned', [stash(result.stashBurned), ' and ', hashes(result.buybackBurned)]],
+          ]),
+          h('div', { class: 'row' }, proposalLink(p.id), blockLink(p.resolved)),
+        ),
+      ),
+    );
+  }));
+}
+
 function governanceView(root) {
   const top = h('div', { class: 'stack' });
   const orders = h('section', { class: 'gov-trade', tabindex: '-1', 'aria-label': 'Trade stash' });
@@ -1279,6 +1538,8 @@ function governanceView(root) {
   let candidatesFor = null;
   let cards = [];
   let generation = 0;
+  let previous;
+  let lastClosed;
   const lead = h('span');
   const window_ = h('span');
   const guide = (title, ...text) => h('div', null, h('h3', null, title), h('p', null, ...text));
@@ -1292,7 +1553,7 @@ function governanceView(root) {
       guide('Spend the buyback', 'The buyback bids in both markets using rent, fees and the selected proposal’s backing. It burns the stash it buys and all unspent EH.'),
     ),
   );
-  root.append(h('div', { class: 'stack gov-page' }, banner('governance', 'Governance'), top, orders, competition, propose, how, h('h2', null, 'Decided'), decided));
+  root.append(h('div', { class: 'stack gov-page' }, banner('governance', 'Governance'), top, orders, competition, propose, how, h('h2', null, 'Past decisions'), decided));
   return {
     async refresh(alive) {
       const current = ++generation;
@@ -1307,16 +1568,16 @@ function governanceView(root) {
       const p = open[0];
       lead.textContent = governanceTime(g.leadSeconds);
       window_.textContent = governanceTime(g.windowSeconds);
-      fill(top, p ? openProposal(p, s, account, jump) : competitionStatus(g, competing.find((x) => x.leading)));
-      const openId = p ? `${p.id}:${p.key}:${account?.address ?? ''}` : null;
+      const leader = competing.find((x) => x.leading);
+      fill(top, p ? openProposal(p, s, account, jump, previous) : competitionStatus(g, leader, previous));
+      previous = p ?? leader;
+      const openId = p ? `${p.id}:${p.key}:${address}:${!!account}` : null;
       if (openId !== ordersFor) {
         ordersFor = openId;
-        trading = p && account ? orderForms(p) : null;
-        fill(orders, p && (trading?.node ?? (address
-          ? message('error', 'Your balance could not be loaded. Refresh before placing an order.')
-          : h('div', { class: 'card row spread' }, h('p', null, 'Open your wallet to buy or sell stash in either market.'), needWallet()))));
+        trading = p ? orderForms(p, !account) : null;
+        fill(orders, p && address && !account && message('error', 'Your balance could not be loaded. Refresh before placing an order.'), trading?.node);
       }
-      trading?.update(account);
+      trading?.update(account, p);
 
       const entries = p ? [] : competing;
       const candidateKey = [address, ...entries.map((c) => `${c.id}:${c.key}`)].join('/');
@@ -1331,32 +1592,21 @@ function governanceView(root) {
         if (!propose.firstChild) fill(propose, h('h2', null, 'New proposal'), h('div', { class: 'card' }, proposeForm(s)));
         propose.querySelector('[name=backing]').placeholder = `EH, at least ${exaShort(s.minimums.backing, true)}`;
       }
-      const raises = lineUp(closed.map((p) => exaShort(p.raise)));
-      fill(
-        decided,
-        closed.length
-          ? h(
-              'div',
-              { class: 'card flat' },
-              h(
-                'div',
-                { class: 'scroll' },
-                h(
-                  'table',
-                  null,
-                  h('thead', null, h('tr', null, h('th', null, 'Proposal'), h('th', null, 'Outcome'), h('th', { class: 'num' }, 'Raise'), h('th', { class: 'num' }, 'EH per stash'), h('th', null, 'Decided'))),
-                  h('tbody', null, closed.map((p, i) => h('tr', null, h('td', null, proposalLink(p.id)), h('td', null, statusPill(p)), h('td', { class: 'num' }, coin(p.raise, 'hashes', raises[i])), h('td', { class: 'num' }, priceText(p)), h('td', null, blockLink(p.resolved))))),
-                ),
-              ),
-            )
-          : h('p', { class: 'muted' }, 'None yet.'),
-      );
+      // Leave open decisions and keyboard focus in place between blocks. If
+      // history changes, carry open rows across by proposal key (ids can recur).
+      const snapshot = JSON.stringify(closed);
+      if (lastClosed !== snapshot) {
+        const expanded = new Set([...decided.querySelectorAll('details[open]')].map((row) => row.dataset.key));
+        fill(decided, decisionTimeline(closed, expanded));
+        lastClosed = snapshot;
+      }
     },
   };
 }
 
 function proposalView(root, id) {
   const box = h('div', { class: 'stack gov-page' });
+  let previous;
   root.append(box);
   const people = (list, mark, key = 'amount') => (list.length ? list.map((x) => h('div', null, addressLink(x.address), ' ', mark(x[key]))) : h('span', { class: 'muted' }, '—'));
   return {
@@ -1371,8 +1621,9 @@ function proposalView(root, id) {
       const account = me() && p.status === 'open' ? await api(`account/${me()}`).catch(() => null) : null;
       if (!alive()) return;
       const parts = [banner('governance', `Proposal ${p.id}`, statusPill(p))];
-      if (p.status === 'open') parts.push(...openProposal(p, app.status, account));
+      if (p.status === 'open') parts.push(...openProposal(p, app.status, account, null, previous));
       else parts.push(h('div', { class: 'card' }, proposalTerms(p)));
+      previous = p;
       if (p.status === 'competing' || p.status === 'dropped') {
         parts.push(h('div', { class: 'card' }, facts([['Backing', hashes(p.backing)], p.leading && ['Leading since', [blockLink(p.leadingSince), ` · for ${ago(p.ledFor)}`]], p.resolved && ['Dropped', blockLink(p.resolved)], p.backers && ['Backers', people(p.backers, hashes)]])));
       } else {
@@ -1460,38 +1711,28 @@ function walletSetup(root) {
     banner('wallet', 'Wallet'),
     h('div', { class: 'grid two setup' },
       h('section', { class: 'card hash stack' },
-        h('h2', null, 'Create a wallet offline'),
+        h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('offline')), h('h2', null, 'Create a wallet offline')),
         h('ol', null,
           h('li', null, 'Download the cold wallet and check it against the ', h('a', { href: COLD_ON_GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'file on GitHub'), '.'),
           h('li', null, 'Open the file on an offline device. Create your address there and verify it before receiving funds.'),
-          h('li', null, 'Bring only your public address back here and choose Watch address.')),
-        h('div', { class: 'row' }, h('a', { class: 'button hash', href: 'cold.html', download: 'hashstash-cold-wallet.html' }, 'Download cold wallet'))),
+          h('li', null, 'Bring back your public address and choose ', h('strong', null, 'Watch address'), '.')),
+        h('div', { class: 'row' }, h('a', { class: 'button hash', href: 'cold.html', download: 'hashstash-cold-wallet.html' }, icon('download'), 'Download cold wallet'))),
       h('form', { class: 'card stash stack', onsubmit: watch },
-        h('h2', null, 'Watch an existing address'),
+        h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('eye')), h('h2', null, 'Watch an existing address')),
         h('p', { class: 'muted' }, 'Track balances and prepare transactions here. Your passphrase stays on your offline device.'),
         field('Public address', address, 'This browser remembers the address until you stop watching.'),
-        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address')), note))));
+        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address', icon('right'))), note))));
   return { refresh() {} };
 }
 
 // These are links so that Back always returns to the dashboard or the last receipt.
 function walletActions(selected) {
-  const links = [
-    ['receive', 'Receive', 'M5 5v14h14M5 19 19 5'],
-    ['send', 'Send', 'M5 19 19 5M5 5h14v14'],
-    ['governance', 'Buy stash', 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M8 12h8M12 8v8'],
-    ['activity', 'Activity', 'M2 12h5l3-8 4 16 3-8h5'],
-  ];
+  const links = [['receive', 'Receive'], ['send', 'Send'], ['governance', 'Buy stash'], ['activity', 'Activity']];
   return h('div', { class: 'wallet-actions', role: 'group', 'aria-label': 'Wallet actions' },
-    links.map(([name, title, d]) => {
-      const icon = document.createElementNS(SVG, 'svg');
-      icon.setAttribute('viewBox', '0 0 24 24');
-      icon.setAttribute('aria-hidden', 'true');
-      const path = document.createElementNS(SVG, 'path');
-      path.setAttribute('d', d);
-      icon.append(path);
-      return h('a', { href: name === 'governance' ? '#/governance' : `#/wallet/${name}`, 'aria-current': selected === name ? 'page' : null }, icon, title);
-    }));
+    links.map(([name, title]) => h('a', {
+      href: name === 'governance' ? '#/governance' : `#/wallet/${name}`,
+      'aria-current': selected === name ? 'page' : null,
+    }, icon(name === 'governance' ? 'buy' : name), title)));
 }
 
 function transferForm() {
@@ -1523,8 +1764,9 @@ function transferForm() {
 function walletView(root, panel) {
   const address = me();
   if (!address) return walletSetup(root);
-  const balances = h('div', { class: 'stack tight' }, 'Loading balance…');
-  const recent = h('div', { class: 'stack tight' }, 'Looking for transactions…');
+  const balances = h('div', { class: 'stack tight' }, skeleton('Loading balances', panel ? 1 : 2));
+  const recent = h('div', { class: 'stack tight' }, skeleton('Loading transactions', 2));
+  const detail = h('div', { class: 'stack tight wallet-detail' });
   const account = h('div');
   const stop = h('button', { type: 'button', class: 'small', onclick: () => {
     setWallet();
@@ -1538,11 +1780,12 @@ function walletView(root, panel) {
   const title = { receive: 'Receive hashes', send: 'Send hashes', activity: 'Activity' }[panel] ?? 'Wallet';
   root.append(h('div', { class: 'stack wallet-desk' },
     banner('wallet', title, panel ? back : h('span', { class: 'pill' }, 'Watch only')),
-    walletActions(panel),
+    panel && walletActions(panel),
     panel === 'receive' && h('section', { class: 'card stack' }, h('h2', null, 'Your public address'), copyBox(address),
       h('p', { class: 'muted' }, 'Share this address to receive hashes or mining rewards. Check it against the address on your offline device. Stash cannot be sent directly.')),
     !panel && copyBox(address, false, stop),
     (!panel || panel === 'send') && balances,
+    !panel && [walletActions(panel), detail],
     transfer && h('section', { class: 'card stack tight' }, h('h2', null, 'Transfer'), transfer.form),
     activity && h('section', { class: 'card stack' },
       h('div', { class: 'row spread' }, h('h2', null, panel ? 'Transactions' : 'Recent activity'),
@@ -1561,9 +1804,10 @@ function walletView(root, panel) {
     async refresh(alive) {
       const [a, data] = await Promise.all([api(`account/${address}`), activity ? api(`activity/${address}?limit=${panel ? 100 : 5}`) : null]);
       if (!alive()) return;
-      fill(balances, transfer ? h('div', { class: 'row spread send-balance' },
+      if (transfer) fill(balances, h('div', { class: 'row spread send-balance' },
         h('span', { class: 'mono' }, 'From ', short(address)),
-        h('span', null, 'Available after rent and pending transfers · ', hashes(a.pending?.hashes ?? a.hashes))) : walletBody(a));
+        h('span', null, 'Available after rent and queued transactions · ', hashes(a.pending?.hashes ?? a.hashes))));
+      else if (!panel) paintBalances(balances, detail, a);
       transfer?.update();
       if (activity) fill(recent, activityList(data));
       fill(account, facts([['Watching', addressLink(address, true)], ['Confirmed hashes', `${exa(a.hashes)} EH`], ['Confirmed stash', `${exa(a.stash)} stash`], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')]]));
@@ -1575,33 +1819,59 @@ function walletView(root, panel) {
 // Mine
 
 function mineView(root) {
+  const helpers = { h, fill, full, when, since, rate, difficultyText, help };
+  const stream = blockStream(helpers);
+  const charts = trendCharts(helpers);
   const settings = h('div', { class: 'stack tight' });
-  const stats = h('div', { class: 'grid stats' });
-  root.append(h('div', { class: 'stack' }, banner('mine', 'Mine'), h('div', { class: 'card stack' }, h('h2', null, 'Point an ASIC at it'), settings), stats));
+  const stats = h('div', { class: 'hs-mine-stats' });
+  const loading = skeleton('Loading mining data', 3);
+  const content = h('div', { class: 'stack hs-monitor', hidden: true },
+    stream.element, charts.element,
+    h('div', { class: 'hs-mine-info' },
+      h('section', { class: 'card stack' },
+        h('div', { class: 'hs-section-head' }, h('h2', null, 'Connect an ASIC'), h('span', { class: 'hs-bounds' }, 'Solo · Stratum v1')),
+        settings),
+      h('section', { class: 'card stack' }, h('h2', null, 'Mining overview'), stats,
+        h('details', { class: 'hs-payout' }, h('summary', null, 'How rewards work'),
+          h('p', { class: 'muted small' }, 'The miner who finds a block receives the expected number of hashes for that block, plus stash and a share of transaction fees. At 100 TH/s the expected base reward averages 8.64 EH a day. Actual solo payouts vary.')))));
+  root.append(h('div', { class: 'stack' }, banner('mine', 'Mine'), loading, content));
+  let latest, connection;
   return {
+    poll: true,
     async refresh(alive) {
       const s = app.status;
-      const blocks = await api('blocks?limit=30');
+      const changed = latest?.[0]?.hash !== s.tip;
+      const blocks = changed ? await api('blocks?limit=100') : latest;
       if (!alive()) return;
-      const port = s.mining ? s.mining.stratumPort : 3333;
-      fill(
-        settings,
-        label('Server'),
-        copyBox(`stratum+tcp://${location.hostname}:${port}`),
-        label('Username: the address to pay'),
-        me() ? copyBox(me()) : h('div', null, h('a', { class: 'button small hash', href: '#/wallet' }, 'Get an address')),
-        label('Password: anything · d=65536 asks for that share difficulty'),
-        h('p', { class: 'muted' }, 'Solo mining over Stratum v1, with version rolling. A block pays its finder one hash for every hash it was expected to take: 100 TH/s earns 8.64 exahashes (EH) a day. It also credits stash: that is how stash is first handed out.'),
-      );
-      const speed = hashrateOf(blocks);
-      fill(
-        stats,
-        stat('Difficulty', difficultyText(s.nextBlock.difficulty), `a block every ${full(s.nextBlock.blockTime)} s, up to ${human(BigInt(s.nextBlock.maxBytes))} bytes`),
-        stat('A block pays', hashes(s.nextBlock.reward), ['and ', stash(s.nextBlock.stash), ', plus fees']),
-        stat('Hashrate', speed === null ? '—' : rate(speed), speed === null ? null : `last ${blocks.filter((b) => b.height > 0).length} blocks`),
-        stat('Miners', s.mining ? full(s.mining.miners) : '—', s.mining && s.mining.miners ? rate(s.mining.hashrate) : 'connected here'),
-        stat('Last block', s.height > 0 ? since(s.tipTime) : '—', `block ${full(s.height)}`),
-      );
+      latest = blocks;
+      loading.remove();
+      content.hidden = false;
+      stream.update(blocks);
+      if (changed) charts.update(networkHistory(blocks));
+      const url = s.mining ? `stratum+tcp://${location.hostname}:${s.mining.stratumPort}` : null;
+      const nextConnection = `${url}:${me()}`;
+      if (nextConnection !== connection) {
+        connection = nextConnection;
+        fill(settings, url ? [
+          label('Server'), copyBox(url),
+          label('Username · payout address'),
+          me() ? copyBox(me()) : h('div', null, h('a', { class: 'button small hash', href: '#/wallet' }, 'Get an address')),
+          label('Password'), copyBox('x'),
+          h('p', { class: 'muted small' }, 'Any password works. Use ', h('code', null, 'd=65536'), ' to request a starting share difficulty of 65,536. Version rolling is supported.'),
+        ] : message('warn', 'This node has no mining server.'));
+      }
+      const recent = blocks.filter((b) => b.height > 0).slice(0, 30);
+      const speed = hashrateOf(recent);
+      fill(stats, facts([
+        ['Next block reward', [hashes(s.nextBlock.reward), ' + ', stash(s.nextBlock.stash)]],
+        ['Next difficulty', h('span', { title: String(s.nextBlock.difficulty) }, difficultyText(s.nextBlock.difficulty))],
+        ['Target interval', `${full(s.nextBlock.blockTime)} s`],
+        ['Block limit', `${full(s.nextBlock.maxBytes)} bytes`],
+        ['Network average', speed === null ? '—' : `${rate(speed)} · ${plural(recent.length, 'block')}`],
+        ['Miners on this node', s.mining ? full(s.mining.miners) : '—'],
+        ['Node hashrate', s.mining ? rate(s.mining.hashrate) : '—'],
+        ['Latest block', s.height > 0 ? [blockLink(s.height), ' · ', since(s.tipTime)] : 'Waiting'],
+      ]));
     },
   };
 }
@@ -1638,7 +1908,13 @@ function route() {
     break;
   }
   if (!app.view) root.append(h('div', { class: 'stack' }, h('h1', null, 'Nothing here'), h('p', null, h('a', { href: '#/' }, 'Back to the start'))));
-  for (const link of document.querySelectorAll('#nav a')) link.classList.toggle('here', link.dataset.route === section);
+  for (const link of document.querySelectorAll('#nav a')) {
+    const active = link.dataset.route === section;
+    link.classList.toggle('here', active);
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  if (!root.textContent.trim() && !root.querySelector('.skeleton')) root.prepend(skeleton('Loading details', 3));
   window.scrollTo(0, 0);
   refreshView();
 }
@@ -1658,7 +1934,10 @@ async function refreshView() {
   const alive = () => mounted === app.mounted && token === refreshing;
   try {
     await app.view.refresh(alive);
-    if (alive() && app.online) connectionMessage('');
+    if (alive()) {
+      document.querySelector('#view > .skeleton')?.remove();
+      if (app.online) connectionMessage('');
+    }
   } catch (e) {
     if (alive()) {
       last = '';
@@ -1711,6 +1990,7 @@ async function tick(force = false) {
   paintTip();
 }
 
+for (const link of document.querySelectorAll('#nav a')) link.prepend(icon(link.dataset.route));
 loadWallet();
 window.addEventListener('hashchange', route);
 route();

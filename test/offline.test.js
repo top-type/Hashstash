@@ -501,7 +501,17 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   const timers = [];
   const urls = { createObjectURL: (blob) => blob, revokeObjectURL() {} };
   const run = new Function('document', 'window', 'navigator', 'setTimeout', 'clearTimeout', 'URL', script);
-  run(document, { addEventListener() {} }, { onLine: false }, (fn) => timers.push(fn), () => {}, urls);
+  const network = { onLine: false };
+  const handlers = {};
+  run(document, { addEventListener(name, fn) { handlers[name] = fn; } }, network, (fn) => timers.push(fn), () => {}, urls);
+  assert.match(built, /id="offline" role="status" aria-atomic="true">Connection unknown/);
+  assert.match(element('offline').textContent, /Browser reports offline/);
+  network.onLine = true;
+  handlers.online();
+  assert.match(element('offline').textContent, /Browser reports online\. Disconnect before entering your passphrase/);
+  network.onLine = false;
+  handlers.offline();
+  assert.match(element('offline').textContent, /Browser reports offline/);
 
   const phrase = 'frozen solid';
   const reference = keyFromSeed(seedFromPassphrase(phrase));
@@ -587,5 +597,5 @@ test('the README states the SHA-256 of web/cold.html, byte for byte as it is kep
   assert.equal(stated[2], createHash('sha256').update(kept).digest('hex'), 'README.md states another SHA-256 than web/cold.html has: run node scripts/build-cold.js');
   // A checkout that changed the file's line endings would change its hash.
   assert.equal(kept.includes(13), false);
-  assert.match(kept.toString('utf8'), /its SHA-256 is in the README there. Compare it with this file's before you type a passphrase./);
+  assert.match(kept.toString('utf8'), /Before entering your passphrase, check this file’s SHA-256 against the README at <code>github\.com\/top-type\/Hashstash<\/code>/);
 });

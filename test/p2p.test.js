@@ -110,7 +110,8 @@ test('a node that starts late catches up: headers first, then the blocks a few a
     send(a, 'alice', { type: 'transfer', to: id('dave'), amount: 300n });
     send(a, 'alice', { type: 'propose', raise: 100n, mint: 100n, burn: 100n, payments: [], steps: [{ param: 'rent', direction: 'halve' }], backing: 20n });
     for (let i = 0; i < 41; i++) mine(a, 'alice'); // 45 blocks: a transfer, a decided proposal, rent charged throughout
-    assert.equal(a.proposal(1).status, 'rejected');
+    assert.equal(a.proposal(1).status, 'unfilled');
+    assert.equal(a.proposal(1).result.baseMinted, 0n);
 
     // Small batches on both sides, so the sync takes several rounds of each kind.
     const netA = await start(a, { headersPerMessage: 10 });
@@ -146,7 +147,8 @@ test('two nodes that mined apart end up on the branch with more work, with the s
     send(a, 'alice', { type: 'propose', raise: 100n, mint: 100n, burn: 100n, payments: [], steps: [], backing: 20n });
     send(a, 'alice', { type: 'transfer', to: id('erin'), amount: 70n });
     for (let i = 0; i < 4; i++) mine(a, 'alice'); // heights 12 to 15
-    assert.equal(a.proposal(1).status, 'rejected');
+    assert.equal(a.proposal(1).status, 'unfilled');
+    assert.equal(a.proposal(1).result.baseMinted, 0n);
     send(b, 'bob', { type: 'propose', raise: 60n, mint: 30n, burn: 60n, payments: [], steps: [], backing: 30n });
     for (let i = 0; i < 6; i++) mine(b, 'carol'); // heights 12 to 17
     const reorgs = [];

@@ -34,6 +34,8 @@ Mine
       --host HOST --port N      Stratum server (default: local node)
       --version-rolling         roll header version bits like ASICBoost hardware
 
+  Miners earn hashes. To buy stash, bid in a proposal's pass or fail auction.
+
 Wallet
   wallet new                    create a wallet file
   address                       show your address
@@ -56,7 +58,8 @@ Wallet
 
   Every account pays rent in hashes each block. One that cannot pay is deleted, unless it
   holds stash: then it stays and owes the rent, which the first hashes it receives pay.
-  At the next proposal, just enough of its stash is sold in the auctions to cover it.
+  When the buyback covers the scheduled sale, enough of its stash to cover the
+  debt is offered in the pass auction, where it sells if the proposal passes.
 
 Governance: the competition, open while no proposal is under consideration
   propose --raise N --price P   P is EH per stash (or give --mint STASH instead of --price)
@@ -71,8 +74,7 @@ Governance: the competition, open while no proposal is under consideration
                                   window     how long a leading outcome must hold to lock in
                                   miners     the miners' part of every transaction fee,
                                              against the buyback's part
-                                  stash      stash a block credits its miner; it starts
-                                             equal to the reward in hashes
+                                  stash      scheduled stash per second of chain time
                                   blocktime  seconds between blocks
                                   blocksize  the most bytes a block may have
       --backing N               what you back it with. If it is taken under
@@ -80,6 +82,11 @@ Governance: the competition, open while no proposal is under consideration
   back ID --hashes N            put more hashes behind a competing proposal
 
 Governance: the proposal under consideration
+  Both auctions offer the same scheduled stash, fixed when trading opens. Only the
+  winning auction mints it. The hashes paid for it are burned. If neither fills,
+  all of it carries over to the next proposal. The pass auction also sells
+  the extra stash set by --mint or --price to fund the proposal's raise.
+
   bid ID pass|fail              commit to buy in one of its two auctions
       --stash N | --hashes N    how much stash to buy, or how many hashes to commit
   offer ID pass|fail            offer stash for sale in one of the two auctions
@@ -258,7 +265,7 @@ const PARAMETER = {
   lead: 'lead period',
   window: 'stability window',
   miners: "miners' part of fees",
-  stash: "miners' stash per block",
+  stash: 'scheduled stash per second',
   blocktime: 'block time',
   blocksize: 'block size',
 };
@@ -423,7 +430,7 @@ function main(params) {
   const commands = {
     async node() {
       const { startNode } = await import('./node.js');
-      const { leadSeconds, windowSeconds } = await import('./consensus.js');
+      const { leadSeconds, windowSeconds, stashPerSecond } = await import('./consensus.js');
       const dataDir = path.resolve(opt('data', 'data'));
       const stamp = () => new Date().toISOString().slice(11, 19);
       const startDifficulty = opt('start-difficulty') === undefined ? undefined : Number(opt('start-difficulty'));
@@ -451,7 +458,8 @@ function main(params) {
       say(`  API        http://${node.api.host}:${node.api.port}`);
       say(`  Stratum    stratum+tcp://${node.stratum.host}:${node.stratum.port}   username = your ${params.hrp}1... address`);
       say(`  nodes      listening on ${node.p2p.host}:${node.p2p.port}${opts('peer').length ? `, connecting to ${opts('peer').join(', ')}` : ''}`);
-      say(`  reward     ${fmt(chain.next.reward)} EH and ${fmt(chain.stashReward())} stash to the miner of the next block`);
+      say(`  reward     ${fmt(chain.next.reward)} EH to the miner of the next block`);
+      say(`  schedule   ${fmt(stashPerSecond(chain.state, params))} stash per second of chain time`);
       say(`  governance one proposal at a time: ${span(leadSeconds(chain.state, params))} in the lead, then at least ${span(windowSeconds(chain.state, params))} of trading`);
       say(`  rent       ${chain.rent() > 0n ? `${fmt(chain.rent())} EH per account per block; the buyback holds ${fmt(chain.state.buyback)} EH` : 'off'}`);
       say('Waiting for miners. Stop with Ctrl+C.');
@@ -461,6 +469,7 @@ function main(params) {
         const active = chain.state.active;
         if (b.deleted) notes.push(`${b.deleted} account(s) could not pay the rent and were deleted`);
         if (active && active.takenUp === b.height) {
+          notes.push(`${fmt(active.baseMint)} scheduled stash on sale in both auctions`);
           notes.push(`proposal ${active.id} taken under consideration with a buyback of ${fmt(active.buyback)} EH${active.collected > 0n ? ` (${fmt(active.collected)} EH of it collected before, the rest its backing)` : ''}`);
           // Nobody can place an order before the proposal is taken up, so every order in its books right now is a forced sale.
           if (active.locks.size) notes.push(`${fmt(active.totals.offerMint)} stash of ${active.locks.size} account(s) that owe rent offered in the pass auction to cover it, sold if the proposal passes`);
@@ -550,7 +559,7 @@ function main(params) {
       if (a.exists && a.rentCoversBlocks !== null) {
         if (BigInt(a.rentOwed) > 0n) {
           say(`rent     ${fmt(a.rentPerBlock)} EH per block: out of hashes, so it adds up. The account owes ${fmt(a.rentOwed)} EH, and the first hashes it receives pay that`);
-          say('         if it still owes when the next proposal is taken up, enough of its stash to cover it is offered in the pass auction, and sold if that proposal passes');
+          say('         if it still owes when a proposal opens and the buyback covers the scheduled sale, enough of its stash to cover it is offered in the pass auction, and sold if that proposal passes');
         } else {
           const after = BigInt(a.stash) > 0n ? 'the account stays for its stash and owes its rent' : 'the account is deleted';
           const blocks = BigInt(a.rentCoversBlocks) === 1n ? 'block' : 'blocks';
@@ -642,7 +651,7 @@ function main(params) {
       const backing = parseAmount(opt('backing'));
       const memo = memoOption();
       const id = await submit({ type: 'propose', raise, mint, burn, payments, steps, backing, memo }, status);
-      say(`proposal entered: raise ${fmt(raise)} EH by minting ${fmt(mint)} stash, backed with ${fmt(backing)} EH${memo ? `, with memo ${shownMemo(memo)}` : ''}`);
+      say(`proposal entered: raise ${fmt(raise)} EH by minting ${fmt(mint)} extra stash if it passes, backed with ${fmt(backing)} EH${memo ? `, with memo ${shownMemo(memo)}` : ''}`);
       if (steps.length) say(`if it passes it will also: ${steps.map(stepText).join(', ')}`);
       say(`transaction ${id}. It gets its number in the next block: node src/cli.js proposals`);
     },
@@ -723,10 +732,12 @@ function main(params) {
       const g = s.governance;
       say(`height      ${s.height}`);
       say(`tip         ${s.tip}`);
-      say(`next block  difficulty ${s.nextBlock.difficulty}, reward ${fmt(s.nextBlock.reward)} EH and ${fmt(s.nextBlock.stash)} stash`);
+      say(`next block  difficulty ${s.nextBlock.difficulty}, reward ${fmt(s.nextBlock.reward)} EH`);
       say(`blocks      one every ${s.nextBlock.blockTime} seconds is the aim; each may have up to ${num(s.nextBlock.maxBytes)} bytes`);
       say(`hashes      ${fmt(s.hashes.circulating)} EH circulating (${fmt(s.hashes.minted)} EH mined, ${fmt(s.hashes.burned)} EH burned)`);
       say(`stash       ${fmt(s.stash.supply)} stash in existence`);
+      say(`schedule    ${fmt(s.stashPerSecond)} stash per second of chain time`);
+      say(`pending     ${fmt(s.pendingStash)} stash for the next proposal taken up`);
       say(`governance  ${g.underConsideration === null ? 'nothing under consideration' : `proposal ${g.underConsideration} under consideration`}, ${g.competing} competing`);
       if (g.leader) say(`            proposal ${g.leader.proposal} leads with ${fmt(g.leader.backing)} EH since block ${g.leader.since}, for ${span(g.leader.ledFor)}`);
       say(`            lead period ${span(g.leadSeconds)}, stability window ${span(g.windowSeconds)} (${g.leadPeriod} and ${g.stabilityWindow} block times)`);
@@ -787,7 +798,7 @@ function main(params) {
     for (const step of p.instruction.steps) pays.push(stepText(step));
     const label = { competing: 'competing', dropped: 'dropped (backing returned)', open: 'under consideration', unfilled: 'closed, neither market filled', ...OUTCOME }[p.status] ?? p.status;
     say(`proposal ${p.id}: ${label}`);
-    say(`  raise ${fmt(p.raise)} EH at ${perStash(p)} (mints ${fmt(p.mint)} stash)`);
+    say(`  raise ${fmt(p.raise)} EH at ${perStash(p)} (${fmt(p.mint)} extra stash if it passes)`);
     say(`  instruction: ${pays.join('; ')}`);
     if (p.memo) say(`  memo ${shownMemo(p.memo, p.memoBytes)}`);
     if (p.status === 'competing' || p.status === 'dropped') {
@@ -795,14 +806,18 @@ function main(params) {
       return;
     }
     const collected = BigInt(p.collected) > 0n ? ` (${fmt(p.collected)} EH of it collected before this proposal)` : '';
+    say(`  scheduled     ${fmt(p.baseMint)} stash in both auctions, proceeds burned`);
     say(`  buyback ${fmt(p.buyback)} EH${collected}: bids for ${fmt(p.buybackBidsFor)} stash in both auctions; what it buys is burned, and so is what it does not spend`);
-    say(`  pass auction  ${fmt(p.mintAuction.bids)} stash bid for ${fmt(p.mintAuction.forSale)} stash on sale (${fmt(p.mintAuction.offeredByHolders)} stash from holders): ${p.mintAuction.filled ? 'filled' : 'not filled'}`);
-    say(`  fail auction  ${fmt(p.nonmintAuction.bids)} stash bid for ${fmt(p.nonmintAuction.offeredByHolders)} stash offered: ${p.nonmintAuction.filled ? 'filled' : 'not filled'}`);
+    for (const [name, book] of [['pass', p.mintAuction], ['fail', p.nonmintAuction]]) {
+      say(`  ${name} auction  ${fmt(book.bids)} stash bid for ${fmt(book.forSale)} stash on sale (${fmt(book.freshStash)} new, ${fmt(book.offeredByHolders)} from holders): ${book.filled ? 'filled' : 'not filled'}`);
+    }
     if (p.status === 'open') {
-      if (p.leader === 'none') say(`  neither market is filled since block ${p.leaderSince}, for ${span(p.heldFor)}; closes with nothing happening after ${span(p.locksInAfter)} more unless that changes`);
+      if (p.leader === 'none') say(`  neither market is filled since block ${p.leaderSince}, for ${span(p.heldFor)}. Closes without trading after ${span(p.locksInAfter)} more unless that changes.`);
       else say(`  ${marketName(p.leader)} is leading since block ${p.leaderSince}, for ${span(p.heldFor)}; locks in after ${span(p.locksInAfter)} more unless it flips`);
     } else {
       say(`  resolved at block ${p.resolved}: ${fmt(p.result.stashSold)} stash sold, ${fmt(p.result.stashMinted)} stash minted, ${fmt(p.result.stashBurned)} stash bought by the buyback and burned`);
+      if (p.status === 'unfilled') say('  No stash minted. All scheduled stash carried over to the next proposal.');
+      else say(`  of the stash minted, ${fmt(p.result.baseMinted)} was scheduled and its proceeds of ${fmt(p.result.baseBurned)} EH were burned`);
       for (const step of p.result.steps) say(`  ${stepText(step)}: ${step.applied ? 'done' : 'not possible, nothing changed'}`);
     }
   }

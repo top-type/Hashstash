@@ -167,6 +167,7 @@ test('the state root depends on every balance, nonce and total, and not on the o
     changed((s) => (s.minted += 1n)),
     changed((s) => (s.burned += 1n)),
     changed((s) => (s.stashSupply += 1n)),
+    changed((s) => (s.pendingStash += 1n)),
     changed((s) => (s.height += 1)),
     changed((s) => (s.nextProposalId += 1)),
     changed((s) => (s.rentTotal += 1n)), // every balance is one lower, though no account leaf changed
@@ -213,7 +214,7 @@ test('an account proof verifies the true balances, and absence for an account th
 });
 
 test('proposals, backing, orders and the leading outcome are all part of the state root', () => {
-  const params = scaled({ leadPeriod: 2, stabilityWindow: 3, rentDivisor: 0, minFee: 0n });
+  const params = scaled({ leadPeriod: 2, stabilityWindow: 3, rentDivisor: 0, minFee: 0n, stashPerSecond: 12n });
   const chainId = sha256(Buffer.from('tree-test'));
   const target = bitsToTarget(0x1f00ffff);
   const key = (name) => keyFromSeed(seedFromPassphrase(`seed:${name}`));
@@ -233,21 +234,27 @@ test('proposals, backing, orders and the leading outcome are all part of the sta
     assert.ok(!seen.has(root), `the root must change when ${what}`);
     seen.add(root);
   };
-  step('a block is mined'); // alice has its hashes and as much stash
+  step('a block is mined'); // Alice has hashes and no stash
   step('hashes move', [['alice', { type: 'transfer', to: id('bob'), amount: 5000n }]]);
   step('a proposal enters the competition', [['alice', { type: 'propose', raise: 1000n, mint: 500n, burn: 1000n, payments: [], backing: 300n }]]);
   const proposalKey = state.candidates.get(1).key;
   step('someone backs it', [['bob', { type: 'back', proposal: 1, key: proposalKey, amount: 200n }]], 'carol');
   step('it is taken under consideration', [], 'carol'); // it has led for two blocks
   assert.equal(state.active.id, 1);
+  assert.equal(state.active.baseMint, 300n);
+  const altered = state.clone();
+  altered.active = { ...altered.active, baseMint: 301n };
+  assert.notDeepEqual(referenceRoot(altered), state.root());
   step('a bid arrives', [['bob', { type: 'bid', proposal: 1, key: proposalKey, auction: 'mint', stash: 10n }]], 'carol');
-  assert.equal(state.active.leader, 'nonmint'); // the fee's bid for 250 stash, with nothing offered
-  step('an offer changes what is leading', [['alice', { type: 'offer', proposal: 1, key: proposalKey, auction: 'nonmint', stash: 400n }]], 'carol');
-  assert.equal(state.active.leader, 'none'); // 400 offered against 250 bid, and mint has 260 bid for 500
-  step('nothing but the block reward changes', [], 'carol'); // block 8
-  step('another block passes', [], 'carol'); // block 9
+  assert.equal(state.active.leader, 'none'); // The buyback bids for 250 of the scheduled 300
+  step('a bid changes what is leading', [['alice', { type: 'bid', proposal: 1, key: proposalKey, auction: 'nonmint', stash: 100n }]], 'carol');
+  assert.equal(state.active.leader, 'nonmint');
+  step('the clock advances', [], 'carol');
+  step('another block passes', [], 'carol');
   assert.equal(state.active.id, 1);
-  step('the proposal closes with nothing happening', [], 'carol'); // block 10 = 7 + stability window of 3
+  step('the proposal is rejected and the scheduled sale settles', [], 'carol');
+  assert.equal(state.stashSupply, state.account(id('alice')).stash);
+  assert.ok(state.stashSupply > 0n);
   assert.equal(state.active, null);
 });
 
@@ -259,6 +266,7 @@ test('the ledger totals read back exactly, so a proof can turn an account\'s lev
     minted: 10n ** 30n,
     burned: 12345n,
     stashSupply: 7n ** 20n,
+    pendingStash: 1n << 140n,
     nextProposalId: 9,
     lead: { id: 4, since: 70, at: 4120 },
     rentTotal: (1n << 90n) + 5n,
@@ -282,6 +290,7 @@ test('the ledger totals read back exactly, so a proof can turn an account\'s lev
     minted: 10n ** 30n,
     burned: 12345n,
     stashSupply: 7n ** 20n,
+    pendingStash: 1n << 140n,
     nextProposalId: 9,
     lead: { id: 4, since: 70, at: 4120 },
     rentTotal: (1n << 90n) + 5n,

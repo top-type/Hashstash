@@ -100,14 +100,15 @@ test('a block on another branch is checked and kept, and the branch with more wo
 test('a reorganisation replaces everything the dropped blocks decided, proposal history included', () => {
   const a = newChain();
   const b = newChain();
-  // Eleven blocks first. Both hold stash from their blocks, and from here on the median date
+  // Eleven blocks first. From here on the median date
   // of the last eleven blocks, which the periods are counted by, moves on with every block.
   for (let i = 0; i < 11; i++) b.receive(mine(a, i < 2 ? 'alice' : 'bob'));
 
-  // On a, alice's proposal is taken up and decided: its fee keeps non-mint filled, nobody offers, so it is rejected.
+  // On a the buyback cannot cover the scheduled issuance in either auction.
   send(a, 'alice', { type: 'propose', raise: 100n, mint: 100n, burn: 100n, payments: [], steps: [], backing: 20n });
   for (let i = 0; i < 4; i++) mine(a, 'alice'); // 12: it leads. 13: taken up. 15: decided.
-  assert.equal(a.proposal(1).status, 'rejected');
+  assert.equal(a.proposal(1).status, 'unfilled');
+  assert.equal(a.state.pendingStash, BigInt(a.state.clock));
   assert.equal(a.proposal(1).proposer, id('alice'));
 
   // On b, a different proposal runs, on a branch that ends up longer.

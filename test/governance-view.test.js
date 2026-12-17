@@ -8,13 +8,18 @@ import { orderLock } from '../web/lib/review.js';
 // Drive the page's market controls with local inputs. Keep the actual pricing and
 // lock calculations, substituting only elements and helpers that need a browser.
 const source = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-const marketCode = source.slice(source.indexOf('const STATUS_TEXT ='), source.indexOf('function governanceView('));
+const marketCode = [
+  source.slice(source.indexOf('const RENT_SALE ='), source.indexOf('function rentInFull(')),
+  source.slice(source.indexOf('const STATUS_TEXT ='), source.indexOf('function governanceView(')),
+  /^function proposalView\([\s\S]*?^}/m.exec(source)[0],
+].join('\n');
 const unit = 10n ** 18n;
 const proposal = {
   id: 3, key: 'ab'.repeat(32), price: '2', raise: String(100n * unit), mint: String(50n * unit),
+  baseMint: '0',
   buyback: '0', buybackBidsFor: '0', instruction: { pay: [], burn: '0', steps: [] }, created: 12, proposer: 'alice',
   mintAuction: { forSale: String(50n * unit), freshStash: String(50n * unit), offeredByHolders: '0', bids: String(30n * unit), filled: false },
-  nonmintAuction: { offeredByHolders: '0', bids: '0', filled: true },
+  nonmintAuction: { forSale: '0', freshStash: '0', offeredByHolders: '0', bids: '0', filled: true },
   leader: 'nonmint', locksInAfter: 90,
 };
 const locked = {
@@ -23,21 +28,21 @@ const locked = {
 };
 const account = { address: 'holder', hashes: String(20n * unit), stash: String(5n * unit), locked: [], rentOwed: '0' };
 
-function view() {
+function view(detail) {
   const h = (tag, props, ...children) => ({
     tag, ...props, children, value: tag === 'select' ? 'mint' : '',
     addEventListener(name, handler) { this[name] = handler; },
   });
   const status = { minimums: { feePerByte: '1' }, governance: { windowSeconds: 180 } };
   const env = {
-    app: { status }, exa, exaShort, txSize, parseAmount, orderLock,
+    app: { status }, exa, exaShort, txSize, parseAmount, orderLock, api: async () => detail, banner() {},
     h, fill(el, ...children) { el.children = children; },
     hashes: exa, stash: exa, amount: exa, addressLink: String, proposalLink: String, perStash: (p) => p.price,
     facts: (pairs) => pairs, ago: String, sentence: String, help() {}, priceText: (p) => p.price, glyph() {},
     blockLink: String, full: String, me: () => null, needWallet() {}, label: String,
     actionForm: ({ fields, label }) => [fields, label], field: (_, input) => input, amountInput: () => h('input'),
   };
-  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline };')(...Object.values(env));
+  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView };')(...Object.values(env));
   return { ...controls, status };
 }
 
@@ -53,10 +58,45 @@ test('market summaries distinguish a default Fail win, an unfilled outcome and a
   assert.match(text(first), /20 more stash/);
   assert.match(text(first), /sell 1 stash for 2 EH/);
   assert.match(text(first), /maximum cost of 6 EH/);
-  const neither = { ...proposal, leader: 'none', nonmintAuction: { ...proposal.nonmintAuction, filled: false, offeredByHolders: String(unit) } };
-  assert.match(text(openProposal(neither, status)), /all orders are refunded/);
+  const neither = { ...proposal, leader: 'none', nonmintAuction: { ...proposal.nonmintAuction, filled: false, offeredByHolders: String(unit), forSale: String(unit) } };
+  assert.match(text(openProposal(neither, status)), /locked funds back.*Fees still apply/);
+  const owing = { ...account, rentOwed: String(unit), locked: [locked] };
+  assert.match(text(openProposal(neither, status, owing)), /only offers stash for unpaid rent if the buyback covers the scheduled supply.*only if Pass wins/);
   const passing = { ...neither, leader: 'mint', mintAuction: { ...proposal.mintAuction, bids: String(100n * unit), filled: true } };
   assert.match(text(openProposal(passing, status)), /Pass leads.*about 50%/);
+});
+
+test('scheduled supply needs bids in both markets even if no one has stash to sell yet', () => {
+  const { openProposal, status, projectedOrder } = view();
+  const opening = (quantity) => ({
+    freshStash: String(quantity * unit), forSale: String(quantity * unit), offeredByHolders: '0',
+    bids: String(3n * unit), filled: false,
+  });
+  const p = {
+    ...proposal, leader: 'none', baseMint: String(10n * unit),
+    mintAuction: opening(60n), nonmintAuction: opening(10n),
+    buybackBidsFor: String(3n * unit), buyback: String(6n * unit),
+  };
+  const screen = text(openProposal(p, status));
+  assert.doesNotMatch(screen, /No offers|Fail leads/);
+  assert.match(screen, /Neither market fills.*no stash is minted/);
+  assert.match(screen, /5% covered.*For sale 60.*10 scheduled.*50 extra.*0 from holders.*57 more stash/);
+  assert.match(screen, /30% covered.*For sale 10.*10 scheduled.*0 from holders.*3 from the buyback.*7 more stash/);
+  assert.equal(projectedOrder(p, { type: 'bid', auction: 'nonmint', stash: 7n * unit - 1n }).leader, 'none');
+  assert.equal(projectedOrder(p, { type: 'bid', auction: 'nonmint', stash: 7n * unit }).leader, 'nonmint');
+  assert.equal(projectedOrder(p, { type: 'bid', auction: 'mint', stash: 57n * unit }).leader, 'mint');
+});
+
+test('the schedule displays several days of accrual intact after a rate cut', () => {
+  const { stashSchedule } = view();
+  const rate = unit / 10000n;
+  const pendingStash = String(3n * 86400n * rate);
+  for (const current of [rate, rate / 2n]) {
+    const next = text(stashSchedule({ pendingStash, stashPerSecond: String(current) }));
+    assert.match(next, /25\.92 pending for the next opening.*governance clock.*Rate changes affect only future accrual/);
+    assert.ok(next.includes(exa(current)));
+    assert.match(next, /entire pending amount.*winning market mints the scheduled stash/);
+  }
 });
 
 test('an order preview updates as the market and pending collateral change without clearing the form', () => {
@@ -102,22 +142,24 @@ test('a public preview has market effects and fees without signing or account-sp
 
 test('preview matches the ledger at fill boundaries, including ties and buyback bids', () => {
   const { projectedOrder } = view();
-  for (const auction of ['mint', 'nonmint']) {
-    for (const type of ['bid', 'offer']) {
-      for (const bidMint of [0n, 45n * unit - 1n, 45n * unit, 45n * unit + 1n]) {
-        for (const offerNonmint of [0n, 5n * unit - 1n, 5n * unit, 5n * unit + 1n]) {
+  for (const baseMint of [0n, 4n * unit, 5n * unit, 6n * unit]) {
+    const passGap = 45n * unit + baseMint;
+    const spare = 5n * unit - baseMint;
+    for (const bidMint of [0n, passGap - 1n, passGap, passGap + 1n]) {
+      for (const offerNonmint of [0n, spare - 1n, spare, spare + 1n].filter((x) => x >= 0n)) {
+        for (const [type, auction] of [['bid', 'mint'], ['bid', 'nonmint'], ['offer', 'mint'], ['offer', 'nonmint']]) {
           const totals = { bidMint, offerMint: 0n, bidNonmint: 0n, offerNonmint };
-          const ledger = { totals, mint: 50n * unit, buybackStash: 5n * unit };
+          const ledger = { totals, baseMint, mint: 50n * unit, buybackStash: 5n * unit };
           const live = standing(ledger);
           const p = {
-            ...proposal, buybackBidsFor: String(ledger.buybackStash), buyback: String(10n * unit), leader: live.leader,
-            mintAuction: { ...proposal.mintAuction, bids: String(bidMint + ledger.buybackStash), filled: live.mintFilled },
-            nonmintAuction: { offeredByHolders: String(offerNonmint), bids: String(ledger.buybackStash), filled: live.nonmintFilled },
+            ...proposal, baseMint: String(baseMint), buybackBidsFor: String(ledger.buybackStash), buyback: String(10n * unit), leader: live.leader,
+            mintAuction: { forSale: String(baseMint + ledger.mint), bids: String(bidMint + ledger.buybackStash), filled: live.mintFilled },
+            nonmintAuction: { forSale: String(baseMint + offerNonmint), bids: String(ledger.buybackStash), filled: live.nonmintFilled },
           };
           const result = projectedOrder(p, { type, auction, stash: 1n });
           totals[type + (auction === 'mint' ? 'Mint' : 'Nonmint')] += 1n;
           assert.equal(result.leader, standing(ledger).leader);
-          assert.equal(result.after.supply, auction === 'mint' ? ledger.mint + totals.offerMint : totals.offerNonmint);
+          assert.equal(result.after.supply, baseMint + (auction === 'mint' ? ledger.mint + totals.offerMint : totals.offerNonmint));
           assert.equal(result.after.bids, ledger.buybackStash + (auction === 'mint' ? totals.bidMint : totals.bidNonmint));
         }
       }
@@ -166,7 +208,7 @@ test('past decisions are expandable, newest first and keyed by the proposal tran
   const { decisionTimeline } = view();
   const minted = {
     ...proposal, status: 'minted', resolved: 14,
-    result: { stashSold: proposal.mint, stashMinted: proposal.mint, paidByInstruction: proposal.raise, burnedByInstruction: '0', stashBurned: '0', buybackBurned: '0' },
+    result: { stashSold: proposal.mint, stashMinted: proposal.mint, baseMinted: '0', baseBurned: '0', paidByInstruction: proposal.raise, burnedByInstruction: '0', stashBurned: '0', buybackBurned: '0' },
   };
   const dropped = { ...proposal, id: 4, key: 'd', status: 'dropped', resolved: 19, backing: String(10n * unit) };
   const rows = flatten(decisionTimeline([minted, dropped], new Set([minted.key]))).filter((e) => e?.tag === 'details');
@@ -175,4 +217,42 @@ test('past decisions are expandable, newest first and keyed by the proposal tran
   assert.equal(rows[0].open, false);
   assert.equal(rows[1].open, true);
   assert.match(text(rows[1]), /Proposal 3 Passed.*Block 14.*Settlement 50.*Raise 100/);
+});
+
+test('settlement separates scheduled issuance, burnt proceeds and any Pass-only mint', () => {
+  const { decisionTimeline } = view();
+  const settled = (status, scheduled, extra) => text(decisionTimeline([{
+    ...proposal, status, resolved: 15, baseMint: String(5n * unit),
+    result: {
+      stashSold: String((scheduled + extra) * unit), stashMinted: String((scheduled + extra) * unit),
+      baseMinted: String(scheduled * unit), baseBurned: String(scheduled * 2n * unit),
+      paidByInstruction: String(extra * 2n * unit), burnedByInstruction: '0', stashBurned: '0', buybackBurned: '0',
+    },
+  }], new Set()));
+  const pass = settled('minted', 5n, 50n);
+  const fail = settled('rejected', 5n, 0n);
+  const none = settled('unfilled', 0n, 0n);
+  assert.match(pass, /55 newly minted.*Scheduled 5 minted.*10 in proceeds burned.*Extra minted 50/);
+  assert.match(fail, /5 newly minted.*Scheduled 5 minted.*10 in proceeds burned/);
+  assert.doesNotMatch(fail, /Extra minted/);
+  assert.match(none, /No stash was minted.*5 returned in full to the pending amount/);
+});
+
+test('proposal details include scheduled sales in the burn total and show final demand on each side', async () => {
+  const amt = (n) => String(BigInt(n) * unit);
+  const p = {
+    ...proposal, status: 'minted', resolved: 18, baseMint: amt(5), buyback: amt(4), buybackBidsFor: amt(2),
+    instruction: { pay: [{ to: 'alice', amount: amt(96) }], burn: amt(4), steps: [] },
+    bids: { mint: [{ address: 'bob', stash: amt(108) }], nonmint: [] }, offers: { mint: [], nonmint: [] },
+    mintAuction: { bids: amt(110), forSale: amt(55) }, nonmintAuction: { bids: amt(2), forSale: amt(5) },
+    result: {
+      stashSold: amt(55), stashMinted: amt(55), baseMinted: amt(5), baseBurned: amt(10),
+      paidByInstruction: amt(96), burnedByInstruction: amt(4), stashBurned: amt(1),
+      buybackSpent: amt(2), buybackBurned: amt(2), dustBurned: '0',
+    },
+  };
+  let box;
+  const page = view(p).proposalView({ append(el) { box = el; } }, p.id);
+  await page.refresh(() => true);
+  assert.match(text(box), /Burned in all 1 and 16.*Pass At close 110 bid for 55 offered.*bob 216.*Fail At close 2 bid for 5 offered/);
 });

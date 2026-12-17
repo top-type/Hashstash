@@ -763,6 +763,9 @@ test('a running node takes what a page signs, fetched and posted the way a page 
     assert.equal(status.chainId, displayHash(node.chain.chainId));
     const account = await get(`/account/${address}`);
     assert.deepEqual([account.exists, account.hashes, account.born, account.nextNonce], [true, '65537', 1, 0]);
+    assert.deepEqual([account.stash, status.stash.supply, status.nextBlock.stash], ['0', '0', '0']);
+    assert.equal(status.stashPerSecond, String(params.stashPerSecond));
+    assert.equal(status.pendingStash, String(BigInt(status.governance.clock) * params.stashPerSecond));
     assert.equal(status.minimums.feePerByte, '2');
     // What a page pays, and the CLI unless told otherwise: the least there is, so much for each byte.
     const feeFor = (fields) => BigInt(status.minimums.feePerByte) * BigInt(web.txSize(fields));
@@ -844,6 +847,20 @@ test('the site obtains the whole signed proposal and the node accepts the result
     for (let i = 0; !node.chain.state.active && i < 10; i++) mine();
     const [p] = await api('proposals?status=open');
     assert.equal(p.id, 2);
+    const scheduled = BigInt(p.baseMint);
+    assert.ok(scheduled > 0n);
+    const opened = await api('status');
+    assert.equal(opened.pendingStash, '0');
+    assert.equal(scheduled, BigInt(opened.governance.clock) * params.stashPerSecond);
+    assert.equal(p.mint, String(proposal.mint));
+    for (const [market, extra] of [[p.mintAuction, proposal.mint], [p.nonmintAuction, 0n]]) {
+      assert.equal(market.freshStash, String(scheduled + extra));
+      assert.equal(market.offeredByHolders, '0');
+      assert.equal(market.forSale, market.freshStash);
+      assert.equal(market.bids, p.buybackBidsFor);
+      assert.equal(market.filled, false);
+    }
+    assert.equal(p.leader, 'none');
     assert.equal(p.priceApproximate, true);
     assert.equal(p.memo.length, 512);
     assert.equal((await fetch(base + 'proposal/1/transaction')).status, 404);
@@ -874,6 +891,11 @@ test('the site obtains the whole signed proposal and the node accepts the result
     assert.equal(res.status, 200);
     mine();
     assert.equal((await api(`account/${address}`)).locked[0].hashes, '12');
+    mine(); // Two early blocks can have the same median time. Let the chain clock advance.
+    assert.equal((await api('proposal/2')).baseMint, p.baseMint);
+    const later = await api('status');
+    assert.ok(later.governance.clock > opened.governance.clock);
+    assert.equal(BigInt(later.pendingStash) + scheduled, BigInt(later.governance.clock) * params.stashPerSecond);
     await assert.rejects(send({ ...fields, key: '00'.repeat(32) }), /proposal key/);
   } finally {
     await node.close();

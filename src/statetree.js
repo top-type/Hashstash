@@ -202,6 +202,7 @@ export function encodeTotals(state) {
     big(state.minted),
     big(state.burned),
     big(state.stashSupply),
+    big(state.pendingStash),
     u32(state.nextProposalId),
     u32(state.lead ? state.lead.id : 0),
     u64(state.lead ? state.lead.since : 0),
@@ -235,6 +236,7 @@ export function decodeTotals(bytes) {
     minted: amount(),
     burned: amount(),
     stashSupply: amount(),
+    pendingStash: amount(),
     nextProposalId: number(4),
   };
   const leadId = number(4);
@@ -344,6 +346,7 @@ export function leafOf(state, name) {
               big(p.buyback),
               big(p.collected),
               big(p.buybackStash),
+              big(p.baseMint),
               Buffer.from([LEADER_CODE[p.leader]]),
               u64(p.leaderSince),
               u64(p.leaderAt),

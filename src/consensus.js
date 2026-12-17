@@ -2,9 +2,9 @@
 //
 // Two assets:
 //   hashes  the reference currency. Minted only by mining, one per expected hash.
-//   stash   the store of value. A block credits its miner stash on top of the reward:
-//           as much stash as hashes to begin with, less once proposals have halved it.
-//           Apart from that only a winning proposal mints it. Stash cannot be
+//   stash   the store of value. A fixed number of units accrues per second of the
+//           governance clock. Either auction can issue this stash. Only a pass can
+//           also issue the extra stash that funds a proposal. Stash cannot be
 //           transferred: it changes hands only in a proposal's two auctions.
 //
 // Rent. State costs every node something for as long as it exists, so every account pays
@@ -24,9 +24,9 @@
 //     goes on being charged like every other account, and rentTotal - level is what it
 //     owes. Hashes it receives, from anyone and for any reason, pay that first; only
 //     what is left over is its balance.
-//   * Forced liquidation. When a proposal is taken under consideration, every account
-//     that owes rent has stash offered for it in the mint auction: just enough, at that
-//     proposal's price, to cover what it owes at that moment, or all it has. From there
+//   * Forced liquidation. If the buyback covers the scheduled stash at opening,
+//     each account that owes rent offers stash in Pass. It offers enough at the
+//     proposal's price to cover what it owes, or all it has. From there
 //     they are offers like any others there, and what they sell for is paid to the
 //     account, where it pays the rent first. Stash on offer still counts as stash the
 //     account holds. One that has sold all its stash and still cannot pay holds nothing,
@@ -53,12 +53,12 @@
 //
 //   2. Consideration ("simple mint-futarchy"). The proposal has a price, a raise
 //      amount and an instruction. Here the price is stated exactly as raise / mint,
-//      where `mint` is the amount of fresh stash (raise / price). Two conditional
-//      pro-rata auctions open at that price:
-//        mint      sell side = the fresh stash + any stash holders offer in; buyers
-//                  cover both. If it wins, the stash is minted, holders who offered
-//                  are paid, and the instruction executes against the raised hashes.
-//        nonmint   sell side = stash offered by holders only. No issuance, no instruction.
+//      where mint is the additional stash that would fund the proposal. When trading
+//      opens, both auctions offer the same scheduled amount (baseMint) at that price.
+//      Only the auction that settles issues it, and the hashes it raises are burned.
+//        mint      scheduled stash + proposal stash + offers from holders. Execute
+//                  the instruction against the proposal's raise.
+//        nonmint   scheduled stash + offers from holders. No instruction.
 //      If non-mint fills, it wins (status quo bias). Otherwise, if only mint fills, it
 //      wins. If neither fills, nothing happens. A winner locks in only after the
 //      leading outcome has held for a stability window; a flip restarts the clock.
@@ -73,7 +73,7 @@
 // The instruction. It pays the raised hashes to addresses and/or burns them. It can also
 // carry steps, "halve X" or "raise X by half", for the rent rate, the minimum fee, the
 // minimum backing, the lead period, the stability window, the miners' part of
-// transaction fees, the stash a block credits its miner, the block time and the block
+// transaction fees, the rate of scheduled stash issuance, the block time and the block
 // size. Steps apply when the proposal's mint locks in. Nothing goes below 1: one hash or
 // one stash for an amount, one block for a period, one second for the block time.
 //
@@ -85,8 +85,8 @@
 //     block enough to stop replays.)
 //   * Bids are stated in stash wanted. A bid locks ceil(stash * raise / mint) hashes.
 //   * An auction fills when its bids cover its whole sell side: one with nothing for sale
-//     is filled with no bids at all. The buyback counts as a bid, so the non-mint auction
-//     is filled unless holders offer more than the buyback and the other bidders will take.
+//     is filled with no bids at all. The buyback counts as a bid. Even without
+//     existing holders, scheduled supply gives either market something to sell.
 //   * Backing and orders cannot be withdrawn or cancelled.
 //   * The same hashes (or stash) back a participant's orders in both auctions, because
 //     only one auction can ever settle.
@@ -112,15 +112,9 @@
 //   * A step that cannot be applied (it would take a value out of its range, or the
 //     parameter is switched off on this network) changes nothing; the rest of the
 //     proposal stands.
-//   * A forced sale is offered in the mint auction only. An account that owes rent did
-//     not choose the price, so its stash is sold only where a price is tested from
-//     below: a mint wins only if holders offered stash at that price in the non-mint
-//     auction of their own will, and more than the buyback and the bidders took. In the
-//     non-mint auction any price low enough finds buyers, the buyback first. Offered
-//     there, a proposal priced at next to nothing would take all the stash of every
-//     account that owes rent, for the cost of its backing. So when the status quo wins,
-//     nothing forced is sold: the stash comes back, the rent stays owed, and the next
-//     proposal tries again.
+//   * Rent sales enter Pass only when the opening buyback already covers all the
+//     scheduled supply in Fail. Then a pass still requires unsold voluntary offers
+//     at that price. Otherwise, unsold scheduled stash alone could force a sale.
 //   * A forced sale's size is fixed when the proposal is taken up, from what the account
 //     owes at that moment. That is before the block's miner is paid: a miner who owes
 //     rent and mines that very block has stash offered even though the reward then pays
@@ -228,8 +222,9 @@ export class State {
     this.active = null; // the one proposal under consideration, if any
     this.nextProposalId = 1;
     this.minted = 0n; // hashes ever created by mining
-    this.burned = 0n; // hashes destroyed: by instructions, by what the buyback did not spend, and by rounding
+    this.burned = 0n; // instructions, scheduled sales, unused buyback and rounding
     this.stashSupply = 0n;
+    this.pendingStash = 0n; // accrued for the next pair of auctions, still unissued
     // Bookkeeping, not part of the ledger itself:
     this.resolved = []; // proposals that left the ledger in the block being processed
     this.owned = new Set(); // proposal numbers whose records this instance may modify in place
@@ -258,6 +253,7 @@ export class State {
     s.minted = this.minted;
     s.burned = this.burned;
     s.stashSupply = this.stashSupply;
+    s.pendingStash = this.pendingStash;
     s.tree = this.tree; // tree nodes are never modified, so the copy can share them
     s.changed = new Set(this.changed);
     s.queue = this.queue; // likewise
@@ -294,6 +290,7 @@ export class State {
     s.minted = data.minted;
     s.burned = data.burned;
     s.stashSupply = data.stashSupply;
+    s.pendingStash = data.pendingStash;
     for (const record of s.accounts.values()) if (record.level < s.rentTotal) s.outOfHashes += 1;
     s.tree = buildTree(s);
     s.changed = new Set();
@@ -463,7 +460,7 @@ export function priceString(p) {
 // Nine numbers can be moved by proposals. A step either halves a number or raises it by
 // half:
 //
-//   stash      stash a block credits its miner        = block reward / stashDivisor
+//   stash      stash offered per chain second         = stashPerSecond
 //   rent       hashes every account pays per block    = block reward / rentDivisor
 //   fee        smallest fee for a byte of transaction = minFee, an amount of hashes
 //   backing    smallest backing of a new proposal     = block reward / minBackingDivisor
@@ -481,13 +478,9 @@ export function priceString(p) {
 // anyone likes to any value in its range. Keeping the two counts rather than the number
 // means no rounding is carried from one step to the next.
 //
-// Three of the four amounts are fractions of the block reward, so they keep their meaning
-// as difficulty grows. The smallest fee is not: it is an amount of hashes in its own right,
-// so that what a transaction costs does not move with the hashrate. A starting divisor of
-// 0, or a starting fee of 0, means that amount is switched off on this network. No amount is ever less than 1, and none is more than the chain can state as a
-// number (2^128 - 1); between those a proposal can take it anywhere. The stash credit
-// starts at the whole block reward, as much stash as hashes, and can go above it as well
-// as below.
+// Rent and minimum backing scale with the block reward. The fee per byte and
+// scheduled stash per second start from fixed amounts. Zero disables an amount.
+// Otherwise each stays between 1 and 2^128 - 1.
 //
 // The fee split is a ratio, miners : buyback, starting at the network's feeSplit (1 : 1, half
 // each). Raising `miners` by half makes it 3 : 2, three fifths to miners; halving it
@@ -498,8 +491,9 @@ export function priceString(p) {
 // one transaction of the largest size need, so that a proposal can always get in, and
 // never rises above the largest block nodes pass around (MAX_BLOCK_BYTES in block.js).
 
-const RATE_BASE = { stash: 'stashDivisor', rent: 'rentDivisor', backing: 'minBackingDivisor' };
-const AMOUNTS = ['fee', ...Object.keys(RATE_BASE)];
+const RATE_BASE = { rent: 'rentDivisor', backing: 'minBackingDivisor' };
+const FIXED_BASE = { fee: 'minFee', stash: 'stashPerSecond' };
+const AMOUNTS = [...Object.keys(FIXED_BASE), ...Object.keys(RATE_BASE)];
 const MAX_PERIOD = 2 ** 32 - 1; // a ceiling no chain will reach; it keeps periods exact integers
 /** The most one block adds to the clock of governance, in block times. */
 export const MAX_GAP_BLOCK_TIMES = 10;
@@ -521,10 +515,12 @@ const pow3 = (n) => 3n ** BigInt(n);
 const stepped = (value, { up, halve }) => (BigInt(value) * pow3(up)) >> BigInt(up + halve);
 
 /** Whether an amount is switched off on this network: nothing can switch it on. */
-const startsOff = (params, name) => (name === 'fee' ? params.minFee === 0n : BigInt(params[RATE_BASE[name]]) === 0n);
-/** An amount after so many steps, before it is held to its range: the fee from its own starting amount, the others from the block reward. */
-const startOf = (params, name, reward, { up, halve }) =>
-  name === 'fee' ? (params.minFee * pow3(up)) >> BigInt(up + halve) : (reward * pow3(up)) / (BigInt(params[RATE_BASE[name]]) << BigInt(up + halve));
+const startsOff = (params, name) => BigInt(params[FIXED_BASE[name] ?? RATE_BASE[name]]) === 0n;
+function startOf(params, name, reward, steps) {
+  if (FIXED_BASE[name]) return stepped(params[FIXED_BASE[name]], steps);
+  const { up, halve } = steps;
+  return (reward * pow3(up)) / (BigInt(params[RATE_BASE[name]]) << BigInt(up + halve));
+}
 
 /** One of the four amounts for a block with this reward. 0 when it is switched off. */
 function amountOf(state, params, name, reward) {
@@ -534,9 +530,9 @@ function amountOf(state, params, name, reward) {
   return amount < 1n ? 1n : amount > MAX_U128 ? MAX_U128 : amount;
 }
 
-/** Stash the miner of a block with this reward is credited, on top of the reward itself. */
-export function stashPerBlock(state, reward, params) {
-  return amountOf(state, params, 'stash', reward);
+/** Atomic units of stash scheduled per second of the governance clock. */
+export function stashPerSecond(state, params) {
+  return amountOf(state, params, 'stash');
 }
 
 /** Hashes every account pays in a block with this reward. */
@@ -900,12 +896,16 @@ function takeUp(state, c, height) {
   // Everything collected since the last proposal was taken up bids for this one, and its backing with it.
   const collected = state.buyback;
   state.buyback = 0n;
+  // Both books use this one snapshot. Time during trading accrues for the next pair.
+  const baseMint = state.pendingStash;
+  state.pendingStash = 0n;
   const p = {
     id: c.id,
     key: c.key,
     proposer: c.proposer,
     raise: c.raise,
     mint: c.mint,
+    baseMint,
     burn: c.burn,
     payments: c.payments,
     steps: c.steps,
@@ -929,16 +929,15 @@ function takeUp(state, c, height) {
   };
   state.active = p;
   state.owned.add(p.id);
-  liquidate(state, p);
+  // Without this condition, scheduled inventory alone could leave Fail unfilled
+  // at a price at which no holder volunteered to sell, triggering forced sales.
+  if (p.buybackStash >= baseMint) liquidate(state, p);
   p.leader = standing(p).leader;
 }
 
 /**
- * Forced liquidation. Every account that owes rent when a proposal is taken up has stash
- * offered to cover it: just enough, at this proposal's price, to bring in what it owes
- * at this moment, or all it has if that is not enough. It is offered in the mint auction
- * and not in the non-mint one, so it is sold only if the mint goes through: at a price
- * holders themselves offered at and could not all sell at. From there on these are
+ * When the buyback covers the scheduled issue, offer enough of each debtor's
+ * stash in Pass to cover its debt at the opening price. These are
  * offers like any others in that auction: they count in its sell side, they are locked
  * until the proposal is decided, and what they sell for is paid to the account, where it
  * pays the rent owed first. If the mint does not go through, they come back unsold.
@@ -974,12 +973,8 @@ export function standing(p) {
   const t = p.totals;
   const bidMint = t.bidMint + p.buybackStash;
   const bidNonmint = t.bidNonmint + p.buybackStash;
-  const mintFilled = bidMint >= p.mint + t.offerMint;
-  // With nothing offered there, the non-mint auction is filled whether anyone bids or
-  // not: nothing is left unsold. So the status quo leads until holders offer more stash
-  // than is bid for, and a proposal priced so that its own buyback cannot buy one stash does
-  // not get past it by that.
-  const nonmintFilled = bidNonmint >= t.offerNonmint;
+  const mintFilled = bidMint >= p.baseMint + p.mint + t.offerMint;
+  const nonmintFilled = bidNonmint >= p.baseMint + t.offerNonmint;
   return { mintFilled, nonmintFilled, leader: nonmintFilled ? 'nonmint' : mintFilled ? 'mint' : 'none' };
 }
 
@@ -1030,7 +1025,9 @@ function resolve(state, p, outcome, ctx) {
     outcome,
     height,
     stashSold: 0n,
-    stashMinted: 0n,
+    stashMinted: 0n, // total scheduled and proposal issuance
+    baseMinted: 0n,
+    baseBurned: 0n, // hashes paid for scheduled stash, excluding rounding
     stashBurned: 0n, // bought by the buyback and destroyed
     paidByBuyers: 0n, // includes what the buyback paid
     paidToSellers: 0n,
@@ -1043,10 +1040,15 @@ function resolve(state, p, outcome, ctx) {
     allocations: {},
   };
 
-  if (outcome !== 'none') {
+  if (outcome === 'none') {
+    // The whole unsold lot joins what accrued while the markets were open.
+    state.pendingStash += p.baseMint;
+  } else {
     const offered = outcome === 'mint' ? p.totals.offerMint : p.totals.offerNonmint;
     const totalBids = (outcome === 'mint' ? p.totals.bidMint : p.totals.bidNonmint) + p.buybackStash;
-    const supply = (outcome === 'mint' ? p.mint : 0n) + offered;
+    result.baseMinted = p.baseMint;
+    result.stashMinted = p.baseMint + (outcome === 'mint' ? p.mint : 0n);
+    const supply = result.stashMinted + offered;
     if (supply > 0n) {
       const bids = new Map(p.bids[outcome]);
       if (p.buybackStash > 0n) bids.set(BUYBACK, p.buybackStash);
@@ -1074,10 +1076,13 @@ function resolve(state, p, outcome, ctx) {
       }
       result.stashSold = supply;
     }
-    let owed = result.paidToSellers;
+    // Sell the scheduled tranche at exactly the same price as a holder. Only
+    // the proposal-specific tranche can finance the instruction.
+    state.stashSupply += result.stashMinted;
+    result.baseBurned = proceedsOf(p, p.baseMint);
+    state.burned += result.baseBurned;
+    let owed = result.paidToSellers + result.baseBurned;
     if (outcome === 'mint') {
-      state.stashSupply += p.mint;
-      result.stashMinted = p.mint;
       // The instruction executes against the raised hashes: pay, then burn.
       for (const payment of p.payments) {
         state.credit(payment.to, 'hashes', payment.amount);
@@ -1097,7 +1102,7 @@ function resolve(state, p, outcome, ctx) {
   result.buybackBurned = p.buyback - result.buybackSpent;
   if (result.buybackBurned < 0n) throw new Error('internal error: the buyback overspent');
   state.burned += result.buybackBurned;
-  // The rest of the instruction: its parameter steps.
+  // Rate changes affect future accrual. The pending balance was earned at the old rate.
   if (outcome === 'mint') result.steps = applySteps(state, p.steps, ctx.reward, ctx.params);
   // From here the proposal is no longer under consideration and nothing is on offer any
   // more. Not earlier: while the instruction above paid out, stash on offer still counted
@@ -1168,7 +1173,9 @@ export function startBlock(state, { height, target, elapsed }, params) {
   const spacing = blockTime(state, params);
   const passed = elapsed === undefined ? spacing : elapsed;
   if (!Number.isSafeInteger(passed) || passed < 0) throw new Error('the time before a block is a whole number of seconds');
-  state.clock += Math.min(passed, MAX_GAP_BLOCK_TIMES * spacing);
+  const seconds = Math.min(passed, MAX_GAP_BLOCK_TIMES * spacing);
+  state.clock += seconds;
+  state.pendingStash += stashPerSecond(state, params) * BigInt(seconds);
   state.resolved = [];
   state.changed.add(leafName.globals);
   const reward = work(target);
@@ -1206,7 +1213,7 @@ export function startBlock(state, { height, target, elapsed }, params) {
 }
 
 /**
- * What crediting `pending` (what a block's miner is owed, in hashes and in stash) does
+ * What crediting `pending` (what a block's miner is owed in hashes) does
  * to the miner's account, without doing it: the record afterwards, and how much of the
  * reward goes to the buyback because the miner owed rent. A credit always adds to the level,
  * whether the account had hashes or owed.
@@ -1215,11 +1222,11 @@ export function rewardEffect(state, minerId, pending) {
   const old = state.accounts.get(minerId);
   if (!old) {
     // The reward creates the account.
-    return { record: { level: state.rentTotal + pending.hashes, stash: pending.stash, nonce: 0, born: state.height }, repaid: 0n };
+    return { record: { level: state.rentTotal + pending.hashes, stash: 0n, nonce: 0, born: state.height }, repaid: 0n };
   }
   const owed = old.level < state.rentTotal ? state.rentTotal - old.level : 0n;
   return {
-    record: { ...old, level: old.level + pending.hashes, stash: old.stash + pending.stash },
+    record: { ...old, level: old.level + pending.hashes },
     repaid: pending.hashes < owed ? pending.hashes : owed,
   };
 }
@@ -1228,31 +1235,26 @@ export function rewardEffect(state, minerId, pending) {
  * Everything a block does after its transactions: the reward and governance. `fees` is
  * the miner's part of the block's transaction fees.
  *
- * The miner is paid last: `pending` is the reward and the fees in hashes, and the stash
- * minted for the reward (fees are hashes that already existed, so they bring no stash).
+ * The miner is paid last. `pending` contains only hashes (reward plus fees).
  * With `minerId` null it is not credited to anyone and is returned instead. That
  * gives the state every miner's block has in common; a particular miner's block differs
  * from it only by `pending` added to that miner's account, and to the buyback whatever part
  * of it pays rent the miner owed (see rewardEffect and Chain.template).
  *
- * Returns { reward, stash, fees, resolved, pending } where stash is what the block minted
- * for its miner and resolved lists the proposals that left the ledger in this block
- * (decided, or dropped from the competition).
+ * Returns { reward, stash, fees, resolved, pending }. The compatibility field stash
+ * is always zero. The resolved list includes decided and dropped proposals.
  */
 export function finishBlock(state, { height, minerId, target, fees }, params) {
   if (height !== state.height) throw new Error('internal error: the block was not started');
   // One coin per expected hash: the reward is exactly the work the block proves.
   const reward = work(target);
-  // Stash at the rate the block began with: a step that locks in below counts from the next block.
-  const stash = stashPerBlock(state, reward, params);
+  const stash = 0n;
   const pending = { hashes: reward + fees, stash };
   state.minted += reward;
-  state.stashSupply += stash;
   governance(state, { height, params, reward });
   state.changed.add(leafName.globals);
   if (minerId === null) return { reward, stash, fees, resolved: state.resolved, pending };
   state.credit(minerId, 'hashes', pending.hashes);
-  state.credit(minerId, 'stash', pending.stash);
   return { reward, stash, fees, resolved: state.resolved, pending: null };
 }
 
@@ -1286,6 +1288,9 @@ export function processBlock(state, block, ctx) {
  * with one built from scratch, for a state whose tree was built that way a moment ago.
  */
 export function audit(state, { tree = true } = {}) {
+  // The rate fits in 128 bits. Amounts accumulated across many seconds can be larger.
+  const validBase = (value) => typeof value === 'bigint' && value >= 0n;
+  if (!validBase(state.pendingStash)) throw new Error('audit: invalid pending stash');
   let hashes = state.buyback;
   let stash = 0n;
   if (state.buyback < 0n) throw new Error('audit: negative buyback');
@@ -1316,6 +1321,7 @@ export function audit(state, { tree = true } = {}) {
   if (state.lead && !reached(state.lead.at)) throw new Error('audit: the lead was taken at a time the clock has not reached');
   const p = state.active;
   if (p) {
+    if (!validBase(p.baseMint)) throw new Error('audit: invalid scheduled auction supply');
     if (p.status !== 'open') throw new Error('audit: the active proposal is not open');
     if (!reached(p.leaderAt)) throw new Error('audit: the leading outcome dates from a time the clock has not reached');
     for (const kind of ['bid', 'offer']) {
@@ -1371,7 +1377,7 @@ const stepsText = (steps) => steps.map((s) => `${s.direction}:${s.param}`).join(
 /** A fingerprint of the whole ledger state; two nodes that agree on it agree on every balance. */
 export function digest(state) {
   const lines = [
-    `height=${state.height} minted=${state.minted} burned=${state.burned} stash=${state.stashSupply}`,
+    `height=${state.height} minted=${state.minted} burned=${state.burned} stash=${state.stashSupply} pending=${state.pendingStash}`,
     `next=${state.nextProposalId}`,
     `lead=${state.lead ? `${state.lead.id}@${state.lead.since}/${state.lead.at}` : 'none'} clock=${state.clock}`,
     `rent=${state.rentTotal} buyback=${state.buyback} out=${state.outOfHashes} steps=${STEP_PARAMS.map((name) => `${state.steps[name].up}/${state.steps[name].halve}`).join(',')}`,
@@ -1385,7 +1391,7 @@ export function digest(state) {
   const p = state.active;
   if (p) {
     lines.push(
-      `p${p.id} ${p.key} ${p.proposer} ${p.raise} ${p.mint} ${p.burn} ${p.created} ${p.takenUp} ${p.buyback} ${p.collected} ${p.buybackStash} ${p.leader} ${p.leaderSince} ${p.leaderAt} ${stepsText(p.steps)}`,
+      `p${p.id} ${p.key} ${p.proposer} ${p.raise} ${p.mint} ${p.baseMint} ${p.burn} ${p.created} ${p.takenUp} ${p.buyback} ${p.collected} ${p.buybackStash} ${p.leader} ${p.leaderSince} ${p.leaderAt} ${stepsText(p.steps)}`,
     );
     for (const pay of p.payments) lines.push(` pay ${pay.to} ${pay.amount}`);
     for (const kind of ['bids', 'offers']) {

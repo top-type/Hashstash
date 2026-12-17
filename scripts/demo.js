@@ -2,13 +2,13 @@
 // (blocks this computer finds in a second or two, periods of a few seconds) so that it
 // finishes in about a minute; the rules are the network's own.
 //   1. a miner connects over Stratum and mines hashes, one coin per expected hash
-//   2. every block credits its miner stash too, as much as hashes; sending hashes on gives nobody stash
+//   2. stash accrues on the ledger clock for sale when a market settles
 //   3. every account pays rent each block; one that runs out is deleted
 //   4. proposals compete on hash backing; the best-backed one is taken under consideration,
 //      and its backing joins the buyback (all the rent, half of every transaction fee)
 //   5. its two conditional auctions run, pass and fail; it passes, the buyback buys and
 //      burns its share, and the instruction halves the rent
-//   6. next round: the proposal fails, and the buyback buys and burns from holders
+//   6. next round: the proposal fails, the scheduled sale settles, and a holder sells alongside it
 //
 // Run with: npm run demo
 import { getParams } from '../src/params.js';
@@ -52,6 +52,9 @@ const params = getParams({
   asertHalflife: 20,
   leadPeriod: 3,
   stabilityWindow: 4,
+  // Scale the demo rate to this CPU so the first bidders can afford the
+  // stash scheduled while they mine, transfer hashes and compete.
+  stashPerSecond: work(bitsToTarget(firstBits)) / 20n,
   rentDivisor: 2000, // every account pays 1/2000 of the block reward per block
   minFee: BigInt(Math.max(Math.round((hashrate * 0.4) / 2_410_000), 1)), // and a transaction pays at least this for each of its bytes: a plain transfer, 241 bytes, about 1/10,000 of the first block's reward
   startDifficulty: 0.0001,
@@ -103,7 +106,7 @@ function table(names) {
 
 let quiet = false;
 chain.on('block', (b) => {
-  if (!quiet) say(`   block ${String(b.height).padStart(2)}  +${eh(b.reward)} and +${asStash(b.stash)} to ${nameOf(b.minerId)}  (the work its target is expected to take: ${eh(work(bitsToTarget(b.bits)))})`);
+  if (!quiet) say(`   block ${String(b.height).padStart(2)}  +${eh(b.reward)} to ${nameOf(b.minerId)}  (the work its target is expected to take: ${eh(work(bitsToTarget(b.bits)))})`);
 });
 
 /** Enters a proposal into the competition and returns its number. */
@@ -138,19 +141,18 @@ try {
   await until(() => chain.tip.height >= 8, 'eight blocks');
 
   say();
-  say('2. Stash. Each block credited Alice as much stash as hashes.');
+  say(`2. Stash. This demo schedules ${asStash(params.stashPerSecond)} per second of chain time.`);
   quiet = true;
-  say(`   Stash supply: ${asStash(chain.state.stashSupply)}, all of it hers. Hashes mined: ${eh(chain.state.minted)}.`);
+  say(`   ${asStash(chain.state.pendingStash)} is waiting for the next proposal. Supply is still ${asStash(chain.state.stashSupply)}. Alice has mined ${eh(chain.state.minted)}.`);
   const memo = Buffer.from('for Carol, with thanks').toString('hex');
   const noted = await transact('Alice', { type: 'transfer', to: people.Carol.id, amount: (balance('Alice').hashes * 4n) / 10n, memo });
-  say('   Alice also sends hashes to Carol. Being sent hashes gives nobody stash: it comes from mining and from the two auctions.');
+  say('   Alice also sends hashes to Carol. Both can use their hashes to buy stash at auction.');
   say(`   She attaches a memo, "for Carol, with thanks". Any transaction can carry one, of any length, and its bytes pay like the rest: ${eh(noted.fee)} for ${noted.size} bytes.`);
   if (noted.size !== plain.size + memo.length / 2 || noted.fee <= plain.fee) throw new Error('demo check failed: a memo should cost what its bytes cost');
   table(['Alice', 'Bob', 'Carol', 'Dave']);
-  if (balance('Bob').stash !== 0n || balance('Carol').stash !== 0n || balance('Alice').stash !== chain.state.stashSupply) {
-    throw new Error('demo check failed: only the miner should hold stash');
+  if (balance('Alice').stash !== 0n || chain.state.stashSupply !== 0n) {
+    throw new Error('demo check failed: no stash should exist before the first auction settles');
   }
-  if (chain.state.stashSupply !== chain.state.minted) throw new Error('demo check failed: as much stash as hashes should have been credited');
 
   // ------------------------------------------------------------------ rent
   say();
@@ -189,6 +191,8 @@ try {
   say(`   Alice backs proposal ${first} with ${eh(raise / 10n)} more: it now leads with ${eh(chain.proposal(first).backed)}.`);
   const carolBefore = balance('Carol').hashes;
   const p1 = await consider(first);
+  const openedAt = p1.leaderAt;
+  if (p1.baseMint !== BigInt(openedAt) * params.stashPerSecond) throw new Error('demo check failed: the schedule should cover every second before trading opened');
   say(`   Block ${p1.takenUp}: proposal ${first} held the lead for ${params.leadPeriod * params.targetSpacing} seconds and is taken under consideration.`);
   say(`   Its backing of ${eh(p1.buyback - p1.collected)} joins the ${eh(p1.collected)} the buyback held: a buyback of ${eh(p1.buyback)} in all.`);
   say(`   Proposal ${rival} is out, and Carol has her backing back.`);
@@ -196,29 +200,25 @@ try {
 
   say();
   say('5. Under consideration: two conditional auctions at 2 EH per stash.');
-  say(`   The buyback bids for ${asStash(p1.buybackStash)} in both. With nothing offered, the fail auction is filled and leads: a proposal fails unless holders offer more there than is bid for.`);
-  const before1 = { carol: balance('Carol'), dave: balance('Dave').hashes, burned: chain.state.burned, supply: chain.state.stashSupply, height: chain.tip.height };
-  /** Stash the blocks after `height` credited their miners. */
-  const creditedSince = (height) => {
-    let total = 0n;
-    for (let h = height + 1; h <= chain.tip.height; h++) total += chain.blockSummary(h).stash;
-    return total;
-  };
+  say(`   Both auctions offer ${asStash(p1.baseMint)} from the schedule. Pass also offers ${asStash(mint)} to fund Bob's proposal.`);
+  say(`   The buyback bids for ${asStash(p1.buybackStash)} in each auction. Neither fills yet.`);
+  if (p1.leader !== 'none') throw new Error('demo check failed: the first buyback should fall short of the scheduled sale');
   const rentShare = () => params.rentDivisor * 2 ** chain.state.steps.rent.halve; // the rent is the block reward divided by this
-  const offered = p1.buybackStash * 2n;
-  await transact('Alice', { type: 'offer', proposal: first, key: p1.key, auction: 'nonmint', stash: offered });
-  say(`   Alice offers ${asStash(offered)} in the fail auction: more than is bid for there, so it is no longer filled.`);
+  await transact('Alice', { type: 'bid', proposal: first, key: p1.key, auction: 'mint', stash: p1.baseMint });
+  say(`   Alice bids for ${asStash(p1.baseMint)} in the pass auction.`);
   await transact('Carol', { type: 'bid', proposal: first, key: p1.key, auction: 'mint', stash: mint });
   say(`   Carol bids for ${asStash(mint)} in the pass auction. With the buyback's bid it is filled, and pass leads.`);
   const shareBefore = rentShare();
   const done1 = await decided(first);
   say(`   Block ${done1.resolved}: proposal ${first} ${ended(done1)}.`);
-  say(`   ${asStash(done1.result.stashMinted)} minted. Carol got ${asStash(balance('Carol').stash - before1.carol.stash)} of it.`);
+  say(`   ${asStash(done1.result.stashMinted)} minted. Alice got ${asStash(balance('Alice').stash)} and Carol got ${asStash(balance('Carol').stash)}.`);
+  say(`   The scheduled sale raised ${eh(done1.result.baseBurned)}, all burned.`);
   say(`   The buyback bought the other ${asStash(done1.result.stashBurned)} for ${eh(done1.result.buybackSpent)}, and that stash was burned.`);
   say(`   The ${eh(done1.result.buybackBurned)} of the buyback that bought nothing was burned too.`);
-  say(`   Dave was paid ${eh(done1.result.paidByInstruction)}. Stash supply: ${asStash(before1.supply)} -> ${asStash(chain.state.stashSupply)}, of which ${asStash(creditedSince(before1.height))} is what the blocks since credited their miner.`);
-  if (chain.state.stashSupply !== before1.supply + creditedSince(before1.height) + done1.result.stashMinted - done1.result.stashBurned) {
-    throw new Error('demo check failed: the stash supply should be what was credited and minted, less what was burned');
+  say(`   Dave was paid ${eh(done1.result.paidByInstruction)} out of the proposal's raise. Stash supply is now ${asStash(chain.state.stashSupply)}.`);
+  if (done1.result.baseMinted !== p1.baseMint || done1.result.baseBurned !== 2n * p1.baseMint ||
+      done1.result.stashMinted !== p1.baseMint + mint || chain.state.stashSupply !== done1.result.stashMinted - done1.result.stashBurned) {
+    throw new Error('demo check failed: pass should mint the scheduled and additional stash and burn the scheduled proceeds');
   }
   say(`   And the rent is halved: 1/${rentShare()} of the block reward instead of 1/${shareBefore}.`);
   say(`   At the current reward that is ${eh(rentNow())} per block instead of ${eh(chain.next.reward / BigInt(shareBefore))}.`);
@@ -234,17 +234,21 @@ try {
   const second = await enter('Carol', { raise, mint, burn: raise, payments: [], steps: [], backing: backing2 });
   say(`   Proposal ${second} (Carol): raise ${eh(raise)} at 2 EH per stash and burn it. Backed with ${eh(backing2)}.`);
   const p2 = await consider(second);
+  if (p2.baseMint !== BigInt(p2.leaderAt - openedAt) * params.stashPerSecond) throw new Error('demo check failed: the next schedule should include time spent trading');
   say(`   Block ${p2.takenUp}: it is taken under consideration. Its buyback of ${eh(p2.buyback)}, ${eh(p2.collected)} of it collected before, bids for ${asStash(p2.buybackStash)} in both auctions.`);
-  const before2 = { supply: chain.state.stashSupply, burned: chain.state.burned, height: chain.tip.height };
-  const selling = p2.buybackStash / 2n;
-  await transact('Alice', { type: 'offer', proposal: second, key: p2.key, auction: 'nonmint', stash: selling });
-  say(`   Alice offers ${asStash(selling)} in the fail auction. That is within what is bid there, so it stays filled.`);
+  const before2 = chain.state.stashSupply;
+  const selling = balance('Carol').stash / 2n;
+  await transact('Carol', { type: 'offer', proposal: second, key: p2.key, auction: 'nonmint', stash: selling });
+  say(`   In fail, Carol offers ${asStash(selling)} alongside the ${asStash(p2.baseMint)} scheduled since the last proposal opened.`);
+  await transact('Alice', { type: 'bid', proposal: second, key: p2.key, auction: 'nonmint', stash: p2.baseMint + selling });
+  say(`   Alice bids for ${asStash(p2.baseMint + selling)} in fail. That covers everything on sale.`);
   const done2 = await decided(second);
-  say(`   Block ${done2.resolved}: proposal ${second} ${ended(done2)}. Nothing is minted and no instruction runs.`);
-  say(`   The buyback bought Alice's ${asStash(done2.result.stashBurned)} for ${eh(done2.result.buybackSpent)} and burned it.`);
-  say(`   Stash supply: ${asStash(before2.supply)} -> ${asStash(chain.state.stashSupply)}: ${asStash(creditedSince(before2.height))} credited by the blocks since, ${asStash(selling)} burned. The rest of the buyback, ${eh(done2.result.buybackBurned)}, was burned.`);
-  if (done2.status !== 'rejected' || chain.state.stashSupply !== before2.supply + creditedSince(before2.height) - selling) {
-    throw new Error('demo check failed: the second proposal should have failed');
+  say(`   Block ${done2.resolved}: proposal ${second} ${ended(done2)}. Only the scheduled ${asStash(done2.result.baseMinted)} was minted and its ${eh(done2.result.baseBurned)} burned. No instruction ran.`);
+  say(`   Carol received ${eh(done2.result.paidToSellers)}. The buyback bought and burned ${asStash(done2.result.stashBurned)}.`);
+  say(`   Stash supply: ${asStash(before2)} -> ${asStash(chain.state.stashSupply)}.`);
+  if (done2.status !== 'rejected' || done2.result.stashMinted !== p2.baseMint || done2.result.baseBurned !== 2n * p2.baseMint ||
+      done2.result.paidToSellers !== 2n * selling || chain.state.stashSupply !== before2 + p2.baseMint - done2.result.stashBurned) {
+    throw new Error('demo check failed: fail should settle the scheduled sale and pay Carol for her offer');
   }
 
   say();

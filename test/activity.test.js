@@ -100,27 +100,64 @@ test('wallet queries follow submission, confirmation and subsequent blocks on th
 });
 
 test('projected balances and market locks apply waiting orders without counting conditional payments as transfers', async (t) => {
-  const chain = open();
+  const chain = open({ stashPerSecond: 1n, stabilityWindow: 1 });
   const get = await serve(t, chain);
   mine(chain);
-  const proposal = send(chain, {
+  for (let n = 1; n < 10; n++) mine(chain, carol);
+  const terms = {
     type: 'propose', raise: 20n, mint: 10n, burn: 0n, backing: 1n, payments: [{ to: toHex(bob.id), amount: 20n }],
-  });
+  };
+  // Alice has only the hashes she mined. A bid in fail buys the scheduled
+  // sale at 2 hashes per stash. Bob's proposed payment never takes place.
+  const first = send(chain, terms);
+  mine(chain, carol);
+  assert.equal((await get(`/account/${address(alice)}`)).stash, '0');
+  assert.equal((await get('/proposal/1')).baseMint, '25'); // five 5-second intervals on the median clock
+  send(chain, { type: 'bid', proposal: 1, key: first, auction: 'nonmint', stash: 25n });
+  mine(chain, carol);
+  mine(chain, carol);
+  const { result } = await get('/proposal/1');
+  assert.deepEqual([result.baseMinted, result.baseBurned, result.paidByInstruction], ['25', '50', '0']);
+  assert.equal((await get(`/account/${address(alice)}`)).stash, '25');
+  const proposal = send(chain, terms);
   mine(chain, carol);
   assert.deepEqual((await get(`/api/activity/${address(bob)}`)).items, []);
-  const order = { proposal: 1, key: proposal };
+  const order = { proposal: 2, key: proposal };
   send(chain, { ...order, type: 'bid', auction: 'mint', stash: 7n });
-  send(chain, { ...order, type: 'bid', auction: 'nonmint', stash: 10n });
+  // Three intervals since the first opening. Covering all 15 in fail
+  // changes the lead, so the orders stay locked for the next block.
+  assert.equal((await get('/proposal/2')).baseMint, '15');
+  send(chain, { ...order, type: 'bid', auction: 'nonmint', stash: 15n });
   send(chain, { ...order, type: 'offer', auction: 'mint', stash: 4n });
   const a = await get(`/account/${address(alice)}`);
   assert.deepEqual(a.locked, []);
-  assert.deepEqual([a.pending.hashes, a.pending.stash], ['235', '252']);
+  assert.deepEqual([a.pending.hashes, a.pending.stash], ['174', '21']);
   assert.deepEqual(a.pending.locked, [{
-    proposal: 1, hashes: '20', stash: '4',
-    bids: { mint: '7', nonmint: '10' }, offers: { mint: '4', nonmint: '0' },
+    proposal: 2, hashes: '30', stash: '4',
+    bids: { mint: '7', nonmint: '15' }, offers: { mint: '4', nonmint: '0' },
   }]);
   mine(chain, carol);
   assert.deepEqual((await get(`/account/${address(alice)}`)).locked, a.pending.locked);
+});
+
+test('the API carries more than a day of scheduled stash through an unfilled proposal', async (t) => {
+  const chain = open({ targetSpacing: 1200, stashPerSecond: 1n, stabilityWindow: 1 });
+  const get = await serve(t, chain);
+  for (let i = 0; i < 79; i++) mine(chain);
+  const terms = { type: 'propose', raise: 20n, mint: 10n, burn: 20n, backing: 1n, payments: [] };
+  const before = await get('/status');
+  assert.deepEqual([before.governance.clock, before.pendingStash], [87600, '87600']);
+  send(chain, terms);
+  mine(chain);
+  assert.equal((await get('/proposal/1')).baseMint, '88800');
+  mine(chain);
+  assert.equal((await get('/proposal/1')).status, 'unfilled');
+  const after = await get('/status');
+  assert.deepEqual([after.pendingStash, after.stash.supply], ['90000', '0']);
+  send(chain, terms);
+  mine(chain);
+  const next = await get('/proposal/2');
+  assert.deepEqual([next.baseMint, next.nonmintAuction.forSale, next.mintAuction.forSale], ['91200', '91200', '91210']);
 });
 
 test('after a reorganisation a displaced transaction may return to waiting or become unknown', async (t) => {

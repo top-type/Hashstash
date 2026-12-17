@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { toJson, toHex, fromHex, sha256d } from './util.js';
 import { difficulty, displayHash } from './pow.js';
 import { encodeAddress, decodeAddress } from './keys.js';
-import { standing, priceQuote, compareCandidates, rentPerBlock, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
+import { standing, priceQuote, compareCandidates, rentPerBlock, stashPerSecond, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
 import { parseBlock, MAX_BLOCK_BYTES } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { decodeTx } from './tx.js';
@@ -324,7 +324,7 @@ export class ApiServer {
         bits: chain.next.bits.toString(16).padStart(8, '0'),
         difficulty: difficulty(chain.next.target),
         reward: chain.next.reward, // one coin per expected hash
-        stash: chain.stashReward(), // stash its miner is credited on top: the reward divided by the governed divisor
+        stash: chain.stashReward(), // always zero, retained for existing clients
         blockTime: chain.blockTime(), // seconds between blocks the difficulty aims for
         maxBytes: chain.blockBytes(), // the most bytes it may have
         maxTxBytes: chain.longestTx(), // room for one signed transaction including its memo
@@ -351,6 +351,9 @@ export class ApiServer {
       stash: {
         supply: state.stashSupply,
       },
+      // Pending stash is scheduled for the next proposal. It enters supply only at settlement.
+      stashPerSecond: stashPerSecond(state, params),
+      pendingStash: state.pendingStash,
       governance: {
         // The lead period and the stability window are lengths of time: so many block times.
         leadPeriod: leadPeriod(state, params),
@@ -602,20 +605,25 @@ export class ApiServer {
 
     const live = standing(p);
     view.takenUp = p.takenUp;
+    // The scheduled sale is fixed when trading opens. The signed price and
+    // proposal raise use only the extra stash issued if the proposal passes.
+    view.baseMint = p.baseMint;
     // The buyback: what had been collected, and the backing the proposal won with. It bids in
     // both auctions. What it buys is burned, and what it does not spend is burned too.
     view.buyback = p.buyback;
     view.collected = p.collected; // how much of it was collected before; the rest is the backing
     view.buybackBidsFor = p.buybackStash; // stash the buyback asks for in each auction
     view.mintAuction = {
-      freshStash: p.mint,
+      freshStash: p.baseMint + p.mint,
       offeredByHolders: p.totals.offerMint,
-      forSale: p.mint + p.totals.offerMint,
+      forSale: p.baseMint + p.mint + p.totals.offerMint,
       bids: p.totals.bidMint + p.buybackStash,
       filled: live.mintFilled,
     };
     view.nonmintAuction = {
+      freshStash: p.baseMint,
       offeredByHolders: p.totals.offerNonmint,
+      forSale: p.baseMint + p.totals.offerNonmint,
       bids: p.totals.bidNonmint + p.buybackStash,
       filled: live.nonmintFilled,
     };

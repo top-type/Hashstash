@@ -139,8 +139,8 @@ test('a Stratum miner mines blocks and is paid at its address', async () => {
   audit(chain.state);
   const account = chain.state.account(toHex(key('rig').id));
   assert.equal(account.hashes, chain.state.minted);
-  assert.equal(account.stash, chain.state.minted); // each block credited as much stash as hashes
-  assert.equal(chain.state.stashSupply, chain.state.minted);
+  assert.equal(account.stash, 0n);
+  assert.equal(chain.state.stashSupply, 0n);
   assert.ok(chain.state.minted >= 12n * 256n);
   assert.equal(server.stats.blocks, chain.tip.height);
   assert.ok(shares.filter((s) => s.accepted).length >= 12);

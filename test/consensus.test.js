@@ -22,7 +22,7 @@ import {
   feePerByte,
   minimumBacking,
   rentPerBlock,
-  stashPerBlock,
+  stashPerSecond,
   leadPeriod,
   stabilityWindow,
   leadSeconds,
@@ -38,7 +38,7 @@ import { signTx, decodeTx, txSize, STEP_PARAMS, MIN_TX_BYTES } from '../src/tx.j
 import { keyFromSeed, seedFromPassphrase } from '../src/keys.js';
 import { bitsToTarget, work, MAX_BLOCK_TIME } from '../src/pow.js';
 import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from '../src/block.js';
-import { sha256, toHex } from '../src/util.js';
+import { MAX_U128, sha256, toHex } from '../src/util.js';
 
 const TARGET = bitsToTarget(0x1f00ffff);
 const REWARD = work(TARGET); // 65537 hashes per block
@@ -50,18 +50,11 @@ const REWARD = work(TARGET); // 65537 hashes per block
  * moves them. Where a test switches the minimum fee on, a transaction pays exactly that
  * for its length unless the test names a fee.
  *
- * Stash likewise. On the network every block credits its miner stash. Here only the
- * first `stashBlocks` blocks do (two, unless a test says otherwise), as much stash as
- * hashes; the blocks after them credit none, so that from then on stash only moves when a
- * test moves it. `stashBlocks: Infinity` is the network's rule.
+ * The scaled issuance schedule is on unless a test explicitly disables it. No
+ * block changes parameters just to supply a test account with stash.
  */
-function world({ stashBlocks = 2, ...overrides } = {}) {
-  const numbers = { leadPeriod: 0, stabilityWindow: 3, rentDivisor: 0, minFee: 0n, ...overrides };
-  const crediting = scaled({ stashDivisor: 1, ...numbers });
-  const quiet = scaled({ ...numbers, stashDivisor: 0 });
-  const paramsAt = (height) => (height <= stashBlocks ? crediting : quiet);
-  // What a test reads amounts and periods from. The stash credit is the only difference between the two.
-  const params = stashBlocks === Infinity ? crediting : quiet;
+function world(overrides = {}) {
+  const params = scaled({ leadPeriod: 0, stabilityWindow: 3, rentDivisor: 0, minFee: 0n, ...overrides });
   const chainId = sha256(Buffer.from('test-chain'));
   const keys = {};
   const queued = {};
@@ -69,13 +62,13 @@ function world({ stashBlocks = 2, ...overrides } = {}) {
   let state = new State();
   const key = (name) => (keys[name] ??= keyFromSeed(seedFromPassphrase(`seed:${name}`)));
   const id = (name) => toHex(key(name).id);
-  const ctx = () => ({ height: state.height + 1, params: paramsAt(state.height + 1), chainId, reward: REWARD });
+  const ctx = () => ({ height: state.height + 1, params, chainId, reward: REWARD });
   /** The least the next block takes as the fee of a transaction with these fields: so much for each of its bytes. */
-  const least = (fields) => feePerByte(state, REWARD, paramsAt(state.height + 1)) * BigInt(txSize(fields));
+  const least = (fields) => feePerByte(state, REWARD, params) * BigInt(txSize(fields));
   /** The state as the next block's transactions meet it: that block begun, its rent charged. */
   const scratch = () => {
     const s = state.clone();
-    startBlock(s, { height: state.height + 1, target: TARGET }, paramsAt(state.height + 1));
+    startBlock(s, { height: state.height + 1, target: TARGET }, params);
     return s;
   };
   return {
@@ -111,7 +104,7 @@ function world({ stashBlocks = 2, ...overrides } = {}) {
     /** The next block. `elapsed` is the seconds that passed before it; left out, it came on schedule. */
     block(txs = [], miner = 'miner', elapsed) {
       const next = state.clone();
-      const out = processBlock(next, { height: state.height + 1, minerId: id(miner), target: TARGET, txs, elapsed }, { params: paramsAt(state.height + 1), chainId });
+      const out = processBlock(next, { height: state.height + 1, minerId: id(miner), target: TARGET, txs, elapsed }, { params, chainId });
       audit(next);
       state = next;
       for (const p of out.resolved) closed.set(p.id, p);
@@ -138,13 +131,24 @@ function world({ stashBlocks = 2, ...overrides } = {}) {
   };
 }
 
-/** alice and bob each hold 65537 hashes and 65537 stash; carol holds 131074 hashes and no stash. */
+/** Set up existing holders for tests of resale, liquidation and trading limits. */
+function seedStash(w, balances) {
+  for (const [name, amount] of Object.entries(balances)) {
+    w.state.credit(w.id(name), 'stash', amount);
+    w.state.stashSupply += amount;
+  }
+  w.state.changed.add('g');
+  audit(w.state);
+}
+
+/** Isolate the older order-book scenarios from scheduled issuance. */
 function governed(overrides) {
-  const w = world(overrides);
+  const w = world({ stashPerSecond: 0n, ...overrides });
   w.block([], 'alice');
-  w.block([], 'bob'); // height 2: the last block that credits stash
+  w.block([], 'bob');
   w.block([], 'carol');
   w.block([], 'carol');
+  seedStash(w, { alice: REWARD, bob: REWARD });
   return w;
 }
 
@@ -172,7 +176,7 @@ function mintWith(w, proposer, steps) {
   const p = w.state.active;
   w.block([
     w.tx('alice', { type: 'offer', proposal: number, key: p.key, auction: 'nonmint', stash: p.buybackStash + 1n }),
-    w.tx('carol', { type: 'bid', proposal: number, key: p.key, auction: 'mint', stash: 500n }),
+    w.tx('carol', { type: 'bid', proposal: number, key: p.key, auction: 'mint', stash: p.mint + p.baseMint }),
   ]);
   assert.equal(w.state.active.leader, 'mint');
   while (w.state.active?.id === number) w.block();
@@ -194,132 +198,289 @@ test('mining mints exactly one coin per expected hash', () => {
   assert.equal(w.account('bob').hashes, 4n * REWARD);
 });
 
-test('every block credits its miner as much stash as hashes, from the first block on, and nobody else any', () => {
-  const w = world({ stashBlocks: Infinity });
-  assert.equal(stashPerBlock(w.state, REWARD, w.params), REWARD);
-  assert.equal(stashPerBlock(w.state, 10n ** 24n, w.params), 10n ** 24n); // keeps pace with difficulty
-  let out = w.block([], 'alice');
-  assert.equal(out.reward, REWARD);
-  assert.equal(out.stash, REWARD);
-  assert.deepEqual(w.account('alice'), { hashes: REWARD, stash: REWARD, nonce: 0, born: 1 });
-  assert.equal(w.state.stashSupply, REWARD);
+test('miners earn only hashes while stash accrues for the elapsed interval supplied to the ledger', () => {
+  const w = world({ stashPerSecond: 3n });
+  assert.equal(stashPerSecond(w.state, w.params), 3n);
+  assert.equal(w.state.pendingStash, 0n);
+  const first = w.block([], 'alice');
+  assert.equal(first.reward, REWARD);
+  assert.equal(first.stash, 0n);
+  assert.deepEqual(w.account('alice'), { hashes: REWARD, stash: 0n, nonce: 0, born: 1 });
+  assert.equal(w.state.pendingStash, 15n);
 
-  // Fees are hashes that already existed. The miner gets its part of them, and no stash for them.
-  out = w.block([w.tx('alice', { type: 'transfer', to: w.id('erin'), amount: 37n, fee: 10n })], 'bob');
-  assert.equal(out.stash, REWARD);
-  assert.deepEqual(w.account('bob'), { hashes: REWARD + 5n, stash: REWARD, nonce: 0, born: 2 });
-  // Holding hashes brings no stash, and spending them takes none away.
-  assert.equal(w.account('erin').stash, 0n);
-  assert.equal(w.account('alice').stash, REWARD);
+  const tx = w.tx('alice', { type: 'transfer', to: w.id('erin'), amount: 37n, fee: 10n });
+  assert.equal(w.block([tx], 'bob', 0).stash, 0n);
+  assert.deepEqual(w.account('bob'), { hashes: REWARD + 5n, stash: 0n, nonce: 0, born: 2 });
+  assert.equal(w.state.pendingStash, 15n);
+  w.block([], 'alice', 7);
+  assert.equal(w.state.pendingStash, 36n);
+  w.block([], 'carol', 86_400);
+  assert.equal(w.state.clock, 5 + 7 + MAX_GAP_BLOCK_TIMES * 5);
+  assert.equal(w.state.pendingStash, 3n * BigInt(w.state.clock));
+  assert.equal(w.state.stashSupply, 0n);
+  assert.equal(w.state.minted, 4n * REWARD);
 
-  w.block([], 'alice');
-  w.block([], 'carol');
-  assert.equal(w.account('alice').stash, 2n * REWARD);
-  assert.equal(w.account('carol').stash, REWARD);
-  assert.equal(w.account('erin').stash, 0n);
-  assert.equal(w.state.stashSupply, 4n * REWARD);
-  assert.equal(w.state.minted, 4n * REWARD); // as much stash as hashes has come out of mining
-
-  // A block's state is built two ways: for a known miner (checking a block), and for nobody
-  // plus that miner's credit (handing out work). Both must give the same ledger, stash included.
+  // Known and deferred miners must agree, regardless of who mined and at what difficulty.
   for (const miner of ['alice', 'frank']) {
-    const direct = w.state.clone();
-    processBlock(direct, { height: w.state.height + 1, minerId: w.id(miner), target: TARGET, txs: [] }, { params: w.params, chainId: w.chainId });
-    const shared = w.scratch();
-    const { pending, stash } = finishBlock(shared, { height: shared.height, minerId: null, target: TARGET, fees: 0n }, w.params);
-    assert.deepEqual(pending, { hashes: REWARD, stash: REWARD });
-    assert.equal(stash, REWARD);
-    assert.deepEqual(direct.accounts.get(w.id(miner)), rewardEffect(shared, w.id(miner), pending).record);
-    assert.equal(direct.stashSupply, shared.stashSupply); // the supply is the same whoever mines
-    assert.equal(direct.stashSupply, 5n * REWARD);
+    for (const target of [TARGET, TARGET / 2n]) {
+      const direct = w.state.clone();
+      const shared = w.state.clone();
+      const block = { height: w.state.height + 1, target, txs: [] };
+      processBlock(direct, { ...block, minerId: w.id(miner) }, w);
+      startBlock(shared, block, w.params);
+      const { pending, stash } = finishBlock(shared, { ...block, minerId: null, fees: 0n }, w.params);
+      assert.deepEqual(pending, { hashes: work(target), stash: 0n });
+      assert.equal(stash, 0n);
+      assert.deepEqual(direct.accounts.get(w.id(miner)), rewardEffect(shared, w.id(miner), pending).record);
+      assert.equal(direct.pendingStash, w.state.pendingStash + 15n);
+      assert.equal(shared.pendingStash, direct.pendingStash);
+      assert.equal(shared.stashSupply, 0n);
+      assert.equal(direct.stashSupply, 0n);
+    }
   }
-
-  // Where the credit is switched off, blocks credit no stash at all.
-  const off = world({ stashBlocks: 0 });
-  assert.equal(stashPerBlock(off.state, REWARD, off.params), 0n);
-  assert.equal(off.block([], 'alice').stash, 0n);
-  assert.deepEqual(off.account('alice'), { hashes: REWARD, stash: 0n, nonce: 0, born: 1 });
-  assert.equal(off.state.stashSupply, 0n);
 });
 
-test('a proposal can halve the stash a block credits or raise it by half, in either direction from as much stash as hashes', () => {
-  const w = governed({ stashBlocks: Infinity, minBackingDivisor: 100, leadPeriod: 1, stabilityWindow: 1 });
-  const outs = new Map(); // what each block did, by height
-  const block = w.block.bind(w);
-  w.block = (...args) => {
-    const out = block(...args);
-    outs.set(w.state.height, out);
-    return out;
-  };
-  const credit = () => stashPerBlock(w.state, REWARD, w.params);
+test('the starting issuance rate is an unsigned 128-bit integer, with zero for off', () => {
+  for (const stashPerSecond of [1, -1n, MAX_U128 + 1n]) assert.throws(() => scaled({ stashPerSecond }), /stashPerSecond/);
+  const off = world({ stashPerSecond: 0n });
+  off.block([], 'alice');
+  assert.equal(stashPerSecond(off.state, off.params), 0n);
+  assert.equal(off.state.pendingStash, 0n);
+  assert.equal(off.account('alice').stash, 0n);
+});
+
+test('issuance above 128 bits can roll over, sell and burn in full', () => {
+  const w = world({ stashPerSecond: MAX_U128, stabilityWindow: 1 });
+  w.block([], 'alice');
+  assert.equal(w.state.pendingStash, 5n * MAX_U128);
+  // Each hash buys MAX_U128 units. Nine cannot cover the first ten seconds.
+  const terms = { raise: 1n, mint: MAX_U128, burn: 1n, payments: [] };
+  w.block([propose(w, { ...terms, backing: 9n })]);
+  assert.equal(w.state.active.baseMint, 10n * MAX_U128);
+  assert.equal(w.state.active.leader, 'none');
+  w.block([], 'miner', 4);
+  const restored = ledgerFromText(ledgerText(w.state));
+  audit(restored);
+  assert.equal(restored.active.baseMint, 10n * MAX_U128);
+  assert.equal(restored.pendingStash, 4n * MAX_U128);
+  assert.deepEqual(restored.root(), w.state.root());
+  w.block([], 'miner', 1);
+  assert.equal(w.proposal().status, 'unfilled');
+  assert.equal(w.state.pendingStash, 15n * MAX_U128);
+  assert.equal(w.state.stashSupply, 0n);
+
+  w.block([propose(w, { ...terms, backing: 15n })], 'miner', 0);
+  assert.equal(w.state.active.baseMint, 15n * MAX_U128);
+  assert.equal(w.state.active.leader, 'nonmint');
+  w.block();
+  const { result } = w.proposal(2);
+  assert.equal(result.baseMinted, 15n * MAX_U128);
+  assert.equal(result.stashBurned, result.baseMinted);
+  assert.equal(result.baseBurned, 15n);
+  assert.equal(w.state.burned, 24n);
+  assert.equal(w.state.stashSupply, 0n);
+  assert.equal(w.state.pendingStash, 5n * MAX_U128);
+});
+
+test('the ledger rejects negative or non-bigint amounts of scheduled stash', () => {
+  const w = world();
+  w.block([], 'alice');
+  w.block([propose(w)]);
+  for (const invalid of [-1n, 1]) {
+    const pending = w.state.clone();
+    pending.pendingStash = invalid;
+    assert.throws(() => audit(pending), /invalid pending stash/);
+    const frozen = w.state.clone();
+    frozen.active = { ...frozen.active, baseMint: invalid };
+    assert.throws(() => audit(frozen), /invalid scheduled auction supply/);
+  }
+});
+
+test('both auctions can bootstrap from zero stash, but only the winning side issues its supply', () => {
+  for (const pass of [true, false]) {
+    const w = world({ stabilityWindow: 1 });
+    w.block([], 'alice');
+    w.block([], 'carol');
+    w.block([propose(w)]);
+    const p = w.state.active;
+    assert.equal(p.baseMint, 15n); // includes the opening block
+    assert.equal(w.state.pendingStash, 0n);
+    assert.equal(w.state.stashSupply, 0n);
+    assert.deepEqual(standing(p), { mintFilled: false, nonmintFilled: false, leader: 'none' });
+
+    // Both markets are one unit short. A block with no elapsed time leaves the window open.
+    w.block([bid(w, 'carol', 'mint', 514n), bid(w, 'carol', 'nonmint', 14n)], 'miner', 0);
+    assert.deepEqual(standing(w.proposal()), { mintFilled: false, nonmintFilled: false, leader: 'none' });
+    w.block([bid(w, 'carol', 'mint', 1n)]);
+    assert.equal(w.proposal().leader, 'mint');
+    assert.equal(w.proposal().baseMint, 15n);
+    assert.equal(w.state.pendingStash, 5n); // reserved for the next proposal
+    if (!pass) {
+      w.block([bid(w, 'carol', 'nonmint', 1n)]);
+      assert.deepEqual(standing(w.proposal()), { mintFilled: true, nonmintFilled: true, leader: 'nonmint' });
+    }
+    assert.equal(w.state.stashSupply, 0n);
+    w.block();
+
+    const done = w.proposal();
+    const issued = pass ? 515n : 15n;
+    assert.equal(done.status, pass ? 'minted' : 'rejected');
+    assert.equal(done.result.baseMinted, 15n);
+    assert.equal(done.result.baseBurned, 30n);
+    assert.equal(done.result.stashMinted, issued);
+    assert.equal(done.result.stashSold, issued);
+    assert.equal(done.result.dustBurned, 0n);
+    assert.equal(w.account('carol').stash, issued);
+    assert.equal(w.account('carol').hashes, REWARD - 2n * issued);
+    assert.equal(w.account('dave').hashes, pass ? 600n : 0n);
+    assert.equal(w.state.burned, 30n + 1n + (pass ? 400n : 0n)); // scheduled sale, backing, instruction
+    assert.equal(w.state.stashSupply, issued);
+    assert.equal(w.state.pendingStash, pass ? 10n : 15n);
+  }
+});
+
+test('scheduled proceeds and holder proceeds round down independently in either auction', () => {
+  for (const side of ['mint', 'nonmint']) {
+    const w = world({ stabilityWindow: 1 });
+    w.block([], 'alice');
+    w.block([], 'carol');
+    seedStash(w, { alice: 2n });
+    w.block([propose(w, { raise: 7n, mint: 3n, payments: [], burn: 7n })], 'miner', 1);
+    assert.equal(w.state.active.baseMint, 11n);
+    const extra = side === 'mint' ? 3n : 0n;
+    w.block([offer(w, 'alice', side, 2n), bid(w, 'carol', side, 13n + extra)]);
+    w.block();
+    const r = w.proposal().result;
+    assert.equal(r.baseMinted, 11n);
+    assert.equal(r.baseBurned, 25n); // floor(11 * 7/3)
+    assert.equal(r.paidToSellers, 4n); // floor(2 * 7/3)
+    assert.equal(r.burnedByInstruction, extra ? 7n : 0n);
+    assert.equal(r.paidByBuyers, 31n + r.burnedByInstruction);
+    assert.equal(r.dustBurned, 2n);
+    assert.equal(w.state.burned, 25n + 2n + 1n + r.burnedByInstruction);
+    assert.equal(w.state.stashSupply, 13n + extra);
+  }
+});
+
+test('repeated unfilled rounds return all scheduled issuance, including days of earlier accrual', () => {
+  const w = world({ targetSpacing: 3600, stabilityWindow: 1 });
+  w.block([], 'alice');
+  w.block([], 'carol');
+  w.blocks(46);
+  assert.equal(w.state.clock, 2 * 86_400);
+  assert.equal(w.state.pendingStash, 172_800n);
+  for (let round = 1; round <= 3; round++) {
+    const frozen = BigInt(w.state.clock);
+    w.block([propose(w)], 'miner', 0);
+    assert.equal(w.state.active.baseMint, frozen);
+    assert.equal(w.state.pendingStash, 0n);
+    w.block([bid(w, 'carol', 'nonmint', 14n, round)]);
+    const p = w.proposal(round);
+    assert.equal(p.status, 'unfilled');
+    assert.equal(p.result.baseMinted, 0n);
+    assert.equal(p.result.baseBurned, 0n);
+    assert.equal(p.result.stashMinted, 0n);
+    assert.equal(w.state.stashSupply, 0n);
+    assert.equal(w.account('carol').hashes, REWARD);
+    assert.equal(w.state.burned, BigInt(round)); // only the unused buyback each round
+    assert.equal(w.state.pendingStash, frozen + 3600n);
+  }
+});
+
+test('a buyback can buy and burn the entire scheduled sale without creating a private holder', () => {
+  const w = world({ stabilityWindow: 1 });
+  w.block([], 'alice');
+  w.block([propose(w, { backing: 20n })]);
+  assert.equal(w.proposal().leader, 'nonmint');
+  w.block();
+  const p = w.proposal();
+  assert.equal(p.status, 'rejected');
+  assert.equal(p.result.baseMinted, 10n);
+  assert.equal(p.result.stashBurned, 10n);
+  assert.equal(p.result.buybackSpent, 20n);
+  assert.equal(p.result.buybackBurned, 0n);
+  assert.equal(p.result.baseBurned, 20n);
+  assert.equal(w.state.stashSupply, 0n);
+  assert.equal(w.state.burned, 20n);
+});
+
+test('governance changes the rate prospectively, preserving the opening lot and the old rate through settlement', () => {
+  const w = governed({ stashPerSecond: 65n, minBackingDivisor: 100, leadPeriod: 1, stabilityWindow: 1 });
+  const rate = () => stashPerSecond(w.state, w.params);
   const step = (direction) => [{ param: 'stash', direction }];
-  assert.equal(credit(), REWARD);
-
-  // It starts at as much stash as hashes. Raised by half: one and a half stash for every
-  // hash a block mints, rounded down. The block the step locks in at still credits what
-  // it began with; the next one credits the new amount.
-  let p = mintWith(w, 'alice', step('up'));
-  assert.equal(p.status, 'minted');
-  assert.deepEqual(p.result.steps, [{ param: 'stash', direction: 'up', applied: true }]);
-  assert.deepEqual(w.state.steps.stash, { up: 1, halve: 0 });
-  assert.equal(outs.get(p.resolved).stash, REWARD);
-  assert.equal(credit(), 98305n);
+  assert.equal(rate(), 65n);
+  const first = mintWith(w, 'alice', step('up'));
+  assert.equal(first.status, 'minted');
+  assert.deepEqual(first.result.steps, [{ param: 'stash', direction: 'up', applied: true }]);
+  assert.equal(first.result.baseMinted, 65n * 30n);
+  assert.equal(w.state.pendingStash, 65n * 10n); // bid and settlement blocks
+  assert.equal(rate(), 97n);
   const supply = w.state.stashSupply;
-  const before = w.account('erin');
   const out = w.block([], 'erin');
-  assert.equal(out.reward, REWARD); // the hashes are untouched
-  assert.equal(out.stash, 98305n);
-  assert.equal(w.account('erin').hashes - before.hashes, REWARD);
-  assert.equal(w.account('erin').stash - before.stash, 98305n);
-  assert.equal(w.state.stashSupply, supply + 98305n);
+  assert.equal(out.stash, 0n);
+  assert.equal(w.account('erin').hashes, REWARD);
+  assert.equal(w.account('erin').stash, 0n);
+  assert.equal(w.state.stashSupply, supply);
+  assert.equal(w.state.pendingStash, 65n * 10n + 97n * 5n);
 
-  // Halved from there it is three quarters, not back where it began: the two kinds of
-  // step do not undo each other, which is what lets them reach any value.
-  p = mintWith(w, 'bob', step('halve'));
-  assert.deepEqual(p.result.steps, [{ param: 'stash', direction: 'halve', applied: true }]);
-  assert.deepEqual(w.state.steps.stash, { up: 1, halve: 1 });
-  assert.equal(credit(), (REWARD * 3n) / 4n);
-  // Nine eighths, nine sixteenths, twenty-seven thirty-seconds, eighty-one sixty-fourths:
-  // above as much stash as hashes and below it, as proposals choose.
-  mintWith(w, 'alice', step('up'));
-  assert.equal(credit(), (REWARD * 9n) / 8n);
-  mintWith(w, 'bob', step('halve'));
-  assert.equal(credit(), (REWARD * 9n) / 16n);
-  mintWith(w, 'alice', step('up'));
-  assert.equal(credit(), (REWARD * 27n) / 32n);
-  mintWith(w, 'bob', step('up'));
-  assert.equal(credit(), (REWARD * 81n) / 64n);
+  const second = mintWith(w, 'bob', step('halve'));
+  assert.equal(second.result.baseMinted, 65n * 10n + 97n * 15n);
+  assert.equal(w.state.pendingStash, 97n * 10n);
+  assert.equal(rate(), (65n * 3n) / 4n);
+  // Keep exact step counts instead of compounding the rounding on each change.
+  for (const [direction, numerator, denominator] of [['up', 9n, 8n], ['halve', 9n, 16n], ['up', 27n, 32n], ['up', 81n, 64n]]) {
+    mintWith(w, 'alice', step(direction));
+    assert.equal(rate(), (65n * numerator) / denominator);
+  }
   assert.deepEqual(w.state.steps.stash, { up: 4, halve: 2 });
-  assert.equal(w.block([], 'erin').stash, 82945n);
+});
 
-  // Like every amount it never goes below one: a credit of one stash is as low as it gets.
-  const least = governed({ stashBlocks: Infinity, stashDivisor: Number(REWARD), minBackingDivisor: 100, leadPeriod: 1, stabilityWindow: 1 });
-  assert.equal(stashPerBlock(least.state, REWARD, least.params), 1n);
-  assert.equal(least.account('alice').stash, 1n);
-  assert.equal(least.state.stashSupply, 4n);
+test('a rate cut leaves all issuance accrued during a long-running auction intact', () => {
+  const w = world({ stashPerSecond: 8n, targetSpacing: 3600, stabilityWindow: 24 });
+  // Open after three seconds so one buyer can cover the lot, then wait a full day.
+  w.block([], 'alice', 1);
+  w.block([], 'carol', 1);
+  w.block([propose(w, { steps: [{ param: 'stash', direction: 'halve' }] })], 'miner', 1);
+  w.block([bid(w, 'carol', 'mint', 524n)]);
+  w.blocks(24);
+  const p = w.proposal();
+  assert.equal(p.result.baseMinted, 24n);
+  assert.equal(p.result.baseBurned, 48n);
+  assert.equal(stashPerSecond(w.state, w.params), 4n);
+  const accrued = 25n * 3600n * 8n; // the bid block and the stability window at the old rate
+  assert.equal(w.state.pendingStash, accrued);
+  w.block([propose(w)]);
+  assert.equal(w.proposal(2).baseMint, accrued + 3600n * 4n);
+});
+
+test('the governed issuance rate stays within the unsigned 128-bit range and cannot halve below one', () => {
+  const least = governed({ stashPerSecond: 1n, stabilityWindow: 1 });
+  const halve = [{ param: 'stash', direction: 'halve' }];
+  assert.equal(mintWith(least, 'bob', halve).result.steps[0].applied, false);
+  assert.equal(stashPerSecond(least.state, least.params), 1n);
   const withSteps = (stash) => ({ ...least.state, steps: { ...least.state.steps, stash } });
-  assert.equal(stashPerBlock(withSteps({ up: 0, halve: 3 }), REWARD, least.params), 1n);
-  assert.equal(stashPerBlock(withSteps({ up: 2, halve: 0 }), REWARD, least.params), 2n); // nine quarters of one, rounded down
+  assert.equal(stashPerSecond(withSteps({ up: 0, halve: 3 }), least.params), 1n);
+  assert.equal(stashPerSecond(withSteps({ up: 2, halve: 0 }), least.params), 2n);
+  assert.equal(stashPerSecond(withSteps({ up: 400, halve: 0 }), least.params), 2n ** 128n - 1n);
 
-  // And upward it ends only where the chain can no longer state the number: 2^128 - 1.
-  // The 65537-hash reward raised by half 191 times is still below that, and 192 times is
-  // not. There a raise is refused, and a halving is taken like anywhere else.
-  const MOST = 2n ** 128n - 1n;
-  const top = governed({ stashBlocks: Infinity, minBackingDivisor: 100, leadPeriod: 1, stabilityWindow: 1 });
-  top.state.steps = Object.freeze({ ...top.state.steps, stash: Object.freeze({ up: 191, halve: 0 }) });
-  const high = stashPerBlock(top.state, REWARD, top.params);
-  assert.equal(high, (REWARD * 3n ** 191n) >> 191n);
-  assert.ok(high < MOST && (high * 3n) / 2n > MOST);
-  p = mintWith(top, 'alice', step('up'));
-  assert.deepEqual(p.result.steps, [{ param: 'stash', direction: 'up', applied: false }]);
-  assert.deepEqual(top.state.steps.stash, { up: 191, halve: 0 });
-  assert.equal(top.block([], 'erin').stash, high);
-  p = mintWith(top, 'bob', step('halve'));
-  assert.deepEqual(p.result.steps, [{ param: 'stash', direction: 'halve', applied: true }]);
-  assert.equal(stashPerBlock(top.state, REWARD, top.params), (REWARD * 3n ** 191n) >> 192n);
-  // Should the count ever be further along than the number can follow (the reward grew since), the number stops there.
-  const beyond = { ...top.state, steps: { ...top.state.steps, stash: { up: 400, halve: 0 } } };
-  assert.equal(stashPerBlock(beyond, REWARD, top.params), MOST);
+  // The starting rate raised by half 191 times still fits, but a 192nd raise cannot.
+  for (const direction of ['up', 'halve']) {
+    const w = world({ stashPerSecond: REWARD, stabilityWindow: 1 });
+    w.state.steps = { ...w.state.steps, stash: { up: 191, halve: 0 } };
+    const high = (REWARD * 3n ** 191n) >> 191n;
+    assert.equal(stashPerSecond(w.state, w.params), high);
+    // Hold the clock still until opening to keep this auction small.
+    w.block([], 'alice', 0);
+    w.block([], 'carol', 0);
+    seedStash(w, { alice: 1n });
+    w.block([propose(w, { steps: [{ param: 'stash', direction }] })], 'miner', 0);
+    assert.equal(w.proposal().baseMint, 0n);
+    w.block([offer(w, 'alice', 'nonmint', 1n), bid(w, 'carol', 'mint', 500n)]);
+    w.block();
+    assert.equal(w.proposal().result.steps[0].applied, direction === 'halve');
+    assert.equal(stashPerSecond(w.state, w.params), direction === 'halve' ? high / 2n : high);
+    assert.equal(w.state.pendingStash, 10n * high);
+  }
 });
 
 test('transfers move hashes, their fees are split between the miner and the buyback, and stash cannot be transferred', () => {
@@ -958,7 +1119,7 @@ test('an account without stash is deleted in the block its hashes cannot cover t
 test('an account that holds stash is never deleted: out of hashes it stays, and the rent it cannot pay is owed and comes out of the first hashes it gets', () => {
   const w = governed({ rentDivisor: 1000 });
   const bob = w.id('bob');
-  const stash = w.account('bob').stash; // credited with the block he mined
+  const stash = w.account('bob').stash;
   assert.ok(stash > 0n);
   // Bob gives away all his hashes but 100.
   const bobs = w.scratch().account(bob).hashes;
@@ -1046,8 +1207,7 @@ test('a step on the lead period counts for the next proposal', () => {
   // in. Nothing could compete while it was under consideration, so the next proposal is
   // the first to meet the new period: it is taken up once it has led for that long.
   const scene = (direction) => {
-    const w = world({ leadPeriod: 4, stabilityWindow: 9 });
-    for (const name of ['alice', 'bob', 'carol', 'carol']) w.block([], name);
+    const w = governed({ leadPeriod: 4, stabilityWindow: 9 });
     w.block([w.tx('alice', { type: 'propose', raise: 1000n, mint: 500n, burn: 1000n, payments: [], steps: [{ param: 'lead', direction }], backing: 10n })]);
     while (!w.state.active) w.block();
     const first = w.state.active;
@@ -1072,6 +1232,42 @@ function bobOwes(w) {
   assert.equal(w.state.owed(w.id('bob')), 95n);
 }
 const proposeAt = (w, raise, mint) => w.tx('alice', { type: 'propose', raise, mint, burn: raise, payments: [], steps: [], backing: 1n });
+
+test('forced liquidation requires the buyback alone to cover scheduled issuance in non-mint', () => {
+  for (const short of [1n, 0n]) {
+    const w = governed({ rentDivisor: 1000, stashPerSecond: 20n, stabilityWindow: 1 });
+    bobOwes(w);
+    const bob = w.id('bob');
+    // At two hashes per stash, include the opening block's rent and backing.
+    const scheduled = 9n * 5n * 20n;
+    const backing = (scheduled - short) * 2n - w.scratch().buyback;
+    w.block([propose(w, { backing })]);
+    const p = w.state.active;
+    assert.equal(p.baseMint, scheduled);
+    assert.equal(p.buybackStash, scheduled - short);
+    assert.equal(w.state.owed(bob), 160n);
+    assert.equal(p.offers.nonmint.size, 0);
+    if (short) {
+      // Mint can win without any holder volunteering to sell. Bob's stash must be safe.
+      assert.equal(p.leader, 'none');
+      assert.equal(p.locks.has(bob), false);
+      assert.equal(p.totals.offerMint, 0n);
+      w.block([bid(w, 'carol', 'mint', p.mint + short)]);
+      w.block();
+      assert.equal(w.proposal().status, 'minted');
+      assert.equal(w.proposal().result.paidToSellers, 0n);
+      assert.equal(w.account('bob').stash, REWARD);
+      assert.equal(w.state.owed(bob), 160n + 2n * RENT);
+    } else {
+      assert.equal(p.leader, 'nonmint');
+      assert.equal(p.offers.mint.get(bob), 80n);
+      assert.equal(w.account('bob').stash, REWARD - 80n);
+      w.block([bid(w, 'carol', 'mint', p.mint + 80n)]);
+      assert.equal(w.proposal().status, 'rejected'); // both filled, so non-mint wins
+      assert.equal(w.account('bob').stash, REWARD);
+    }
+  }
+});
 
 test('forced liquidation: when a proposal is taken up, an account that owes rent has just enough stash offered in the mint auction, and a mint sells it', () => {
   const w = governed({ rentDivisor: 1000 });
@@ -1123,10 +1319,11 @@ test('forced liquidation: when a proposal is taken up, an account that owes rent
 });
 
 test('forced liquidation: a proposal at an absurdly low price sells none of the stash of an account that owes rent', () => {
-  const w = world({ rentDivisor: 1000 });
+  const w = world({ rentDivisor: 1000, stashPerSecond: 0n });
   const dave = w.id('dave');
   w.block([], 'alice');
-  w.block([], 'dave'); // 2: his block credits him 65537 hashes and 65537 stash
+  w.block([], 'dave');
+  seedStash(w, { dave: REWARD });
   // 3: he pays 65 in rent and sends away all but 200 of what is left.
   w.block([w.tx('dave', { type: 'transfer', to: w.id('alice'), amount: REWARD - 65n - 200n })]);
   assert.deepEqual(w.account('dave'), { hashes: 200n, stash: REWARD, nonce: 1, born: 2 });
@@ -1170,12 +1367,12 @@ test('forced liquidation: a proposal at an absurdly low price sells none of the 
 });
 
 test('forced liquidation: when a mint locks in at a price too low to cover what is owed, all the stash is sold, and an account left with nothing is deleted', () => {
-  // Alice mines every block but one. The first four credit stash: three blocks' worth to her, one to dave.
-  const w = world({ stashBlocks: 4, rentDivisor: 1000 });
+  const w = world({ stashPerSecond: 0n, rentDivisor: 1000 });
   const dave = w.id('dave');
   const block = (txs = []) => w.block(txs, 'alice');
   for (let i = 0; i < 3; i++) block();
-  w.block([], 'dave'); // 4: his block credits him 65537 hashes and 65537 stash
+  w.block([], 'dave');
+  seedStash(w, { alice: 3n * REWARD, dave: REWARD });
   // 5: he pays 65 in rent and sends away all but 5 of what is left.
   block([w.tx('dave', { type: 'transfer', to: w.id('alice'), amount: REWARD - 65n - 5n })]);
   while (w.state.height < 15) block(); // 6: he is 60 short. Every block after that he owes 65 more.
@@ -1296,11 +1493,12 @@ test('a payment from the instruction to an account that owes rent, with its stas
 
 test('an account that never sent a transaction, with all its stash in a forced sale, stays when it is paid exactly what it owes', () => {
   // Rent is half a block reward, so a miner who never does anything owes within a few blocks.
-  const w = world({ rentDivisor: 2, stabilityWindow: 20 });
+  const w = world({ stashPerSecond: 0n, rentDivisor: 2, stabilityWindow: 20 });
   const sil = w.id('sil');
   const rent = rentPerBlock(w.state, REWARD, w.params);
   w.block([], 'alice');
-  w.block([], 'sil'); // 2: his one block credits him 65537 hashes and 65537 stash
+  w.block([], 'sil');
+  seedStash(w, { sil: REWARD });
   for (let i = 0; i < 3; i++) w.block([], 'alice'); // 3, 4, 5: the rent uses his hashes up, and he owes
   assert.ok(w.state.owed(sil) > 0n);
   // Block 6: a proposal at a thousandth of a hash per stash is taken up. What he owes would
@@ -1375,7 +1573,7 @@ test('a miner who owes rent pays it out of the reward first, whichever way the b
   const w = governed({ rentDivisor: 2 }); // rent is half a block reward, so what is owed soon passes a whole one
   const bob = w.id('bob');
   const rent = rentPerBlock(w.state, REWARD, w.params);
-  while (w.state.owed(bob) <= REWARD) w.block([], 'carol'); // bob holds stash from his block, so he stays
+  while (w.state.owed(bob) <= REWARD) w.block([], 'carol'); // bob holds stash, so he stays
   assert.ok(w.account('bob').stash > 0n);
 
   // A block's state is built two ways: for a known miner (checking a block), and for
@@ -1729,7 +1927,7 @@ test('no parameter leaves its range, and a step that cannot apply leaves the res
     { param: 'fee', direction: 'halve' }, // already one hash a byte
     { param: 'backing', direction: 'up' }, // a whole block reward already, and an amount has no ceiling: one and a half of them
     { param: 'window', direction: 'halve' }, // already one block
-    { param: 'stash', direction: 'halve' }, // switched off here: blocks after the second credit none
+    { param: 'stash', direction: 'halve' }, // scheduled issuance is switched off here
     { param: 'lead', direction: 'up' }, // possible, though one and a half blocks is still one block
   ];
   w.block([w.tx('carol', { type: 'propose', raise: 10n, mint: 10n, burn: 10n, payments: [], steps, backing: REWARD })]); // 5
@@ -1769,10 +1967,11 @@ test('no parameter leaves its range, and a step that cannot apply leaves the res
 // Robustness
 
 test('invalid transactions are rejected without side effects', () => {
-  const w = world();
+  const w = world({ stashPerSecond: 0n });
   w.block([], 'alice');
   const tiny = { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], backing: 1n };
   w.block([], 'bob');
+  seedStash(w, { alice: REWARD, bob: REWARD });
   w.rejects('alice', { ...tiny, burn: 9n }, /add up/);
   w.rejects('alice', { ...tiny, raise: 0n }, /raise/);
   w.rejects('alice', { ...tiny, mint: 0n }, /mint/);
@@ -2234,10 +2433,12 @@ function randomised(overrides, { withSteps = false, extras = [], stepParams = ['
   const names = ['alice', 'bob', 'carol', 'dave', 'erin', 'frank'];
   const actors = [...names, ...extras];
 
-  const w = world({ stashBlocks: 4, leadPeriod: 1, stabilityWindow: 2, maxCandidates: 4, ...overrides });
-  for (let i = 0; i < 6; i++) w.block([], names[i % 3]); // alice, bob, carol hold stash; the rest only earn hashes later
-  const stats = { outcomes: { minted: 0, rejected: 0, unfilled: 0, dropped: 0 }, accepted: 0, deleted: 0, keptForStash: 0, reborn: 0, stepsApplied: 0, stepsRefused: 0, buybackSpent: 0n, credits: new Set() };
+  const w = world({ stashPerSecond: 0n, leadPeriod: 1, stabilityWindow: 2, maxCandidates: 4, ...overrides });
+  for (let i = 0; i < 6; i++) w.block([], names[i % 3]);
+  if (!w.params.stashPerSecond) seedStash(w, { alice: 2n * REWARD, bob: REWARD, carol: REWARD });
+  const stats = { outcomes: { minted: 0, rejected: 0, unfilled: 0, dropped: 0 }, accepted: 0, deleted: 0, keptForStash: 0, reborn: 0, stepsApplied: 0, stepsRefused: 0, buybackSpent: 0n, rates: new Set(), baseMinted: 0n };
   const lastBorn = {};
+  let scheduled = BigInt(w.state.clock) * stashPerSecond(w.state, w.params);
 
   for (let round = 0; round < 600; round++) {
     const txs = [];
@@ -2292,16 +2493,23 @@ function randomised(overrides, { withSteps = false, extras = [], stepParams = ['
         if (!(e instanceof TxError)) throw e; // anything else is a bug in the rules
       }
     }
+    const before = w.state.clock;
+    const rate = stashPerSecond(w.state, w.params);
     const out = w.block(txs, pick(names));
+    scheduled += BigInt(w.state.clock - before) * rate;
     stats.deleted += out.rent.deleted;
-    stats.credits.add(out.stash);
+    assert.equal(out.stash, 0n);
+    stats.rates.add(stashPerSecond(w.state, w.params));
     stats.keptForStash = Math.max(stats.keptForStash, w.state.outOfHashes);
     for (const p of out.resolved) {
       stats.outcomes[p.status] += 1;
       if (!p.result) continue;
       stats.buybackSpent += p.result.buybackSpent;
+      stats.baseMinted += p.result.baseMinted;
+      assert.equal(p.result.baseMinted, p.status === 'unfilled' ? 0n : p.baseMint);
       for (const step of p.result.steps) stats[step.applied ? 'stepsApplied' : 'stepsRefused'] += 1;
     }
+    assert.equal(w.state.pendingStash + (w.state.active?.baseMint ?? 0n) + stats.baseMinted, scheduled);
     for (const name of actors) {
       const record = w.state.accounts.get(w.id(name));
       if (!record) continue;
@@ -2335,25 +2543,25 @@ test('the same with rent, minimum fees and parameter steps: accounts are deleted
   assert.ok(stats.outcomes.minted > 0 && stats.outcomes.rejected > 0, seen);
 });
 
-test('the same on the rule the network runs: every block credits stash, and proposals halve the credit and raise it by half', () => {
+test('randomised governance bootstraps stash in the markets and changes the scheduled rate', () => {
   const stats = randomised(
-    { stashBlocks: Infinity, rentDivisor: 1000, minFee: 3n, minBackingDivisor: 65537 },
+    { stashPerSecond: 1n, rentDivisor: 1000, minFee: 3n, minBackingDivisor: 65537 },
     { withSteps: true, extras: ['gus', 'hana', 'ivo', 'jun'], stepParams: STEP_PARAMS },
   );
   const seen = JSON.stringify(stats, (_k, v) => (typeof v === 'bigint' ? v.toString() : v instanceof Set ? [...v].map(String) : v));
   assert.ok(stats.accepted > 300, seen);
   assert.ok(stats.outcomes.minted > 0 && stats.outcomes.rejected > 0, seen);
   assert.ok(stats.stepsApplied > 0 && stats.stepsRefused > 0, seen);
-  assert.ok(stats.deleted > 10, seen); // those who never mine hold no stash, and are deleted when they cannot pay
+  assert.ok(stats.deleted > 10, seen);
   assert.ok(stats.buybackSpent > 0n, seen);
-  // Proposals moved the credit from as much stash as hashes, where it starts, and it never fell below the smallest amount.
-  assert.ok(stats.credits.size > 1, seen);
-  assert.ok(stats.credits.has(REWARD), seen);
-  for (const credit of stats.credits) assert.ok(credit >= 1n, seen);
+  assert.ok(stats.baseMinted > 0n, seen);
+  assert.ok(stats.rates.has(1n) && stats.rates.size > 1, seen);
+  for (const rate of stats.rates) assert.ok(rate >= 1n, seen);
 });
 
 test('every account comes out of an auction with exactly what the rules give it', () => {
-  // Three hundred small proposals with random orders. For each one, what every account
+  // Three hundred resale scenarios, then another hundred with scheduled issuance.
+  // For each small proposal with random orders, what every account
   // should end up with is worked out here from the rules alone (which auction is filled,
   // shares in proportion to bids, cost rounded up, proceeds rounded down) and compared
   // with the ledger, unit for unit.
@@ -2364,9 +2572,11 @@ test('every account comes out of an auction with exactly what the rules give it'
   const people = ['ann', 'ben', 'cat', 'dan', 'eve', 'fay'];
   const kinds = ['bidMint', 'bidNonmint', 'offerMint', 'offerNonmint'];
   const seen = new Set();
-  for (let trial = 0; trial < 300; trial++) {
-    const w = world({ stashBlocks: 7, leadPeriod: 0, stabilityWindow: 2 });
-    for (const name of [...people, 'prop']) w.block([], name); // each has one block's hashes and stash
+  for (let trial = 0; trial < 400; trial++) {
+    const rate = trial < 300 ? 0n : 1n;
+    const w = world({ stashPerSecond: rate, leadPeriod: 0, stabilityWindow: 2 });
+    for (const name of [...people, 'prop']) w.block([], name);
+    seedStash(w, Object.fromEntries(people.map((name) => [name, REWARD])));
     const start = Object.fromEntries([...people, 'prop', 'payee'].map((name) => [name, w.account(name)]));
     const R = BigInt(pick([1, 1, 2, 3, 5, 7, 10, 12, 30, 50, 97]));
     const M = BigInt(pick([1, 1, 2, 3, 4, 5, 8, 10, 25, 50, 64]));
@@ -2375,6 +2585,8 @@ test('every account comes out of an auction with exactly what the rules give it'
     w.block([w.tx('prop', { type: 'propose', raise: R, mint: M, burn: R - paid, payments: paid > 0n ? [{ to: w.id('payee'), amount: paid }] : [], steps: [], backing })]);
     const p = w.state.active;
     const buybackStash = (backing * M) / R;
+    const scheduled = rate * 8n * 5n;
+    assert.equal(p.baseMint, scheduled);
     assert.deepEqual([p.buyback, p.buybackStash], [backing, buybackStash]);
     const cost = (stash) => (stash === 0n ? 0n : (stash * R + M - 1n) / M);
     const proceeds = (stash) => (stash * R) / M;
@@ -2406,8 +2618,8 @@ test('every account comes out of an auction with exactly what the rules give it'
     while (w.state.active) w.block();
 
     const sum = (kind) => people.reduce((total, name) => total + book[name][kind], 0n);
-    const mintFilled = sum('bidMint') + buybackStash >= M + sum('offerMint');
-    const nonmintFilled = sum('bidNonmint') + buybackStash >= sum('offerNonmint');
+    const mintFilled = sum('bidMint') + buybackStash >= scheduled + M + sum('offerMint');
+    const nonmintFilled = sum('bidNonmint') + buybackStash >= scheduled + sum('offerNonmint');
     const outcome = nonmintFilled ? 'rejected' : mintFilled ? 'minted' : 'unfilled';
     const done = w.proposal(p.id);
     assert.equal(done.status, outcome, `trial ${trial}`);
@@ -2420,7 +2632,7 @@ test('every account comes out of an auction with exactly what the rules give it'
     let buybackBought = 0n;
     let sold = 0n;
     if (side) {
-      sold = (side === 'Mint' ? M : 0n) + sum(`offer${side}`);
+      sold = scheduled + (side === 'Mint' ? M : 0n) + sum(`offer${side}`);
       const bids = people.filter((name) => book[name][`bid${side}`] > 0n).map((name) => [w.id(name), name, book[name][`bid${side}`]]);
       if (buybackStash > 0n) bids.push(['buyback', null, buybackStash]);
       bids.sort((a, b) => (a[0] < b[0] ? -1 : 1));
@@ -2462,19 +2674,23 @@ test('every account comes out of an auction with exactly what the rules give it'
       if (bought[name] > 0n && sells > 0n) seen.add('bought and sold in one auction');
     }
     const minted = outcome === 'minted';
-    // Rounding costs each order less than one hash, and that is burned.
-    const dust = paidByBuyers - paidToSellers - (minted ? R : 0n);
+    const base = side ? scheduled : 0n;
+    const issued = base + (minted ? M : 0n);
+    // Like a holder's offer, the scheduled sale receives whole hashes only.
+    if (base > 0n) orders++;
+    const dust = paidByBuyers - paidToSellers - proceeds(base) - (minted ? R : 0n);
     assert.ok(dust >= 0n && dust < BigInt(Math.max(orders, 1)), `trial ${trial}: ${dust} lost to rounding over ${orders} orders`);
     const r = done.result;
+    assert.deepEqual([r.baseMinted, r.baseBurned], [base, proceeds(base)]);
     assert.deepEqual(
       [r.stashSold, r.stashMinted, r.stashBurned, r.buybackSpent, r.buybackBurned, r.dustBurned, r.paidByBuyers, r.paidToSellers],
-      [sold, minted ? M : 0n, buybackBought, cost(buybackBought), backing - cost(buybackBought), dust, paidByBuyers, paidToSellers],
+      [sold, issued, buybackBought, cost(buybackBought), backing - cost(buybackBought), dust, paidByBuyers, paidToSellers],
       `trial ${trial}`,
     );
     assert.equal(w.account('payee').hashes - start.payee.hashes, minted ? paid : 0n);
     assert.equal(w.account('prop').hashes, start.prop.hashes - backing); // the backing is never returned
-    assert.equal(w.state.stashSupply, supplyBefore + (minted ? M : 0n) - buybackBought);
-    assert.equal(w.state.burned, burnedBefore + (backing - cost(buybackBought)) + dust + (minted ? R - paid : 0n));
+    assert.equal(w.state.stashSupply, supplyBefore + issued - buybackBought);
+    assert.equal(w.state.burned, burnedBefore + (backing - cost(buybackBought)) + dust + proceeds(base) + (minted ? R - paid : 0n));
   }
   // The run met every kind of ending.
   const wanted = ['minted', 'rejected', 'unfilled', 'more bid for than is on sale', 'bids equal to what is on sale', 'the buyback is the only buyer', 'nothing on sale', 'bought and sold in one auction'];

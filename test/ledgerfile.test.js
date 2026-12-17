@@ -42,8 +42,9 @@ function send(chain, name, fields) {
  * Mines the next block of a busy chain. Four people take turns mining, and at some
  * heights people do things, so that the ledger holds every kind of thing it can hold:
  *   13-17    proposal 1 is entered with a memo, beats a rival, and gets orders in both markets
- *   20       an account the rent deletes two blocks later, and one that is left owing rent
+ *   20       an account the rent deletes two blocks later
  *   57       proposal 1's mint locks in, and halves the rent
+ *   58       Owen keeps his new stash but runs short of rent
  *   100-104  proposal 3 beats a rival and is taken up, with stash of the account that owes
  *            put on sale and orders from others
  *   143      proposal 3 is rejected
@@ -53,23 +54,27 @@ function step(chain) {
   const h = chain.tip.height + 1;
   const keyOf = (n) => chain.proposal(n).key;
   const active = chain.state.active;
-  if (h === 13) send(chain, 'alice', { type: 'propose', raise: 300n, mint: 100n, burn: 300n, payments: [], steps: [{ param: 'rent', direction: 'halve' }], backing: 20n, memo: 'ab'.repeat(32) });
+  if (h === 13) send(chain, 'alice', { type: 'propose', raise: 300n, mint: 300n, burn: 300n, payments: [], steps: [{ param: 'rent', direction: 'halve' }], backing: 20n, memo: 'ab'.repeat(32) });
   if (h === 14) {
     send(chain, 'bob', { type: 'propose', raise: 60n, mint: 30n, burn: 20n, payments: [{ to: id('erin'), amount: 40n }], steps: [], backing: 10n });
     send(chain, 'carol', { type: 'back', proposal: 1, key: keyOf(1), amount: 30n });
   }
   if (h === 17) {
-    send(chain, 'carol', { type: 'bid', proposal: 1, key: active.key, auction: 'mint', stash: 100n });
-    send(chain, 'alice', { type: 'offer', proposal: 1, key: active.key, auction: 'nonmint', stash: active.buybackStash + 1n });
+    send(chain, 'carol', { type: 'bid', proposal: 1, key: active.key, auction: 'mint', stash: 450n });
+    send(chain, 'alice', { type: 'bid', proposal: 1, key: active.key, auction: 'mint', stash: 440n });
+    send(chain, 'owen', { type: 'bid', proposal: 1, key: active.key, auction: 'mint', stash: 10n });
+    send(chain, 'bob', { type: 'bid', proposal: 1, key: active.key, auction: 'nonmint', stash: 1n });
   }
   if (h === 20) {
     send(chain, 'alice', { type: 'transfer', to: id('erin'), amount: 11n });
-    // Owen keeps 3 hashes: not enough for the next block's rent. He holds stash, so his account stays and owes.
+  }
+  if (h === 58) {
+    // Owen bought stash in the first mint. His account stays once he runs out.
     const owen = chain.state.account(id('owen'));
-    send(chain, 'owen', { type: 'transfer', to: id('dave'), amount: owen.hashes - chain.rent() - FEE - 3n });
+    send(chain, 'owen', { type: 'transfer', to: id('dave'), amount: owen.hashes - chain.rent() - FEE - 1n });
   }
   if (h === 100) {
-    send(chain, 'carol', { type: 'propose', raise: 40n, mint: 20n, burn: 40n, payments: [], steps: [], backing: 25n });
+    send(chain, 'carol', { type: 'propose', raise: 40n, mint: 320n, burn: 40n, payments: [], steps: [], backing: 25n });
     send(chain, 'dave', { type: 'propose', raise: 30n, mint: 30n, burn: 30n, payments: [], steps: [], backing: 5n });
   }
   if (h === 101) send(chain, 'alice', { type: 'back', proposal: 4, key: keyOf(4), amount: 6n });
@@ -136,6 +141,20 @@ const copyOf = (dir, body) =>
     fs.cpSync(dir, copy, { recursive: true });
     return body(copy);
   });
+
+test('a data directory from the previous genesis is rejected without changing its contents', () => {
+  inFolder((dir) => {
+    const genesisMessage = PARAMS.genesisMessage.replace(/\. Scheduled stash v1$/, '');
+    const prior = new Chain({ params: scaled({ ...PARAMS, genesisMessage }), dataDir: dir, clock: FAR });
+    mine(prior, 'alice');
+    prior.close();
+
+    const files = () => fs.readdirSync(dir).sort().map((name) => [name, fs.readFileSync(path.join(dir, name))]);
+    const before = files();
+    assert.throws(() => open(dir), /stored block 1 .*another network.*--data/);
+    assert.deepEqual(files(), before);
+  });
+});
 
 test('the ledgers kept on disk thin out with age, and one is always near enough before any block', () => {
   assert.equal(LEDGER_EVERY, 64);
@@ -249,7 +268,11 @@ test('a node starts from the newest ledger on disk and runs only the blocks afte
     assert.deepEqual(lines, ['the ledger of block 128 was read from disk; 22 block(s) after it are run']);
     assert.deepEqual(picture(b), before);
     audit(b.state);
-    assert.equal(b.blockSummary(20).transactions, 2);
+    assert.equal(b.blockSummary(20).transactions, 1);
+    assert.equal(b.blockSummary(58).transactions, 1);
+    assert.equal(b.proposal(1).baseMint, 600n);
+    assert.equal(b.proposal(1).result.baseBurned, 600n);
+    assert.equal(b.proposal(3).result.baseMinted, 5220n);
     assert.equal(b.blockSummary(23).accountsDeleted, 1);
     assert.equal(b.proposal(1).memo, 'ab'.repeat(32));
 
@@ -394,7 +417,7 @@ test('a ledger on disk that is damaged, or is not what its block commits to, is 
     // The ledger of another block under this block's name, one in another format, and one cut short.
     for (const [why, spoil] of [
       [/it is the ledger of another block/, (name) => fs.copyFileSync(file(64), name)],
-      [/it is in format 0, and this node writes format 1/, (name) => fs.writeFileSync(name, fs.readFileSync(name, 'utf8').replace(/^hashstash ledger 1 /, 'hashstash ledger 0 '))],
+      [/it is in format 0, and this node writes format 2/, (name) => fs.writeFileSync(name, fs.readFileSync(name, 'utf8').replace(/^hashstash ledger 2 /, 'hashstash ledger 0 '))],
       [/it is damaged/, (name) => fs.writeFileSync(name, fs.readFileSync(name).subarray(0, 400))],
     ]) {
       copyOf(dir, (copy) => {
@@ -428,7 +451,7 @@ test('where it is not written down what a block did, the blocks are run from the
     const log = (folder) => path.join(folder, 'outcomes.log');
     const linesOf = (folder) => fs.readFileSync(log(folder), 'utf8').split('\n').filter(Boolean);
     assert.equal(linesOf(dir).length, 151); // the first line names the chain, then one for each block
-    assert.match(linesOf(dir)[0], /^hashstash outcomes 1 [0-9a-f]{64}$/);
+    assert.match(linesOf(dir)[0], /^hashstash outcomes 2 [0-9a-f]{64}$/);
 
     // The file is gone: every block is run, and the file is written again.
     copyOf(dir, (copy) => {
@@ -481,7 +504,7 @@ test('where it is not written down what a block did, the blocks are run from the
       chain.close();
     });
     copyOf(dir, (copy) => {
-      fs.writeFileSync(log(copy), fs.readFileSync(log(copy), 'utf8').replace(/^hashstash outcomes 1 ../, 'hashstash outcomes 1 00'));
+      fs.writeFileSync(log(copy), fs.readFileSync(log(copy), 'utf8').replace(/^hashstash outcomes 2 ../, 'hashstash outcomes 2 00'));
       const { result: chain, ran } = watching(() => open(copy));
       assert.equal(ran.length, 150);
       assert.deepEqual(picture(chain), before);
@@ -557,10 +580,10 @@ test('a data folder without blocks starts over: what was written down for anothe
   inFolder((dir) => {
     fs.writeFileSync(path.join(dir, 'ledger-64-0123456789abcdef.json'), 'left over');
     fs.writeFileSync(path.join(dir, 'ledger-64-0123456789abcdef.json.tmp'), 'cut off');
-    fs.writeFileSync(path.join(dir, 'outcomes.log'), 'hashstash outcomes 1 00\n12345678 {"hash":"aa"}\n');
+    fs.writeFileSync(path.join(dir, 'outcomes.log'), 'hashstash outcomes 2 00\n12345678 {"hash":"aa"}\n');
     const a = open(dir);
     assert.deepEqual(ledgersIn(dir), []);
-    assert.equal(fs.readFileSync(path.join(dir, 'outcomes.log'), 'utf8'), `hashstash outcomes 1 ${toHex(a.chainId)}\n`);
+    assert.equal(fs.readFileSync(path.join(dir, 'outcomes.log'), 'utf8'), `hashstash outcomes 2 ${toHex(a.chainId)}\n`);
     until(a, 70);
     const before = picture(a);
     a.close();

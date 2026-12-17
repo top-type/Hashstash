@@ -135,16 +135,18 @@ test('a request reads back as what was written, and says what it does in words',
   assert.deepEqual(words(SAMPLES[1]), ['Pay 0.000000000000001234 EH into the buyback']);
   assert.deepEqual(words(SAMPLES[2]), ['Pay 0.000000000000000001 EH into the buyback', 'Attach the memo below (32 bytes)']);
   assert.deepEqual(words(SAMPLES[3]), [
-    'Enter a proposal: raise 0.0000000000001 EH by minting 0.00000000000005 stash, 2 EH per stash',
+    'If the proposal passes, raise 0.0000000000001 EH by minting 0.00000000000005 extra stash at 2 EH per stash',
     `If it passes, pay ${eh(35000)} EH to ${encodeAddress('hash', other('carol'))}`,
     `If it passes, pay ${eh(25000)} EH to ${encodeAddress('hash', other('dave'))}`,
     `If it passes, burn ${eh(40000)} EH`,
     'If it passes, halve the rent',
     'If it passes, raise the stability window by half',
     'If it passes, halve the block time',
-    "If it passes, halve the miners' stash per block",
+    'If it passes, halve the scheduled stash per chain second',
     `Back it with ${eh(5000)} EH`,
   ]);
+  const increase = { ...SAMPLES[3], steps: [{ param: 'stash', direction: 'up' }] };
+  assert.ok(words(increase).includes('If it passes, raise the scheduled stash per chain second by half'));
   assert.match(words(SAMPLES[4])[0], /≈2\.333333333333 EH per stash/);
   // A memo is shown before it is signed, like everything else that gets signed: the last line names it, on every kind.
   assert.deepEqual(words(SAMPLES[4]).slice(1), [`If it passes, burn ${eh(7)} EH`, `Back it with ${eh(1)} EH`, 'Attach the memo below (32 bytes)']);

@@ -21,7 +21,7 @@ const SIGNED = 'hashstash:signed:';
 const AUCTIONS = ['mint', 'nonmint'];
 const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize'];
 const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
-const PARAMETER = { rent: 'rent', fee: 'minimum fee', backing: 'minimum backing', lead: 'lead period', window: 'stability window', miners: "miners' part of fees", stash: "miners' stash per block", blocktime: 'block time', blocksize: 'block size' };
+const PARAMETER = { rent: 'rent', fee: 'minimum fee', backing: 'minimum backing', lead: 'lead period', window: 'stability window', miners: "miners' part of fees", stash: 'scheduled stash per chain second', blocktime: 'block time', blocksize: 'block size' };
 
 /** The key a passphrase stands for: SHAKE256 of its text exactly as typed, as UTF-8, the 57 bytes a key seed takes. */
 export function keyFromPassphrase(passphrase) {
@@ -237,7 +237,7 @@ export function describeRequest(request) {
   if (tx.type === 'transfer') does.push(`Send ${exa(tx.amount)} EH to ${tx.to}`);
   else if (tx.type === 'buyback') does.push(`Pay ${exa(tx.amount)} EH into the buyback`);
   else if (tx.type === 'propose') {
-    does.push(`Enter a proposal: raise ${exa(tx.raise)} EH by minting ${exa(tx.mint)} stash, ${price(tx.raise, tx.mint)} EH per stash`);
+    does.push(`If the proposal passes, raise ${exa(tx.raise)} EH by minting ${exa(tx.mint)} extra stash at ${price(tx.raise, tx.mint)} EH per stash`);
     for (const p of tx.payments) does.push(`If it passes, pay ${exa(p.amount)} EH to ${p.to}`);
     if (tx.burn > 0n) does.push(`If it passes, burn ${exa(tx.burn)} EH`);
     for (const s of tx.steps) does.push(s.direction === 'up' ? `If it passes, raise the ${PARAMETER[s.param]} by half` : `If it passes, halve the ${PARAMETER[s.param]}`);

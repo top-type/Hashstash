@@ -20,7 +20,8 @@ class Transactions {
   add(tx) {
     this.byId.set(tx.id, tx);
     this.forAddress(tx.from, tx);
-    // An instruction to pay someone if a mint wins is not a transfer.
+    // Only direct transfers name a recipient here. Scheduled stash and
+    // proposal payments settle later, outside the signed transactions.
     if (tx.type === 'transfer' && tx.from !== tx.to) this.forAddress(tx.to, tx);
   }
 

@@ -25,7 +25,7 @@ import { State } from './consensus.js';
  * The format of both files. Raise it whenever a State, or the record of a proposal,
  * comes to hold something else: files written before are then run again from blocks.
  */
-export const FORMAT = 1;
+export const FORMAT = 2;
 /** How many blocks apart the ledger is written to disk. */
 export const LEDGER_EVERY = 64;
 
@@ -113,6 +113,7 @@ export function ledgerText(state) {
     minted: state.minted.toString(),
     burned: state.burned.toString(),
     stashSupply: state.stashSupply.toString(),
+    pendingStash: state.pendingStash.toString(),
     nextProposalId: state.nextProposalId,
     steps: state.steps,
     lead: state.lead,
@@ -146,6 +147,7 @@ export function ledgerFromText(text) {
     minted: digits(plain.minted),
     burned: digits(plain.burned),
     stashSupply: digits(plain.stashSupply),
+    pendingStash: digits(plain.pendingStash),
     nextProposalId: count(plain.nextProposalId),
     steps,
     lead,

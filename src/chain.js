@@ -33,7 +33,7 @@ import { parseCoinbase } from './coinbase.js';
 import { merkleRoot, coinbaseBranch } from './merkle.js';
 import { smtUpdate, smtProve, hashOf, keyPath, accountKey, accountValue, totalsPath, encodeTotals } from './statetree.js';
 import { decodeTx } from './tx.js';
-import { State, processBlock, startBlock, finishBlock, rewardEffect, applyTx, feePerByte, minimumBacking, rentPerBlock, stashPerBlock, blockTime, blockBytes, audit, TxError } from './consensus.js';
+import { State, processBlock, startBlock, finishBlock, rewardEffect, applyTx, feePerByte, minimumBacking, rentPerBlock, blockTime, blockBytes, audit, TxError } from './consensus.js';
 import { LEDGER_EVERY, ledgerHeights, listLedgers, writeLedger, readLedger, openOutcomes } from './ledgerfile.js';
 
 /** A block that breaks a rule. `code` is a short machine-readable reason. */
@@ -237,7 +237,7 @@ function summaryOf(step) {
   return {
     minerId: step.minerId,
     reward: step.outcome.reward,
-    stash: step.outcome.stash, // stash minted for the miner
+    stash: step.outcome.stash, // legacy miner stash field, always zero
     fees: step.outcome.fees, // what the miner received on top of the reward
     rent: step.outcome.rent.perAccount,
     deleted: step.outcome.rent.deleted, // accounts that could not pay the rent
@@ -325,7 +325,10 @@ export class Chain extends EventEmitter {
         try {
           this.indexStored(record, pos + RECORD_HEAD);
         } catch (e) {
-          throw new Error(`stored block ${this.stored} in ${file} is invalid: ${e.message}`);
+          const hint = this.stored === 1 && e.code === 'orphan'
+            ? ' The first block may belong to another network. Keep the original files and use --data with a separate directory.'
+            : '';
+          throw new Error(`stored block ${this.stored} in ${file} is invalid: ${e.message}${hint}`);
         }
         pos += RECORD_HEAD + record.length;
       }
@@ -1452,9 +1455,9 @@ export class Chain extends EventEmitter {
     return blockBytes(this.state, this.params);
   }
 
-  /** Stash the next block credits its miner, on top of the reward. */
+  /** Kept for callers that display both reward fields. Mining only awards hashes. */
   stashReward() {
-    return stashPerBlock(this.state, this.next.reward, this.params);
+    return 0n;
   }
 
   /** Hashes every account pays in the next block. */
@@ -1677,7 +1680,7 @@ export class Chain extends EventEmitter {
       expectedHashes: height === 0 ? 0n : work(target),
       miner: did ? did.minerId : null,
       reward: did ? did.reward : 0n,
-      stash: did ? did.stash : 0n, // stash minted for the miner
+      stash: did ? did.stash : 0n, // legacy miner stash field, always zero
       fees: did ? did.fees : 0n,
       rent: did ? did.rent : 0n,
       accountsDeleted: did ? did.deleted : 0,
@@ -1687,8 +1690,7 @@ export class Chain extends EventEmitter {
 }
 
 /**
- * Root of the state tree once `pending` (what a block's miner is owed, in hashes and in
- * stash) is credited to one miner on top of the state all miners share.
+ * Root of the state tree once the pending hashes are credited to one miner on top of the state all miners share.
  */
 function minerRoot(base, pending, id) {
   const { record, repaid } = rewardEffect(base, id, pending);

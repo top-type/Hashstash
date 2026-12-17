@@ -1,21 +1,19 @@
 // The network's parameters. There is one network, and these are its numbers.
 //
 // Nine of them are only starting values, because a proposal can halve them or raise them by
-// half once the chain runs (see "Governed parameters" in consensus.js): stashDivisor,
+// half once the chain runs (see "Governed parameters" in consensus.js): stashPerSecond,
 // rentDivisor, minFee, minBackingDivisor, leadPeriod, stabilityWindow, feeSplit,
 // targetSpacing and maxBlockBytes.
+import { MAX_U128 } from './util.js';
 import { bitsToTarget, BLOCK_TIME_MASK, MAX_BLOCK_TIME } from './pow.js';
 import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
 
 export const PARAMS = Object.freeze({
   hrp: 'hash', // address prefix
-  // The first block of all is fixed by these two. The message names a Bitcoin block mined
-  // minutes before it was written, which shows the chain cannot have been started before
-  // then; the time is when it was written. Block timing is anchored at block 1, not here.
-  // Each time the chain was started again from its first block, last on 2026-12-10, these
-  // changed with it, so that nothing signed for a chain before is good on this one.
+  // Keep the original timing anchor. A distinct genesis message separates scheduled
+  // issuance from the miner-stash network for blocks, peers and transaction signatures.
   genesisTime: 1797199444, // 2026-12-13 22:04:04 UTC
-  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980039, 000000000000000000018027c3bbdca1ace2430c5cdb2f7d893c5648a399c139',
+  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980039, 000000000000000000018027c3bbdca1ace2430c5cdb2f7d893c5648a399c139. Scheduled stash v1',
 
   // Mining
   easiestBits: 0x1d00ffff, // Bitcoin difficulty 1: the easiest a block can ever be
@@ -37,14 +35,12 @@ export const PARAMS = Object.freeze({
   startDifficulty: 8192, // first share difficulty offered to a miner; vardiff takes over
 
   // Money
-  // Three amounts are a fraction of the current block reward, so they keep their meaning
-  // as difficulty grows: amount = reward / divisor, and never less than 1. A divisor of 0
-  // switches that amount off, and no proposal can switch it on.
-  // A block credits its miner the reward in hashes and, on top, this much stash. At 1 the
-  // two amounts are equal. Proposals can halve the stash or raise it by half, from there
-  // in either direction.
-  stashDivisor: 1, // stash credited to a block's miner
+  // The initial pace approximates the old launch rate of 0.006 stash a minute.
+  // This is a fixed amount in atomic units per second of the governance clock.
+  // The stash step changes the rate. Only a settling auction makes new stash.
+  stashPerSecond: 100_000_000_000_000n,
 
+  // Rent and minimum backing scale with the block reward. Zero disables a rate.
   // The starting rent is a guess: no way to derive it. A year of an account costs about
   // 1/2,000 of a block reward at this rate. Proposals correct it a factor of two at a time.
   rentDivisor: 2 ** 30, // rent every account pays per block
@@ -92,7 +88,11 @@ export function getParams(overrides = {}) {
   if (!Number.isInteger(params.stabilityWindow) || params.stabilityWindow < 1) throw new Error('stabilityWindow must be a whole number of at least 1');
   if (!Number.isInteger(params.maxCandidates) || params.maxCandidates < 1) throw new Error('maxCandidates must be a whole number of at least 1');
   if (!Number.isInteger(params.leadPeriod) || params.leadPeriod < 0) throw new Error('leadPeriod must be a whole number and cannot be negative');
-  for (const divisor of ['stashDivisor', 'rentDivisor', 'minBackingDivisor']) {
+  if ('stashDivisor' in overrides) throw new Error('stashDivisor was replaced by stashPerSecond');
+  if (typeof params.stashPerSecond !== 'bigint' || params.stashPerSecond < 0n || params.stashPerSecond > MAX_U128) {
+    throw new Error('stashPerSecond must be an unsigned 128-bit BigInt, 0n for off');
+  }
+  for (const divisor of ['rentDivisor', 'minBackingDivisor']) {
     if (!Number.isSafeInteger(params[divisor]) || params[divisor] < 0) throw new Error(`${divisor} must be a whole number, 0 for off`);
   }
   if (typeof params.minFee !== 'bigint' || params.minFee < 0n) throw new Error('minFee must be a whole number of hashes for a byte, written as a BigInt, 0n for off');

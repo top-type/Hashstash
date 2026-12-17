@@ -7,6 +7,7 @@ import { getParams } from '../src/params.js';
 const SMALL = {
   initialBits: 0x1f00ffff, // about 65 thousand expected hashes per block
   targetSpacing: 5,
+  stashPerSecond: 1n, // one atomic unit per second of the governance clock
   asertHalflife: 60,
 
   leadPeriod: 6,

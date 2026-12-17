@@ -8,7 +8,7 @@ A proof-of-work chain with two currencies, **hashes** to spend and **stash** to 
 - **Governance decides one proposal at a time**, in the cycle below.
 - **State pays rent.** Every account is charged a little every block, with no exceptions. One that cannot pay is deleted, unless it holds stash: then it stays and owes the rent.
 - **Fees are paid by size, and split between miners and the buyback.** A transaction pays for each of its bytes, and can carry a memo of any length a block has room for. Half of every fee goes to the miner and half to the buyback, to start with. The buyback, which also gets all the rent, buys and burns stash through governance.
-- **[Scaling with side systems](#scaling-with-side-systems).** Independent systems can handle many transactions off-chain and propose settling the net amounts on hashstash in one batch.
+- **Side systems** can help hashstash scale by handling transactions off the main chain. Anyone can build one.
 - **Every block commits to the ledger state** with a Merkle root, so a balance can be proven from a block without replaying the chain.
 - **Nodes form a network.** They pass blocks and transactions to each other, a new node catches up from the others, and all of them follow the branch with the most work.
 - **A node serves the site.** A wallet that watches an address and holds no key, the proposals and their two markets, an explorer, and what to put in a miner. A wallet is made, and what it sends is signed, in the cold wallet, a page that works offline. See [The site](#the-site).
@@ -97,22 +97,6 @@ How long a transaction is:
 | Memo | its own length, and 2 more once it is longer than 252 bytes, 4 more once it is longer than 65,535 |
 
 171 of every transaction's bytes are its public key and its signature.
-
-## Scaling with side systems
-
-Anyone can start a side system without changing hashstash. A game could record trades on one server. Shops could net what they owe one another in a shared spreadsheet. An exchange could run its own blockchain. Each sets its own rules, including how to read the public memo on a buyback payment. Hashstash records the signed payment without having to run any of those systems.
-
-Imagine a music service where listeners tip a little on every play.
-
-1. **Pay in once.** Alice signs a payment of 10 EH into [the buyback](#the-buyback), including a memo such as `radio alice`. The fee is extra. The service sees the payment in a block, recognises its tag and credits Alice 10 EH in its books. Even a misspelt tag sends the full amount to the buyback.
-2. **Tip a thousand times.** Alice tips 0.01 EH per play, 600 times to one musician and 400 to another. The service keeps the tally. None of those tips takes a byte in a block.
-3. **Settle up together.** Two musicians want to withdraw their net earnings of 6 EH and 4 EH. The service sets those balances aside. Anyone can [propose](#taking-part-in-governance) raising 10 EH to pay both addresses and identify the tally in the proposal's memo. A proposal can make up to 32 payments. Only one goes to market at a time.
-
-**What gets “resurrected”?** If the proposal passes, the musicians receive the value Alice put in. Selling new **stash** raises **existing hashes** to pay them. Only mining makes hashes. The buyback pools Alice's payment and holds nothing in escrow. It burns the stash it buys and any hashes left unspent.
-
-**Why support a payout?** Stash holders may want to keep payments flowing into the buyback because it burns the stash it buys. Honouring valid requests could encourage people to use the side system again. Refusing them could drive those users away.
-
-**Who checks the books?** Each side system chooses what its users can verify. The service needs to count each payment once and undo entries if the chain changes branches. People reviewing a proposal need to check the tally and watch for repeat withdrawals. Hashstash checks the on-chain payments only. If the service folds or the proposal never passes, the buyback gives no refund.
 
 ## Parameters a proposal can change
 

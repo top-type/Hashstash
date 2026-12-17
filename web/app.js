@@ -115,6 +115,7 @@ const paths = {
   send: 'M5 19 19 5M5 5h14v14',
   buy: 'M3 7h17l-4-4m5 14H4l4 4',
   activity: 'M2 12h5l3-8 4 16 3-8h5',
+  music: 'M9 17V5l12-2v12M9 17a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0Zm12-2a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0Z',
   copy: 'M8 10a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9Zm7-6V3H5a2 2 0 0 0-2 2v10h1',
   check: 'm4 12 5 5L20 6',
   eye: 'M2 12Q12-4 22 12 12 28 2 12ZM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z',
@@ -549,6 +550,25 @@ const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash
 // ---------------------------------------------------------------------------
 // Home
 
+function sideSystems() {
+  const step = (symbol, title, ...text) => h('li', null,
+    h('h3', null, icon(symbol), title), h('p', { class: 'muted' }, ...text));
+  return h('section', { class: 'stack side-systems', 'aria-labelledby': 'side-systems' },
+    h('div', { class: 'stack tight' },
+      h('div', { class: 'row section-heading' },
+        h('h2', { id: 'side-systems', tabindex: '-1' }, 'Scaling with side systems'),
+        h('a', { class: 'inline-link', href: 'https://github.com/top-type/Hashstash#scaling-with-side-systems', target: '_blank', rel: 'noopener noreferrer' }, 'Read on GitHub', icon('send'))),
+      h('p', null, 'Anyone can build a side system without changing Hashstash. A game, a payment network or a cooperative can run by its own rules and keep its own records, with or without a blockchain.')),
+    h('div', { class: 'card stack' },
+      h('div', { class: 'label' }, 'Example · A music service'),
+      h('ol', { class: 'side-flow' },
+        step('wallet', '10 EH into the buyback', 'Alice signs a payment with the public memo ', h('code', null, 'radio alice'), '. The music service recognises its tag, checks the payment and credits Alice once.'),
+        step('music', '1,000 tips off-chain', 'Alice tips 0.01 EH per play, 600 times to one musician and 400 to another. The service tracks every tip without using any block space.'),
+        step('governance', 'One payout proposal', 'The service sets aside the musicians’ balances. Anyone can propose paying 6 EH to one musician and 4 EH to the other on the main chain.')),
+      h('p', { class: 'side-terms' }, h('strong', null, 'Payouts depend on ', h('a', { href: '#/governance' }, 'governance'), '. '),
+        'The buyback holds nothing in escrow. Only a passing proposal pays the musicians, using existing hashes raised by selling new stash.')));
+}
+
 // The first page says what this is and where to go. How things work is on the page where they
 // are used: mining numbers on Mine, how a proposal is decided on Governance.
 function homeView(root) {
@@ -566,7 +586,8 @@ function homeView(root) {
           h('p', null, 'Mine hashes. Trade stash in markets that decide which proposals pass.'),
           h('div', { class: 'row' },
             h('a', { class: 'button hash', href: '#/wallet' }, me() ? 'My wallet' : 'Set up a wallet', icon('right')),
-            h('a', { class: 'button', href: '#/mine' }, icon('mine'), 'Start mining')))),
+            h('a', { class: 'button', href: '#/mine' }, icon('mine'), 'Start mining')),
+          h('a', { class: 'inline-link', href: '#side-systems' }, 'How side systems work', icon('right')))),
       stats),
     h('section', { class: 'stack' },
       h('div', { class: 'row section-heading' }, h('h2', null, 'How Hashstash works'), h('a', { class: 'inline-link', href: '#/explorer' }, 'Explore the chain', icon('right'))),
@@ -576,7 +597,8 @@ function homeView(root) {
         artCard('rig', 'Mining', '', 'Connect a Bitcoin ASIC. Each block rewards its miner with hashes and stash.', 'mine')),
       h('div', { class: 'grid two' },
         artCard('pool', 'One proposal at a time', '', 'Proposals compete for backing. The leader goes to two markets that decide whether new stash is created.', 'governance'),
-        artCard('buyback', 'The buyback', '', 'Rent, a share of fees and the selected proposal’s backing fund the buyback. It buys stash and burns it.', 'governance'))),
+        artCard('buyback', 'The buyback', '', 'Direct payments, rent, a share of fees and the selected proposal’s backing fund the buyback. It buys stash and burns it.', 'governance'))),
+    sideSystems(),
   ));
   return {
     refresh() {
@@ -1112,7 +1134,7 @@ function proposalTerms(p) {
 }
 
 /** What the buyback is, for the question mark beside it. */
-const BUYBACK = 'The buyback bids in both markets using fees, rent and this proposal’s backing. It burns the stash it gets and all unspent EH.';
+const BUYBACK = 'The buyback bids in both markets using direct payments, a share of fees, rent and the selected proposal’s backing. It burns the stash it gets and all unspent EH.';
 
 /** The hashes that pay for so much stash at a proposal's price, rounded up the way the chain rounds what a buyer pays. */
 function costAt(p, wanted) {
@@ -1552,7 +1574,7 @@ function governanceView(root) {
       guide('Compare markets', 'A market fills when bids cover everything for sale. Fail wins if it fills, including when no one offers stash. Pass wins only if it fills and Fail does not.'),
       guide('Wait for a decision', 'The same outcome must lead for ', window_, ' of block time. If neither market fills for that long, no trades happen. A change in the lead restarts the wait.'),
       guide('Settle orders', 'Only the winning market trades. Sellers sell their entire offers. If bids exceed supply, buyers share the stash in proportion to their bids. Unused funds return to each address.'),
-      guide('Spend the buyback', 'The buyback bids in both markets using rent, fees and the selected proposal’s backing. It burns the stash it buys and all unspent EH.'),
+      guide('Spend the buyback', BUYBACK),
     ),
   );
   root.append(h('div', { class: 'stack gov-page' }, banner('governance', 'Governance'), top, orders, competition, propose, how, h('h2', null, 'Past decisions'), decided));
@@ -1796,6 +1818,7 @@ function walletView(root, panel) {
       h('div', { class: 'stack' }, account,
         h('div', { class: 'grid two' },
           h('div', { class: 'stack tight' }, h('h2', null, 'Pay into the buyback'),
+            h('p', { class: 'muted small' }, 'Memos are public. If you use a ', h('a', { href: '#side-systems', target: '_blank', rel: 'noopener' }, 'side system'), ', check its memo format first. You cannot withdraw this payment, even if the system ignores the memo.'),
             actionForm({ label: 'Review payment', fields: [field('Amount in EH', amountInput('amount')), memoField()],
               run: async (form) => sent(await send({ type: 'buyback', amount: parseAmount(form.amount.value), memo: memoHex(form.memo.value) })) })),
           h('div', { class: 'stack tight' }, h('h2', null, 'Broadcast a signed transaction'),
@@ -1882,7 +1905,7 @@ function mineView(root) {
 // Pages and the clock
 
 const ROUTES = [
-  [/^$/, homeView, ''],
+  [/^(?:side-systems)?$/, homeView, ''],
   [/^wallet(?:\/(receive|send|activity))?$/, walletView, 'wallet'],
   [/^tx\/([0-9a-f]{64})$/, transactionView, 'explorer'],
   [/^governance$/, governanceView, 'governance'],
@@ -1917,7 +1940,11 @@ function route() {
     else link.removeAttribute('aria-current');
   }
   if (!root.textContent.trim() && !root.querySelector('.skeleton')) root.prepend(skeleton('Loading details', 3));
-  window.scrollTo(0, 0);
+  if (path === 'side-systems') {
+    const heading = document.getElementById('side-systems');
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView();
+  } else window.scrollTo(0, 0);
   refreshView();
 }
 

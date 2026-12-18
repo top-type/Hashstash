@@ -13,7 +13,7 @@ A proof-of-work chain with two currencies, **hashes** to spend and **stash** to 
 - **Nodes form a network.** They pass blocks and transactions to each other, a new node catches up from the others, and all of them follow the branch with the most work.
 - **A node serves the site.** A wallet that watches an address and holds no key, the proposals and their two markets, an explorer, and what to put in a miner. A wallet is made, and what it sends is signed, in the cold wallet, a page that works offline. See [The site](#the-site).
 
-**Network compatibility.** Scheduled issuance changes the consensus rules and the genesis ID. Use a separate data directory and connect only to peers running these rules. The [setup instructions](#run-it) include the new chain ID.
+**Network compatibility.** These launch parameters change the genesis ID. Use a separate data directory and connect only to peers running these rules. The [setup instructions](#run-it) include the new chain ID.
 
 ## The governance cycle
 
@@ -36,11 +36,11 @@ An instruction can pay the raised hashes to listed addresses (up to 32 of them),
 
 ### Scheduled issuance
 
-The ledger starts by scheduling **0.0001 stash per second** of governance time. That adds up to **8.64 stash in one day** and **86.4 stash in ten days**. The full amount accumulates until a market settles. Mining difficulty and the number of proposals do not determine the rate. The governance clock uses median block timestamps and counts at most ten block intervals per block.
+The ledger starts by scheduling **1,000 stash per day** of governance time. It accrues as the clock advances, reaching 250 stash after six hours and exactly 1,000 after 86,400 seconds. The governance clock uses median block timestamps and counts at most ten block intervals per block. Mining difficulty and the number of proposals have no effect on the rate.
 
 When trading opens, both markets offer the entire pending amount at the proposal’s price. It enters circulation only once, when a market settles. Stash that accrues during trading goes toward the next proposal. If neither market fills, the unsold amount joins that balance in full.
 
-A proposer can set a lower price after a long gap. Selling 86.4 stash at 0.1 EH each takes the same 8.64 EH as selling 8.64 stash at 1 EH each. At the lower price, funding the same proposal also requires ten times as much extra stash in Pass.
+A proposer can set a lower price after a long gap. Selling 10,000 stash at 0.0005 EH each after ten days takes the same 5 EH as selling 1,000 stash at 0.005 EH each after one day. At the lower price, funding the same proposal also requires ten times as much extra stash in Pass.
 
 Suppose 4 stash has accrued and the proposal would sell 1 extra stash at 2 EH per stash. With no holder offers, Pass needs bids for 5 stash and Fail needs bids for 4. Either sale burns 8 EH. Only Pass raises the extra 2 EH for the proposal. Holders can add offers to either market and receive the proceeds if that market settles.
 
@@ -88,9 +88,9 @@ More scheduled stash makes either market harder to fill. A larger buyback does t
 
 ## Fees and memos
 
-- **A fee is paid on the length of a transaction.** The chain names the least a transaction pays for each of its bytes: 0.000125 EH to begin with. A plain transfer is 241 bytes, so it pays at least 0.030125 EH, which was about one US cent of hashing at what rented hashrate cost when the chain began. The amount for a byte does not move with the hashrate, only when a proposal moves it.
+- **Fees depend on transaction size.** The minimum starts at 5 TH (0.000005 EH) per byte. A plain transfer of 241 bytes costs at least 0.001205 EH. A bid of 258 bytes costs at least 0.00129 EH in fees. Only a proposal can change the rate.
 - **Any transaction can carry a memo**: bytes of its sender's choosing. It is part of what is signed, and each of its bytes pays the fee like any other byte of the transaction.
-- **A memo can be as long as a block has room for.** No transaction is too long as such. With blocks of 100,000 bytes a transfer can carry a memo of 99,350 bytes, and a node refuses a longer one with the number that fits.
+- **A memo can be as long as a block has room for.** With the initial 16,384-byte blocks, a node accepts a transfer with up to 15,738 bytes of memo. If a memo exceeds the limit, the node reports how many bytes will fit.
 - **The chain records a memo and does nothing with it.** It is in the block that carries its transaction, and no rule reads it: no balance and no decision depends on what it says. One kind is also kept in the ledger: a proposal's own memo stays beside the proposal for as long as it competes or is under consideration, for whoever reads it. The state root covers a proposal by the id of the transaction that entered it, and that id covers the memo; no other memo touches a state root.
 
 On the command line, anything that sends a transaction takes `--memo-text <words>`, `--memo <hex>` or `--memo-file <file>`. On the site, the forms that send hashes, pay into the buyback and enter a proposal have a memo field: the words typed, without the blanks and line ends before and after them, or `0x` and hex for bytes. Wherever a memo is shown it stands as words in quotes if its bytes read as words, and as hex if they do not. They read as words when they are text and every character of it is one a reader sees: a memo holding anything else (a control character, one that changes the direction of writing, one a screen leaves out) is shown as hex, so that a memo shown as words shows all there is of it. A line end inside the words is the one exception: the site and the cold wallet show such a memo as words, with its lines, and the command line, which prints a memo on one line, shows it as hex.
@@ -114,7 +114,7 @@ Nine numbers are only starting values. An instruction can carry steps that move 
 
 | Name | What it is | Stays between |
 |---|---|---|
-| `stash` | scheduled issuance per second of the governance clock | 1 to 2^128 − 1 atomic units of stash per second |
+| `stash` | scheduled issuance per day of governance time | 86,400 to 86,400 × (2^128 − 1) atomic units of stash per day |
 | `rent` | hashes every account pays per block | 1 hash and up |
 | `fee` | minimum fee for each byte of a transaction | 1 hash and up |
 | `backing` | minimum backing of a new proposal | 1 hash and up |
@@ -129,8 +129,8 @@ The two kinds of step do not undo each other: half of one and a half is three qu
 - A passing proposal applies its steps after settlement. A rejected proposal leaves parameters unchanged.
 - One step per parameter per proposal.
 - A step that would take a number out of its range changes nothing, and the rest of the proposal stands. The same goes for a parameter that is switched off.
-- `--halve stash` takes the starting rate to 0.00005 stash per second. `--up stash` takes it to 0.00015 instead. The next block accrues at the new rate. A rate change leaves all previously accrued stash intact.
-- The four amounts have no ceiling of their own. "And up" ends only where the chain can no longer state the number, at 2^128 - 1. The limits that are left on the other numbers each have a reason: a period is at least one block time and stays a whole number of them (its ceiling of 2^32 - 1 is one no chain will reach), the block time has to fit in the header, and the block size has to leave room for a proposal and stay within what nodes pass around. The chain counts a number's raises and its halvings up to 2^32 - 1 each; a step past that changes nothing.
+- From the starting rate of 1,000 stash per day, `--halve stash` sets the rate to 500 per day and `--up stash` sets it to 1,500 per day. The next block accrues at the new rate. A rate change leaves all previously accrued stash intact.
+- Rent, fees and backing each have a maximum of 2^128 − 1 hashes. The equivalent limit on scheduled issuance is 2^128 − 1 atomic units of stash per second. The lead period and stability window each span a whole number of block times. The block time has to fit in the header. The chain counts each parameter's raises and halvings separately up to 2^32 − 1. Further steps in that direction have no effect.
 - The fee split is a ratio, miners : buyback. It starts at 1 : 1, half each. Raising `miners` by half makes it 3 : 2, three fifths to miners. Halving it makes it 1 : 2, one third. No step sets a side to nothing, but the miner's part is rounded down, so far enough to one side it comes to nothing all the same: halved 55 times, the miners' part of a 0.03 EH fee is less than one hash.
 - The block time is the gap between blocks that the difficulty steers toward. Each block's header states the block time it was mined for (see [What the hardware insists on](#what-the-hardware-insists-on)), so a chain of headers can be checked without the ledger; the ledger then confirms every header stated the right one. The lead period and the stability window are each so many block times, so they get shorter or longer in minutes with it.
 - The block size never falls below 4,499 bytes. The fullest proposal there can be without a memo, with 32 payment lines and a step on each of the nine numbers, is 1,441 bytes, so a proposal can always get into a block and raise it again. Above 32 MB a node refuses a block before looking at it, whatever governance says.
@@ -139,11 +139,11 @@ The starting rent is a guess: there is no way to derive it. This is what correct
 
 ## Run it
 
-Use Node.js 22 or newer. There are no packages to install. The scheduled issuance chain ID shown by `/status` is `2beb4105fc607bce7fbcbf2fadca180cbfb7560260ce5c914c2d3fc7f724152c`. A node on the earlier miner-stash chain has different blocks, balances and signatures. Preserve that node's data and give this version a fresh directory.
+Use Node.js 22 or newer. There are no packages to install. The launch chain ID shown by `/status` is `bbae056af0d1fec8030c018fedb71828541fb1f8321ff8ee1db8e388bc5e3f6e`. Earlier networks, including the first scheduled issuance chain, have different blocks, balances and signatures. Preserve their data and give this version a fresh directory.
 
 ```
 node src/cli.js wallet new
-node src/cli.js node --data data/scheduled
+node src/cli.js node --data data/launch
 ```
 
 Then, in a second terminal:
@@ -157,8 +157,17 @@ node src/cli.js balance
 
 ### Before the first sale
 
-- **A block a minute to begin with, and the first one takes 6 × 10^15 hashes.** The chain starts on rented hashrate, so it starts as hard as a 100 TH/s miner needs for one block every minute (difficulty about 1.4 million). From there the difficulty follows the hashrate block by block, and it can fall as far as Bitcoin's difficulty 1, the easiest a block can be. Mining takes an ASIC: see [Pointing an ASIC at it](#pointing-an-asic-at-it). `node src/cli.js mine` uses one CPU core, which is enough only on small numbers: the tests and the preview mine with it.
+- **The launch estimate is 50 EH of work per day.** At a combined 578.7 TH/s, the initial difficulty targets one block per minute. The initial reward is about 0.03472 EH per block before fees. Actual production depends on the miners who join and the blocks they find. See [Pointing an ASIC at it](#pointing-an-asic-at-it). The CPU miner in `node src/cli.js mine` is practical only at the lower difficulties used by the tests and preview.
 - **Stash starts at zero.** Anyone with hashes can back a proposal or bid once trading opens. A bidder in Fail can acquire scheduled stash even if the proposal is rejected.
+
+**Example first proposal.** The first sale needs a proposal, and its author chooses the price. At **0.005 EH per stash**, a proposal to raise and burn 0.005 EH would add 1 stash to Pass. This example makes no payments or rule changes.
+
+| First markets open after | Scheduled stash | Bids needed in Fail | Bids needed in Pass |
+|---|---:|---:|---:|
+| 6 hours of governance time | 250 | 1.25 EH | 1.255 EH |
+| 24 hours of governance time | 1,000 | 5 EH | 5.005 EH |
+
+The totals include the buyback. To aim for an opening at hour 24, the proposal would need to take the lead around hour 18 and hold it for six hours. Once trading starts, an outcome must lead for 24 hours to settle.
 
 To check the code without waiting for blocks:
 
@@ -223,7 +232,7 @@ The signing code is [web/lib/hashstash.js](web/lib/hashstash.js): SHA-256, SHAKE
 The site signs nothing, so a key is never on a computer that is online unless its owner puts it there:
 
 - **The cold wallet** is [web/cold.html](web/cold.html). The site saves it with the button "Download cold wallet", which is on the Wallet page before an address is given and on every request for a signature, and "cold wallet" at the foot of every page opens it. It is where a wallet is made and where what it sends is signed. It is one file with everything inside it, it works with no network, and its own policy forbids it any connection. Save it and open the saved file on a computer that is offline.
-- **Its SHA-256** is `89fc8db9b8c1c5be6e47b0388760ab0fd1b25e1f84fcaf7dce99605c11633ce0`. The same file is in this repository, and a saved copy is that file if it has this hash, wherever it was saved from: compare the two before a passphrase is typed into it. `sha256sum hashstash-cold-wallet.html` prints a file's hash on Linux, `shasum -a 256 hashstash-cold-wallet.html` on a Mac and `certutil -hashfile hashstash-cold-wallet.html SHA256` on Windows. The script that builds the file writes its hash here, and a test fails if the two differ.
+- **Its SHA-256** is `44c085dea923e6c856a888e2433b6ef8bf4845fcd9bf35ee8f8d4cd8b2df62b1`. The same file is in this repository, and a saved copy is that file if it has this hash, wherever it was saved from: compare the two before a passphrase is typed into it. `sha256sum hashstash-cold-wallet.html` prints a file's hash on Linux, `shasum -a 256 hashstash-cold-wallet.html` on a Mac and `certutil -hashfile hashstash-cold-wallet.html SHA256` on Windows. The script that builds the file writes its hash here, and a test fails if the two differ.
 - **The wallet is a passphrase.** Its key is SHAKE256 of the passphrase's UTF-8 text, exactly as typed: capitals, spaces and every character count. The first 57 bytes of it are the seed of an Ed448 key. Typing the passphrase shows the address, so a new passphrase is a new wallet. Nothing is stored; the same passphrase gives the same key every time. Anyone who guesses the passphrase has the key, so it has to be long and unguessable.
 - **The site watches.** Give the Wallet page your public address. Before requesting a signature, review the transaction, fee, any new locks and the estimated balance after rent and queued transactions. This estimate can change before inclusion.
 - **Signing.** Keep the signing dialog open. Copy the request or choose **Save request** and take `hashstash-request.txt` to the offline device. Paste the request or use **Open request** in the saved cold wallet. Check all details and fees there before signing. The wallet displays the memo separately and signs only for its own address. Copy the reply or use **Save signed reply** to bring `hashstash-signed.txt` back. Anyone holding that reply can broadcast it. Paste it or use **Open signed reply**, then select **Broadcast**. The site checks the signed fields, sender, signature, chain, account and current minimum fee. Direct broadcast under advanced actions skips request matching.
@@ -282,7 +291,7 @@ The server supports version rolling (ASICBoost), variable share difficulty, `min
 
 ### What the hardware insists on
 
-A miner looks at the "previous block hash" of a job before it works on it. Whatsminer firmware (btminer 4.9.2, measured on a rented rig) works on a job only if the top 64 bits of that hash are zero. Given any other job it says nothing, keeps hashing the last job it accepted, and reconnects after 90 seconds. A block's hash has 64 zero bits at the top only when the block was mined at 2^32 times the easiest difficulty or more, about 300 PH/s for a one-minute block. This chain starts some 3,000 times below that, and its genesis block was never mined at all.
+A miner looks at the "previous block hash" of a job before it works on it. Whatsminer firmware (btminer 4.9.2, measured on a rented rig) works on a job only if the top 64 bits of that hash are zero. Given any other job it says nothing, keeps hashing the last job it accepted, and reconnects after 90 seconds. A difficulty of 2^32 times the easiest difficulty guarantees those bits are zero, about 300 PH/s for a one-minute block. This chain starts at about 1/530 of that difficulty, and its genesis block was never mined at all.
 
 So a header does not carry the whole hash of the block before it. It carries that hash with the top 64 bits set to zero: the lower 192 bits, which still pin the block down. The rule is the same for every block, the genesis block included. A block's own hash, the one shown in the explorer and the one that must meet the target, is still the whole 256 bits. If two blocks ever had the same lower 192 bits, a node would keep the first it saw and refuse the second.
 
@@ -390,7 +399,7 @@ Rules this version adds where the description above is silent. Most of them live
 - Backing, bids and offers are signed for one specific proposal, so they can never land on a different one. The command line takes care of this.
 - Keys are Ed448 (RFC 8032, with no context): a key's seed and its public key are 57 bytes each, a signature is 114. An address stands for the first 20 bytes of SHA-256 of the public key.
 - Whether a signature counts is settled by the chain's own rules where Ed448 libraries could differ: the public key and the signature's point must be written in canonical form, neither may be one of the curve's four points of small order, and the signature's number must be below the order of the group. What is left is the one equation of RFC 8032, checked with both sides multiplied by four, as OpenSSL does: a key or a signature's point that has a point of small order added to it counts, in the node and in the site's own code alike. Nodes on different builds of Node.js therefore agree on every transaction.
-- A transaction must pay at least the minimum fee for its length, or it is not accepted, and a new proposal needs a minimum backing. The minimum backing is a fraction of the block reward, like the rent. The minimum fee is not: it is an amount of hashes for each byte, 0.000125 EH to begin with (see [Fees and memos](#fees-and-memos)). It does not move with the hashrate, only when a proposal moves it. Unless you pass `--fee`, the command line pays exactly the minimum for the transaction's length, and it works that out itself: from its own starting amount and the steps the latest block's ledger totals record, not from what the node says the minimum is. An amount for a byte of more than ten times what the chain started with it does not pay unasked: it says what the fee would be and leaves it to `--fee`.
+- A new proposal needs backing of at least one block reward at launch. Minimum backing scales with the block reward. Every transaction also pays a [fee based on its length](#fees-and-memos), initially 0.000005 EH per byte. Unless you pass `--fee`, the command line calculates the minimum from its own starting rate and the steps recorded in the latest block's ledger totals. If the rate exceeds ten times the starting rate, it shows what the fee would be and requires an explicit `--fee`.
 - The command line signs for its configured chain. For an automatic fee it checks the proof against the reported tip and confirmed account, retries once on disagreement and stops if they still disagree. For a bid or offer it checks the signed proposal against the quoted terms before converting any EH budget. Use a node you run or trust for the current chain tip, which proposal is open and which transactions are waiting.
 - An amount is typed in exahashes, as digits with a point for decimals: `2`, `0.5`, `0.000001`. A comma is refused and not guessed at: read as setting thousands apart, the one in `0,006` would turn six thousandths into six. A letter after the number is refused as well. So is a word or an option a command does not know.
 - No transaction is too long as such: one that fits in a block can be sent. A node refuses one that no block has room for, and stops keeping one that no block has room for any more after governance has made blocks smaller. A block takes waiting transactions in the order they arrived, passing over one it has no room left for. A node keeps at most 5,000 transactions waiting, and at most 16 MB of them, or one block's worth where a block has room for more.
@@ -406,7 +415,8 @@ All in [src/params.js](src/params.js). There is one network, and these are its n
 
 | | |
 |---|---|
-| First block | as hard as 100 TH/s needs for one block a minute: difficulty about 1.4 million |
+| First block | `0x1a021344` (difficulty about 8.08 million), targeting a minute at 578.7 TH/s |
+| ASERT half-life | 6 hours of drift from the target schedule |
 | Easiest block | Bitcoin difficulty 1 |
 | Proposals competing at once | 10. When it is full, more backing than the least-backed one has gets a new one in |
 | Stratum port / API port / port for other nodes | 3333 / 8442 / 8443 |
@@ -416,18 +426,18 @@ Starting values of the nine numbers proposals can halve or raise by half:
 | | |
 |---|---|
 | Block time | 60 seconds |
-| Block size | at most 100,000 bytes: about 400 transfers a block. That is the room Bitcoin began with, a megabyte per ten minutes, at a block a minute |
-| Scheduled stash issuance | 0.0001 stash per second of governance time |
+| Block size | 16 KiB (16,384 bytes), room for 66 plain transfers |
+| Scheduled stash issuance | 1,000 stash per 86,400 seconds of governance time |
 | Rent per account per block | 1 / 2^30 of a block reward (a year costs about 1/2,000 of one) |
-| Minimum fee for each byte of a transaction | 0.000125 EH, whatever the block reward: 0.030125 EH for a plain transfer |
-| Minimum backing for a new proposal | 1% of a block reward |
-| Lead period (how long the best-backed proposal must lead) | 360 block times: 6 hours |
-| Stability window (shortest the two markets can run) | 360 block times: 6 hours |
+| Minimum fee for each byte of a transaction | 5 TH (0.000005 EH), or 0.001205 EH for a plain transfer |
+| Minimum backing for a new proposal | 1 block reward, initially about 0.03472 EH |
+| Lead period (how long the best-backed proposal must lead) | 360 block times (6 hours) |
+| Stability window (shortest the two markets can run) | 1,440 block times (24 hours) |
 | Fee split, miners : buyback | 1 : 1 |
 
 The smallest active rate for scheduled issuance is one atomic unit per second. A starting rate of zero disables issuance on a custom network.
 
-Difficulty adjusts every block (ASERT, anchored at block 1 and its difficulty), and never goes below the easiest block. Because the reward equals the difficulty, a miner earns the same per hash whatever the difficulty is.
+Difficulty adjusts every block (ASERT, anchored at block 1 and its difficulty), and never goes below the easiest block. The reward equals the expected number of hashes needed to find that block.
 
 ## HTTP API
 
@@ -448,7 +458,9 @@ GET  /peers               connected nodes
 GET  /proof/<address>     balances as of the tip (or proof that the address has no account), with the proof
 ```
 
-`/status` includes `stashPerSecond` and `pendingStash` in atomic units as decimal strings. `stash.supply` counts issued stash still in circulation. `nextBlock.stash` is always `0`. The response also includes the next mining reward in hashes, the rent per block, the fee split, the buyback, the block time and block size in force, how many times each parameter has been raised by half and halved, how many nodes are connected, and whether this node is still catching up. Its `minimums` are the fee for each byte of a transaction (`feePerByte`) and the backing of a new proposal. `/account` includes the block the account was created in, which a transaction must name, and how many blocks of rent its hashes cover. `/block` takes a height, a block's hash or `latest`, and lists the block's transactions with their fields. Each has its `size` in bytes, its `fee`, and its `memo` as hex (or `null`) with `memoBytes`, the memo's length. `/block` gives a memo whole, and so does `/proposal` for a proposal that is not yet decided and for the 500 that closed last. `/mempool` and `/proposals`, which list many at once, give the first 256 bytes of a longer one, and `memoBytes` still says how long it is. A posted transaction can be as long as a block has room for.
+`/status` reports the exact daily rate in `stashPerDay` and the amount awaiting the next proposal in `pendingStash`. Both are decimal strings in atomic units. For compatibility, `stashPerSecond` gives the daily rate divided by 86,400 and rounded down. To reproduce the ledger, compute `floor(stashPerDay × clock / 86400)` at both ends of each block's governance interval using that block's rate and subtract the earlier value from the later one. This preserves the full daily amount even when the rate per second has a fractional part.
+
+`stash.supply` counts issued stash still in circulation. `nextBlock.stash` is always `0`. The response also includes the next mining reward in hashes, the rent per block, the fee split, the buyback, the block time and block size in force, how many times each parameter has been raised by half and halved, how many nodes are connected, and whether this node is still catching up. Its `minimums` are the fee for each byte of a transaction (`feePerByte`) and the backing of a new proposal. `/account` includes the block the account was created in, which a transaction must name, and how many blocks of rent its hashes cover. `/block` takes a height, a block's hash or `latest`, and lists the block's transactions with their fields. Each has its `size` in bytes, its `fee`, and its `memo` as hex (or `null`) with `memoBytes`, the memo's length. `/block` gives a memo whole, and so does `/proposal` for a proposal that is not yet decided and for the 500 that closed last. `/mempool` and `/proposals`, which list many at once, give the first 256 bytes of a longer one, and `memoBytes` still says how long it is. A posted transaction can be as long as a block has room for.
 
 The account's `pending` projection includes the next rent charge and this node's queue, before mining rewards and market settlement. The maximum signed transaction size is `/status` → `nextBlock.maxTxBytes`.
 

@@ -17,7 +17,7 @@ const PARAMETERS = {
   lead: 'lead period',
   window: 'stability window',
   miners: "miners' part of fees",
-  stash: 'scheduled stash per chain second',
+  stash: 'scheduled stash per day',
   blocktime: 'block time',
   blocksize: 'block size',
 };
@@ -29,7 +29,7 @@ const MEANINGS = {
   lead: 'How long a proposal has to stay the best-backed one before it is taken up: so many block times. The time is counted only while blocks are coming.',
   window: "How long one outcome has to keep leading a proposal's two markets before it is final: so many block times. The time is counted only while blocks are coming.",
   miners: 'How every transaction fee is shared: this much to the miner of the block, against this much to the buyback.',
-  stash: 'Each second on the governance clock adds this much stash to the next sale. A rate change leaves all previously accrued stash intact. Only a market that settles can mint it.',
+  stash: 'Stash accrues for the next sale as the governance clock advances. One day is 86,400 seconds on that clock. Rate changes affect only future accrual. Only a market that settles can mint it.',
   blocktime: 'The seconds between blocks that the difficulty aims for.',
   blocksize: 'The most bytes a block may hold.',
 };
@@ -260,7 +260,7 @@ function parameters(s) {
     lead: [ago(s.governance.leadSeconds), `in the lead · ${plural(s.governance.leadPeriod, 'block time')}`],
     window: [ago(s.governance.windowSeconds), `of one outcome leading · ${plural(s.governance.stabilityWindow, 'block time')}`],
     miners: [`${s.feeSplit.miners} : ${s.feeSplit.buyback}`, 'miners to buyback'],
-    stash: [stash(s.stashPerSecond), 'for the next proposal'],
+    stash: [stash(s.stashPerDay), 'per day on the governance clock'],
     blocktime: [`${full(s.nextBlock.blockTime)} s`, 'between blocks'],
     blocksize: [`${full(s.nextBlock.maxBytes)} bytes`, 'a block at most'],
   };
@@ -903,7 +903,7 @@ function explorerView(root) {
       showQueue(pool);
       queueAt = queueKey;
     }
-    const made = JSON.stringify([s.rent.perBlock, s.minimums, s.governance.leadPeriod, s.governance.stabilityWindow, s.feeSplit, s.stashPerSecond, s.nextBlock.blockTime, s.nextBlock.maxBytes, s.steps]);
+    const made = JSON.stringify([s.rent.perBlock, s.minimums, s.governance.leadPeriod, s.governance.stabilityWindow, s.feeSplit, s.stashPerDay, s.nextBlock.blockTime, s.nextBlock.maxBytes, s.steps]);
     if (made !== numbersFor) {
       numbersFor = made;
       fill(numbers, parameters(s));
@@ -1505,8 +1505,8 @@ function stashSchedule(s) {
       h('h2', null, 'Scheduled stash'),
       h('div', null, stash(s.pendingStash), ' pending for the next opening'),
     ),
-    h('p', { class: 'muted' }, 'Each second on the governance clock adds ', amount(s.stashPerSecond, 'stash'),
-      '. Rate changes affect only future accrual. When trading opens, both markets offer the entire pending amount and the next round starts accruing. Only the winning market mints the scheduled stash and burns the sale proceeds.'),
+    h('p', { class: 'muted' }, 'Stash accrues at ', amount(s.stashPerDay, 'stash'),
+      ' per day on the governance clock. Rate changes affect only future accrual. When trading opens, both markets offer the entire pending amount and the next round starts accruing. Only the winning market mints the scheduled stash and burns the sale proceeds.'),
   );
 }
 

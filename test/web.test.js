@@ -764,8 +764,9 @@ test('a running node takes what a page signs, fetched and posted the way a page 
     const account = await get(`/account/${address}`);
     assert.deepEqual([account.exists, account.hashes, account.born, account.nextNonce], [true, '65537', 1, 0]);
     assert.deepEqual([account.stash, status.stash.supply, status.nextBlock.stash], ['0', '0', '0']);
-    assert.equal(status.stashPerSecond, String(params.stashPerSecond));
-    assert.equal(status.pendingStash, String(BigInt(status.governance.clock) * params.stashPerSecond));
+    assert.equal(status.stashPerDay, String(params.stashPerDay));
+    assert.equal(status.stashPerSecond, String(params.stashPerDay / 86_400n));
+    assert.equal(status.pendingStash, String(BigInt(status.governance.clock) * params.stashPerDay / 86_400n));
     assert.equal(status.minimums.feePerByte, '2');
     // What a page pays, and the CLI unless told otherwise: the least there is, so much for each byte.
     const feeFor = (fields) => BigInt(status.minimums.feePerByte) * BigInt(web.txSize(fields));
@@ -851,7 +852,7 @@ test('the site obtains the whole signed proposal and the node accepts the result
     assert.ok(scheduled > 0n);
     const opened = await api('status');
     assert.equal(opened.pendingStash, '0');
-    assert.equal(scheduled, BigInt(opened.governance.clock) * params.stashPerSecond);
+    assert.equal(scheduled, BigInt(opened.governance.clock) * params.stashPerDay / 86_400n);
     assert.equal(p.mint, String(proposal.mint));
     for (const [market, extra] of [[p.mintAuction, proposal.mint], [p.nonmintAuction, 0n]]) {
       assert.equal(market.freshStash, String(scheduled + extra));
@@ -895,7 +896,7 @@ test('the site obtains the whole signed proposal and the node accepts the result
     assert.equal((await api('proposal/2')).baseMint, p.baseMint);
     const later = await api('status');
     assert.ok(later.governance.clock > opened.governance.clock);
-    assert.equal(BigInt(later.pendingStash) + scheduled, BigInt(later.governance.clock) * params.stashPerSecond);
+    assert.equal(BigInt(later.pendingStash) + scheduled, BigInt(later.governance.clock) * params.stashPerDay / 86_400n);
     await assert.rejects(send({ ...fields, key: '00'.repeat(32) }), /proposal key/);
   } finally {
     await node.close();

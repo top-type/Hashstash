@@ -87,14 +87,14 @@ test('scheduled supply needs bids in both markets even if no one has stash to se
   assert.equal(projectedOrder(p, { type: 'bid', auction: 'mint', stash: 57n * unit }).leader, 'mint');
 });
 
-test('the schedule displays several days of accrual intact after a rate cut', () => {
+test('the schedule shows the exact daily rate and keeps accrued stash intact after a rate cut', () => {
   const { stashSchedule } = view();
-  const rate = unit / 10000n;
-  const pendingStash = String(3n * 86400n * rate);
+  const rate = 1_000n * unit;
+  const pendingStash = String(3n * rate);
   for (const current of [rate, rate / 2n]) {
-    const next = text(stashSchedule({ pendingStash, stashPerSecond: String(current) }));
-    assert.match(next, /25\.92 pending for the next opening.*governance clock.*Rate changes affect only future accrual/);
-    assert.ok(next.includes(exa(current)));
+    const next = text(stashSchedule({ pendingStash, stashPerDay: String(current), stashPerSecond: String(current / 86400n) }));
+    assert.match(next, /3000 pending for the next opening.*governance clock.*Rate changes affect only future accrual/);
+    assert.ok(next.includes(`accrues at ${exa(current)} per day`));
     assert.match(next, /entire pending amount.*winning market mints the scheduled stash/);
   }
 });

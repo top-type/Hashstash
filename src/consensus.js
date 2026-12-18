@@ -2,7 +2,7 @@
 //
 // Two assets:
 //   hashes  the reference currency. Minted only by mining, one per expected hash.
-//   stash   the store of value. A fixed number of units accrues per second of the
+//   stash   the store of value. A fixed number of units accrues per day of the
 //           governance clock. Either auction can issue this stash. Only a pass can
 //           also issue the extra stash that funds a proposal. Stash cannot be
 //           transferred: it changes hands only in a proposal's two auctions.
@@ -74,8 +74,8 @@
 // carry steps, "halve X" or "raise X by half", for the rent rate, the minimum fee, the
 // minimum backing, the lead period, the stability window, the miners' part of
 // transaction fees, the rate of scheduled stash issuance, the block time and the block
-// size. Steps apply when the proposal's mint locks in. Nothing goes below 1: one hash or
-// one stash for an amount, one block for a period, one second for the block time.
+// size. Steps apply when the proposal's mint locks in. The bounds for each number
+// are described under Governed parameters below.
 //
 // Choices made here where the description above is silent:
 //   * A block charges rent first, before its transactions. Every account that exists
@@ -122,6 +122,7 @@
 //   * A buyer's stash is paid for out of the hashes locked for the bid. Only what is
 //     left of the lock comes back to the account, and only that pays rent it owes.
 import { work, MAX_BLOCK_TIME } from './pow.js';
+import { SECONDS_PER_DAY } from './params.js';
 import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
 import { verifyTx, STEP_PARAMS } from './tx.js';
 import { sha256, toHex, bigMax, exa, MAX_U128 } from './util.js';
@@ -460,7 +461,7 @@ export function priceString(p) {
 // Nine numbers can be moved by proposals. A step either halves a number or raises it by
 // half:
 //
-//   stash      stash offered per chain second         = stashPerSecond
+//   stash      stash offered per governance day       = stashPerDay
 //   rent       hashes every account pays per block    = block reward / rentDivisor
 //   fee        smallest fee for a byte of transaction = minFee, an amount of hashes
 //   backing    smallest backing of a new proposal     = block reward / minBackingDivisor
@@ -479,8 +480,8 @@ export function priceString(p) {
 // means no rounding is carried from one step to the next.
 //
 // Rent and minimum backing scale with the block reward. The fee per byte and
-// scheduled stash per second start from fixed amounts. Zero disables an amount.
-// Otherwise each stays between 1 and 2^128 - 1.
+// scheduled stash per day start from fixed amounts. Zero disables an amount.
+// Stash keeps its original bounds of 1 to 2^128 - 1 atomic units per second.
 //
 // The fee split is a ratio, miners : buyback, starting at the network's feeSplit (1 : 1, half
 // each). Raising `miners` by half makes it 3 : 2, three fifths to miners; halving it
@@ -492,7 +493,8 @@ export function priceString(p) {
 // never rises above the largest block nodes pass around (MAX_BLOCK_BYTES in block.js).
 
 const RATE_BASE = { rent: 'rentDivisor', backing: 'minBackingDivisor' };
-const FIXED_BASE = { fee: 'minFee', stash: 'stashPerSecond' };
+const FIXED_BASE = { fee: 'minFee', stash: 'stashPerDay' };
+const minimumAmount = (name) => name === 'stash' ? SECONDS_PER_DAY : 1n;
 const AMOUNTS = [...Object.keys(FIXED_BASE), ...Object.keys(RATE_BASE)];
 const MAX_PERIOD = 2 ** 32 - 1; // a ceiling no chain will reach; it keeps periods exact integers
 /** The most one block adds to the clock of governance, in block times. */
@@ -526,13 +528,19 @@ function startOf(params, name, reward, steps) {
 function amountOf(state, params, name, reward) {
   if (startsOff(params, name)) return 0n;
   const amount = startOf(params, name, reward, state.steps[name]);
-  // Never less than 1, and never more than the chain can state as a number.
-  return amount < 1n ? 1n : amount > MAX_U128 ? MAX_U128 : amount;
+  const min = minimumAmount(name);
+  const max = MAX_U128 * min;
+  return amount < min ? min : amount > max ? max : amount;
 }
 
-/** Atomic units of stash scheduled per second of the governance clock. */
-export function stashPerSecond(state, params) {
+/** Atomic units scheduled for 86,400 seconds on the governance clock. */
+export function stashPerDay(state, params) {
   return amountOf(state, params, 'stash');
+}
+
+/** Rounded down for clients that still display a whole number of atoms per second. */
+export function stashPerSecond(state, params) {
+  return stashPerDay(state, params) / SECONDS_PER_DAY;
 }
 
 /** Hashes every account pays in a block with this reward. */
@@ -614,9 +622,8 @@ function applySteps(state, steps, reward, params) {
     else if (AMOUNTS.includes(param)) {
       if (startsOff(params, param)) applied = false;
       // Raised, an amount has to stay a number the chain can state. Nothing else is in its way.
-      else if (direction === 'up') applied = startOf(params, param, reward, after) <= MAX_U128;
-      // An amount already down to one cannot be halved.
-      else applied = amountOf(state, params, param, reward) > 1n;
+      else if (direction === 'up') applied = startOf(params, param, reward, after) <= MAX_U128 * minimumAmount(param);
+      else applied = amountOf(state, params, param, reward) > minimumAmount(param);
     } else if (param === 'miners') {
       // A side that starts with nothing stays at nothing, so there is no ratio to move.
       const miners = BigInt(params.feeSplit.miners) * pow3(after.up);
@@ -1174,8 +1181,13 @@ export function startBlock(state, { height, target, elapsed }, params) {
   const passed = elapsed === undefined ? spacing : elapsed;
   if (!Number.isSafeInteger(passed) || passed < 0) throw new Error('the time before a block is a whole number of seconds');
   const seconds = Math.min(passed, MAX_GAP_BLOCK_TIMES * spacing);
+  // Round only at the interval endpoints. Adjacent intervals then add up to
+  // exactly the daily amount, even when the blocks are uneven. Use the current
+  // rate for both endpoints so a proposal cannot reprice earlier accrual.
+  const daily = stashPerDay(state, params);
+  const beforeClock = BigInt(state.clock);
   state.clock += seconds;
-  state.pendingStash += stashPerSecond(state, params) * BigInt(seconds);
+  state.pendingStash += (daily * BigInt(state.clock)) / SECONDS_PER_DAY - (daily * beforeClock) / SECONDS_PER_DAY;
   state.resolved = [];
   state.changed.add(leafName.globals);
   const reward = work(target);
@@ -1288,7 +1300,7 @@ export function processBlock(state, block, ctx) {
  * with one built from scratch, for a state whose tree was built that way a moment ago.
  */
 export function audit(state, { tree = true } = {}) {
-  // The rate fits in 128 bits. Amounts accumulated across many seconds can be larger.
+  // The per-second amount fits in 128 bits. Accumulated amounts can be larger.
   const validBase = (value) => typeof value === 'bigint' && value >= 0n;
   if (!validBase(state.pendingStash)) throw new Error('audit: invalid pending stash');
   let hashes = state.buyback;

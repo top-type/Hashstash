@@ -1,33 +1,31 @@
 // The network's parameters. There is one network, and these are its numbers.
 //
 // Nine of them are only starting values, because a proposal can halve them or raise them by
-// half once the chain runs (see "Governed parameters" in consensus.js): stashPerSecond,
+// half once the chain runs (see "Governed parameters" in consensus.js): stashPerDay,
 // rentDivisor, minFee, minBackingDivisor, leadPeriod, stabilityWindow, feeSplit,
 // targetSpacing and maxBlockBytes.
 import { MAX_U128 } from './util.js';
 import { bitsToTarget, BLOCK_TIME_MASK, MAX_BLOCK_TIME } from './pow.js';
 import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
 
+export const SECONDS_PER_DAY = 86_400n;
+
 export const PARAMS = Object.freeze({
   hrp: 'hash', // address prefix
   // Keep the original timing anchor. A distinct genesis message separates scheduled
   // issuance from the miner-stash network for blocks, peers and transaction signatures.
   genesisTime: 1797199444, // 2026-12-13 22:04:04 UTC
-  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980039, 000000000000000000018027c3bbdca1ace2430c5cdb2f7d893c5648a399c139. Scheduled stash v1',
+  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980039, 000000000000000000018027c3bbdca1ace2430c5cdb2f7d893c5648a399c139. Scheduled stash v2',
 
   // Mining
   easiestBits: 0x1d00ffff, // Bitcoin difficulty 1: the easiest a block can ever be
-  // Block 1. The chain starts on rented hashrate, so it starts as hard as a miner of
-  // 100 TH/s needs for one block every minute: 6 x 10^15 expected hashes, difficulty
-  // about 1.4 million. From there the difficulty follows the hashrate block by block, and
-  // falls as far as the easiest block if the hashrate leaves.
-  initialBits: 0x1a0c0275,
+  // 50 EH of work per day (~578.7 TH/s) at one block a minute. From block 1's
+  // target the difficulty follows observed hashrate, down to the easiest block.
+  initialBits: 0x1a021344,
   targetSpacing: 60, // seconds between blocks to begin with: one a minute
   asertHalflife: 6 * 3600, // difficulty doubles/halves per this much schedule drift
   maxFutureTime: 7200, // a block's timestamp may be at most this far ahead of the node's clock
-  // The most bytes a block may have, to begin with: room for about 400 transfers. It is
-  // the room Bitcoin began with, a megabyte per ten minutes, at this chain's block a minute.
-  maxBlockBytes: 100_000,
+  maxBlockBytes: 16 * 1024, // 16 KiB, room for 66 plain transfers
   extranonce1Size: 4, // chosen by the node per mining connection
   extranonce2Size: 8, // rolled by the miner
   coinbaseTag: '/hashstash/',
@@ -35,29 +33,24 @@ export const PARAMS = Object.freeze({
   startDifficulty: 8192, // first share difficulty offered to a miner; vardiff takes over
 
   // Money
-  // The initial pace approximates the old launch rate of 0.006 stash a minute.
-  // This is a fixed amount in atomic units per second of the governance clock.
+  // Atomic units per 86,400 seconds of governance time. Accrual is continuous.
   // The stash step changes the rate. Only a settling auction makes new stash.
-  stashPerSecond: 100_000_000_000_000n,
+  stashPerDay: 1_000n * 10n ** 18n,
 
   // Rent and minimum backing scale with the block reward. Zero disables a rate.
   // The starting rent is a guess: no way to derive it. A year of an account costs about
   // 1/2,000 of a block reward at this rate. Proposals correct it a factor of two at a time.
   rentDivisor: 2 ** 30, // rent every account pays per block
-  // A transaction pays for its length: at least this many hashes for every byte of it.
-  // It is an amount of hashes, not a part of the block reward: 0.000125 EH a byte, which
-  // makes a plain transfer (241 bytes) about 0.03 EH, about one US cent of hashing at what
-  // rented hashrate cost when the chain began. It stays that many hashes whatever the
-  // hashrate does, until a proposal moves it.
-  minFee: 125_000_000_000_000n,
-  minBackingDivisor: 100, // a new proposal needs backing of at least 1% of a block reward
+  // Fixed at 5 TH per byte until governance changes it. A transfer costs 0.001205 EH.
+  minFee: 5_000_000_000_000n,
+  minBackingDivisor: 1, // a new proposal needs at least one block reward of backing
   // Every transaction fee is divided between the miner of its block and the buyback
   // in this ratio: half each. A side set to 0 gets nothing, and no proposal can change that.
   feeSplit: Object.freeze({ miners: 1, buyback: 1 }),
 
   // Governance
   leadPeriod: 360, // block times the best-backed proposal must hold the lead to be taken up (~6 hours)
-  stabilityWindow: 360, // block times a leading outcome must hold before it locks in (~6 hours)
+  stabilityWindow: 1440, // block times a leading outcome must hold before it locks in (~24 hours)
   maxPayments: 32, // most payment lines a proposal's instruction may carry
   // Proposals that can compete for consideration at the same time. When it is full, a new
   // one gets in with more backing than the least-backed one there, which leaves. A few
@@ -88,9 +81,10 @@ export function getParams(overrides = {}) {
   if (!Number.isInteger(params.stabilityWindow) || params.stabilityWindow < 1) throw new Error('stabilityWindow must be a whole number of at least 1');
   if (!Number.isInteger(params.maxCandidates) || params.maxCandidates < 1) throw new Error('maxCandidates must be a whole number of at least 1');
   if (!Number.isInteger(params.leadPeriod) || params.leadPeriod < 0) throw new Error('leadPeriod must be a whole number and cannot be negative');
-  if ('stashDivisor' in overrides) throw new Error('stashDivisor was replaced by stashPerSecond');
-  if (typeof params.stashPerSecond !== 'bigint' || params.stashPerSecond < 0n || params.stashPerSecond > MAX_U128) {
-    throw new Error('stashPerSecond must be an unsigned 128-bit BigInt, 0n for off');
+  if ('stashDivisor' in overrides || 'stashPerSecond' in overrides) throw new Error('use stashPerDay to set scheduled issuance');
+  const daily = params.stashPerDay;
+  if (typeof daily !== 'bigint' || (daily !== 0n && (daily < SECONDS_PER_DAY || daily > MAX_U128 * SECONDS_PER_DAY))) {
+    throw new Error('stashPerDay must be a BigInt equivalent to 1 through 2^128 - 1 atomic units per second, or 0n for off');
   }
   for (const divisor of ['rentDivisor', 'minBackingDivisor']) {
     if (!Number.isSafeInteger(params[divisor]) || params[divisor] < 0) throw new Error(`${divisor} must be a whole number, 0 for off`);

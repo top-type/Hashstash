@@ -11,7 +11,7 @@
 //   6. next round: the proposal fails, the scheduled sale settles, and a holder sells alongside it
 //
 // Run with: npm run demo
-import { getParams } from '../src/params.js';
+import { getParams, SECONDS_PER_DAY } from '../src/params.js';
 import { startNode } from '../src/node.js';
 import { StratumMiner } from '../src/miner.js';
 import { keyFromSeed, generateSeed, encodeAddress } from '../src/keys.js';
@@ -45,6 +45,7 @@ function measureHashrate() {
 const hashrate = measureHashrate();
 // The first block, which here is also the easiest allowed, takes this CPU about 0.4 seconds; difficulty adjusts from there.
 const firstBits = targetToBits((1n << 256n) / BigInt(Math.max(Math.round(hashrate * 0.4), 2)));
+const demoStashPerSecond = work(bitsToTarget(firstBits)) / 20n;
 const params = getParams({
   initialBits: firstBits,
   easiestBits: firstBits,
@@ -54,7 +55,8 @@ const params = getParams({
   stabilityWindow: 4,
   // Scale the demo rate to this CPU so the first bidders can afford the
   // stash scheduled while they mine, transfer hashes and compete.
-  stashPerSecond: work(bitsToTarget(firstBits)) / 20n,
+  stashPerDay: demoStashPerSecond * SECONDS_PER_DAY,
+  minBackingDivisor: 100, // scale backing to the balances available in this short demo
   rentDivisor: 2000, // every account pays 1/2000 of the block reward per block
   minFee: BigInt(Math.max(Math.round((hashrate * 0.4) / 2_410_000), 1)), // and a transaction pays at least this for each of its bytes: a plain transfer, 241 bytes, about 1/10,000 of the first block's reward
   startDifficulty: 0.0001,
@@ -141,7 +143,7 @@ try {
   await until(() => chain.tip.height >= 8, 'eight blocks');
 
   say();
-  say(`2. Stash. This demo schedules ${asStash(params.stashPerSecond)} per second of chain time.`);
+  say(`2. Stash. This demo schedules ${asStash(demoStashPerSecond)} per second of chain time.`);
   quiet = true;
   say(`   ${asStash(chain.state.pendingStash)} is waiting for the next proposal. Supply is still ${asStash(chain.state.stashSupply)}. Alice has mined ${eh(chain.state.minted)}.`);
   const memo = Buffer.from('for Carol, with thanks').toString('hex');
@@ -192,7 +194,7 @@ try {
   const carolBefore = balance('Carol').hashes;
   const p1 = await consider(first);
   const openedAt = p1.leaderAt;
-  if (p1.baseMint !== BigInt(openedAt) * params.stashPerSecond) throw new Error('demo check failed: the schedule should cover every second before trading opened');
+  if (p1.baseMint !== BigInt(openedAt) * demoStashPerSecond) throw new Error('demo check failed: the schedule should cover every second before trading opened');
   say(`   Block ${p1.takenUp}: proposal ${first} held the lead for ${params.leadPeriod * params.targetSpacing} seconds and is taken under consideration.`);
   say(`   Its backing of ${eh(p1.buyback - p1.collected)} joins the ${eh(p1.collected)} the buyback held: a buyback of ${eh(p1.buyback)} in all.`);
   say(`   Proposal ${rival} is out, and Carol has her backing back.`);
@@ -234,7 +236,7 @@ try {
   const second = await enter('Carol', { raise, mint, burn: raise, payments: [], steps: [], backing: backing2 });
   say(`   Proposal ${second} (Carol): raise ${eh(raise)} at 2 EH per stash and burn it. Backed with ${eh(backing2)}.`);
   const p2 = await consider(second);
-  if (p2.baseMint !== BigInt(p2.leaderAt - openedAt) * params.stashPerSecond) throw new Error('demo check failed: the next schedule should include time spent trading');
+  if (p2.baseMint !== BigInt(p2.leaderAt - openedAt) * demoStashPerSecond) throw new Error('demo check failed: the next schedule should include time spent trading');
   say(`   Block ${p2.takenUp}: it is taken under consideration. Its buyback of ${eh(p2.buyback)}, ${eh(p2.collected)} of it collected before, bids for ${asStash(p2.buybackStash)} in both auctions.`);
   const before2 = chain.state.stashSupply;
   const selling = balance('Carol').stash / 2n;

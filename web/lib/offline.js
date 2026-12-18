@@ -21,7 +21,7 @@ const SIGNED = 'hashstash:signed:';
 const AUCTIONS = ['mint', 'nonmint'];
 const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize'];
 const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
-const PARAMETER = { rent: 'rent', fee: 'minimum fee', backing: 'minimum backing', lead: 'lead period', window: 'stability window', miners: "miners' part of fees", stash: 'scheduled stash per chain second', blocktime: 'block time', blocksize: 'block size' };
+const PARAMETER = { rent: 'rent', fee: 'minimum fee', backing: 'minimum backing', lead: 'lead period', window: 'stability window', miners: "miners' part of fees", stash: 'scheduled stash per governance day', blocktime: 'block time', blocksize: 'block size' };
 
 /** The key a passphrase stands for: SHAKE256 of its text exactly as typed, as UTF-8, the 57 bytes a key seed takes. */
 export function keyFromPassphrase(passphrase) {

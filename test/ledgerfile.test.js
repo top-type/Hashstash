@@ -144,7 +144,7 @@ const copyOf = (dir, body) =>
 
 test('a data directory from the previous genesis is rejected without changing its contents', () => {
   inFolder((dir) => {
-    const genesisMessage = PARAMS.genesisMessage.replace(/\. Scheduled stash v1$/, '');
+    const genesisMessage = PARAMS.genesisMessage.replace(/v2$/, 'v1');
     const prior = new Chain({ params: scaled({ ...PARAMS, genesisMessage }), dataDir: dir, clock: FAR });
     mine(prior, 'alice');
     prior.close();

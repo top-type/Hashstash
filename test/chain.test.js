@@ -298,19 +298,27 @@ test('the chain can start harder than the easiest block: slow blocks bring the d
   assert.throws(() => scaled({ initialBits: 0x207fffff, easiestBits: 0x2000ffff }), /must not be easier/);
 });
 
-test('a block a minute: the network starts as hard as 100 TH/s needs for that, and can fall to Bitcoin difficulty 1', () => {
+test('a block a minute: the network starts at 50 EH per day, and can fall to Bitcoin difficulty 1', () => {
   const params = getParams();
   const first = bitsToTarget(params.initialBits);
   assert.equal(params.targetSpacing, 60);
-  assert.equal(params.initialBits, targetToBits((1n << 256n) / (100_000_000_000_000n * BigInt(params.targetSpacing)) - 1n));
+  assert.equal(params.initialBits, targetToBits((1n << 256n) / (50n * 10n ** 18n / 1440n) - 1n));
   assert.equal(bitsToTarget(params.easiestBits), DIFF1_TARGET);
   const chain = new Chain({ params });
-  assert.equal(displayHash(chain.chainId), '2beb4105fc607bce7fbcbf2fadca180cbfb7560260ce5c914c2d3fc7f724152c');
+  assert.equal(displayHash(chain.chainId), 'bbae056af0d1fec8030c018fedb71828541fb1f8321ff8ee1db8e388bc5e3f6e');
   assert.equal(chain.nextBits(), params.initialBits);
   assert.equal(chain.next.reward, work(first)); // what block 1 pays: one hash for each it is expected to take
-  assert.ok(chain.next.reward >= 6_000_000_000_000_000n && chain.next.reward < 6_000_100_000_000_000n, String(chain.next.reward));
+  assert.equal(chain.next.reward, 34_722_261_719_285_059n);
+  assert.deepEqual(chain.minimums(), { feePerByte: 5_000_000_000_000n, backing: chain.next.reward });
+  assert.equal(chain.blockBytes(), 16_384);
+  assert.equal(chain.longestTx(), 15_981);
+  assert.equal(params.asertHalflife, 6 * 3600);
+  assert.equal(params.leadPeriod * params.targetSpacing, 6 * 3600);
+  assert.equal(params.stabilityWindow * params.targetSpacing, 24 * 3600);
+  assert.deepEqual(params.feeSplit, { miners: 1, buyback: 1 });
+  assert.equal(params.rentDivisor, 2 ** 30);
   assert.equal(chain.stashReward(), 0n);
-  assert.ok(Math.abs(difficulty(first) - 1_396_963) < 1, String(difficulty(first)));
+  assert.ok(Math.abs(difficulty(first) - 8_084_283) < 1, String(difficulty(first)));
   chain.close();
 });
 
@@ -474,20 +482,20 @@ test('a proposal runs to a mint through real blocks', () => {
 
 test('ten days of scheduled stash sell in full on Fail at the price set by the proposal', () => {
   const hour = 3600;
-  const params = scaled({ ...PARAMS, targetSpacing: hour, stashPerSecond: getParams().stashPerSecond });
+  const params = scaled({ ...PARAMS, targetSpacing: hour, stashPerDay: getParams().stashPerDay });
   const { chain, t, mine, send } = setup({ params });
   t.now = params.genesisTime;
   // With hourly blocks the median of the previous eleven reaches hour 240 at block 246.
   for (let i = 0; i < 245; i++) mine('alice');
-  const perHash = 10n ** 16n; // 0.01 stash per hash on this small chain
+  const perHash = 10n ** 18n; // 1 stash per hash on this small chain
   send('alice', { type: 'propose', raise: 1n, mint: perHash, burn: 1n, payments: [], backing: 1n });
   mine('alice');
   const p = chain.state.active;
   assert.equal(chain.state.clock, 10 * 86_400);
-  assert.equal(eh(p.baseMint), '86.4');
+  assert.equal(eh(p.baseMint), '10000');
   assert.equal(chain.state.pendingStash, 0n);
   assert.equal(chain.state.stashSupply, 0n);
-  // The backing covers the first 0.01 stash and the bidder buys the rest.
+  // The backing covers the first stash and the bidder buys the rest.
   send('alice', { type: 'bid', proposal: p.id, key: p.key, auction: 'nonmint', stash: p.baseMint - perHash });
   mine('alice');
   mine('alice');
@@ -495,9 +503,9 @@ test('ten days of scheduled stash sell in full on Fail at the price set by the p
   const closed = chain.proposal(p.id);
   assert.equal(closed.status, 'rejected');
   assert.equal(closed.result.baseMinted, p.baseMint);
-  assert.equal(closed.result.baseBurned, 8640n);
-  assert.equal(eh(chain.state.account(id('alice')).stash), '86.39');
-  assert.equal(eh(chain.state.pendingStash), '1.08'); // three more hours
+  assert.equal(closed.result.baseBurned, 10_000n);
+  assert.equal(eh(chain.state.account(id('alice')).stash), '9999');
+  assert.equal(eh(chain.state.pendingStash), '125'); // three more hours
 });
 
 /** A chain whose blocks are dated as the test says. `at(date)` mines one and returns the seconds it added to the clock of governance. */

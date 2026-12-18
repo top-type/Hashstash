@@ -156,10 +156,10 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     out = await cli('alice', 'status');
     assert.match(out, new RegExp(`next block\\s+difficulty \\S+ reward ${esc(EH(256))}\\n`));
     assert.match(out, row('stash', `${STASH(0)} in existence`));
-    assert.match(out, row('schedule', `${STASH(1)} per second of chain time`));
+    assert.match(out, row('schedule', `${STASH(86400)} per day of chain time`));
     assert.match(out, row('pending', `${STASH(28)} for the next proposal taken up`));
     const initial = await get('/status');
-    assert.deepEqual([initial.nextBlock.stash, initial.stash.supply, initial.stashPerSecond, initial.pendingStash], ['0', '0', '1', '28']);
+    assert.deepEqual([initial.nextBlock.stash, initial.stash.supply, initial.stashPerDay, initial.stashPerSecond, initial.pendingStash], ['0', '0', '86400', '1', '28']);
     assert.equal((await get('/block/12')).stash, '0');
 
     assert.match(await cli('alice', 'send', address.carol, eh(300)), said(`sent ${EH(300)}`));
@@ -744,14 +744,14 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
     assert.equal((await get('/block/16')).accountsDeleted, 1);
 
     // A proposal that also raises the stability window and the miners' part of fees by half, and halves the rent
-    // and the scheduled stash per second.
+    // and the scheduled stash per day.
     const terms = ['propose', '--raise', eh(100), '--price', '1', '--burn', eh(100), '--backing', eh(20)];
     assert.match(await fails('alice', ...terms, '--up', 'speed'), /--up takes one of: rent, fee, backing, lead, window, miners, stash, blocktime, blocksize/);
     assert.match(await fails('alice', ...terms, '--up', 'rent', '--halve', 'rent'), /can change "rent" only once/);
     out = await cli('alice', ...terms, '--halve', 'rent', '--up', 'window', '--up', 'miners', '--halve', 'stash', ...FEE);
-    assert.match(out, /if it passes it will also: raise the stability window by half, raise the miners' part of fees by half, halve the rent, halve the scheduled stash per second/);
+    assert.match(out, /if it passes it will also: raise the stability window by half, raise the miners' part of fees by half, halve the rent, halve the scheduled stash per day/);
     mine(); // 17: it competes and leads
-    assert.match(await cli('alice', 'proposals'), said(`instruction: burn ${EH(100)}; raise the stability window by half; raise the miners' part of fees by half; halve the rent; halve the scheduled stash per second`));
+    assert.match(await cli('alice', 'proposals'), said(`instruction: burn ${EH(100)}; raise the stability window by half; raise the miners' part of fees by half; halve the rent; halve the scheduled stash per day`));
     const buybackBefore = BigInt((await get('/status')).buyback);
     assert.ok(buybackBefore > 0n);
     mine(); // 18: taken up, and the buyback with it
@@ -792,7 +792,7 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
     // Three blocks of six seconds accrued at two per second before the cut.
     // The new rate applies to future seconds and leaves all 36 pending.
     assert.deepEqual([done.result.baseMinted, done.result.baseBurned, done.result.stashMinted], ['156', '156', '256']);
-    assert.deepEqual([status.stashPerSecond, status.pendingStash], ['1', '36']);
+    assert.deepEqual([status.stashPerDay, status.stashPerSecond, status.pendingStash], ['86400', '1', '36']);
     assert.equal((await get('/block/21')).stash, '0');
     assert.equal(status.nextBlock.stash, '0');
     assert.equal(status.nextBlock.reward, '256');
@@ -802,12 +802,12 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
     assert.match(out, /lead period 6 seconds, stability window 18 seconds \(1 and 3 block times\)\n\s+both are counted while blocks come: a stop of any length counts as 1 minute/);
     assert.match(out, /blocks\s+one every 6 seconds is the aim; each may have up to 100000 \(100k\) bytes/);
     assert.match(out, /fee split\s+miners 3 : 2 buyback \(60% \/ 40% of every transaction fee\)/);
-    assert.match(out, /changed\s+rent x0\.5, stability window x1\.5, miners' part of fees x1\.5, scheduled stash per second x0\.5 \(by proposals/);
+    assert.match(out, /changed\s+rent x0\.5, stability window x1\.5, miners' part of fees x1\.5, scheduled stash per day x0\.5 \(by proposals/);
     out = await cli('alice', 'proposal', '1');
     assert.match(out, /raise the stability window by half: done/);
     assert.match(out, /raise the miners' part of fees by half: done/);
     assert.match(out, /halve the rent: done/);
-    assert.match(out, /halve the scheduled stash per second: done/);
+    assert.match(out, /halve the scheduled stash per day: done/);
 
     // From here on three fifths of a fee go to whoever mines the block: 3 of the 6 alice pays.
     const buybackNow = BigInt(status.buyback);

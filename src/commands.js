@@ -74,7 +74,7 @@ Governance: the competition, open while no proposal is under consideration
                                   window     how long a leading outcome must hold to lock in
                                   miners     the miners' part of every transaction fee,
                                              against the buyback's part
-                                  stash      scheduled stash per second of chain time
+                                  stash      scheduled stash per day of chain time
                                   blocktime  seconds between blocks
                                   blocksize  the most bytes a block may have
       --backing N               what you back it with. If it is taken under
@@ -265,7 +265,7 @@ const PARAMETER = {
   lead: 'lead period',
   window: 'stability window',
   miners: "miners' part of fees",
-  stash: 'scheduled stash per second',
+  stash: 'scheduled stash per day',
   blocktime: 'block time',
   blocksize: 'block size',
 };
@@ -430,7 +430,7 @@ function main(params) {
   const commands = {
     async node() {
       const { startNode } = await import('./node.js');
-      const { leadSeconds, windowSeconds, stashPerSecond } = await import('./consensus.js');
+      const { leadSeconds, windowSeconds, stashPerDay } = await import('./consensus.js');
       const dataDir = path.resolve(opt('data', 'data'));
       const stamp = () => new Date().toISOString().slice(11, 19);
       const startDifficulty = opt('start-difficulty') === undefined ? undefined : Number(opt('start-difficulty'));
@@ -459,7 +459,7 @@ function main(params) {
       say(`  Stratum    stratum+tcp://${node.stratum.host}:${node.stratum.port}   username = your ${params.hrp}1... address`);
       say(`  nodes      listening on ${node.p2p.host}:${node.p2p.port}${opts('peer').length ? `, connecting to ${opts('peer').join(', ')}` : ''}`);
       say(`  reward     ${fmt(chain.next.reward)} EH to the miner of the next block`);
-      say(`  schedule   ${fmt(stashPerSecond(chain.state, params))} stash per second of chain time`);
+      say(`  schedule   ${fmt(stashPerDay(chain.state, params))} stash per day of chain time`);
       say(`  governance one proposal at a time: ${span(leadSeconds(chain.state, params))} in the lead, then at least ${span(windowSeconds(chain.state, params))} of trading`);
       say(`  rent       ${chain.rent() > 0n ? `${fmt(chain.rent())} EH per account per block; the buyback holds ${fmt(chain.state.buyback)} EH` : 'off'}`);
       say('Waiting for miners. Stop with Ctrl+C.');
@@ -736,7 +736,7 @@ function main(params) {
       say(`blocks      one every ${s.nextBlock.blockTime} seconds is the aim; each may have up to ${num(s.nextBlock.maxBytes)} bytes`);
       say(`hashes      ${fmt(s.hashes.circulating)} EH circulating (${fmt(s.hashes.minted)} EH mined, ${fmt(s.hashes.burned)} EH burned)`);
       say(`stash       ${fmt(s.stash.supply)} stash in existence`);
-      say(`schedule    ${fmt(s.stashPerSecond)} stash per second of chain time`);
+      say(`schedule    ${fmt(s.stashPerDay)} stash per day of chain time`);
       say(`pending     ${fmt(s.pendingStash)} stash for the next proposal taken up`);
       say(`governance  ${g.underConsideration === null ? 'nothing under consideration' : `proposal ${g.underConsideration} under consideration`}, ${g.competing} competing`);
       if (g.leader) say(`            proposal ${g.leader.proposal} leads with ${fmt(g.leader.backing)} EH since block ${g.leader.since}, for ${span(g.leader.ledFor)}`);

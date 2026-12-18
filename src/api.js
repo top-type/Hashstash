@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { toJson, toHex, fromHex, sha256d } from './util.js';
 import { difficulty, displayHash } from './pow.js';
 import { encodeAddress, decodeAddress } from './keys.js';
-import { standing, priceQuote, compareCandidates, rentPerBlock, stashPerSecond, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
+import { standing, priceQuote, compareCandidates, rentPerBlock, stashPerDay, stashPerSecond, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
 import { parseBlock, MAX_BLOCK_BYTES } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { decodeTx } from './tx.js';
@@ -352,7 +352,8 @@ export class ApiServer {
         supply: state.stashSupply,
       },
       // Pending stash is scheduled for the next proposal. It enters supply only at settlement.
-      stashPerSecond: stashPerSecond(state, params),
+      stashPerDay: stashPerDay(state, params),
+      stashPerSecond: stashPerSecond(state, params), // rounded down for older clients
       pendingStash: state.pendingStash,
       governance: {
         // The lead period and the stability window are lengths of time: so many block times.

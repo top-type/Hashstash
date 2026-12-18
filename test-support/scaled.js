@@ -1,13 +1,14 @@
-// The network's own numbers are far too big for a unit test: its first block takes six
-// million billion hashes and a proposal needs half a day. The tests run the same rules on small numbers, so a
+// The network's own numbers are far too big for a unit test. A proposal takes at least
+// 30 hours. The tests run the same rules on small numbers, so a
 // block takes a moment and every amount can be checked by hand. This is not another
 // network: it is the one set of rules with different inputs.
-import { getParams } from '../src/params.js';
+import { getParams, SECONDS_PER_DAY } from '../src/params.js';
 
 const SMALL = {
   initialBits: 0x1f00ffff, // about 65 thousand expected hashes per block
   targetSpacing: 5,
-  stashPerSecond: 1n, // one atomic unit per second of the governance clock
+  stashPerDay: SECONDS_PER_DAY, // one atomic unit per second of the governance clock
+  maxBlockBytes: 100_000, // exercise multi-byte lengths on both sides of 65,535 bytes
   asertHalflife: 60,
 
   leadPeriod: 6,
@@ -22,7 +23,9 @@ const SMALL = {
  * The network's parameters on small numbers, with `overrides` on top. On small numbers
  * the first block is also the easiest a block can be, unless a test sets easiestBits itself.
  */
-export const scaled = (overrides = {}) => {
+export const scaled = ({ stashPerSecond, ...overrides } = {}) => {
   const small = { ...SMALL, ...overrides };
+  // Many fixtures use small integer amounts per second to make balances easy to check.
+  if (stashPerSecond !== undefined) small.stashPerDay = stashPerSecond * SECONDS_PER_DAY;
   return getParams({ easiestBits: small.initialBits, ...small });
 };

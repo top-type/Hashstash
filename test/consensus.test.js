@@ -22,6 +22,7 @@ import {
   feePerByte,
   minimumBacking,
   rentPerBlock,
+  stashPerDay,
   stashPerSecond,
   leadPeriod,
   stabilityWindow,
@@ -240,8 +241,34 @@ test('miners earn only hashes while stash accrues for the elapsed interval suppl
   }
 });
 
-test('the starting issuance rate is an unsigned 128-bit integer, with zero for off', () => {
-  for (const stashPerSecond of [1, -1n, MAX_U128 + 1n]) assert.throws(() => scaled({ stashPerSecond }), /stashPerSecond/);
+test('a governance day schedules exactly 1,000 stash even with uneven intervals and a restart', () => {
+  const params = getParams();
+  const target = bitsToTarget(params.initialBits);
+  const minerId = 'ab'.repeat(20);
+  const unit = 10n ** 18n;
+  let state = new State();
+  const advance = (elapsed) => processBlock(state, { height: state.height + 1, target, minerId, txs: [], elapsed }, { params });
+  assert.equal(stashPerDay(state, params), 1_000n * unit);
+  assert.equal(stashPerSecond(state, params), 1_000n * unit / 86_400n);
+  for (let i = 0; i < 360; i++) {
+    advance(1);
+    if (i === 90) state = ledgerFromText(ledgerText(state));
+    advance(0);
+    advance(73);
+    advance(166);
+    if (i === 89) assert.equal(state.pendingStash, 250n * unit);
+  }
+  assert.equal(state.clock, 86_400);
+  assert.equal(state.pendingStash, 1_000n * unit);
+  assert.equal(state.stashSupply, 0n);
+  audit(state);
+});
+
+test('the daily issuance preserves the per-second bounds, with zero for off', () => {
+  for (const stashPerDay of [1, -1n, 86_399n, MAX_U128 * 86_400n + 1n]) {
+    assert.throws(() => getParams({ stashPerDay }), /stashPerDay/);
+  }
+  assert.throws(() => getParams({ stashPerSecond: 1n }), /stashPerDay/);
   const off = world({ stashPerSecond: 0n });
   off.block([], 'alice');
   assert.equal(stashPerSecond(off.state, off.params), 0n);
@@ -421,11 +448,11 @@ test('governance changes the rate prospectively, preserving the opening lot and 
   assert.equal(w.account('erin').hashes, REWARD);
   assert.equal(w.account('erin').stash, 0n);
   assert.equal(w.state.stashSupply, supply);
-  assert.equal(w.state.pendingStash, 65n * 10n + 97n * 5n);
+  assert.equal(w.state.pendingStash, 65n * 10n + (195n * 5n) / 2n);
 
   const second = mintWith(w, 'bob', step('halve'));
-  assert.equal(second.result.baseMinted, 65n * 10n + 97n * 15n);
-  assert.equal(w.state.pendingStash, 97n * 10n);
+  assert.equal(second.result.baseMinted, 65n * 10n + (195n * 15n) / 2n);
+  assert.equal(w.state.pendingStash, 975n);
   assert.equal(rate(), (65n * 3n) / 4n);
   // Keep exact step counts instead of compounding the rounding on each change.
   for (const [direction, numerator, denominator] of [['up', 9n, 8n], ['halve', 9n, 16n], ['up', 27n, 32n], ['up', 81n, 64n]]) {
@@ -467,7 +494,8 @@ test('the governed issuance rate stays within the unsigned 128-bit range and can
   for (const direction of ['up', 'halve']) {
     const w = world({ stashPerSecond: REWARD, stabilityWindow: 1 });
     w.state.steps = { ...w.state.steps, stash: { up: 191, halve: 0 } };
-    const high = (REWARD * 3n ** 191n) >> 191n;
+    const highDaily = (REWARD * 86_400n * 3n ** 191n) >> 191n;
+    const high = highDaily / 86_400n;
     assert.equal(stashPerSecond(w.state, w.params), high);
     // Hold the clock still until opening to keep this auction small.
     w.block([], 'alice', 0);
@@ -479,7 +507,7 @@ test('the governed issuance rate stays within the unsigned 128-bit range and can
     w.block();
     assert.equal(w.proposal().result.steps[0].applied, direction === 'halve');
     assert.equal(stashPerSecond(w.state, w.params), direction === 'halve' ? high / 2n : high);
-    assert.equal(w.state.pendingStash, 10n * high);
+    assert.equal(w.state.pendingStash, (highDaily * 10n) / 86_400n);
   }
 });
 
@@ -2092,10 +2120,9 @@ test('the signature is the last thing checked, and a transaction its sender did 
 test('the minimum fee is so many hashes for each byte of a transaction, an amount the block reward does not move, and whatever is paid is split between the miner and the buyback', () => {
   const w = governed({ minFee: 3n });
   assert.equal(feePerByte(w.state, REWARD, w.params), 3n);
-  // The network's own is 0.000125 EH a byte. A plain transfer is 241 bytes, which makes it
-  // 0.030125 EH: about a cent of hashing when the chain began.
-  assert.equal(feePerByte(w.state, 4295032833n, getParams()), 125_000_000_000_000n);
-  assert.equal(feePerByte(w.state, 4295032833n, getParams()) * 241n, 30_125_000_000_000_000n);
+  // The launch rate of 5 TH per byte makes a 241-byte transfer cost 0.001205 EH.
+  assert.equal(feePerByte(w.state, 4295032833n, getParams()), 5_000_000_000_000n);
+  assert.equal(feePerByte(w.state, 4295032833n, getParams()) * 241n, 1_205_000_000_000_000n);
   assert.equal(feePerByte(w.state, REWARD, scaled()), 1n);
   assert.equal(feePerByte(w.state, REWARD, scaled({ minFee: 0n })), 0n); // switched off, there is none
   assert.equal(feePerByte(w.state, 10n ** 24n, w.params), 3n); // the same however much a block pays
@@ -2435,10 +2462,10 @@ function randomised(overrides, { withSteps = false, extras = [], stepParams = ['
 
   const w = world({ stashPerSecond: 0n, leadPeriod: 1, stabilityWindow: 2, maxCandidates: 4, ...overrides });
   for (let i = 0; i < 6; i++) w.block([], names[i % 3]);
-  if (!w.params.stashPerSecond) seedStash(w, { alice: 2n * REWARD, bob: REWARD, carol: REWARD });
+  if (!w.params.stashPerDay) seedStash(w, { alice: 2n * REWARD, bob: REWARD, carol: REWARD });
   const stats = { outcomes: { minted: 0, rejected: 0, unfilled: 0, dropped: 0 }, accepted: 0, deleted: 0, keptForStash: 0, reborn: 0, stepsApplied: 0, stepsRefused: 0, buybackSpent: 0n, rates: new Set(), baseMinted: 0n };
   const lastBorn = {};
-  let scheduled = BigInt(w.state.clock) * stashPerSecond(w.state, w.params);
+  let scheduled = BigInt(w.state.clock) * stashPerDay(w.state, w.params) / 86_400n;
 
   for (let round = 0; round < 600; round++) {
     const txs = [];
@@ -2494,9 +2521,10 @@ function randomised(overrides, { withSteps = false, extras = [], stepParams = ['
       }
     }
     const before = w.state.clock;
-    const rate = stashPerSecond(w.state, w.params);
+    const daily = stashPerDay(w.state, w.params);
     const out = w.block(txs, pick(names));
-    scheduled += BigInt(w.state.clock - before) * rate;
+    const remainder = (BigInt(before) * daily) % 86_400n;
+    scheduled += (BigInt(w.state.clock - before) * daily + remainder) / 86_400n;
     stats.deleted += out.rent.deleted;
     assert.equal(out.stash, 0n);
     stats.rates.add(stashPerSecond(w.state, w.params));

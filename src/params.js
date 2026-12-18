@@ -12,10 +12,10 @@ export const SECONDS_PER_DAY = 86_400n;
 
 export const PARAMS = Object.freeze({
   hrp: 'hash', // address prefix
-  // Keep the original timing anchor. A distinct genesis message separates scheduled
-  // issuance from the miner-stash network for blocks, peers and transaction signatures.
-  genesisTime: 1797199444, // 2026-12-13 22:04:04 UTC
-  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980039, 000000000000000000018027c3bbdca1ace2430c5cdb2f7d893c5648a399c139. Scheduled stash v2',
+  // Bitcoin block 980718 supplies the launch timestamp and the public anchor.
+  // No network request or operator clock is used to derive the chain ID.
+  genesisTime: 1797632281, // 2026-12-18 22:18:01 UTC
+  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980718, 00000000000000000001956d0e214d11a0b495c356fb8718e0c5baf0eaa8485a. Scheduled stash v3',
 
   // Mining
   easiestBits: 0x1d00ffff, // Bitcoin difficulty 1: the easiest a block can ever be

@@ -139,7 +139,15 @@ The starting rent is a guess: there is no way to derive it. This is what correct
 
 ## Run it
 
-Use Node.js 22 or newer. There are no packages to install. The launch chain ID shown by `/status` is `bbae056af0d1fec8030c018fedb71828541fb1f8321ff8ee1db8e388bc5e3f6e`. Earlier networks, including the first scheduled issuance chain, have different blocks, balances and signatures. Preserve their data and give this version a fresh directory.
+Use Node.js 22 or newer. There are no packages to install. The launch chain ID shown by `/status` is `4f7af1cf56229ea0984c225dfa155bb7fffcf123af229329830d74a861f7fac6`. This release uses the timestamp and displayed hash of [Bitcoin block 980718](https://blockstream.info/block/00000000000000000001956d0e214d11a0b495c356fb8718e0c5baf0eaa8485a) in [its genesis](src/params.js). The block was already mined when it was chosen. There was no advance commitment to a future Bitcoin block. Earlier releases have different blocks, balances and signatures. Preserve their data and use a fresh directory for this network.
+
+Join the [public launch node](https://144.202.10.107/) with the command below. Its public peer port is 8443. The default data directory is `data/launch`. Keep the same directory and peer settings when you restart. You can add more peers independently of this node.
+
+```
+npm start -- --peer 144.202.10.107:8443
+```
+
+To start a standalone node instead, run the commands below. Omit the wallet command if you already have an address or use an offline wallet.
 
 ```
 node src/cli.js wallet new
@@ -167,14 +175,30 @@ node src/cli.js balance
 | 6 hours of governance time | 250 | 1.25 EH | 1.255 EH |
 | 24 hours of governance time | 1,000 | 5 EH | 5.005 EH |
 
-The totals include the buyback. To aim for an opening at hour 24, the proposal would need to take the lead around hour 18 and hold it for six hours. Once trading starts, an outcome must lead for 24 hours to settle.
+The totals include the buyback. The protocol does not reserve the first proposal for anyone. These numbers illustrate one possible price and opening time. To aim for an opening at hour 24, the proposal would need to take the lead around hour 18 and hold it for six hours. Once trading starts, an outcome must lead for 24 hours to settle.
+
+A non-miner can receive hashes from a miner or another holder by sharing a public address. Wait for the transfer to confirm. At the initial difficulty, the minimum backing is about 0.03473 EH when rounded up. Check the current minimum in `status` and allow for the fee as well. The first block alone cannot cover both.
+
+The following examples submit real transactions. Only run the proposal command if you want to enter it. A bidder should check the actual proposal number and terms before placing either order.
+
+```
+node src/cli.js propose --raise 0.005 --price 0.005 --burn 0.005 --backing 0.04
+node src/cli.js proposal 1
+node src/cli.js bid 1 pass --stash 10
+node src/cli.js bid 1 fail --stash 10
+```
+
+At the example price the two bids share a 0.05 EH lock. Each bid costs 0.00129 EH in fees at launch. Neither bid can be withdrawn. Only the winning market settles.
 
 To check the code without waiting for blocks:
 
 ```
 npm test        # the test suite, including real Bitcoin block and Stratum data
 npm run demo    # a throwaway chain with both settlement outcomes and a ledger audit
+node --test --test-name-pattern="three simulated days" test/p2p.test.js
 ```
+
+The three-day test runs on three local nodes with simulated block times, CPU-sized work and lower fees. One node disconnects when the markets open, misses the entire auction and catches up afterward. All three must agree on the settlement, pending issuance and state root.
 
 Back up the data folder before upgrading. Blocks made under incompatible consensus rules require a separate data folder. If the node reports corruption, preserve the original and investigate a copy.
 
@@ -183,8 +207,12 @@ Back up the data folder before upgrading. Blocks made under incompatible consens
 Every node listens for other nodes on port 8443. Tell a node about another one with `--peer`, and it connects and stays connected:
 
 ```
-node src/cli.js node --peer <host>:8443
+node src/cli.js node --data data/launch --peer HOST:8443
 ```
+
+For DNS discovery, use `npm start -- --seed seed.example.org` with a real DNS name you trust. Operators can publish several nodes as A and AAAA records. Names are looked up at startup and roughly once per minute. Each name can include a port, which defaults to 8443. You can supply up to eight names. At most eight discovered connections are opened at once. Only public addresses are used. Use `--peer` for a private address. Explicit peers are retried independently.
+
+The default has no preset peers. With zero peers, the node may mine alone and has no way to compare its chain to others. Before joining an existing network, compare the chain ID, block hash and state root at a common height with independent operators. A node can report that it has finished syncing while disconnected.
 
 A second node on the same machine needs its own data folder and ports:
 
@@ -264,23 +292,26 @@ node test-support/preview.js    # a throwaway chain on small numbers, a block ev
 ```
 node deploy/deploy.mjs plans     # what servers cost
 node deploy/deploy.mjs create    # create the server (this one costs money)
-node deploy/deploy.mjs push      # copy the project there and start it; run again after any change
+node deploy/deploy.mjs push      # install the release and verify the running chain ID
 node deploy/deploy.mjs site      # after a change to the site only: copies web/ and leaves the node running, so miners stay connected
 node deploy/deploy.mjs https     # once: a certificate for the server's address, and the site is served over https
-node deploy/deploy.mjs open      # let miners and other nodes in: from here the chain can start
+node deploy/deploy.mjs open      # verify the chain ID and allow miners and peers on this server
 node deploy/deploy.mjs status
+node deploy/deploy.mjs check     # check chain progress, mining, peers and certificate expiry
 node deploy/deploy.mjs logs
 ```
 
-On the server the node runs as a service under its own user, with its blocks in `/var/lib/hashstash`. Miners reach it on port 3333 and other nodes on 8443, once `open` has let them in: until then the firewall lets in only the site and ssh, so nobody mines a block before the operator means the chain to start. nginx serves the site and passes `/api/` on to the node; the two calls that list miners and peers with their addresses are not published: nginx refuses them, and the node itself answers them only to a request addressed to its own machine. What goes up is `src`, `web`, the six files in `deploy` that the server uses, `package.json` and this file: no wallet, no chain data and no keys.
+Before switching an existing server, preserve the previous installation and its data and run `node deploy/deploy.mjs close` if its mining and peer ports are open. The new service keeps its own chain ID and blocks in `/var/lib/hashstash-launch` and leaves `/var/lib/hashstash` alone. Deployment refuses a mismatched or unmarked nonempty launch directory. Use `node deploy/monitor.mjs id` to check the release ID offline. Miners connect on 3333 and other nodes on 8443 after `open`. This only controls access to this server. Anyone running the same release can produce blocks independently. nginx serves the site and passes `/api/` on to the node; the two calls that list miners and peers with their addresses are not published: nginx refuses them, and the node itself answers them only to a request addressed to its own machine. What goes up is `src`, `web`, the service and monitoring files in `deploy`, `package.json` and this file: no wallet, no chain data and no keys.
 
 The site is on plain http, port 80, until `https` has been run. That gets it a certificate from Let's Encrypt for the server's address itself, so the server needs no domain name. From then on nginx serves the site over https on port 443, and port 80 only sends browsers there. Running it installs Certbot on the server, accepts Let's Encrypt's subscriber agreement and opens an account with them that has no email address. A certificate for an address lasts six days. Certbot gets the next one when half of that is left and has nginx read it; if that failed until the six days were over, browsers would warn about the site until it worked again. `status` shows how long the present one lasts.
+
+Set persistent peer options in `/etc/default/hashstash`, for example `HASHSTASH_PEERS="--peer HOST:8443 --seed seed.example.org"` with the actual addresses, and restart the service with `sudo systemctl restart hashstash`. Run `sudo journalctl -u hashstash-monitor -p err` to read the local alerts. The timer runs once per minute. It checks the chain ID, the latest block time (15 minutes), locally observed mining activity, peers (at least one if configured), and the certificate served by nginx (24 hours to expiry). Alerts before the first block or first share are expected. Adjust `HASHSTASH_MAX_TIP_AGE`, `HASHSTASH_MIN_HPS`, `HASHSTASH_MIN_PEERS` and `HASHSTASH_TLS_HOURS` in that file. Set a threshold to zero to disable that check. For external notifications, forward these journal entries to your monitoring service.
 
 On any other Ubuntu server (x64), copy the folders `src`, `web` and `deploy` and the file `package.json` to `/opt/hashstash` and run `bash /opt/hashstash/deploy/install.sh` as root. `bash /opt/hashstash/deploy/https.sh <the server's address>` then gets the site its certificate, as `https` does above. Leave your wallet and any file of keys at home: everything in that folder can be read by every user of the server. The script stops if it finds `wallet.json` or a key file of this project's own tools there; any other it cannot know.
 
 ## Pointing an ASIC at it
 
-1. Start the node so it listens on your network: `node src/cli.js node --stratum-host 0.0.0.0`.
+1. To mine through your own node, use `node src/cli.js node --data data/launch --peer HOST:8443 --stratum-host LAN_IP`. Replace HOST with a running peer and LAN_IP with your node's address on the miner's network. Omit `--peer HOST:8443` for a standalone node. A rented rig needs a public Stratum endpoint.
 2. In the miner's settings, where it asks for a pool, use:
    - URL: `stratum+tcp://<node address>:3333`
    - Worker / username: your address, optionally followed by `.rigname`
@@ -315,7 +346,7 @@ There is one set of saved settings for a server, and `rent` uses it. `profile` r
 
 The market judges a rig by its shares and wants one every 10 to 60 seconds. The server aims for one every 20 seconds by itself; `--difficulty` is where a rig starts, and about 4,650 times its TH/s is right (524288 for a rig of around 100 TH/s).
 
-What has been verified: header hashing against Bitcoin's genesis block and block 1; job and share encoding against the example in the original Stratum documentation; the full connect-mine-submit path over TCP with the included CPU miner; and, on the live server, MiningRigRentals' own pool test from its servers in Europe and the United States (connect, subscribe, authorise, difficulty, work). On 2026-11-29 a rented Whatsminer (btminer 4.9.2, about 98 TH/s, arriving through MiningRigRentals' proxy) mined block 1 on the live server and went on to the job built on it. Before that the same rig was sent the job shape at heights 1, 2, 127, 128, 300, 40,000 and 70,000 from a test endpoint and worked on every one. On 2026-12-02 the chain was started again from its first block with the block time stated in the header, and the same rig found the new block 1 two minutes after the node came up: it works on jobs whose version states the block time in its low bits. The chain has been started again since, the last time on 2026-12-13 under the earlier miner-stash rules. Those restarts changed nothing in the job a miner is sent. On 2026-12-10 a rented Whatsminer of about 130 TH/s mined more than 450 blocks in seven hours, about one a minute, and in the three days after that, on the chain before the last restart, the same rig mined more than 3,500 blocks. Other makes of miner have not been tried.
+What has been verified: header hashing against Bitcoin's genesis block and block 1; job and share encoding against the example in the original Stratum documentation; the full connect-mine-submit path over TCP with the included CPU miner; and, on the live server, MiningRigRentals' own pool test from its servers in Europe and the United States (connect, subscribe, authorise, difficulty, work). On 2026-11-29 a rented Whatsminer (btminer 4.9.2, about 98 TH/s, arriving through MiningRigRentals' proxy) mined block 1 on the live server and went on to the job built on it. Before that the same rig was sent the job shape at heights 1, 2, 127, 128, 300, 40,000 and 70,000 from a test endpoint and worked on every one. On 2026-12-02 the chain was started again from its first block with the block time stated in the header, and the same rig found the new block 1 two minutes after the node came up: it works on jobs whose version states the block time in its low bits. The December 13, 2026 restart used the earlier miner-stash rules. The current chain uses scheduled stash issuance. On 2026-12-10 a rented Whatsminer of about 130 TH/s mined more than 450 blocks in seven hours, about one a minute, and in the three days after that, on the chain before the last restart, the same rig mined more than 3,500 blocks. On December 18, 2026 UTC, the launch node accepted shares from miners identifying themselves as Antminer S21 units.
 
 ## Money
 
@@ -470,11 +501,11 @@ The proposal response gives `price` as a decimal string in EH per stash and `pri
 
 Once trading opens, `baseMint` is the scheduled amount on both sides. Each auction reports `freshStash` and `forSale`, which includes holder offers. Settlement reports `result.baseMinted` (the scheduled portion of `result.stashMinted`) and `result.baseBurned` (hashes burned from that sale). The instruction can spend only the proposal's `raise`.
 
-The node stores each checked block in `data/blocks.dat` with its own checksum. At startup it evaluates branches in their original storage order. A checksum error, inconsistent lengths or a later intact record after damage stops startup and leaves the file unchanged. Restore a backup or investigate a separate copy. The node can trim a consistent partial final write or limited zero padding after it has successfully loaded the preceding chain.
+The node stores each checked block in `data/launch/blocks.dat` with its own checksum. At startup it evaluates branches in their original storage order. A checksum error, inconsistent lengths or a later intact record after damage stops startup and leaves the file unchanged. Restore a backup or investigate a separate copy. The node can trim a consistent partial final write or limited zero padding after it has successfully loaded the preceding chain.
 
 A node must obtain an exclusive lock before opening a data folder. Folder aliases resolve to the same path. Linux can recover a stale socket after a crash. On other Unix systems, verify that no writer remains and that `in-use.sock` is a stale socket before removing it. Snapshot cleanup errors are logged and retried without delaying confirmation or notifications.
 
-Beside the blocks the node writes down the ledger, so that it does not have to run the chain from its first block to know it. Every 64 blocks the ledger after that block goes to `data/ledger-<height>-<hash>.json`. Of these files the two newest are kept, and the two newest at every doubling of that distance (every 128 blocks, 256, 512 and so on): they are close together near the tip and few further back, 14 of them after a year. On start the node reads the newest one and runs only the blocks after it. A switch to another branch starts from the ledger at the fork if that is still at hand, and otherwise from the file nearest before the fork. A ledger from disk is used only if it has the state root its block commits to, so a file that is damaged, or that somebody else wrote, is found out, and the blocks are run instead. No leaf of the state tree holds a proposal's memo, so the memo of each open proposal in the file is held against the transaction that entered it. The list of who backed the proposal under consideration is in no leaf either, and nothing checks it: no rule reads it, and a node only shows it. `data/outcomes.log` has a line for every block that says what it did: what it credited its miner, the rent it charged, the proposals it decided. That is what the explorer shows for a block, and a ledger does not hold it. A running node keeps little of it in memory: what a block credited and charged is read from its line when the block is asked about. Of a stored block it keeps the header if the block is on the chain, and reads it from `blocks.dat` if it is on another branch. `blocks.dat` alone is a whole data folder: a node that finds nothing else runs every block once and writes the rest down again. Measured on a chain of 10,000 blocks: a start takes 0.4 seconds with the ledger on disk and 2.6 seconds running every block, and a ledger of 100,000 accounts is 9 MB and is read back in 2 seconds.
+Beside the blocks the node writes down the ledger, so that it does not have to run the chain from its first block to know it. Every 64 blocks the ledger after that block goes to `data/launch/ledger-<height>-<hash>.json`. Of these files the two newest are kept, and the two newest at every doubling of that distance (every 128 blocks, 256, 512 and so on): they are close together near the tip and few further back, 14 of them after a year. On start the node reads the newest one and runs only the blocks after it. A switch to another branch starts from the ledger at the fork if that is still at hand, and otherwise from the file nearest before the fork. A ledger from disk is used only if it has the state root its block commits to, so a file that is damaged, or that somebody else wrote, is found out, and the blocks are run instead. No leaf of the state tree holds a proposal's memo, so the memo of each open proposal in the file is held against the transaction that entered it. The list of who backed the proposal under consideration is in no leaf either, and nothing checks it: no rule reads it, and a node only shows it. `data/launch/outcomes.log` has a line for every block that says what it did: what it credited its miner, the rent it charged, the proposals it decided. That is what the explorer shows for a block, and a ledger does not hold it. A running node keeps little of it in memory: what a block credited and charged is read from its line when the block is asked about. Of a stored block it keeps the header if the block is on the chain, and reads it from `blocks.dat` if it is on another branch. `blocks.dat` alone is a whole data folder: a node that finds nothing else runs every block once and writes the rest down again. Measured on a chain of 10,000 blocks: a start takes 0.4 seconds with the ledger on disk and 2.6 seconds running every block, and a ledger of 100,000 accounts is 9 MB and is read back in 2 seconds.
 
 ## Code
 
@@ -506,8 +537,8 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
 
 ## Not in this version
 
-- The network layer is a first version. It has been tested between nodes on one machine, and tried once across the internet with two nodes: a new one caught up with the first node's chain and followed its next block. What it lacks:
-  - A node knows only the peers it is told about. There is no peer discovery.
+- The network layer is a first version. Tests include local nodes, and two nodes have also connected across the internet. Remaining limitations include the following.
+  - Discovery requires DNS names supplied by the operator. Nodes do not exchange peer lists.
   - A peer that misbehaves is disconnected but not banned, so it can connect again.
   - Nothing limits how often a peer may send or ask, and a miner has no deadline for its first share. What a peer can make a node do for nothing is kept small instead: a transaction costs a signature check only when everything else about it is in order, headers are answered from memory, and a connection that does nothing is the first to go when the places are all taken. Blocks are still read from disk for whoever asks, up to eight megabytes an answer.
   - Places are counted by address. Someone with as many addresses as there are places can keep pushing out every caller that has not been of use yet.
@@ -519,7 +550,7 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
   - Two connections with the same address at the other end (two nodes behind one router) are told apart by the number each node sends in its hello. Someone at that same address can repeat the number and end the other connection.
 - The index of blocks is kept in memory, about 400 bytes per block, and beside it the chain's headers end to end, 80 bytes each, in one piece of memory that is doubled whenever it is full: about 300 MB together for a year of one-minute blocks. What a block credited and charged is not in it, nor is the header of a stored block on another branch, and each is one short read from disk when it is asked for (measured: about 0.01 milliseconds). A start reads every stored block to build the index, without running them: that is most of the 0.4 seconds above, and it grows with the chain.
 - The work one block can ask of a node has no ceiling. Every account that runs out of rent in a block, every backer refunded when a proposal is taken up and every order settled when one closes is handled in that block. Measured: about 3 seconds for 100,000 accounts running out at once.
-- Mined by one model of ASIC so far, a Whatsminer rented through a marketplace (see [What the hardware insists on](#what-the-hardware-insists-on)). Other firmware may insist on other things.
+- Hardware coverage is limited. See [What the hardware insists on](#what-the-hardware-insists-on) for the firmware and Stratum experience so far.
 - The command line's wallet file holds its key in plain text. The site holds no key, and the cold wallet stores nothing.
 - Activity is limited to recent transactions the address signed and direct transfers it received. It excludes mining rewards, rent and settlement credits. Use the original block to inspect older transactions.
-- The site's certificate is for the server's address, not for a name, and such a certificate lasts six days. The server renews it by itself; nobody is told if that stops working, short of looking at `node deploy/deploy.mjs status`.
+- The site's certificate is for the server's address, not for a name, and such a certificate lasts six days. The server renews it automatically. The local monitor logs expiry warnings, and external notifications require a separate alert service.

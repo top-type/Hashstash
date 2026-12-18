@@ -84,6 +84,7 @@ async function holdFolder(dataDir) {
  * Starts a node and resolves once its servers are listening.
  * Ports default to the network's standard ports; pass 0 to pick free ones.
  * `peers` lists other nodes ("host:port") to connect to and stay connected to.
+ * `seeds` lists trusted DNS names for periodic discovery.
  */
 export async function startNode({
   params = getParams(),
@@ -95,6 +96,7 @@ export async function startNode({
   p2pHost = '127.0.0.1',
   p2pPort = params.p2pPort,
   peers = [],
+  seeds = [],
   startDifficulty,
   log = () => {},
 } = {}) {
@@ -109,7 +111,7 @@ export async function startNode({
   let api;
   try {
     chain = new Chain({ params, dataDir, log });
-    p2p = new PeerNetwork({ chain, host: p2pHost, port: p2pPort, peers, log });
+    p2p = new PeerNetwork({ chain, host: p2pHost, port: p2pPort, peers, seeds, log });
     stratum = new StratumServer({ chain, host: stratumHost, port: stratumPort, startDifficulty, log });
     api = new ApiServer({ chain, stratum, p2p, host: apiHost, port: apiPort });
     await stratum.listen();

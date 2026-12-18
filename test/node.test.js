@@ -159,6 +159,8 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.match(out, row('schedule', `${STASH(86400)} per day of chain time`));
     assert.match(out, row('pending', `${STASH(28)} for the next proposal taken up`));
     const initial = await get('/status');
+    assert.equal(initial.mining.localOnly, true);
+    assert.match(out, row('chain', initial.chainId));
     assert.deepEqual([initial.nextBlock.stash, initial.stash.supply, initial.stashPerDay, initial.stashPerSecond, initial.pendingStash], ['0', '0', '86400', '1', '28']);
     assert.equal((await get('/block/12')).stash, '0');
 

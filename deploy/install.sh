@@ -4,7 +4,8 @@
 #
 # What it leaves behind:
 #   - Node.js from nodejs.org in /usr/local
-#   - the node as the service "hashstash", running as its own user, data in /var/lib/hashstash
+#   - the node as the service "hashstash", with launch data in /var/lib/hashstash-launch
+#   - a local health check every minute, configured in /etc/default/hashstash
 #   - nginx serving the site and passing /api/ to the node: over plain http on port 80, or
 #     over https once https.sh has got the server a certificate
 #   - a firewall open for ssh (22) and the site (80, 443). Miners (3333) and other nodes
@@ -12,7 +13,9 @@
 set -euo pipefail
 
 APP=/opt/hashstash
-DATA=/var/lib/hashstash
+DATA=/var/lib/hashstash-launch
+MONITOR="$APP/deploy/monitor.mjs"
+NODE=/usr/local/bin/node
 NODE_MAJOR=24
 
 # Everything under $APP is made readable by every user of this server. A wallet or a file
@@ -30,7 +33,7 @@ apt-get update -y -q
 apt-get install -y -q --no-install-recommends nginx ufw curl ca-certificates xz-utils
 
 # Node.js: the newest release of this major version, checked against the published checksums.
-if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'process.versions.node.split(".")[0]')" != "$NODE_MAJOR" ]; then
+if [ ! -x "$NODE" ] || [ "$("$NODE" -p 'process.versions.node.split(".")[0]')" != "$NODE_MAJOR" ]; then
   base="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x"
   sums=$(curl -fsSL "$base/SHASUMS256.txt")
   file=$(echo "$sums" | awk '/linux-x64\.tar\.xz$/ {print $2}')
@@ -40,13 +43,47 @@ if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'process.versions.node.spli
   tar -xJf "/tmp/$file" -C /usr/local --strip-components=1 --no-same-owner
   rm -f "/tmp/$file"
 fi
-echo "node $(node --version)"
+echo "node $("$NODE" --version)"
+
+# Refuse an unintended network transition before touching the service or its data.
+# The optional argument is the chain ID derived by the deploying checkout.
+id_expected=$("$NODE" "$MONITOR" id)
+if [[ ! "$id_expected" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "could not derive the launch ID" >&2
+  exit 1
+fi
+if [ -n "${1:-}" ] && [ "$1" != "$id_expected" ]; then
+  echo "the server and operator releases disagree on chain ID" >&2
+  exit 1
+fi
+if [ ! -f "$DATA/chain-id" ]; then
+  rules=$(ufw show added)
+  if grep -Eq 'allow.*(3333|8443)' <<<"$rules"; then
+    echo "old mining or peer rules still open. Run node deploy/deploy.mjs close before the first launch install." >&2
+    exit 1
+  fi
+fi
+mkdir -p "$DATA"
+"$NODE" "$MONITOR" init "$DATA"
 
 # The node runs as its own user and can write only to its data folder.
 id hashstash >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin hashstash
-mkdir -p "$DATA"
 chown hashstash:hashstash "$DATA"
 chmod 750 "$DATA"
+chmod 644 "$DATA/chain-id"
+if [ ! -e /etc/default/hashstash ]; then
+  cat >/etc/default/hashstash <<'EOF'
+# systemctl restart hashstash after changing peers. The monitor reads this
+# file on each run. Set an individual minimum or time limit to 0 to disable it.
+# HASHSTASH_PEERS="--peer node1.example:8443 --seed seed.example"
+HASHSTASH_PEERS=""
+# Minimum peers defaults to 1 with peers configured, 0 for a solo node.
+# HASHSTASH_MIN_PEERS=1
+HASHSTASH_MAX_TIP_AGE=900
+HASHSTASH_MIN_HPS=1
+HASHSTASH_TLS_HOURS=24
+EOF
+fi
 chown -R root:root "$APP"
 # Readable by everyone, writable by root alone. An archive packed on Windows marks every
 # file as writable by all, and unpacking as root keeps that, so it is set here outright.
@@ -73,14 +110,13 @@ if ! grep -q '^passwordauthentication no$' <<<"$effective"; then
 fi
 
 # The site is reachable at once. Miners (3333) and other nodes (8443) are let in by a
-# separate step, `node deploy/deploy.mjs open`: until then nobody can mine a block here,
-# so the chain starts when its operator says so and not when a stranger finds the port.
+# separate step, `node deploy/deploy.mjs open`. This controls access to this server only.
 ufw allow 22/tcp >/dev/null
 ufw allow 80/tcp >/dev/null
 ufw allow 443/tcp >/dev/null
 ufw --force enable >/dev/null
 
-install -m 644 "$APP/deploy/hashstash.service" /etc/systemd/system/hashstash.service
+install -m 644 "$APP/deploy/hashstash.service" "$APP/deploy/hashstash-monitor.service" "$APP/deploy/hashstash-monitor.timer" /etc/systemd/system/
 install -D -m 644 "$APP/deploy/nginx-site.conf" /etc/nginx/snippets/hashstash-site.conf
 install -m 644 "$APP/deploy/nginx.conf" /etc/nginx/sites-available/hashstash
 install -m 644 "$APP/deploy/nginx-https.conf" /etc/nginx/sites-available/hashstash-https
@@ -96,18 +132,15 @@ systemctl restart hashstash
 systemctl enable nginx >/dev/null 2>&1
 systemctl reload nginx 2>/dev/null || systemctl restart nginx
 
-# Give the node a moment to start, then ask it. Nothing here cuts a command's output short
-# (see the note at the sshd check): the answers are taken whole and shortened afterwards.
-answer=""
+# A successful HTTP response alone could belong to the old network.
 for attempt in 1 2 3 4 5 6 7 8 9 10; do
   sleep 2
-  if answer=$(curl -fsS -m 5 http://127.0.0.1:8442/status 2>/dev/null); then break; fi
+  if systemctl is-active --quiet hashstash && "$NODE" "$MONITOR" preflight "$id_expected"; then
+    systemctl enable --now hashstash-monitor.timer
+    systemctl is-active --quiet hashstash-monitor.timer
+    echo "hashstash is up. Monitor alerts: journalctl -u hashstash-monitor -p err"
+    exit 0
+  fi
 done
-systemctl --no-pager --lines=0 status hashstash 2>&1 | sed -n '1,5p' || true
-if [ -z "$answer" ]; then
-  echo "the node is not answering; see: journalctl -u hashstash -n 50" >&2
-  exit 1
-fi
-echo "${answer:0:300}"
-echo
-echo "hashstash is up."
+echo "the node did not confirm the installed chain. See journalctl -u hashstash -n 50" >&2
+exit 1

@@ -10,6 +10,7 @@
 //   node deploy/deploy.mjs open                 let miners (3333) and other nodes (8443) in: the chain can start
 //   node deploy/deploy.mjs close                 shut them out again
 //   node deploy/deploy.mjs status                is it running, and what block is it on
+//   node deploy/deploy.mjs check                 run the server's health check now (non-zero on alert)
 //   node deploy/deploy.mjs logs [N]              the node's last N log lines (default 60)
 //   node deploy/deploy.mjs run "<command>"       run a command on the server
 //
@@ -24,12 +25,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { chainId } from './monitor.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_FILE = path.join(ROOT, 'deploy', 'server.json');
 const KEY_FILE = path.join(os.homedir(), '.ssh', 'hashstash_ed25519');
 const DEFAULTS = { plan: 'vhp-2c-4gb-amd', region: 'ewr', os: 2284 }; // 2 vCPU / 4 GB / NVMe, New Jersey, Ubuntu 24.04
-const SERVER_FILES = ['install.sh', 'https.sh', 'hashstash.service', 'nginx.conf', 'nginx-https.conf', 'nginx-site.conf'].map((name) => `deploy/${name}`);
+const SERVER_FILES = [
+  'install.sh', 'https.sh', 'hashstash.service', 'nginx.conf', 'nginx-https.conf', 'nginx-site.conf',
+  'monitor.mjs', 'hashstash-monitor.service', 'hashstash-monitor.timer',
+].map((name) => `deploy/${name}`);
 const UPLOAD = ['src', 'web', ...SERVER_FILES, 'package.json', 'README.md'];
 const CERTIFICATE = '/etc/letsencrypt/live/hashstash/fullchain.pem'; // on the server, once `https` has got the site one
 
@@ -97,6 +102,11 @@ async function waitForSsh(ip) {
 /** The site's address: https if the server has a certificate, plain http if not. */
 const siteAt = async (ip) => `${(await ssh(ip, `test -e ${CERTIFICATE}`, { quiet: true })) === 0 ? 'https' : 'http'}://${ip}/`;
 
+async function preflight(ip) {
+  const check = `systemctl is-active --quiet hashstash && /usr/local/bin/node /opt/hashstash/deploy/monitor.mjs preflight ${chainId()}`;
+  if ((await ssh(ip, check)) !== 0) throw new Error('could not verify that the installed node is on this chain');
+}
+
 const commands = {
   async plans() {
     const { plans } = await vultr('/plans?per_page=500', { auth: false });
@@ -139,15 +149,29 @@ const commands = {
   },
 
   async push() {
+    const id = chainId();
     const { ip } = server();
     await waitForSsh(ip);
+    // Do this before replacing even the code of a previous installation.
+    const guard = `set -e
+      dir=/var/lib/hashstash-launch
+      if [ -f "$dir/chain-id" ]; then
+        test "$(cat "$dir/chain-id")" = "${id}" || { echo "different launch chain on server" >&2; exit 1; }
+      else
+        if [ -d "$dir" ] && [ -n "$(ls -A "$dir")" ]; then echo "unmarked launch data" >&2; exit 1; fi
+        if command -v ufw >/dev/null; then
+          rules=$(ufw show added)
+          if echo "$rules" | grep -Eq 'allow.*(3333|8443)'; then echo "run node deploy/deploy.mjs close before switching chains" >&2; exit 1; fi
+        fi
+      fi`;
+    if ((await ssh(ip, guard)) !== 0) throw new Error('launch directory or firewall preflight failed. No files uploaded');
     for (const entry of UPLOAD) if (!fs.existsSync(path.join(ROOT, entry))) throw new Error(`missing ${entry}`);
     const tar = spawn('tar', ['-czf', '-', ...UPLOAD], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
     // Replace the code, keep everything else (the chain's data is not under /opt at all).
     const unpack = `set -e; mkdir -p /opt/hashstash; rm -rf /opt/hashstash/src /opt/hashstash/web /opt/hashstash/deploy; tar -xzf - -C /opt/hashstash; sed -i "s/\\r$//" ${SERVER_FILES.map((file) => `/opt/hashstash/${file}`).join(' ')}`;
     if ((await ssh(ip, unpack, { input: tar.stdout })) !== 0) throw new Error('copying the project to the server failed');
     console.log('project copied; installing');
-    if ((await ssh(ip, 'bash /opt/hashstash/deploy/install.sh')) !== 0) throw new Error('the install script failed on the server');
+    if ((await ssh(ip, `bash /opt/hashstash/deploy/install.sh ${id}`)) !== 0) throw new Error('the install script failed on the server');
     console.log(`\nsite:    ${await siteAt(ip)}\nMiners and other nodes are let in by: node deploy/deploy.mjs open`);
   },
 
@@ -157,6 +181,7 @@ const commands = {
    */
   async site() {
     const { ip } = server();
+    await preflight(ip);
     if (!fs.existsSync(path.join(ROOT, 'web', 'index.html'))) throw new Error('missing web/index.html');
     const tar = spawn('tar', ['-czf', '-', 'web'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
     // The new copy is unpacked next to the old one and then takes its place.
@@ -183,6 +208,7 @@ const commands = {
   /** Lets miners and other nodes in. From this moment anyone can mine on the server's chain. */
   async open() {
     const { ip } = server();
+    await preflight(ip);
     if ((await ssh(ip, 'ufw allow 3333/tcp && ufw allow 8443/tcp && ufw status | grep -E "3333|8443"')) !== 0) throw new Error('could not open the ports');
     console.log(`\nminers:  stratum+tcp://${ip}:3333\nnodes:   ${ip}:8443`);
   },
@@ -196,7 +222,15 @@ const commands = {
   async status() {
     const { ip } = server();
     const certificate = `if [ -e ${CERTIFICATE} ]; then echo "certificate good until $(openssl x509 -enddate -noout -in ${CERTIFICATE} | cut -d= -f2)"; else echo "no certificate: the site is on plain http"; fi`;
-    await ssh(ip, `systemctl is-active hashstash nginx; ${certificate}; ufw status | grep -E "3333|8443" || echo "miners and nodes: shut out (not opened yet)"; echo; curl -s -m 5 http://127.0.0.1:8442/status | head -c 1200; echo; echo; curl -s -m 5 http://127.0.0.1:8442/miners`);
+    await ssh(ip, `systemctl is-active hashstash nginx hashstash-monitor.timer; ${certificate}; ufw status | grep -E "3333|8443" || echo "miners and nodes: shut out (not opened yet)"; echo; curl -s -m 5 http://127.0.0.1:8442/status; echo; echo; curl -s -m 5 http://127.0.0.1:8442/miners; echo; systemctl show hashstash-monitor -p Result`);
+  },
+
+  async check() {
+    const { ip } = server();
+    await preflight(ip);
+    const cmd = 'systemctl start hashstash-monitor.service || { journalctl -u hashstash-monitor -n 12 --no-pager; exit 1; }';
+    if ((await ssh(ip, cmd)) !== 0) throw new Error('monitor reported a problem');
+    console.log('monitor checks passed');
   },
 
   async logs() {
@@ -213,7 +247,7 @@ const commands = {
 };
 
 if (!commands[command]) {
-  console.log('usage: node deploy/deploy.mjs plans | create [--plan P] [--region R] | push | site | https | open | close | status | logs [N] | run "<command>"');
+  console.log('usage: node deploy/deploy.mjs plans | create [--plan P] [--region R] | push | site | https | open | close | status | check | logs [N] | run "<command>"');
   process.exit(command ? 1 : 0);
 }
 try {

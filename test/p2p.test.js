@@ -3,13 +3,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { scaled } from '../test-support/scaled.js';
+import { getParams } from '../src/params.js';
 import { Chain } from '../src/chain.js';
 import { PeerNetwork, MESSAGE, frame } from '../src/p2p.js';
+import { parseSeeds, resolveSeeds } from '../src/discovery.js';
 import { mineBlock, solve } from '../src/mining.js';
 import { serializeBlock, MAX_BLOCK_BYTES } from '../src/block.js';
 import { hashHeader, parentLink } from '../src/pow.js';
 import { audit, digest } from '../src/consensus.js';
-import { signTx } from '../src/tx.js';
+import { signTx, txSize } from '../src/tx.js';
 import { keyFromSeed, seedFromPassphrase } from '../src/keys.js';
 import { sha256, toHex } from '../src/util.js';
 
@@ -70,6 +72,119 @@ async function withNetworks(body) {
 const at = (network) => `127.0.0.1:${network.port}`;
 const sameTip = (...chains) => chains.every((c) => toHex(c.tip.hash) === toHex(chains[0].tip.hash));
 
+test('DNS discovery is opt-in and takes bounded hostname lists with optional ports', () => {
+  const chain = newChain();
+  assert.equal(new PeerNetwork({ chain }).seedResolver, null);
+  assert.deepEqual(parseSeeds(['First.example.', 'first.example:8443', 'second.example:443'], 8443), [
+    { host: 'first.example', port: 8443 }, { host: 'second.example', port: 443 },
+  ]);
+  for (const bad of ['127.0.0.1', '[::1]:8443', 'localhost', 'anything.local', 'peer.localhost', 'https://seed.example',
+    'a..example', '-a.example', 'a.example:', 'a.example:0', 'a.example:65536', 'a.example:1:2']) {
+    assert.throws(() => new PeerNetwork({ chain, seeds: [bad] }), /DNS name/);
+  }
+  assert.throws(() => new PeerNetwork({ chain, seeds: Array(9).fill('seed.example') }), /at most 8/);
+});
+
+test('seed answers are public literals only, deduplicated across names and IPv6 spellings', async () => {
+  const seeds = parseSeeds(['first.example', 'second.example', 'third.example:4444'], 8443);
+  const resolved = await resolveSeeds(seeds, {
+    async resolve4(name) {
+      if (name === 'third.example') throw new Error('no A records');
+      return ['8.8.8.8', '0.0.0.0', '10.1.2.3', '127.0.0.1', '169.254.1.2', '100.100.10.1', '172.19.2.1',
+        '192.168.1.1', '192.0.2.16', '198.19.1.7', '198.51.100.4', '203.0.113.1', '224.0.0.1', '255.255.255.255', 'invalid.example'];
+    },
+    async resolve6(name) {
+      if (name === 'third.example') return ['2606:4700::1111'];
+      return ['2606:4700::1111', '2606:4700:0:0:0:0:0:1111', '::', '::1', '::ffff:10.1.2.3', '64:ff9b::1',
+        'fe80::1', 'fc00::1', 'ff02::1', '2001:db8::1', '2002:c0a8:101::1', '2001::1', '3fff::1', '2606:4700::1%1'];
+    },
+  });
+  assert.equal(resolved.length, 3);
+  assert.deepEqual(new Set(resolved.map(({ host, port }) => [host, port])), new Set([
+    ['8.8.8.8', 8443], ['2606:4700::1111', 8443], ['2606:4700::1111', 4444],
+  ]));
+});
+
+test('a large dual-stack seed cannot crowd smaller seeds out of the first eight dials', async () => {
+  const seeds = parseSeeds(Array.from({ length: 8 }, (_, i) => `seed${i}.example:${8443 + i}`), 8443);
+  const resolved = await resolveSeeds(seeds, {
+    async resolve4() { return Array.from({ length: 100 }, (_, i) => `8.8.4.${i + 1}`); },
+    async resolve6() { return ['2606:4700::1111']; },
+  });
+  assert.deepEqual(resolved.slice(0, 8).map((item) => item.port), seeds.map((seed) => seed.port));
+  assert.equal(resolved.length, 8 * (32 + 1));
+});
+
+// Record attempts using unconnected sockets. No actual DNS or outbound TCP is used.
+function discoveryNetwork(t, seedResolver, options = {}) {
+  const network = new PeerNetwork({ chain: newChain(), seeds: ['seed.example'], seedResolver, ...options });
+  const attempts = [];
+  network.dial = (target) => {
+    attempts.push(target);
+    target.peer = network.setup(new net.Socket(), target);
+  };
+  t.after(() => network.close());
+  return { network, attempts };
+}
+
+test('discovery uses both address families, caps pending and active dials, and keeps explicit peers independent', async (t) => {
+  let calls = 0;
+  let answers = Array.from({ length: 60 }, (_, i) => `8.8.8.${i + 1}`);
+  const { network, attempts } = discoveryNetwork(t, {
+    async resolve4() { calls++; return answers; },
+    async resolve6() { return ['2606:4700::1111']; },
+    cancel() {},
+  }, { peers: ['127.0.0.1:8443', '8.8.8.1:8443'] });
+  await network.listen();
+  await until(() => !network.seedDeadline, 'seed discovery');
+  assert.equal(calls, 1);
+  assert.equal(network.targets.length, 2);
+  assert.equal(attempts.length, 10);
+  assert.equal(new Set(attempts.map((t) => t.name)).size, 10);
+  assert.ok(attempts.some((t) => t.host === '2606:4700::1111' && t.port === 8443));
+  network.tick();
+  assert.equal(calls, 1, 'a normal tick must respect the refresh interval');
+  await network.discover();
+  assert.equal(attempts.length, 10, 'the cap includes pending connections');
+  const lost = attempts.find((target) => target.discovered && net.isIPv4(target.host));
+  network.drop(lost.peer, 'disconnected');
+  assert.ok(!lost.timer, 'a stale address must not be redialled directly');
+  answers = ['1.1.1.1'];
+  network.nextDiscovery = 0;
+  network.tick();
+  await until(() => !network.seedDeadline, 'fresh answers');
+  assert.equal(attempts.length, 11);
+  assert.equal(attempts.at(-1).host, '1.1.1.1');
+  network.drop(attempts[0].peer, 'disconnected');
+  assert.ok(attempts[0].timer, 'an explicit peer keeps its normal reconnect behaviour');
+});
+
+test('DNS failure can recover on the next refresh and shutdown cancels outstanding work', async (t) => {
+  let lookups = 0;
+  let finish;
+  const { network, attempts } = discoveryNetwork(t, {
+    async resolve4() {
+      if (++lookups === 1) throw new Error('DNS unavailable');
+      if (lookups === 2) return ['8.8.4.4'];
+      return new Promise((resolve) => { finish = resolve; });
+    },
+    async resolve6() { throw new Error('no AAAA records'); },
+    cancel() { finish(['1.1.1.1']); },
+  });
+  await network.listen();
+  await until(() => !network.seedDeadline, 'first lookup to fail');
+  assert.equal(attempts.length, 0);
+  await network.discover();
+  assert.equal(attempts.length, 1);
+  const pending = network.discover();
+  network.tick();
+  await network.discover();
+  assert.equal(lookups, 3, 'only one DNS round can be in progress');
+  await network.close();
+  await pending;
+  assert.equal(attempts.length, 1, 'no dials after shutdown');
+});
+
 test('a block mined on one node reaches the others, and so does a transaction', async () => {
   await withNetworks(async (start) => {
     const a = newChain();
@@ -100,6 +215,66 @@ test('a block mined on one node reaches the others, and so does a transaction', 
     assert.equal(digest(a.state), digest(c.state));
     assert.equal(digest(b.state), digest(c.state));
     assert.deepEqual(netB.peers().map((p) => p.height), [5, 5]);
+  });
+});
+
+test('three simulated days of launch issuance, an offline miner and a sale that settles on Fail', async () => {
+  // Use a separate genesis and CPU-sized work and fees. Keep the actual
+  // 60-second spacing, 6-hour competition, 24-hour window and daily rate.
+  const params = getParams({
+    genesisMessage: 'three-node rehearsal',
+    initialBits: 0x2000ffff, easiestBits: 0x2000ffff, minFee: 1n,
+  });
+  const unit = 10n ** 18n;
+  const [a, b, c] = [newChain(params), newChain(params), newChain(params)];
+  const miners = ['alice', 'bob', 'carol'].map((name) => key(name).id);
+  const advance = async (chain, count) => {
+    for (let i = 0; i < count; i++) {
+      const minerId = miners[chain.tip.height % miners.length];
+      chain.addBlock(mineBlock(chain, { minerId, time: chain.tip.time + 60 }));
+      if (i % 25 === 24) await sleep(1);
+    }
+  };
+  await withNetworks(async (start) => {
+    const netB = await start(b);
+    const netC = await start(c, { peers: [at(netB)] });
+    const peers = [at(netB), at(netC)];
+    const netA = await start(a, { peers });
+    await until(() => [netA, netB, netC].every((net) => net.peers().length === 2), 'all nodes connected');
+    await advance(a, 1085);
+    await until(() => sameTip(a, b, c), 'the block before hour 18');
+    const proposal = { type: 'propose', raise: 37n, mint: unit, burn: 37n, payments: [], backing: a.next.reward };
+    send(c, 'carol', { ...proposal, fee: BigInt(txSize(proposal)) });
+    await until(() => a.mempool.length === 1, 'proposal relay');
+    await advance(a, 361);
+    await until(() => sameTip(a, b, c), 'market opening');
+    const p = a.state.active;
+    assert.equal(a.state.clock, 86_400);
+    assert.equal(p.baseMint, 1_000n * unit);
+    await netA.close();
+    await until(() => netB.peers().length === 1 && netC.peers().length === 1, 'the first miner to disconnect');
+    for (const [name, auction, stash] of [['alice', 'nonmint', p.baseMint], ['bob', 'mint', p.baseMint + p.mint]]) {
+      const order = { type: 'bid', proposal: p.id, key: p.key, auction, stash };
+      send(c, name, { ...order, fee: BigInt(txSize(order)) });
+    }
+    await until(() => b.mempool.length === 2, 'both bids');
+    await advance(b, 1440);
+    await until(() => sameTip(b, c), 'the final minute');
+    assert.equal(c.state.active.leader, 'nonmint');
+    await advance(c, 1);
+    await until(() => sameTip(b, c), 'settlement');
+    await start(a, { peers });
+    await until(() => sameTip(a, b, c), 'the returning node to replay the auction');
+    await advance(a, 1439);
+    await until(() => sameTip(a, b, c), 'hour 72');
+    for (const chain of [a, b, c]) {
+      assert.equal(chain.state.clock, 3 * 86_400);
+      assert.equal(chain.proposal(1).status, 'rejected');
+      assert.equal(chain.proposal(1).result.baseMinted, 1_000n * unit);
+      assert.equal(chain.state.pendingStash, 2_000n * unit);
+      assert.deepEqual(chain.stateRoot, a.stateRoot);
+      audit(chain.state);
+    }
   });
 });
 

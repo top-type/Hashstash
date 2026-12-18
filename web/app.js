@@ -256,7 +256,7 @@ function parameters(s) {
   const cards = {
     rent: [hashes(s.rent.perBlock), 'each account, each block'],
     fee: [hashes(s.minimums.feePerByte), 'each byte of a transaction'],
-    backing: [hashes(s.minimums.backing), 'to enter a proposal'],
+    backing: [coin(s.minimums.backing, 'hashes', exaShort(s.minimums.backing, true)), 'to enter a proposal'],
     lead: [ago(s.governance.leadSeconds), `in the lead · ${plural(s.governance.leadPeriod, 'block time')}`],
     window: [ago(s.governance.windowSeconds), `of one outcome leading · ${plural(s.governance.stabilityWindow, 'block time')}`],
     miners: [`${s.feeSplit.miners} : ${s.feeSplit.buyback}`, 'miners to buyback'],
@@ -449,7 +449,7 @@ function signElsewhere(request, fee, order, beforeBroadcast) {
 
 // Review the very same request that will go to the offline device. Keep the
 // memo in its own bounded area, separate from the wallet's instructions.
-function confirmReview(request, cost) {
+function confirmReview(request, cost, minimums) {
   const { tx, terms } = request;
   const { does, memo, facts: details } = describeRequest(request);
   const title = { transfer: 'Transfer', bid: 'Bid', offer: 'Offer', propose: 'Proposal', back: 'Backing', buyback: 'Buyback payment' }[tx.type];
@@ -465,6 +465,7 @@ function confirmReview(request, cost) {
         ['From', h('span', { class: 'mono' }, request.from)],
         ['Network fee', eh(tx.fee)],
         terms && ['Newly locked', tx.type === 'bid' ? eh(cost.lock.hashes) : `${exa(cost.lock.stash)} stash`],
+        tx.type === 'propose' && ['Minimum backing', eh(minimums.backing)],
         cost.backing > 0n && ['Backing locked', eh(cost.backing)],
         ['Total debit', h('strong', { class: 'hash' }, eh(cost.total), cost.lock.stash > 0n ? ` + ${exa(cost.lock.stash)} stash` : '')],
         ['Available after', [eh(cost.remaining), terms && ` · ${exa(cost.remainingStash)} stash`]],
@@ -504,7 +505,7 @@ async function send(fields) {
   const text = makeRequest({ ...tx, fee }, address, status.chainId, proposalHex);
   const request = readRequest(text);
   const cost = reviewCost(request, account, status, size);
-  await confirmReview(request, cost);
+  await confirmReview(request, cost, status.minimums);
   const beforeBroadcast = async () => {
     const [latest, wallet] = await current();
     if (address !== me()) throw new Error('The watched address changed. Start a new request');
@@ -1339,6 +1340,7 @@ function orderForms(p, previewOnly = false) {
             added && ['New lock', buy ? `${exa(added.hashes)} EH` : `${exa(added.stash)} stash`],
             ['Fee', `${exa(fee)} EH`],
           ]),
+          buy && h('p', { class: 'hint' }, `To bid in both markets, submit one bid in Pass and one in Fail. The two fees total ${exa(2n * fee)} EH.`),
           short && h('p', { class: 'gov-caution' }, 'Your available balance does not cover this lock and fee.'),
           !buy && !value && h('p', { class: 'gov-caution' }, 'This sale rounds down to zero EH on its own.'),
           orderImpact(p, tx, projection, previous),
@@ -1392,8 +1394,39 @@ function orderForms(p, previewOnly = false) {
   };
 }
 
-function proposeForm(status) {
+// Include every payment row the user has started. Addresses and amounts have fixed
+// widths so the fee can be shown before the user finishes entering them.
+function proposalExtras(form) {
+  const amounts = form.querySelectorAll('[name=payAmount]');
+  const payments = Array.from(form.querySelectorAll('[name=payTo]'), (input, i) => ({
+    to: input.value.trim(), amount: amounts[i].value.trim(),
+  })).filter((p) => p.to || p.amount);
+  const steps = Object.keys(PARAMETERS).flatMap((param) => {
+    const direction = form[`step-${param}`].value;
+    return direction ? [{ param, direction }] : [];
+  });
+  return { payments, steps, memo: memoHex(form.memo.value) };
+}
+
+function proposalEstimate(form, minimums) {
+  const { payments, steps, memo } = proposalExtras(form);
+  const minimum = BigInt(minimums.backing);
+  const size = txSize({
+    type: 'propose', raise: 0n, mint: 0n, burn: 0n, backing: minimum, steps, memo,
+    payments: payments.map(() => ({ to: '00'.repeat(20), amount: 0n })),
+  });
+  const fee = BigInt(minimums.feePerByte) * BigInt(size);
+  const backing = form.backing.value.trim() ? parseAmount(form.backing.value) : minimum;
+  const total = backing > minimum ? backing + fee : minimum + fee;
+  return [
+    `Minimum backing ${exa(minimum)} EH · Fee ${exa(fee)} EH · ${backing > minimum ? 'Total' : 'Minimum total'} ${exa(total)} EH`,
+    backing < minimum && h('p', { class: 'gov-caution' }, 'Increase your backing to meet the current minimum.'),
+  ];
+}
+
+function proposeForm() {
   const payments = h('div', { class: 'stack tight' });
+  const estimate = h('div', { class: 'hint', role: 'status' });
   const addPayment = () => payments.append(h('div', { class: 'fields' }, field('Recipient', h('input', { name: 'payTo', class: 'mono', placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' })), field('Payment in EH', h('input', { name: 'payAmount', placeholder: '0.00', autocomplete: 'off', inputmode: 'decimal' }))));
   addPayment();
   const steps = h(
@@ -1401,15 +1434,16 @@ function proposeForm(status) {
     { class: 'fields' },
     Object.entries(PARAMETERS).map(([param, name]) => field(name, h('select', { name: `step-${param}` }, h('option', { value: '' }, '—'), h('option', { value: 'up' }, 'up 50%'), h('option', { value: 'halve' }, 'halve')))),
   );
-  return actionForm({
+  const form = actionForm({
     label: 'Review proposal',
     kind: 'hash',
     fields: [
-      h('div', { class: 'fields' }, field('Raise', amountInput('raise', 'EH')), field('Price', amountInput('price', 'EH per stash')), field('Backing', amountInput('backing', `EH, at least ${exaShort(status.minimums.backing, true)}`))),
+      h('div', { class: 'fields' }, field('Raise', amountInput('raise', 'EH')), field('Price', amountInput('price', 'EH per stash')), field('Backing', amountInput('backing', 'EH'))),
+      estimate,
       h('p', { class: 'hint' }, 'Pass raises these EH by selling extra stash at your price. Both markets offer the same scheduled stash. Its sale proceeds are burned.'),
       h('p', { class: 'hint' }, 'Backing cannot be withdrawn. If your proposal reaches the markets, your backing goes to the buyback. Otherwise it returns to you.'),
       h('h3', null, 'If it passes'),
-      h('p', { class: 'hint' }, 'Distribute the full raise between payments and the amount to burn. Leave the recipient blank to burn it all.'),
+      h('p', { class: 'hint' }, 'Payments and burn must add up to the raise. To burn it all, leave the recipient blank and enter the full raise in Burn.'),
       payments,
       h('div', { class: 'fields' }, field('Burn in EH', h('input', { name: 'burn', placeholder: '0.00', autocomplete: 'off', inputmode: 'decimal' })), h('div', { class: 'row' }, h('button', { type: 'button', class: 'small', onclick: addPayment }, 'Another payment'))),
       // Most proposals only raise and pay. What else one can carry is closed until asked for.
@@ -1423,20 +1457,25 @@ function proposeForm(status) {
       if (scaled === 0n) throw new Error('The price must be greater than zero');
       const mint = (raise * 10n ** BigInt((m[2] ?? '').length)) / scaled;
       if (mint < 1n) throw new Error('At that price the raise mints no stash at all');
-      const list = [];
-      const to = form.querySelectorAll('[name=payTo]');
-      const amounts = form.querySelectorAll('[name=payAmount]');
-      to.forEach((input, i) => {
-        if (!input.value.trim() && !amounts[i].value.trim()) return;
-        list.push({ to: decodeAddress(input.value.trim()), amount: parseAmount(amounts[i].value) });
-      });
+      const { payments, steps, memo } = proposalExtras(form);
+      const list = payments.map((p) => ({ to: decodeAddress(p.to), amount: parseAmount(p.amount) }));
       const paid = list.reduce((sum, p) => sum + p.amount, 0n);
       const burn = form.burn.value.trim() ? parseAmount(form.burn.value) : 0n;
       if (paid + burn !== raise) throw new Error(`Payments and burn must add up to the raise: they come to ${exa(paid + burn)} EH, the raise is ${exa(raise)} EH`);
-      const chosen = Object.keys(PARAMETERS).flatMap((param) => (form[`step-${param}`].value ? [{ param, direction: form[`step-${param}`].value }] : []));
-      return sent(await send({ type: 'propose', raise, mint, burn, payments: list, steps: chosen, backing: parseAmount(form.backing.value), memo: memoHex(form.memo.value) }));
+      return sent(await send({ type: 'propose', raise, mint, burn, payments: list, steps, backing: parseAmount(form.backing.value), memo }));
     },
   });
+  const update = () => {
+    const { minimums } = app.status;
+    form.backing.placeholder = `EH, at least ${exaShort(minimums.backing, true)}`;
+    try {
+      fill(estimate, proposalEstimate(form, minimums));
+    } catch (e) {
+      fill(estimate, sentence(e.message));
+    }
+  };
+  form.addEventListener('input', update);
+  return { form, update };
 }
 
 function competitionStatus(g, leader, previous) {
@@ -1449,7 +1488,7 @@ function competitionStatus(g, leader, previous) {
       ),
       h('ol', { class: 'gov-phases' },
         step('Propose a change', `Set a price for stash and back your proposal with EH. Keep the most backing for ${governanceTime(g.leadSeconds)} to open trading.`),
-        step('Trade stash', 'Bid in Pass or Fail for scheduled stash at the proposal price. Pass also offers extra stash to fund the proposal.'),
+        step('Trade stash', 'Bid in Pass, Fail or both. You can buy scheduled stash even if the proposal fails. Only Pass offers extra stash.'),
         step('Settle orders', `The outcome locks in after ${governanceTime(g.windowSeconds)} in the lead. Unused funds return to each address.`),
       ),
     );
@@ -1499,7 +1538,7 @@ function candidateCard(p) {
   };
 }
 
-function stashSchedule(s) {
+function stashSchedule(s, account) {
   return h('section', { class: 'card stack tight' },
     h('div', { class: 'row spread' },
       h('h2', null, 'Scheduled stash'),
@@ -1507,6 +1546,9 @@ function stashSchedule(s) {
     ),
     h('p', { class: 'muted' }, 'Stash accrues at ', amount(s.stashPerDay, 'stash'),
       ' per day on the governance clock. Rate changes affect only future accrual. When trading opens, both markets offer the entire pending amount and the next round starts accruing. Only the winning market mints the scheduled stash and burns the sale proceeds.'),
+    s.stash?.supply === '0' && h('p', null, 'Stash starts at zero. The first sale needs a proposal and enough bids to fill at least one market. Even a rejected proposal can distribute stash to Fail bidders.'),
+    !BigInt(account?.pending?.hashes ?? account?.hashes ?? 0) && h('p', { class: 'muted' }, 'To bid without mining, ask a holder to send hashes to ',
+      h('a', { href: me() ? '#/wallet/receive' : '#/wallet' }, 'your wallet address'), '. Wait for a block to confirm the transfer and keep enough EH for fees.'),
   );
 }
 
@@ -1565,6 +1607,7 @@ function governanceView(root) {
   const competition = h('div', { class: 'stack tight gov-list' });
   const decided = h('div');
   const propose = h('div', { class: 'stack tight gov-list' });
+  let proposalForm;
   let trading = null;
   let ordersFor = null;
   let candidatesFor = null;
@@ -1602,7 +1645,7 @@ function governanceView(root) {
       window_.textContent = governanceTime(g.windowSeconds);
       const leader = competing.find((x) => x.leading);
       fill(top, p ? openProposal(p, s, account, jump, previous) : competitionStatus(g, leader, previous));
-      fill(schedule, stashSchedule(s));
+      fill(schedule, stashSchedule(s, account));
       previous = p ?? leader;
       const openId = p ? `${p.id}:${p.key}:${address}:${!!account}` : null;
       if (openId !== ordersFor) {
@@ -1620,10 +1663,15 @@ function governanceView(root) {
         fill(competition, cards.map((card) => card.node));
       }
       cards.forEach((card, i) => card.update(entries[i], account));
-      if (p || !address) fill(propose);
-      else {
-        if (!propose.firstChild) fill(propose, h('h2', null, 'New proposal'), h('div', { class: 'card' }, proposeForm(s)));
-        propose.querySelector('[name=backing]').placeholder = `EH, at least ${exaShort(s.minimums.backing, true)}`;
+      if (p || !address) {
+        proposalForm = null;
+        fill(propose);
+      } else {
+        if (!proposalForm) {
+          proposalForm = proposeForm();
+          fill(propose, h('h2', null, 'New proposal'), h('div', { class: 'card' }, proposalForm.form));
+        }
+        proposalForm.update();
       }
       // Leave open decisions and keyboard focus in place between blocks. If
       // history changes, carry open rows across by proposal key (ids can recur).
@@ -1852,6 +1900,34 @@ function walletView(root, panel) {
 // ---------------------------------------------------------------------------
 // Mine
 
+function miningSettings(mining, hostname, address) {
+  if (!mining) return message('warn', 'This node has no mining server.');
+  // A loopback address entered in the ASIC points back at the ASIC. An HTTP
+  // proxy can also make the website reachable while Stratum is local only.
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  const local = ['', 'localhost', '0.0.0.0', '[::]', '[::1]'].includes(host)
+    || host.endsWith('.localhost') || host.startsWith('127.') || host.startsWith('[::ffff:7f');
+  const port = mining.stratumPort;
+  const suggestHost = !local && mining.localOnly === false;
+  return [
+    label(suggestHost ? 'Suggested server' : 'Server'),
+    suggestHost && copyBox(`stratum+tcp://${hostname}:${port}`),
+    suggestHost && h('p', { class: 'hint' }, 'Check the Stratum host and port with the operator. A web proxy may use a different address.'),
+    mining.localOnly && message('info', 'This node accepts miners only on its own computer. Enable LAN access to connect a separate ASIC.'),
+    h('details', { open: !suggestHost },
+      h('summary', null, 'Mining on your own node'),
+      h('div', { class: 'stack tight' },
+        h('p', { class: 'muted small' }, 'Use the node computer’s LAN IP in place of NODE_IP. Localhost on an ASIC points to the ASIC itself.'),
+        h('p', { class: 'muted small' }, 'Restart your node with ', h('code', null, '--stratum-host NODE_IP'), ' in your usual command. Keep the same data directory and peer settings.'),
+        h('p', { class: 'muted small' }, 'Allow the ASIC to reach TCP port ', String(port), ' and set its pool URL to ', h('code', null, `stratum+tcp://NODE_IP:${port}`), '.'))),
+    label('Username · payout address'),
+    address ? [copyBox(address), h('p', { class: 'hint' }, 'Your ASIC’s block rewards go to this address. Verify it against your own wallet before mining.')]
+      : h('div', null, h('a', { class: 'button small hash', href: '#/wallet' }, 'Get an address')),
+    label('Password'), copyBox('x'),
+    h('p', { class: 'muted small' }, 'Any password works. The node adjusts share difficulty automatically. Use ', h('code', null, 'd=65536'), ' to start at 65,536. Version rolling is supported.'),
+  ];
+}
+
 function mineView(root) {
   const helpers = { h, fill, full, when, since, rate, difficultyText, help };
   const stream = blockStream(helpers);
@@ -1882,17 +1958,10 @@ function mineView(root) {
       content.hidden = false;
       stream.update(blocks);
       if (changed) charts.update(networkHistory(blocks));
-      const url = s.mining ? `stratum+tcp://${location.hostname}:${s.mining.stratumPort}` : null;
-      const nextConnection = `${url}:${me()}`;
+      const nextConnection = `${s.mining?.stratumPort}:${s.mining?.localOnly}:${me()}`;
       if (nextConnection !== connection) {
         connection = nextConnection;
-        fill(settings, url ? [
-          label('Server'), copyBox(url),
-          label('Username · payout address'),
-          me() ? copyBox(me()) : h('div', null, h('a', { class: 'button small hash', href: '#/wallet' }, 'Get an address')),
-          label('Password'), copyBox('x'),
-          h('p', { class: 'muted small' }, 'Any password works. Use ', h('code', null, 'd=65536'), ' to request a starting share difficulty of 65,536. Version rolling is supported.'),
-        ] : message('warn', 'This node has no mining server.'));
+        fill(settings, miningSettings(s.mining, location.hostname, me()));
       }
       const recent = blocks.filter((b) => b.height > 0).slice(0, 30);
       const speed = hashrateOf(recent);
@@ -1955,11 +2024,22 @@ function route() {
 }
 
 let refreshing = 0;
-function connectionMessage(text) {
+function nodeNotice(status) {
+  if (status.sync?.behind) {
+    return status.peers === 0
+      ? 'No peers connected. Sync is incomplete. Balances and markets may be out of date.'
+      : 'This node is syncing. Wait for it to catch up before relying on balances or placing orders.';
+  }
+  return status.peers === 0 ? 'No peers connected. Solo mining can continue, but this node cannot exchange blocks or transactions with other nodes.' : '';
+}
+
+function connectionMessage(error) {
   const target = document.getElementById('connection');
+  const text = error || nodeNotice(app.status);
   if (target.dataset.note === text) return;
   target.dataset.note = text;
-  fill(target, text ? message('warn', text, h('button', { type: 'button', class: 'small', onclick: () => tick(true) }, 'Retry')) : null);
+  const kind = error || app.status.sync?.behind ? 'warn' : 'info';
+  fill(target, text ? message(kind, text, error && h('button', { type: 'button', class: 'small', onclick: () => tick(true) }, 'Retry')) : null);
 }
 
 async function refreshView() {
@@ -1971,7 +2051,7 @@ async function refreshView() {
     await app.view.refresh(alive);
     if (alive()) {
       document.querySelector('#view > .skeleton')?.remove();
-      if (app.online) connectionMessage('');
+      if (app.online) connectionMessage();
     }
   } catch (e) {
     if (alive()) {
@@ -2009,7 +2089,8 @@ async function tick(force = false) {
     if (token !== ticking) return;
     app.status = s;
     app.online = true;
-    const now = `${s.tip}:${s.mempool}`;
+    // Peer loss, reconnection and new headers can all happen between blocks.
+    const now = `${s.tip}:${s.mempool}:${s.peers === 0}:${!!s.sync?.behind}`;
     if (force === true || now !== last || app.view?.poll) {
       last = now;
       refreshView();

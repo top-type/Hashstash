@@ -16,11 +16,12 @@ Usage: node src/cli.js <command> [options]
 
 Run a node
   node                          start a node (chain + Stratum mining server + HTTP API)
-      --data DIR                where blocks are stored (default ./data)
+      --data DIR                where blocks are stored (default ./data/launch)
       --stratum-host HOST       interface miners connect to (default 127.0.0.1;
                                 use 0.0.0.0 to accept ASICs from your network)
       --stratum-port N          (default 3333)
       --peer HOST:PORT          another node to connect to and stay connected to (repeatable)
+      --seed DNS[:PORT]         discover peers via a trusted DNS name (repeatable)
       --p2p-host HOST           interface other nodes connect to (default 127.0.0.1;
                                 use 0.0.0.0 to accept nodes from your network)
       --p2p-port N              (default 8443)
@@ -118,14 +119,14 @@ counted in: 100 TH/s for a day is 8.64 EH. Stash is written in stash, at the sam
 Write decimals with a point: 2, 0.5, 0.000001. Eighteen decimal places reach a single hash.`;
 
 const BOOLEAN_FLAGS = new Set(['all', 'version-rolling', 'help']);
-const REPEATABLE = new Set(['peer', 'pay', 'up', 'halve']);
+const REPEATABLE = new Set(['peer', 'seed', 'pay', 'up', 'halve']);
 // What each command takes: how many words after its name at most, and which options on
 // top of the common ones. Anything else is refused, so a slip of the keyboard is not
 // quietly left out of what gets signed.
 const COMMON_OPTIONS = ['api', 'api-port', 'wallet', 'fee', 'help'];
 const MEMO_OPTIONS = ['memo', 'memo-text', 'memo-file']; // on everything that sends a transaction
 const COMMANDS = {
-  node: [0, ['data', 'stratum-host', 'stratum-port', 'peer', 'p2p-host', 'p2p-port', 'api-host', 'start-difficulty']],
+  node: [0, ['data', 'stratum-host', 'stratum-port', 'peer', 'seed', 'p2p-host', 'p2p-port', 'api-host', 'start-difficulty']],
   mine: [0, ['address', 'host', 'port', 'stratum-port', 'worker', 'version-rolling']],
   wallet: [1, []],
   address: [0, []],
@@ -431,7 +432,7 @@ function main(params) {
     async node() {
       const { startNode } = await import('./node.js');
       const { leadSeconds, windowSeconds, stashPerDay } = await import('./consensus.js');
-      const dataDir = path.resolve(opt('data', 'data'));
+      const dataDir = path.resolve(opt('data', 'data/launch'));
       const stamp = () => new Date().toISOString().slice(11, 19);
       const startDifficulty = opt('start-difficulty') === undefined ? undefined : Number(opt('start-difficulty'));
       // Checked here: a share difficulty that is no number would only show once a miner connects, and then it gets no work.
@@ -448,11 +449,15 @@ function main(params) {
         p2pHost: opt('p2p-host', '127.0.0.1'),
         p2pPort: Number(opt('p2p-port', params.p2pPort)),
         peers: opts('peer').map(String),
+        seeds: opts('seed').map(String),
         startDifficulty,
         log: (line) => say(`${stamp()} ${line}`),
       });
       const { chain } = node;
       say('hashstash node');
+      say(`  chain      ${displayHash(chain.chainId)}`);
+      if (opts('seed').length) say(`  seeds      ${opts('seed').join(', ')}`);
+      if (!opts('peer').length && !opts('seed').length) say('  peers      no outbound peers configured. Use --peer or --seed to join other nodes.');
       say(`  data       ${dataDir}`);
       say(`  height     ${chain.tip.height}`);
       say(`  API        http://${node.api.host}:${node.api.port}`);
@@ -730,6 +735,7 @@ function main(params) {
     async status() {
       const s = await api('/status');
       const g = s.governance;
+      say(`chain       ${s.chainId}`);
       say(`height      ${s.height}`);
       say(`tip         ${s.tip}`);
       say(`next block  difficulty ${s.nextBlock.difficulty}, reward ${fmt(s.nextBlock.reward)} EH`);

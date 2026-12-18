@@ -378,7 +378,12 @@ export class ApiServer {
       // A fully checked branch may have more work without clearing the switching margin.
       sync: { blocks: chain.tip.height, headers: chain.bestHeader.height, behind: chain.bestHeader.status === 'header' && chain.bestHeader.work > chain.tip.work },
       mining: this.stratum
-        ? { stratumPort: this.stratum.port, miners: miners.length, hashrate: miners.reduce((sum, m) => sum + m.hashrate, 0) }
+        ? {
+            stratumPort: this.stratum.port,
+            localOnly: loopback(this.stratum.server.address()?.address),
+            miners: miners.length,
+            hashrate: miners.reduce((sum, m) => sum + m.hashrate, 0),
+          }
         : null,
     };
   }

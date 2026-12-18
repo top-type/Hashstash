@@ -12,6 +12,7 @@ const marketCode = [
   source.slice(source.indexOf('const RENT_SALE ='), source.indexOf('function rentInFull(')),
   source.slice(source.indexOf('const STATUS_TEXT ='), source.indexOf('function governanceView(')),
   /^function proposalView\([\s\S]*?^}/m.exec(source)[0],
+  /^function memoHex\([\s\S]*?^}/m.exec(source)[0],
 ].join('\n');
 const unit = 10n ** 18n;
 const proposal = {
@@ -35,14 +36,14 @@ function view(detail) {
   });
   const status = { minimums: { feePerByte: '1' }, governance: { windowSeconds: 180 } };
   const env = {
-    app: { status }, exa, exaShort, txSize, parseAmount, orderLock, api: async () => detail, banner() {},
+    app: { status }, exa, exaShort, txSize, parseAmount, orderLock, api: async () => detail, banner() {}, PARAMETERS: { stash: 'stash' },
     h, fill(el, ...children) { el.children = children; },
     hashes: exa, stash: exa, amount: exa, addressLink: String, proposalLink: String, perStash: (p) => p.price,
     facts: (pairs) => pairs, ago: String, sentence: String, help() {}, priceText: (p) => p.price, glyph() {},
     blockLink: String, full: String, me: () => null, needWallet() {}, label: String,
     actionForm: ({ fields, label }) => [fields, label], field: (_, input) => input, amountInput: () => h('input'),
   };
-  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView };')(...Object.values(env));
+  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView, proposalEstimate };')(...Object.values(env));
   return { ...controls, status };
 }
 
@@ -99,6 +100,40 @@ test('the schedule shows the exact daily rate and keeps accrued stash intact aft
   }
 });
 
+test('first sale guidance explains funding and distribution without promising an allocation', () => {
+  const { stashSchedule, competitionStatus } = view();
+  const s = { stash: { supply: '0' }, pendingStash: '0', stashPerDay: String(1000n * unit) };
+  const intro = text(stashSchedule(s));
+  assert.match(intro, /first sale needs a proposal.*fill at least one market.*Fail bidders/);
+  assert.match(intro, /without mining.*send hashes.*wallet address.*confirm.*fees/);
+  assert.match(text(competitionStatus({ leadSeconds: 21600, windowSeconds: 86400 })), /Pass, Fail or both/);
+  s.stash.supply = '1';
+  assert.doesNotMatch(text(stashSchedule(s, account)), /first sale|without mining/);
+});
+
+test('proposal estimate uses exact live backing and fees for the selected payments, steps and memo', () => {
+  const { proposalEstimate } = view();
+  const recipient = { value: '' };
+  const form = {
+    backing: { value: '' }, memo: { value: '' }, 'step-stash': { value: '' },
+    querySelectorAll: (name) => [name === '[name=payTo]' ? recipient : { value: '' }],
+  };
+  const minimums = { backing: '34722261719285059', feePerByte: '5000000000000' };
+  const quote = () => text(proposalEstimate(form, minimums));
+  assert.match(quote(), /Minimum backing 0\.034722261719285059 EH · Fee 0\.001355 EH · Minimum total 0\.036077261719285059 EH/);
+  form.backing.value = '0.03472';
+  assert.match(quote(), /Increase your backing/);
+  form.backing.value = '0.05';
+  recipient.value = 'partly entered address';
+  form['step-stash'].value = 'up';
+  form.memo.value = '0x01';
+  // 271 bytes plus one payment (36), one step (2), and one memo byte.
+  assert.match(quote(), /Fee 0\.00155 EH · Total 0\.05155 EH/);
+  minimums.feePerByte = '10000000000000';
+  minimums.backing = String(unit);
+  assert.match(quote(), /Fee 0\.0031 EH · Minimum total 1\.0031 EH.*Increase your backing/);
+});
+
 test('an order preview updates as the market and pending collateral change without clearing the form', () => {
   const { orderForms } = view();
   const forms = orderForms(proposal);
@@ -110,6 +145,7 @@ test('an order preview updates as the market and pending collateral change witho
   buy.value = '2';
   buy.input();
   assert.match(text(cost), /Full bid cost 4 EH New lock 0 EH Fee 0\.000000000000000258 EH/);
+  assert.match(text(cost), /one bid in Pass and one in Fail.*two fees total 0\.000000000000000516 EH/);
   assert.match(text(cost), /Pass coverage 60% → 64% Fail leads · Clock continues/);
   market.value = 'nonmint';
   market.change();

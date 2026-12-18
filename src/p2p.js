@@ -26,6 +26,7 @@
 // not queued without end.
 import net from 'node:net';
 import crypto from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
 import { EventEmitter } from 'node:events';
 import { toHex } from './util.js';
 import { hashHeader } from './pow.js';
@@ -33,6 +34,7 @@ import { BlockError } from './chain.js';
 import { TxError } from './consensus.js';
 import { MAX_BLOCK_BYTES } from './block.js';
 import { Places, addressOf } from './places.js';
+import { MAX_SEED_PEERS, parseSeeds, resolveSeeds } from './discovery.js';
 
 const MAGIC = Buffer.from('BHP1');
 const HEAD = 9;
@@ -51,6 +53,8 @@ const MAX_HEADERS = 2000; // headers in one message
 const MAX_HASHES = 64; // hashes in a locator or a getblocks
 const WINDOW = 16; // blocks asked for at a time, at most
 const MAX_REPLY_BYTES = 8 * 1024 * 1024; // blocks sent in answer to one getblocks
+const SEED_REFRESH_MS = 60_000;
+const SEED_DEADLINE_MS = 6000;
 
 /** Message types, by name. */
 export const MESSAGE = { HELLO, GETHEADERS, HEADERS, GETBLOCKS, BLOCK, TX, PING, PONG, TIP };
@@ -92,12 +96,15 @@ export class PeerNetwork extends EventEmitter {
    * chain   the Chain this node keeps
    * host    interface to accept peers on; port 0 picks a free one
    * peers   addresses ("host:port") to connect to and stay connected to
+   * seeds   optional DNS names ("hostname" or "hostname:port") for discovering public peers
    */
   constructor({
     chain,
     host = '127.0.0.1',
     port = 0,
     peers = [],
+    seeds = [],
+    seedResolver = null, // a dedicated DNS resolver, replaceable in tests
     maxInbound = 32, // places for nodes that call this one: who gets one, and who gives one up, is in places.js
     maxQueued = null, // bytes that may wait for one peer to read them; by default one answer and two blocks of the size in force
     log = () => {},
@@ -114,6 +121,10 @@ export class PeerNetwork extends EventEmitter {
     Object.assign(this, { chain, host, port, maxQueued, log, tickMs, requestMs, pingMs, deadMs, handshakeMs, retryMs, window, headersPerMessage });
     this.nonce = crypto.randomBytes(8).toString('hex'); // tells this node apart from the others, and from itself
     this.targets = peers.map((text) => ({ ...parseAddress(text), peer: null, delay: retryMs, timer: null, twin: null }));
+    this.seeds = parseSeeds(seeds, chain.params.p2pPort);
+    this.seedResolver = this.seeds.length ? seedResolver ?? new Resolver({ timeout: 2000, tries: 2 }) : null;
+    this.seedDeadline = null;
+    this.nextDiscovery = 0;
     this.connections = new Set();
     this.places = new Places(maxInbound);
     this.inflight = new Map(); // block hash -> { peer, at, announced, tried }: bodies asked for and not yet here
@@ -148,6 +159,7 @@ export class PeerNetwork extends EventEmitter {
         }, this.tickMs);
         this.timer.unref();
         for (const target of this.targets) this.dial(target);
+        if (this.seedResolver) this.discover();
         resolve(this.port);
       });
     });
@@ -156,6 +168,9 @@ export class PeerNetwork extends EventEmitter {
   close() {
     this.running = false;
     clearInterval(this.timer);
+    clearTimeout(this.seedDeadline);
+    this.seedDeadline = null;
+    this.seedResolver?.cancel();
     this.chain.off('tip', this.onTip);
     this.chain.off('tx', this.onTx);
     for (const target of this.targets) clearTimeout(target.timer);
@@ -171,6 +186,42 @@ export class PeerNetwork extends EventEmitter {
     const target = { ...parseAddress(address), peer: null, delay: this.retryMs, timer: null, twin: null };
     this.targets.push(target);
     this.dial(target);
+  }
+
+  /** Discovered addresses live for a single dial. Connected peers can stay,
+   * but a fresh lookup must vouch for an address before we try it again. */
+  async discover() {
+    if (!this.running || !this.seedResolver || this.seedDeadline) return;
+    const deadline = setTimeout(() => this.seedResolver.cancel(), SEED_DEADLINE_MS);
+    deadline.unref();
+    this.seedDeadline = deadline;
+    try {
+      const addresses = await resolveSeeds(this.seeds, this.seedResolver);
+      if (!this.running || this.seedDeadline !== deadline) return;
+      if (!addresses.length) this.log('DNS seeds returned no public peer addresses. Will retry.');
+      const known = new Set(this.targets.map((target) => target.name));
+      let room = MAX_SEED_PEERS;
+      for (const { target, host } of this.connections) {
+        if (!target) continue;
+        if (target.discovered) room--;
+        known.add(target.name);
+        if (host) known.add(`${host}:${target.port}`);
+      }
+      for (const target of addresses) {
+        if (room <= 0) break;
+        if (known.has(target.name)) continue;
+        this.dial({ ...target, discovered: true });
+        room--;
+      }
+    } catch (e) {
+      this.log(`DNS seed lookup failed: ${e.message}`);
+    } finally {
+      clearTimeout(deadline);
+      if (this.seedDeadline === deadline) {
+        this.seedDeadline = null;
+        this.nextDiscovery = Date.now() + SEED_REFRESH_MS;
+      }
+    }
   }
 
   /** Connected peers that have finished the handshake. */
@@ -296,7 +347,7 @@ export class PeerNetwork extends EventEmitter {
     else if (peer.reason && peer.reason !== 'this node is stopping') this.log(`peer ${peer.address} refused: ${peer.reason}`);
     this.emit('gone', peer);
     if (!this.running) return;
-    if (peer.target) {
+    if (peer.target && !peer.target.discovered) {
       peer.target.peer = null;
       this.redial(peer.target);
     }
@@ -464,7 +515,10 @@ export class PeerNetwork extends EventEmitter {
     const twin = this.ready().find((other) => other.nonce === hello.nonce && other.host === peer.host);
     if (twin) {
       const keepInbound = hello.nonce < this.nonce;
-      const loser = peer.inbound === keepInbound ? twin : peer;
+      // Two outbound dials can meet the same node when a configured peer
+      // is also a seed answer. Prefer the explicitly configured connection.
+      const bothOutbound = !peer.inbound && !twin.inbound;
+      const loser = bothOutbound ? (peer.target.discovered ? peer : twin) : (peer.inbound === keepInbound ? twin : peer);
       if (loser.target) loser.target.twin = { nonce: hello.nonce, host: peer.host };
       this.drop(loser, 'is already connected');
       if (loser === peer) return undefined;
@@ -737,6 +791,7 @@ export class PeerNetwork extends EventEmitter {
 
   tick() {
     const now = Date.now();
+    if (this.seedResolver && now >= this.nextDiscovery) this.discover();
     for (const peer of this.ready()) {
       if (now - peer.lastHeard > this.deadMs) {
         this.drop(peer, 'went silent');

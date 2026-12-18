@@ -298,6 +298,13 @@ test('the chain can start harder than the easiest block: slow blocks bring the d
   assert.throws(() => scaled({ initialBits: 0x207fffff, easiestBits: 0x2000ffff }), /must not be easier/);
 });
 
+test('the launch timestamp and message match the header of Bitcoin block 980718', () => {
+  const header = Buffer.from('00000020f74fe7891f403f9493bb960f718999fc5b83a08ea22b0000000000000000000060068fcccedd042c166e07a401c8c146754cf09d2a8eb23c00d7383615af3dab19b1256b091702178866e827', 'hex');
+  const params = getParams();
+  assert.equal(params.genesisTime, parseHeader(header).time);
+  assert.ok(params.genesisMessage.includes(`Bitcoin block 980718, ${displayHash(hashHeader(header))}.`));
+});
+
 test('a block a minute: the network starts at 50 EH per day, and can fall to Bitcoin difficulty 1', () => {
   const params = getParams();
   const first = bitsToTarget(params.initialBits);
@@ -305,7 +312,7 @@ test('a block a minute: the network starts at 50 EH per day, and can fall to Bit
   assert.equal(params.initialBits, targetToBits((1n << 256n) / (50n * 10n ** 18n / 1440n) - 1n));
   assert.equal(bitsToTarget(params.easiestBits), DIFF1_TARGET);
   const chain = new Chain({ params });
-  assert.equal(displayHash(chain.chainId), 'bbae056af0d1fec8030c018fedb71828541fb1f8321ff8ee1db8e388bc5e3f6e');
+  assert.equal(displayHash(chain.chainId), '4f7af1cf56229ea0984c225dfa155bb7fffcf123af229329830d74a861f7fac6');
   assert.equal(chain.nextBits(), params.initialBits);
   assert.equal(chain.next.reward, work(first)); // what block 1 pays: one hash for each it is expected to take
   assert.equal(chain.next.reward, 34_722_261_719_285_059n);

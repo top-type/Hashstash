@@ -567,7 +567,7 @@ function governanceExample() {
   const scenarios = [
     ['Pass only', 1, 0, 'Pass wins. At 2 EH, your bid covers the last stash in Pass. One stash is still unsold in Fail. You buy one stash and the author receives the reward.'],
     ['Fail only', 0, 1, 'Fail wins. You buy one stash and the author receives nothing.'],
-    ['Either outcome', 1, 1, 'Fail wins. Both markets sell out at 2 EH, so the test can’t tell which outcome buyers value more. You buy one stash in Fail.'],
+    ['Either outcome', 1, 1, 'Fail wins. Both markets sell out at 2 EH. You buy one stash in Fail.'],
     ['Neither', 0, 0, 'Neither market settles. No one buys stash and the reward goes unpaid.'],
   ];
   const books = h('div', { class: 'stack' });
@@ -608,7 +608,7 @@ function governanceExample() {
         h('span', { class: 'pool-bid' }, 'Buyback'), h('span', { class: 'other-bid' }, 'Other buyer'),
         h('span', { class: 'your-bid' }, 'Your bid'), h('span', { class: 'unfilled' }, 'Unsold')),
       books, result,
-      h('p', { class: 'muted small' }, 'Simulation only. The lead must hold for the full decision period.')));
+      h('p', { class: 'muted small' }, 'The lead must hold for the full decision period.')));
 }
 
 function homeView(root) {
@@ -633,12 +633,12 @@ function homeView(root) {
         h('div', null, h('h3', null, 'What are hashes?'),
           h('p', null, 'Miners earn hashes for securing the chain. You can keep them, send them or buy stash. If miners do twice the work with the same electricity, they can expect twice as many new hashes. That extra work creates no stash.')),
         h('div', null, h('h3', null, 'Why save in stash instead?'),
-          h('p', null, 'Governance is designed to select proposals that make each stash worth more hashes. If it works, you could sell the stash you hold today for more hashes later.')),
+          h('p', null, 'Governance is designed to select proposals that make each stash worth more hashes. A change that attracts new buyers could let you sell the stash you hold today for more hashes later.')),
         h('div', null, h('h3', null, 'Why not a stablecoin?'),
           h('p', null, 'Some stablecoin issuers can block transfers. If a decision depended on those trades, the issuer could censor governance. Both Hashstash tokens trade directly on the chain without an outside issuer.')))),
     h('section', { class: 'stack market-intro', id: 'markets' },
       h('h2', null, 'One proposal, two markets'),
-      h('p', null, 'Anyone can back a proposal with hashes. The proposal that keeps the most backing gets two markets, one for each possible outcome. The proposer sets the same asking price in both.'),
+      h('p', null, 'Anyone can back a proposal with hashes. The proposal that keeps the most backing gets two markets, one for each possible outcome. The proposer sets the same asking price for both when submitting the proposal.'),
       h('p', null, 'Suppose the asking price is ', h('strong', { class: 'hash' }, '2 exahashes (EH) per stash'), '. How much would you be willing to pay in each case?'),
       h('div', { class: 'grid outcomes' },
         h('div', { class: 'card stack tight' },
@@ -657,7 +657,7 @@ function homeView(root) {
         h('div', null, h('strong', null, '1 EH · Too low'), h('p', null, 'Both markets sell out. Fail wins.')),
         h('div', null, h('strong', { class: 'mint' }, '2 EH · Between the two'), h('p', null, 'Only Pass sells out. The proposal passes.')),
         h('div', null, h('strong', null, '4 EH · Too high'), h('p', null, 'Neither market sells out. No trades happen.'))),
-      h('p', { class: 'muted' }, 'The proposer sets the price when submitting the proposal. Actual orders decide the result. Fail wins whenever it sells out. Only the winning market trades after the result holds long enough.')),
+      h('p', { class: 'muted' }, 'Fail wins whenever it sells out. Once the lead holds for the full decision period, only the winning market trades.')),
     h('section', { class: 'card flat buyback-intro', id: 'buyback' },
       h('div', { class: 'stack tight' },
         h('h2', null, 'The chain also buys stash'),
@@ -2034,7 +2034,7 @@ function mineView(root) {
         settings),
       h('section', { class: 'card stack' }, h('h2', null, 'Mining overview'), stats,
         h('details', { class: 'hs-payout' }, h('summary', null, 'How rewards work'),
-          h('p', { class: 'muted small' }, 'The miner who finds a block earns its expected work in hashes plus a share of transaction fees. At 100 TH/s the expected base reward averages 8.64 EH a day. Actual solo payouts vary. Buy stash in the proposal markets.')))));
+          h('p', { class: 'muted small' }, 'Solo miners earn hashes only when they find a block. Each block pays its expected work in hashes plus a share of transaction fees. At 100 TH/s, the long-run average is 8.64 EH per day before fees.')))));
   root.append(h('div', { class: 'stack' }, banner('mine', 'Mine'), loading, content));
   let latest, connection;
   return {

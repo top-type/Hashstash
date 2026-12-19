@@ -4,29 +4,27 @@ Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyo
 
 **Why two tokens?** Would people pay more hashes for one stash if a proposal went ahead? Having a second token to spend lets people answer with real offers to trade. Anyone can verify those offers.
 
-**Why save in stash if you can keep your hashes?** Governance is designed to select proposals that make **each stash worth more hashes**. If those decisions work out, you could sell the stash you hold today for more hashes later.
+**Why save in stash if you can keep your hashes?** Governance is designed to select proposals that make **each stash worth more hashes**. A change that attracts new buyers could let you sell the stash you hold today for more hashes later.
 
 Miners earn hashes for securing the chain. If they can do twice the work with the same electricity, they can expect to earn twice as many new hashes. That extra work creates no stash. The chain [schedules new stash](#scheduled-issuance) by time, and a successful proposal can issue extra stash to pay for itself. A proposal can still benefit existing holders if it attracts enough buyers for demand to outgrow supply. Hashes can be sent at any time, while selling stash requires a proposal market to settle.
 
-**How does a proposal go to market?** People back proposals with hashes. The one that keeps the most backing gets two markets. In **Pass**, orders trade if the proposal goes ahead. In **Fail**, orders trade if it is rejected. The proposer sets the same asking price in both.
+**How does a proposal go to market?** People back proposals with hashes. The one that keeps the most backing gets two markets. In **Pass**, orders trade if the proposal goes ahead. In **Fail**, orders trade if it is rejected. The proposer sets one asking price for both when submitting the proposal.
 
-**What can one price tell us?** Suppose you would pay up to 3 exahashes (EH) for one stash with the change and only 1 EH without it. At **2 EH per stash**, you bid only in Pass. If Pass were cheaper, you might simply be choosing the better deal. With the same price in both markets, your bid suggests the proposal is what makes 2 EH worth paying. The chain never needs to know your two estimates.
+**What can one price tell us?** Suppose you would pay up to 3 exahashes (EH) for one stash with the change and only 1 EH without it. At **2 EH per stash**, you bid only in Pass. If Pass were cheaper, you might simply be choosing the better deal. With the same price in both markets, your bid suggests the proposal is what makes 2 EH worth paying.
 
 **How does the chain decide?** Anyone can bid hashes or offer stash in either market or both. Each market starts with the same scheduled amount of new stash. Pass adds extra stash to pay for the proposal. The chain checks whether bids cover everything for sale in each market at the common price.
 
-If only Pass sells out, the orders suggest stash is worth more with the proposal, even after paying for it. The proposal passes if that lead holds for the full decision period.
+If only Pass sells out, the orders suggest stash is worth more with the proposal, even after paying for it. Fail wins whenever it sells out, including ties. The result must hold for the full decision period.
 
 **How does the proposer choose the price?** Before trading starts, the proposer estimates the highest price at which each market could sell all the stash on offer. If they expect Pass to support a higher price than Fail, they aim between those estimates. They have to account for the extra stash in Pass. A lower price means selling more stash to raise the same number of hashes.
 
-Suppose the proposer expects enough bids to cover the entire sale at up to 1 EH per stash in Fail and 3 EH in Pass. If those estimates are right and the result holds for the full decision period, the outcomes look like this.
+In this example, buyers cover the entire sale at up to 1 EH per stash in Fail and 3 EH in Pass.
 
 | Asking price per stash | Which markets sell out? | Result |
 |---|---|---|
-| 1 EH, too low | Both | Fail wins, even though Pass also sells out. |
+| 1 EH, too low | Both | Fail wins. |
 | 2 EH, between the estimates | Only Pass | The proposal passes. |
 | 4 EH, too high | Neither | No trades happen. |
-
-The proposer sets the price once. Actual orders determine which markets fill. Fail wins whenever it sells out, even if Pass does too.
 
 **Where does the buyback fit in?** In addition to individual buyers, the chain bids for stash with hashes it collects. This [buyback](#the-buyback) places the same bid in both markets and burns the stash it buys. A proposal might increase future buybacks per stash, attract more people who want to hold stash, or both. The price can rise even if the buyback stays the same.
 
@@ -83,7 +81,7 @@ The scheduled sale uses the proposal's exact price. Its proceeds round down to w
 Every node stores account records, so the chain charges rent for each one. An account that holds stash can carry unpaid rent. The chain may offer some of that stash for sale when a proposal opens, subject to the price check below.
 
 - **Every account pays the same rent every block**, in hashes. The rent is a set fraction of the block reward, so it keeps its meaning as difficulty grows.
-- **An account without stash is deleted in the block its hashes no longer cover the rent.** It is never early and never late. What it had left goes to the buyback, and its record leaves the ledger, nonce included.
+- **An account without stash is deleted in the block its hashes no longer cover the rent.** The remaining hashes go to the buyback. The ledger removes the account record, including its nonce.
 - **An account that holds stash is not deleted, and it still owes its rent.** Rent continues to accrue after the account runs out of hashes. Incoming hashes pay the debt first. The rest becomes spendable.
 - **Rent sales require a price check.** When trading opens, the ledger checks whether the buyback alone could buy all the scheduled stash. If it could, each account that owes rent offers enough stash in Pass to cover its debt at that price, up to its balance. If it could not, the debt carries forward without a forced sale in this round.
 - **Why this condition matters.** A shortage of bids for scheduled stash can leave Fail unfilled even if nobody volunteered to sell. Requiring the buyback to cover scheduled supply before forcing a sale means that, for the sale to execute, holders must also have offered more stash in Fail than the remaining bids could absorb. If Pass loses, the forced offers return to the accounts.
@@ -113,7 +111,7 @@ The buyback is an automatic buyer in both proposal markets. At opening, the chai
 
 For example, 6 EH at 2 EH per stash puts a bid for 3 stash in each market. If the winning market issues 5 new stash and the buyback receives all 3 it bid for, it burns those 3 and only 2 new stash remain in circulation. If buyers bid for more stash than is available, the buyback gets a proportional allocation like any other buyer.
 
-The current bid is the same under either outcome. A buyer might value stash more with the proposal if it increases expected future buybacks per stash, even after the extra issuance. Demand from people buying stash to hold can also change the price independently.
+Buyers may favor a proposal if they expect higher future buybacks per stash, even after the extra issuance. Demand from new holders can also raise the price on its own.
 
 - Every transaction fee is split between the miner of its block and the buyback: half each to start with. A proposal can move that split (see [Parameters a proposal can change](#parameters-a-proposal-can-change)).
 - All rent goes into the buyback. Miners also keep the block reward.
@@ -122,7 +120,7 @@ The current bid is the same under either outcome. A buyer might value stash more
 - The chain burns the stash the buyback receives and any hashes left unspent from that round. If neither market settles, the entire committed amount burns as hashes.
 - Hashes collected after the markets open go toward the next proposal.
 
-More scheduled stash makes either market harder to fill. A larger buyback does the opposite. Direct contributions can include side system fees, project profits or investment returns if their operators choose to send them.
+More scheduled stash makes either market harder to fill. A larger buyback makes it easier. Operators can send side system fees, project profits or investment returns to the buyback.
 
 ## Fees and memos
 
@@ -173,7 +171,7 @@ The two kinds of step do not undo each other: half of one and a half is three qu
 - The block time is the gap between blocks that the difficulty steers toward. Each block's header states the block time it was mined for (see [What the hardware insists on](#what-the-hardware-insists-on)), so a chain of headers can be checked without the ledger; the ledger then confirms every header stated the right one. The lead period and the stability window are each so many block times, so they get shorter or longer in minutes with it.
 - The block size never falls below 4,499 bytes. The fullest proposal there can be without a memo, with 32 payment lines and a step on each of the nine numbers, is 1,441 bytes, so a proposal can always get into a block and raise it again. Above 32 MB a node refuses a block before looking at it, whatever governance says.
 
-The starting rent is a guess: there is no way to derive it. This is what corrects it. If dust accounts pile up, the rent is too low; if real holders keep getting deleted, it is too high.
+Governance can raise rent if dust accounts pile up or lower it if active accounts keep running out of hashes.
 
 ## Run it
 
@@ -203,7 +201,7 @@ node src/cli.js balance
 
 ### Before the first sale
 
-- **The launch estimate is 50 EH of work per day.** At a combined 578.7 TH/s, the initial difficulty targets one block per minute. The initial reward is about 0.03472 EH per block before fees. Actual production depends on the miners who join and the blocks they find. See [Pointing an ASIC at it](#pointing-an-asic-at-it). The CPU miner in `node src/cli.js mine` is practical only at the lower difficulties used by the tests and preview.
+- **The launch estimate is 50 EH of work per day** at a combined 578.7 TH/s. The initial difficulty targets one block per minute with a reward of about 0.03472 EH before fees. See [Pointing an ASIC at it](#pointing-an-asic-at-it). The CPU miner in `node src/cli.js mine` is practical only at the lower difficulties used by the tests and preview.
 - **Stash starts at zero.** Anyone with hashes can back a proposal or bid once trading opens. A bidder in Fail can acquire scheduled stash even if the proposal is rejected.
 
 **Example first proposal.** The first sale needs a proposal, and its author chooses the price. At **0.005 EH per stash**, a proposal to raise and burn 0.005 EH would add 1 stash to Pass. This example makes no payments or rule changes.
@@ -213,11 +211,11 @@ node src/cli.js balance
 | 6 hours of governance time | 250 | 1.25 EH | 1.255 EH |
 | 24 hours of governance time | 1,000 | 5 EH | 5.005 EH |
 
-The totals include the buyback. The protocol does not reserve the first proposal for anyone. These numbers illustrate one possible price and opening time. To aim for an opening at hour 24, the proposal would need to take the lead around hour 18 and hold it for six hours. Once trading starts, an outcome must lead for 24 hours to settle.
+The totals include the buyback. Anyone can submit the first proposal. To open trading at hour 24, a proposal needs to take the lead at hour 18 and hold it for six hours. Once trading starts, an outcome must lead for 24 hours to settle.
 
 A non-miner can receive hashes from a miner or another holder by sharing a public address. Wait for the transfer to confirm. At the initial difficulty, the minimum backing is about 0.03473 EH when rounded up. Check the current minimum in `status` and allow for the fee as well. The first block alone cannot cover both.
 
-The following examples submit real transactions. Only run the proposal command if you want to enter it. A bidder should check the actual proposal number and terms before placing either order.
+The `propose` and `bid` commands below submit real transactions. Check the proposal number and terms before bidding.
 
 ```
 node src/cli.js propose --raise 0.005 --price 0.005 --burn 0.005 --backing 0.04
@@ -457,7 +455,7 @@ Rules this version adds where the description above is silent. Most of them live
 - Bids are stated in stash wanted and lock the hashes needed to pay for it. `--hashes` converts for you.
 - Even with no offers from holders the markets must cover the scheduled amount. Only a market with zero total supply fills with zero bids.
 - When the competition is full, the proposal that gives way to a better-backed newcomer is the least backed one, and of several equally backed the newest. It leaves the way every loser of the competition does, with its backing returned in full.
-- Market outcomes depend on participation. A single buyer can fund a passing proposal if Fail remains short of bids for its scheduled supply. If a proposal keeps changing leaders, the stability window keeps restarting. Proposals have no fixed expiry.
+- A single buyer can fund a passing proposal if Fail remains short of bids for its scheduled supply. Each change in the lead restarts the stability window. Proposals have no fixed expiry.
 - Backing and orders cannot be withdrawn or cancelled. Orders stay locked until the proposal is decided, then everything unused is returned.
 - The same hashes or stash back your orders in both auctions, because only one auction can settle.
 - A round with neither market filled closes after the same stability window. The buyback's hashes burn, all scheduled stash rolls forward and all orders are refunded.
@@ -575,7 +573,7 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
 
 ## Not in this version
 
-- The network layer is a first version. Tests include local nodes, and two nodes have also connected across the internet. Remaining limitations include the following.
+- Network testing covers local nodes and a two-node connection over the internet.
   - Discovery requires DNS names supplied by the operator. Nodes do not exchange peer lists.
   - A peer that misbehaves is disconnected but not banned, so it can connect again.
   - Nothing limits how often a peer may send or ask, and a miner has no deadline for its first share. What a peer can make a node do for nothing is kept small instead: a transaction costs a signature check only when everything else about it is in order, headers are answered from memory, and a connection that does nothing is the first to go when the places are all taken. Blocks are still read from disk for whoever asks, up to eight megabytes an answer.
@@ -588,7 +586,7 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
   - Two connections with the same address at the other end (two nodes behind one router) are told apart by the number each node sends in its hello. Someone at that same address can repeat the number and end the other connection.
 - The index of blocks is kept in memory, about 400 bytes per block, and beside it the chain's headers end to end, 80 bytes each, in one piece of memory that is doubled whenever it is full: about 300 MB together for a year of one-minute blocks. What a block credited and charged is not in it, nor is the header of a stored block on another branch, and each is one short read from disk when it is asked for (measured: about 0.01 milliseconds). A start reads every stored block to build the index, without running them: that is most of the 0.4 seconds above, and it grows with the chain.
 - The work one block can ask of a node has no ceiling. Every account that runs out of rent in a block, every backer refunded when a proposal is taken up and every order settled when one closes is handled in that block. Measured: about 3 seconds for 100,000 accounts running out at once.
-- Hardware coverage is limited. See [What the hardware insists on](#what-the-hardware-insists-on) for the firmware and Stratum experience so far.
+- See [What the hardware insists on](#what-the-hardware-insists-on) for tested miners, firmware and Stratum support.
 - The command line's wallet file holds its key in plain text. The site holds no key, and the cold wallet stores nothing.
 - Activity is limited to recent transactions the address signed and direct transfers it received. It excludes mining rewards, rent and settlement credits. Use the original block to inspect older transactions.
 - The site's certificate is for the server's address, not for a name, and such a certificate lasts six days. The server renews it automatically. The local monitor logs expiry warnings, and external notifications require a separate alert service.

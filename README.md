@@ -113,7 +113,7 @@ The buyback is an automatic buyer in both proposal markets. At opening, the chai
 
 For example, 6 EH at 2 EH per stash puts a bid for 3 stash in each market. If the winning market issues 5 new stash and the buyback receives all 3 it bid for, it burns those 3 and only 2 new stash remain in circulation. If buyers bid for more stash than is available, the buyback gets a proportional allocation like any other buyer.
 
-The current bid is the same under either outcome. A buyer might value stash more with the proposal if it increases expected future buybacks per stash, even after the extra issuance. Demand from people buying stash to hold can also change the price independently. Holding stash pays no dividend and guarantees no sale price.
+The current bid is the same under either outcome. A buyer might value stash more with the proposal if it increases expected future buybacks per stash, even after the extra issuance. Demand from people buying stash to hold can also change the price independently.
 
 - Every transaction fee is split between the miner of its block and the buyback: half each to start with. A proposal can move that split (see [Parameters a proposal can change](#parameters-a-proposal-can-change)).
 - All rent goes into the buyback. Miners also keep the block reward.

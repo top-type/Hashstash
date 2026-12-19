@@ -327,6 +327,10 @@ main { padding: 30px 0 72px; min-height: 76vh; }
 .outcomes .card:first-child { --outcome: var(--mint); }
 .outcomes .card:last-child { --outcome: var(--nonmint); }
 .outcomes h3 { font-size: 22px; }
+.price-comparison { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin-block: 4px; }
+.price-comparison > div { border-top: 2px solid var(--line-strong); padding-top: 12px; }
+.price-comparison > div:nth-child(2) { border-color: var(--mint); }
+.price-comparison p { margin-top: 5px; color: var(--muted); }
 .governance-example { gap: clamp(24px, 4vw, 64px); padding: clamp(18px, 3vw, 36px); }
 .governance-example > .stack { align-content: start; }
 .governance-example h2 { font-size: clamp(22px, 2.4vw, 30px); }
@@ -1453,6 +1457,7 @@ footer a:hover {
   .story .body p { font-size: 13px; }
   .landing .section-heading h2, .why-tokens h2, .buyback-intro h2, .market-intro h2 { font-size: 23px; }
   .why-grid { grid-template-columns: 1fr; gap: 16px; }
+  .price-comparison { grid-template-columns: 1fr; gap: 12px; }
   .landing .section-heading a { font-size: 13px; }
   .landing .grid.two { grid-template-columns: 1fr; }
 }

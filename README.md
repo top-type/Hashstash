@@ -16,7 +16,17 @@ Miners earn hashes for securing the chain. If they can do twice the work with th
 
 If only Pass sells out, the orders suggest stash is worth more with the proposal, even after paying for it. The proposal passes if that lead holds for the full decision period. Holder offers can differ between markets, so this test cannot establish the exact value of stash under either outcome or guarantee a future price.
 
-If both sell out, the asking price may be low enough for either outcome. If neither sells out, it may be too high for both. Fail wins whenever it sells out, including ties. If neither market fills for the full decision period, no trades happen.
+**How does the proposer choose the price?** Before trading starts, the proposer estimates the highest price at which each market could sell all the stash on offer. If they expect Pass to support a higher price than Fail, they aim between those estimates. They have to account for the extra stash in Pass. A lower price means selling more stash to raise the same number of hashes.
+
+Suppose the proposer expects enough bids to cover the entire sale at up to 1 EH per stash in Fail and 3 EH in Pass. If those estimates are right and the result holds for the full decision period, the outcomes look like this.
+
+| Asking price per stash | Which markets sell out? | Result |
+|---|---|---|
+| 1 EH, too low | Both | Fail wins, even though Pass also sells out. |
+| 2 EH, between the estimates | Only Pass | The proposal passes. |
+| 4 EH, too high | Neither | No trades happen. |
+
+The proposer sets the price once. Actual orders determine which markets fill. Fail wins whenever it sells out, even if Pass does too.
 
 **Where does the buyback fit in?** In addition to individual buyers, the chain bids for stash with hashes it collects. This [buyback](#the-buyback) places the same bid in both markets and burns the stash it buys. A proposal might increase future buybacks per stash, attract more people who want to hold stash, or both. The price can rise even if the buyback stays the same.
 

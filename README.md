@@ -2,11 +2,11 @@
 
 Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyone can propose a payment or a change to a network setting. People decide together by trading two tokens, **hashes** and **stash**.
 
-**Why two tokens?** The goal is to make each stash worth more hashes. Miners earn hashes for securing the chain. People can send hashes to each other or trade them for stash. That exchange gives the chain a price it can test with real orders.
+**Why two tokens?** Would people pay more hashes for one stash if a proposal went ahead? Having a second token to spend lets people answer with real offers to trade. Anyone can verify those offers.
 
-**Why save in stash if you can keep your hashes?** You can hold either. Mining creates one hash for each expected unit of work. If miners can do twice the work with the same electricity, they can expect to earn twice as many new hashes. That extra work creates no stash.
+**Why save in stash if you can keep your hashes?** Governance is designed to select proposals that make **each stash worth more hashes**. If those decisions work out, you could sell the stash you hold today for more hashes later. The people trading on a proposal can be wrong, so the price can also fall.
 
-New stash enters circulation through proposal sales. The chain [schedules new stash](#scheduled-issuance) by time, and a successful proposal can issue extra stash to pay for itself. If proposals attract enough new buyers for demand to outgrow supply, someone who saved in stash could sell it for more hashes later. They could also get fewer. Hashes can be sent at any time, while selling stash requires a proposal market to settle.
+Miners earn hashes for securing the chain. If they can do twice the work with the same electricity, they can expect to earn twice as many new hashes. That extra work creates no stash. The chain [schedules new stash](#scheduled-issuance) by time, and a successful proposal can issue extra stash to pay for itself. A proposal can still benefit existing holders if it attracts enough buyers for demand to outgrow supply. Hashes can be sent at any time, while selling stash requires a proposal market to settle.
 
 **How does a price decide a proposal?** People back proposals with hashes. The one that keeps the most backing goes to market. Its author sets one price in hashes per stash. Two markets open at that price. In **Pass**, orders trade if the proposal goes ahead. In **Fail**, orders trade if it is rejected. Anyone can place orders in either market or both.
 

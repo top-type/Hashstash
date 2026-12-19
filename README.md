@@ -1,14 +1,18 @@
 # hashstash
 
-Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyone can propose a payment or a change to a network setting. The chain decides by comparing orders to trade its two tokens, **hashes** and **stash**, under two possible outcomes.
+Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyone can propose a payment or a change to a network setting. People decide together by trading two tokens, **hashes** and **stash**.
 
-**Why buy stash?** The chain itself bids for stash through the [buyback](#the-buyback). A buyer who expects future buybacks to grow faster than the supply of stash might expect to sell for more hashes later. Holders can sell in proposal markets. They receive hashes only if their offer is in the market that settles. Holding stash pays no dividend and guarantees no sale price.
+**Why two tokens?** The goal is to make each stash worth more hashes. Miners earn hashes for securing the chain. People can send hashes to each other or trade them for stash. That exchange gives the chain a price it can test with real orders.
 
-**Why two tokens?** The goal is to increase the value of each stash in hashes. A count of stash alone tells the chain nothing about its value. The second token gives people something they can actually trade for stash. That relative price gives the chain a way to test a proposal.
+**Why hold stash?** People may choose stash as a store of value. If more people want to save in stash, buyers may offer more hashes for each unit available. Its price can also fall.
 
-**Why not a stablecoin?** Some issuers can block transfers to or from particular addresses. [Circle’s USDC terms](https://www.circle.com/legal/usdc-terms) describe this power. If proposal markets required that stablecoin, its issuer could keep someone from bidding. Even one missing bid could be enough to defeat a proposal. That would give the issuer a way to censor governance. Mining creates hashes on Hashstash itself, so neither market needs an outside issuer’s permission.
+**How does a price decide a proposal?** People back proposals with hashes. The one that keeps the most backing goes to market. Its author sets one price in hashes per stash. Two markets open at that price. In **Pass**, orders trade if the proposal goes ahead. In **Fail**, orders trade if it is rejected. Anyone can place orders in either market or both.
 
-Suppose a side system sends some of its fees to the buyback. Rewarding its creator might encourage other services to do the same. The reward requires issuing extra stash, so a buyer can ask whether the expected **future buyback per stash** is higher with the reward than without it. If you would pay up to 3 EH per stash with the reward but only 1 EH without it, you would bid in Pass alone at a proposed price of 2 EH. The chain tests demand at that price. Traders can be wrong about the future.
+Both markets start with the same amount of new stash for sale. Holders can offer their own stash in either or both. Pass adds extra stash to pay for the proposal. If buyers cover everything in Pass but leave some stash unsold in Fail, their orders suggest they support the price only with the change. The proposal passes if that lead holds for the full decision period. If both markets sell out, Fail wins.
+
+**Where does the buyback fit in?** In addition to individual buyers, the chain bids for stash with hashes it collects. This [buyback](#the-buyback) places the same bid in both markets and burns the stash it buys. A proposal might increase future buybacks per stash, attract more people who want to hold stash, or both. The price can rise even if the buyback stays the same.
+
+**Why not a stablecoin?** Some issuers can block transfers to or from particular addresses. [Circle’s USDC terms](https://www.circle.com/legal/usdc-terms) describe this power. If proposal markets required that stablecoin, its issuer could keep someone from bidding. Even one missing bid could be enough to defeat a proposal.
 
 **Why permissionless?** Both tokens live on the chain. Each order commits funds, so creating more addresses gives a trader no extra buying power. Every node can verify the orders and settle the winning trades without anyone approving voters, providing a dollar price or releasing the payment. This is a form of [mint futarchy](#the-governance-cycle).
 
@@ -91,7 +95,7 @@ The buyback is an automatic buyer in both proposal markets. At opening, the chai
 
 For example, 6 EH at 2 EH per stash puts a bid for 3 stash in each market. If the winning market issues 5 new stash and the buyback receives all 3 it bid for, it burns those 3 and only 2 new stash remain in circulation. If buyers bid for more stash than is available, the buyback gets a proportional allocation like any other buyer.
 
-The current bid is the same under either outcome. A proposal may change what flows into **future** buybacks. That difference can matter to a buyer today.
+The current bid is the same under either outcome. A buyer might value stash more with the proposal if it increases expected future buybacks per stash, even after the extra issuance. Demand from people buying stash to hold can also change the price independently. Holding stash pays no dividend and guarantees no sale price.
 
 - Every transaction fee is split between the miner of its block and the buyback: half each to start with. A proposal can move that split (see [Parameters a proposal can change](#parameters-a-proposal-can-change)).
 - All rent goes into the buyback. Miners also keep the block reward.

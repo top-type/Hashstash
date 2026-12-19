@@ -565,8 +565,8 @@ function governanceExample() {
   const buyback = budget / price;
   const scheduled = 4;
   const scenarios = [
-    ['Pass only', 1, 0, 'Pass wins. You buy one stash and the creator receives the reward.'],
-    ['Fail only', 0, 1, 'Fail wins. You buy one stash and the creator receives nothing.'],
+    ['Pass only', 1, 0, 'Pass wins. You buy one stash and the author receives the reward.'],
+    ['Fail only', 0, 1, 'Fail wins. You buy one stash and the author receives nothing.'],
     ['Either outcome', 1, 1, 'Fail wins. Both markets fill, so buyers support this price without the reward. You buy one stash in Fail.'],
     ['Neither', 0, 0, 'Neither market settles. No one buys stash and the reward goes unpaid.'],
   ];
@@ -592,14 +592,14 @@ function governanceExample() {
       : h('p', { class: 'muted' }, `No stash is issued or burned. The buyback’s unused ${budget} EH are burned.`));
   }
   show(0);
-  return h('section', { class: 'card grid two governance-example' },
+  return h('section', { class: 'card grid two governance-example', id: 'example' },
     h('div', { class: 'stack tight' },
       label('Example proposal · Simulation'),
-      h('h2', null, 'Reward the creator of a side system'),
-      h('p', null, 'Their service sends fees to the buyback. You think rewarding them could attract more services that do the same. Would that bring in enough future fees to justify issuing more stash today?'),
-      h('p', null, 'The proposer sets a price of ', h('strong', { class: 'hash' }, price + ' exahashes (EH) per stash'), '. The chain offers 4 stash either way. Pass adds 1 extra stash to pay the creator 2 EH.'),
+      h('h2', null, 'Reward the author of a popular guide'),
+      h('p', null, 'A guide brought new people to Hashstash. Rewarding its author might encourage others to spread the word. Would demand from new holders outweigh the extra stash issued for the reward?'),
+      h('p', null, 'The proposer sets a price of ', h('strong', { class: 'hash' }, price + ' exahashes (EH) per stash'), '. The chain offers 4 stash either way. Pass adds 1 extra stash to pay the author 2 EH.'),
       h('p', null, 'The buyback has ', h('strong', { class: 'hash' }, budget + ' EH'), ', enough to bid for ', h('strong', { class: 'stash' }, buyback + ' stash'), ' in each market. One other buyer bids for 1 stash in Pass.'),
-      h('p', { class: 'muted small' }, 'Today’s buyback is the same either way. Your bid can reflect what you expect future buybacks to look like.')),
+      h('p', { class: 'muted small' }, 'The buyback stays the same in every scenario. Try changing when you’d be willing to buy.')),
     h('div', { class: 'stack' },
       h('div', { class: 'stack tight' },
         h('h3', { id: 'example-bid' }, 'When would you buy at 2 EH?'),
@@ -619,40 +619,52 @@ function homeView(root) {
       h('div', { class: 'row' }, h('h2', { class: tone }, title), icon('send')),
       h('p', { class: 'muted' }, text)));
   root.append(h('div', { class: 'stack landing' },
-    h('div', { class: 'landing-top' },
-      h('section', { class: 'hero' },
-        h('div', { class: 'inner' },
-          h('h1', null, 'Permissionless', h('br'), h('span', { class: 'governance-title' }, 'governance.')),
-          h('p', null, 'Hashstash is a proof-of-work blockchain where anyone can propose a payment or a rule change. The network decides by testing what one ', h('strong', { class: 'stash' }, 'stash'), ' is worth in ', h('strong', { class: 'hash' }, 'hashes'), ' with and without the change.'),
-          h('div', { class: 'row' },
-            h('a', { class: 'button hash', href: '#/governance' }, 'Explore governance', icon('right')),
-            h('a', { class: 'button', href: '#/wallet' }, icon('wallet'), me() ? 'My wallet' : 'Open wallet')))),
-      stats),
+    h('section', { class: 'hero' },
+      h('div', { class: 'inner' },
+        h('h1', null, 'Permissionless', h('br'), h('span', { class: 'governance-title' }, 'governance.')),
+        h('p', null, 'Hashstash is a proof-of-work blockchain where anyone can propose a payment or a rule change. People decide together by trading two tokens, ', h('strong', { class: 'hash' }, 'hashes'), ' and ', h('strong', { class: 'stash' }, 'stash'), '.'),
+        h('div', { class: 'row' },
+          h('a', { class: 'button hash', href: '#/how-it-works' }, 'How it works', icon('right')),
+          h('a', { class: 'button', href: '#/governance' }, icon('governance'), 'View proposals')))),
+    h('section', { class: 'stack tight why-tokens', id: 'how-it-works' },
+      h('h2', null, 'Why two tokens?'),
+      h('p', null, 'Would a proposal make ', h('strong', { class: 'stash' }, 'stash'), ' more valuable? The second token gives people something to offer for it. The chain can then test whether buyers would pay more ', h('strong', { class: 'hash' }, 'hashes'), ' for one stash with the proposal than without it.'),
+      h('div', { class: 'grid why-grid' },
+        h('div', null, h('h3', null, 'What are hashes?'),
+          h('p', null, 'Hashes are tokens measured in mining work. Miners earn them for securing the chain. You can send them to anyone, back a proposal or buy stash.')),
+        h('div', null, h('h3', null, 'Why hold stash?'),
+          h('p', null, 'People can buy stash to hold as savings. If more buyers compete for the same amount of stash, its price in hashes can rise. It can also fall.')),
+        h('div', null, h('h3', null, 'Why not a stablecoin?'),
+          h('p', null, 'Some stablecoin issuers can block transfers. If a decision depended on those trades, the issuer could censor governance. Both Hashstash tokens trade directly on the chain without an outside issuer.')))),
+    h('section', { class: 'stack market-intro', id: 'markets' },
+      h('h2', null, 'One proposal, two markets'),
+      h('p', null, 'Anyone can back a proposal with hashes. The proposal that keeps the most backing goes to market. Its author sets one price in hashes per stash.'),
+      h('p', null, 'Two markets open at that price, one for each possible outcome. Both start with the same amount of new stash for sale.'),
+      h('div', { class: 'grid outcomes' },
+        h('div', { class: 'card stack tight' },
+          h('h3', { class: 'mint' }, 'Pass'), h('p', null, 'Buy or sell stash if the proposal goes ahead.'),
+          h('p', { class: 'muted' }, 'The chain sells extra stash to pay for the proposal.')),
+        h('div', { class: 'card stack tight' },
+          h('h3', { class: 'nonmint' }, 'Fail'), h('p', null, 'Buy or sell stash if the proposal is rejected.'),
+          h('p', { class: 'muted' }, 'The chain issues no extra stash and the proposal changes nothing.'))),
+      h('p', null, 'You can bid hashes to buy stash or offer your own stash for sale in either market or both. Each order commits real tokens, so extra accounts give you no extra buying power.'),
+      h('p', null, h('strong', null, 'The proposal passes only if Pass sells out and Fail does not.'), ' Buyers are willing to take all the stash at that price, even the extra amount, only if the change goes ahead.'),
+      h('p', { class: 'muted' }, 'Fail wins whenever it sells out, even if both do. Once the result holds long enough, only the winning market trades. If neither sells out, no trades happen.')),
     h('section', { class: 'card flat buyback-intro', id: 'buyback' },
       h('div', { class: 'stack tight' },
-        h('h2', null, 'Why buy stash?'),
-        h('p', null, 'Hashstash itself is a buyer. When a proposal reaches the markets, the chain bids for stash with the hashes it has collected. It makes the same bid in Pass and Fail. That’s the ', h('strong', { class: 'hash' }, 'buyback'), '.'),
-        h('p', null, 'In a later proposal, you offer one stash for sale. Three others are for sale too. Traders want just one, but the buyback bids for the other three. If that market wins, you receive hashes at the proposal’s price. The chain burns the three stash it bought.'),
-        h('p', null, 'A larger buyback can help a market sell out at a higher price. If you expect future buybacks to grow faster than the supply of stash, you might buy today hoping to sell for more hashes later.'),
+        h('h2', null, 'The chain also buys stash'),
+        h('p', null, 'Hashstash uses the hashes it collects to place the same bid for stash in both markets. This is the ', h('strong', { class: 'hash' }, 'buyback'), '.'),
+        h('p', null, 'If you offer stash in the winning market, you receive hashes at the proposal’s price. The chain burns the stash it buys, permanently removing it from circulation.'),
+        h('p', null, 'A proposal could increase future buybacks per stash. It could also attract more people who want to use stash as a store of value. ', h('strong', null, 'The price can rise even if the buyback stays the same.')),
         h('p', { class: 'muted small' }, 'Holding stash pays no dividend. Neither a sale nor a higher price is guaranteed.')),
       h('figure', null, picture('buyback', true),
         h('figcaption', null, h('h3', null, 'Where do the hashes come from?'),
           h('p', { class: 'muted' }, 'The buyback collects the selected proposal’s backing, a share of transaction fees, account rent and direct payments. Side systems can contribute fees, and projects can send profits or investment returns.')))),
-    h('section', { class: 'stack tight why-tokens', id: 'how-it-works' },
-      h('h2', null, 'Why two tokens?'),
-      h('p', null, 'The goal is to make each ', h('strong', { class: 'stash' }, 'stash'), ' worth more ', h('strong', { class: 'hash' }, 'hashes'), '. Would a proposal increase the expected future buyback per stash, even after issuing extra stash to pay for it?'),
-      h('div', { class: 'grid why-grid' },
-        h('div', null, h('h3', null, 'A price people can trade'),
-          h('p', null, 'To see what stash is worth, look at what people will give up for it. That takes a second token. On Hashstash, buyers commit hashes and sellers commit stash.')),
-        h('div', null, h('h3', null, 'Why not a stablecoin?'),
-          h('p', null, 'Some stablecoin issuers can block transfers. If bids required their stablecoin, blocking a single buyer could be enough to defeat a proposal. That would let the issuer censor governance.')),
-        h('div', null, h('h3', null, 'Why hashes?'),
-          h('p', null, 'Miners produce hashes on the same chain as stash. Every node can settle both sides of a trade without an outside issuer’s permission. Anyone can bid, and extra addresses give you no extra buying power.')),
-        h('div', null, h('h3', null, 'One price, two outcomes'),
-          h('p', null, 'Two markets test the proposer’s price in hashes per stash, one with the change (Pass) and one without (Fail). If only Pass sells out, buyers support that price only with the change. That’s the signal to approve.')))),
     governanceExample(),
     h('section', { class: 'stack' },
-      h('div', { class: 'row section-heading' }, h('h2', null, 'How to take part'), h('a', { class: 'inline-link', href: '#/explorer' }, 'Explore the chain', icon('right'))),
+      h('div', { class: 'row section-heading' }, h('h2', null, 'Live network'), h('a', { class: 'inline-link', href: '#/explorer' }, 'Explore the chain', icon('right'))),
+      stats,
+      h('div', { class: 'row section-heading' }, h('h2', null, 'How to take part'), h('a', { class: 'inline-link', href: '#/wallet' }, me() ? 'My wallet' : 'Open wallet', icon('right'))),
       h('div', { class: 'grid participate' },
         artCard('pool', 'Make a proposal', '', 'Propose a payment or a rule change. Anyone can back it with hashes. The proposal that stays ahead goes to market.', 'governance'),
         artCard('stash', 'Trade stash', 'grad-stash', 'Bid hashes for stash or offer your own stash in either market or both. Only the winning market trades. The buyback bids alongside you.', 'governance'),
@@ -1555,10 +1567,10 @@ function competitionStatus(g, leader, previous) {
       ),
       h('ol', { class: 'gov-phases' },
         step('Propose a change', `Anyone can propose a payout or a rule change. Set a price in hashes per stash. Keep the most backing for ${governanceTime(g.leadSeconds)} to open trading.`),
-        step('Trade on each outcome', 'Buy or sell stash for hashes at that price in Pass, Fail or both. Only Pass offers extra stash to pay for the proposal.'),
+        step('Trade on each outcome', 'Two markets open at that price. One trades if the proposal goes ahead (Pass), the other if it is rejected (Fail). You can place orders in Pass, Fail or both.'),
         step('Settle orders', `If Fail fills, it wins. Pass wins only if it fills alone. The outcome locks in after ${governanceTime(g.windowSeconds)} in the lead.`),
       ),
-      h('a', { class: 'inline-link', href: '#/how-it-works' }, 'Try an example', icon('right')),
+      h('a', { class: 'inline-link', href: '#/example' }, 'Try an example', icon('right')),
     );
   }
   const prior = previous?.key === leader.key && previous?.ledFor != null ? g.leadSeconds - previous.ledFor : null;
@@ -1687,15 +1699,15 @@ function governanceView(root) {
   const window_ = h('span');
   const guide = (title, ...text) => h('div', null, h('h3', null, title), h('p', null, ...text));
   const how = h('details', { class: 'card how' }, h('summary', null, 'How a proposal is decided'),
-    h('p', null, 'The goal is to raise the relative price of stash in hashes. If buyers cover even the extra stash for sale in Pass but leave stash unsold in Fail, that suggests the change makes stash more valuable to them. ',
-      h('a', { href: '#/how-it-works' }, 'Try a simulated bid.')),
+    h('p', null, 'The goal is to make each stash worth more hashes. Two markets test what buyers will pay with and without a proposal. One trades if the proposal goes ahead (Pass), the other if it is rejected (Fail). ',
+      h('a', { href: '#/example' }, 'Try a simulated bid.')),
     h('div', { class: 'steps' },
       guide('Choose a proposal', 'Anyone can propose a payment or a rule change, or back a proposal with hashes (EH). The proposal with the most backing for ', lead, ' goes to market. Other backers get their EH back.'),
-      guide('Trade at one price', 'The proposer sets a price in hashes per stash. Would you buy or sell at that price if the proposal passed? If it failed? You can trade in both markets. Each offers scheduled stash and any stash holders offer there. Pass adds extra stash to pay for the proposal.'),
+      guide('Trade at one price', 'The proposer sets a price in hashes per stash. Would you buy or sell at that price if the proposal passed? If it failed? You can trade in both markets. Each market starts with the same amount of new stash for sale. Holders can also sell their own stash. Pass adds extra stash to pay for the proposal.'),
       guide('Compare markets', 'Bids must cover everything for sale, even when there are no holder offers. Fail wins if it fills, including ties. Pass wins only if it fills and Fail does not.'),
       guide('Wait for a decision', 'The same outcome must lead for ', window_, ' of chain time. A change in the lead restarts the wait. If neither market fills, no trades or minting occur. All scheduled stash carries over to the next round.'),
       guide('Settle orders', 'Only the winning market trades and mints stash. Scheduled sale proceeds are burned. Holder offers sell in full. If bids exceed supply, buyers share the stash in proportion to their bids.'),
-      guide('How the buyback works', BUYBACK, ' ', h('a', { href: '#/buyback' }, 'Why buy stash?')),
+      guide('How the buyback works', BUYBACK, ' ', h('a', { href: '#/buyback' }, 'What drives demand for stash?')),
     ),
   );
   root.append(h('div', { class: 'stack gov-page' }, banner('governance', 'Governance'), top, orders, schedule, competition, propose, how, h('h2', null, 'Past decisions'), decided));
@@ -2054,7 +2066,7 @@ function mineView(root) {
 // Pages and the clock
 
 const ROUTES = [
-  [/^(?:side-systems|how-it-works|buyback)?$/, homeView, ''],
+  [/^(?:side-systems|how-it-works|buyback|example)?$/, homeView, ''],
   [/^wallet(?:\/(receive|send|activity))?$/, walletView, 'wallet'],
   [/^tx\/([0-9a-f]{64})$/, transactionView, 'explorer'],
   [/^governance$/, governanceView, 'governance'],
@@ -2089,7 +2101,7 @@ function route() {
     else link.removeAttribute('aria-current');
   }
   if (!root.textContent.trim() && !root.querySelector('.skeleton')) root.prepend(skeleton('Loading details', 3));
-  if (path === 'side-systems' || path === 'how-it-works' || path === 'buyback') document.getElementById(path).scrollIntoView();
+  if (path === 'side-systems' || path === 'how-it-works' || path === 'buyback' || path === 'example') document.getElementById(path).scrollIntoView();
   else window.scrollTo(0, 0);
   refreshView();
 }

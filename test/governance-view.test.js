@@ -9,6 +9,7 @@ import { orderLock } from '../web/lib/review.js';
 // lock calculations, substituting only elements and helpers that need a browser.
 const source = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
 const marketCode = [
+  /^function homeView\([\s\S]*?^}/m.exec(source)[0],
   /^function governanceExample\([\s\S]*?^}/m.exec(source)[0],
   /^const marketName = .*$/m.exec(source)[0],
   source.slice(source.indexOf('const RENT_SALE ='), source.indexOf('function rentInFull(')),
@@ -43,15 +44,26 @@ function view(detail) {
     h, fill(el, ...children) { el.children = children; },
     hashes: exa, stash: exa, amount: exa, addressLink: String, proposalLink: String, perStash: (p) => p.price,
     facts: (pairs) => pairs, ago: String, sentence: String, help() {}, priceText: (p) => p.price, glyph() {},
-    blockLink: String, full: String, me: () => null, needWallet() {}, label: String, icon() {},
+    blockLink: String, full: String, me: () => null, needWallet() {}, label: String, icon() {}, picture() {}, skeleton() {},
     actionForm: ({ fields, label }) => [fields, label], field: (_, input) => input, amountInput: () => h('input'),
   };
-  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { governanceExample, orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView, proposalEstimate };')(...Object.values(env));
+  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { homeView, governanceExample, orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView, proposalEstimate };')(...Object.values(env));
   return { ...controls, status };
 }
 
 const flatten = (node) => Array.isArray(node) ? node.flatMap(flatten) : node?.children ? [node, ...flatten(node.children)] : [node];
 const text = (node) => flatten(node).filter((x) => typeof x === 'string').join(' ').replace(/\s+/g, ' ');
+
+test('the introduction explains saving and conditional trades before the buyback and example', () => {
+  const root = { children: [], append(child) { this.children.push(child); } };
+  view().homeView(root);
+  const intro = text(root);
+  const markets = intro.indexOf('One proposal, two markets');
+  assert.ok(markets > 0);
+  assert.match(intro.slice(0, markets), /two tokens.*hashes.*stash.*hold as savings/);
+  assert.doesNotMatch(intro.slice(0, markets), /\b(Pass|Fail|buyback)\b/);
+  assert.match(intro.slice(markets), /Pass Buy or sell stash if the proposal goes ahead.*Fail Buy or sell stash if the proposal is rejected.*buyback.*price can rise even if the buyback stays the same.*Example proposal/);
+});
 
 test('the example bids the same buyback in both markets and burns its allocation only once', () => {
   const example = view().governanceExample();

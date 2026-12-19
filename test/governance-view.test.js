@@ -63,6 +63,9 @@ test('the introduction explains saving and conditional trades before the buyback
   assert.match(intro.slice(0, markets), /two tokens.*hashes.*stash.*twice the work.*twice as many new hashes/);
   assert.match(intro.slice(0, markets), /creates no stash.*Why save in stash instead\?.*Governance.*proposals.*each stash worth more hashes.*sell the stash you hold today.*price can also fall/);
   assert.doesNotMatch(intro.slice(0, markets), /\b(Pass|Fail|buyback)\b/);
+  const example = intro.slice(markets, intro.indexOf('How does the chain decide?'));
+  assert.match(example, /same asking price.*2 exahashes \(EH\) per stash/);
+  assert.match(example, /Pass .*up to 3 EH.*At 2 EH, you bid.*Fail .*up to 1 EH.*At 2 EH, you sit out/);
   assert.match(intro.slice(markets), /Pass Buy or sell stash if the proposal goes ahead.*Fail Buy or sell stash if the proposal is rejected.*buyback.*price can rise even if the buyback stays the same.*Example proposal/);
 });
 

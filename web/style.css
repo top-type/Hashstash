@@ -327,7 +327,6 @@ main { padding: 30px 0 72px; min-height: 76vh; }
 .outcomes .card:first-child { --outcome: var(--mint); }
 .outcomes .card:last-child { --outcome: var(--nonmint); }
 .outcomes h3 { font-size: 22px; }
-.outcomes .muted { font-size: 14px; }
 .governance-example { gap: clamp(24px, 4vw, 64px); padding: clamp(18px, 3vw, 36px); }
 .governance-example > .stack { align-content: start; }
 .governance-example h2 { font-size: clamp(22px, 2.4vw, 30px); }

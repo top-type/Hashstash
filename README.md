@@ -8,9 +8,15 @@ Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyo
 
 Miners earn hashes for securing the chain. If they can do twice the work with the same electricity, they can expect to earn twice as many new hashes. That extra work creates no stash. The chain [schedules new stash](#scheduled-issuance) by time, and a successful proposal can issue extra stash to pay for itself. A proposal can still benefit existing holders if it attracts enough buyers for demand to outgrow supply. Hashes can be sent at any time, while selling stash requires a proposal market to settle.
 
-**How does a price decide a proposal?** People back proposals with hashes. The one that keeps the most backing goes to market. Its author sets one price in hashes per stash. Two markets open at that price. In **Pass**, orders trade if the proposal goes ahead. In **Fail**, orders trade if it is rejected. Anyone can place orders in either market or both.
+**How does a proposal go to market?** People back proposals with hashes. The one that keeps the most backing gets two markets. In **Pass**, orders trade if the proposal goes ahead. In **Fail**, orders trade if it is rejected. The proposer sets the same asking price in both.
 
-Both markets start with the same amount of new stash for sale. Holders can offer their own stash in either or both. Pass adds extra stash to pay for the proposal. If buyers cover everything in Pass but leave some stash unsold in Fail, their orders suggest they support the price only with the change. The proposal passes if that lead holds for the full decision period. If both markets sell out, Fail wins.
+**What can one price tell us?** Suppose you would pay up to 3 exahashes (EH) for one stash with the change and only 1 EH without it. At **2 EH per stash**, you bid only in Pass. If Pass were cheaper, you might simply be choosing the better deal. With the same price in both markets, your bid suggests the proposal is what makes 2 EH worth paying. The chain never needs to know your two estimates.
+
+**How does the chain decide?** Anyone can bid hashes or offer stash in either market or both. Each market starts with the same scheduled amount of new stash. Pass adds extra stash to pay for the proposal. The chain checks whether bids cover everything for sale in each market at the common price.
+
+If only Pass sells out, the orders suggest stash is worth more with the proposal, even after paying for it. The proposal passes if that lead holds for the full decision period. Holder offers can differ between markets, so this test cannot establish the exact value of stash under either outcome or guarantee a future price.
+
+If both sell out, the asking price may be low enough for either outcome. If neither sells out, it may be too high for both. Fail wins whenever it sells out, including ties. If neither market fills for the full decision period, no trades happen.
 
 **Where does the buyback fit in?** In addition to individual buyers, the chain bids for stash with hashes it collects. This [buyback](#the-buyback) places the same bid in both markets and burns the stash it buys. A proposal might increase future buybacks per stash, attract more people who want to hold stash, or both. The price can rise even if the buyback stays the same.
 

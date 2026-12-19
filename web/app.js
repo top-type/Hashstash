@@ -633,7 +633,7 @@ function homeView(root) {
         h('div', null, h('h3', null, 'What are hashes?'),
           h('p', null, 'Miners earn hashes for securing the chain. You can keep them, send them or buy stash. If miners do twice the work with the same electricity, they can expect twice as many new hashes. That extra work creates no stash.')),
         h('div', null, h('h3', null, 'Why save in stash instead?'),
-          h('p', null, 'Governance is designed to select proposals that make each stash worth more hashes. If it works, you could sell the stash you hold today for more hashes later. Traders can be wrong, so the price can also fall.')),
+          h('p', null, 'Governance is designed to select proposals that make each stash worth more hashes. If it works, you could sell the stash you hold today for more hashes later.')),
         h('div', null, h('h3', null, 'Why not a stablecoin?'),
           h('p', null, 'Some stablecoin issuers can block transfers. If a decision depended on those trades, the issuer could censor governance. Both Hashstash tokens trade directly on the chain without an outside issuer.')))),
     h('section', { class: 'stack market-intro', id: 'markets' },

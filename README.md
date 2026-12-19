@@ -4,7 +4,7 @@ Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyo
 
 **Why two tokens?** Would people pay more hashes for one stash if a proposal went ahead? Having a second token to spend lets people answer with real offers to trade. Anyone can verify those offers.
 
-**Why save in stash if you can keep your hashes?** Governance is designed to select proposals that make **each stash worth more hashes**. If those decisions work out, you could sell the stash you hold today for more hashes later. The people trading on a proposal can be wrong, so the price can also fall.
+**Why save in stash if you can keep your hashes?** Governance is designed to select proposals that make **each stash worth more hashes**. If those decisions work out, you could sell the stash you hold today for more hashes later.
 
 Miners earn hashes for securing the chain. If they can do twice the work with the same electricity, they can expect to earn twice as many new hashes. That extra work creates no stash. The chain [schedules new stash](#scheduled-issuance) by time, and a successful proposal can issue extra stash to pay for itself. A proposal can still benefit existing holders if it attracts enough buyers for demand to outgrow supply. Hashes can be sent at any time, while selling stash requires a proposal market to settle.
 

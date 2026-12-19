@@ -26,7 +26,7 @@ export function reviewCost(request, account, status, size) {
   const { pending } = account;
   if (!pending) throw new Error('Update the node to see the balance after pending transactions');
   if (status.chainId !== chain || account.address !== from) throw new Error('Network or address changed. Start a new request');
-  if (!pending.exists) throw new Error('This account cannot cover the next rent charge. Add hashes before sending');
+  if (!pending.exists) throw new Error('No funds will be available in the next block. Add hashes before sending');
   if (account.born !== tx.born || pending.born !== tx.born || account.nextNonce !== tx.nonce) throw new Error('The account or its transaction number changed. Start a new request');
   if (size > status.nextBlock.maxTxBytes) throw new Error('This transaction is too large for a block. Try a shorter memo');
   if (tx.fee < BigInt(status.minimums.feePerByte) * BigInt(size)) throw new Error('The minimum fee increased. Start a new request');
@@ -39,7 +39,7 @@ export function reviewCost(request, account, status, size) {
   const total = payment + backing + lock.hashes + tx.fee;
   const available = BigInt(pending.hashes);
   const availableStash = BigInt(pending.stash);
-  if (available < total) throw new Error(`You need ${exa(total)} EH including the fee. You have ${exa(available)} EH after rent and pending transactions`);
+  if (available < total) throw new Error(`You need ${exa(total)} EH including the fee. You have ${exa(available)} EH available`);
   if (availableStash < lock.stash) throw new Error(`You need ${exa(lock.stash)} more stash to lock. You have ${exa(availableStash)} stash available`);
   const self = tx.type === 'transfer' && tx.to === from;
   return { lock, backing, total, self, remaining: available - total + (self ? payment : 0n), remainingStash: availableStash - lock.stash };

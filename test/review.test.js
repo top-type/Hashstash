@@ -43,7 +43,7 @@ test('the broadcast preflight rejects stale, unsupported and oversized requests'
   const tx = request({ type: 'transfer', amount: 5n, to: 'other' });
   const check = (a, s = {}, size = 250) => reviewCost(tx, { ...account, ...a }, { ...status, ...s }, size);
   assert.throws(() => check({ pending: undefined }), /Update the node/);
-  assert.throws(() => check({ pending: { exists: false } }), /rent/);
+  assert.throws(() => check({ pending: { exists: false } }), /Add hashes before sending/);
   assert.throws(() => check({ nextNonce: 4 }), /transaction number/);
   assert.throws(() => check({ pending: { ...account.pending, born: 10 } }), /transaction number/);
   assert.throws(() => check({}, { chainId: 'other' }), /Network/);

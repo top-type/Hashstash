@@ -299,7 +299,7 @@ main { padding: 30px 0 72px; min-height: 76vh; }
 .landing .section-heading, .story .row { justify-content: space-between; }
 .landing .section-heading h2, .why-tokens h2 { font-size: 28px; }
 .why-tokens > p { font-size: 18px; letter-spacing: -0.02em; }
-.why-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin-top: 10px; }
+.why-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; margin-top: 10px; }
 .why-grid > div { border-top: 1px solid var(--line-strong); padding-top: 16px; }
 .why-grid p { color: var(--muted); margin-top: 8px; }
 .governance-example { gap: clamp(24px, 4vw, 64px); padding: clamp(18px, 3vw, 36px); }
@@ -1228,17 +1228,6 @@ dialog.sheet::backdrop {
   background: color-mix(in srgb, var(--stash) 10%, transparent);
 }
 
-.wallet-ledger {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr;
-  gap: 12px;
-  padding: 15px 20px;
-  border-radius: 14px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-}
-
-.wallet-ledger .label { margin-bottom: 6px; }
 .wallet-detail:empty { display: none; }
 .wallet-detail > p { line-height: 1.7; }
 .wallet-detail > .muted .coin.long { display: inline; }
@@ -1309,8 +1298,6 @@ dialog.sheet::backdrop {
     padding: 12px 2px;
   }
 
-  .wallet-ledger { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 14px; }
-  .wallet-ledger > :first-child { grid-column: 1 / -1; }
   .wallet-ledger .coin, .activity-item .coin, .card .coin.long {
     max-width: 100%;
     flex-wrap: wrap;
@@ -1344,7 +1331,6 @@ dialog.sheet::backdrop {
 
   .activity-amount .coin.long svg, .wallet-ledger .coin.long svg { margin-right: 5px; }
   .activity-amount .coin.long .unit, .wallet-ledger .coin.long .unit { margin-left: 4px; }
-  .wallet-ledger:has(.coin.long) { grid-template-columns: 1fr; }
 }
 
 footer {
@@ -1409,8 +1395,7 @@ footer a:hover {
   .landing .stat:nth-child(2) { border: none; }
   .landing .skeleton { grid-template-columns: 1fr 1fr; }
   .balance-pair.grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .wallet-ledger:has(.coin.long) { grid-template-columns: auto auto; }
-  .wallet-ledger:has(.coin.long) > :first-child { grid-column: 1 / -1; }
+  .why-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 820px) {
@@ -1430,12 +1415,12 @@ footer a:hover {
   .story h2 { font-size: 18px; }
   .story .body p { font-size: 13px; }
   .landing .section-heading h2, .why-tokens h2 { font-size: 23px; }
-  .why-grid { grid-template-columns: 1fr; gap: 16px; }
   .landing .section-heading a { font-size: 13px; }
   .landing .grid.two { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 640px) {
+  .why-grid { grid-template-columns: 1fr; gap: 16px; }
   .hero {
     min-height: 0;
     align-items: start;

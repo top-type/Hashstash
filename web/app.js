@@ -469,7 +469,7 @@ function confirmReview(request, cost, minimums) {
         terms && message('warn', 'Orders cannot be cancelled. Funds stay locked until the proposal is decided.'),
         (tx.type === 'propose' || tx.type === 'back') && message('warn', 'Backing goes to the buyback if this proposal is selected. Otherwise it returns to you.'),
         tx.type === 'buyback' && message('warn', 'Payments into the buyback cannot be withdrawn.'),
-        h('p', { class: 'muted small' }, 'Estimate after the next rent charge and pending transactions. Check the details again on the offline device.'),
+        h('p', { class: 'muted small' }, 'Balances are estimates for the next block. Check the details again on the offline device.'),
         h('details', null, h('summary', null, 'Transaction details'), facts(details.slice(2))),
       ),
       h('div', { class: 'row' }, next, h('button', { type: 'button', onclick: () => dialog.close() }, 'Back')),
@@ -620,12 +620,14 @@ function homeView(root) {
       h('h2', null, 'Why two tokens?'),
       h('p', null, 'The goal is to make each ', h('strong', { class: 'stash' }, 'stash'), ' worth more ', h('strong', { class: 'hash' }, 'hashes'), '. How can a blockchain tell which proposals might do that?'),
       h('div', { class: 'grid why-grid' },
-        h('div', null, h('h3', null, 'A price the chain can check'),
-          h('p', null, 'To price stash, people need something they can actually trade for it. Hashes are that second token. Both tokens live on the chain, so it can settle trades without an outside issuer’s permission.')),
-        h('div', null, h('h3', null, 'One price tests both outcomes'),
-          h('p', null, 'The proposer sets one price in hashes per stash. Anyone can buy or sell at that price in Pass, Fail or both. If only Pass sells out, demand supports a price with the change that it can’t sustain without it. That’s the signal to approve.')),
-        h('div', null, h('h3', null, 'No one has to count voters'),
-          h('p', null, 'Traders commit tokens to their orders. Opening a thousand accounts gives you no extra buying power. Every node can check the orders and carry out the decision. No one has to approve voters or control a treasury.')))),
+        h('div', null, h('h3', null, 'A price people can trade'),
+          h('p', null, 'To see what stash is worth, look at what people will give up for it. That takes a second token. On Hashstash, buyers commit hashes and sellers commit stash.')),
+        h('div', null, h('h3', null, 'Why not a stablecoin?'),
+          h('p', null, 'Some stablecoin issuers can block transfers. If bids required their stablecoin, blocking a single buyer could be enough to defeat a proposal. That would let the issuer censor governance.')),
+        h('div', null, h('h3', null, 'Why hashes?'),
+          h('p', null, 'Miners produce hashes on the same chain as stash. Every node can settle both sides of a trade without an outside issuer’s permission. Anyone can bid, and extra addresses give you no extra buying power.')),
+        h('div', null, h('h3', null, 'One price, two outcomes'),
+          h('p', null, 'Two markets test the proposer’s price in hashes per stash, one with the change (Pass) and one without (Fail). If only Pass sells out, buyers support that price only with the change. That’s the signal to approve.')))),
     governanceExample(),
     h('section', { class: 'stack' },
       h('div', { class: 'row section-heading' }, h('h2', null, 'How to take part'), h('a', { class: 'inline-link', href: '#/explorer' }, 'Explore the chain', icon('right'))),
@@ -1056,12 +1058,6 @@ function rentInFull(a) {
   return ['owes ', hashes(a.rentOwed), ' · incoming hashes pay this first. ', RENT_SALE];
 }
 
-/** The same in a line, for the wallet. */
-function rentInShort(a) {
-  if (!a.exists || !(BigInt(a.rentOwed) > 0n)) return null;
-  return ['Owes ', hashes(a.rentOwed), ' in rent. ', RENT_SALE];
-}
-
 /** Where an account's hashes and stash are tied up: behind proposals, and in the two markets. */
 function tiedUp(a) {
   return [
@@ -1099,23 +1095,16 @@ function walletBody(a) {
   const tied = tiedUp(a).filter(Boolean);
   const encumbered = [...a.locked, ...a.backing].reduce((n, item) => n + BigInt(item.hashes), 0n);
   const held = a.locked.reduce((n, item) => n + BigInt(item.stash), 0n);
-  const rent = rentInShort(a);
-  const blocks = a.rentCoversBlocks;
-  const low = blocks != null && BigInt(blocks) < 10n;
-  const coverage = !a.exists ? 'No account yet' : blocks === null ? 'No current rent' : plural(blocks, 'block');
   const pending = a.pending;
   const available = pending && a.exists ? pending : a;
   return [
     balanceCards(available, true, 'Available '),
-    h('div', { class: 'wallet-ledger' },
-      h('div', null, label('Locked & backing'), h('div', { class: 'row' }, hashes(encumbered), stash(held))),
-      h('div', null, label('Rent covered'), h('strong', { class: low ? 'hash' : '' }, coverage)),
-      h('div', null, label('Rent per block'), hashes(a.rentPerBlock))),
-    !a.exists ? message('ok', pending?.exists ? 'An incoming transaction is waiting for a block.' : 'Ready to receive. This address will appear on the ledger when it receives funds.') :
-      rent ? message('warn', rent) : low && message('warn', 'Low rent coverage. ', BigInt(a.stash) || held ? 'Add hashes to avoid falling behind on rent.' : 'Add hashes to keep the account open.'),
+    !a.exists && message('ok', pending?.exists ? 'An incoming transaction is waiting for a block.' : 'Ready to receive. This address will appear on the ledger when it receives funds.'),
     pending && a.exists && (BigInt(pending.hashes) !== BigInt(a.hashes) || BigInt(pending.stash) !== BigInt(a.stash)) &&
-      h('p', { class: 'muted small' }, 'Confirmed balance of ', hashes(a.hashes), ' and ', stash(a.stash), '. Available amounts reflect the next rent charge and queued transactions.'),
-    tied.length > 0 && h('div', { class: 'card' }, facts(tied)),
+      h('p', { class: 'muted small' }, 'Confirmed balance of ', hashes(a.hashes), ' and ', stash(a.stash), '. Available amounts are estimates for the next block.'),
+    tied.length > 0 && h('div', { class: 'card stack tight wallet-ledger' },
+      h('div', { class: 'row spread' }, label('Locked & backing'), h('div', { class: 'row' }, hashes(encumbered), stash(held))),
+      facts(tied)),
   ];
 }
 
@@ -1950,7 +1939,7 @@ function walletView(root, panel) {
       if (!alive()) return;
       if (transfer) fill(balances, h('div', { class: 'row spread send-balance' },
         h('span', { class: 'mono' }, 'From ', short(address)),
-        h('span', null, 'Available after rent and queued transactions · ', hashes(a.pending?.hashes ?? a.hashes))));
+        h('span', null, 'Available balance · ', hashes(a.pending?.hashes ?? a.hashes))));
       else if (!panel) paintBalances(balances, detail, a);
       transfer?.update();
       if (activity) fill(recent, activityList(data));

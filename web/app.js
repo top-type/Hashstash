@@ -557,52 +557,64 @@ const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash
 // ---------------------------------------------------------------------------
 // Home
 
-// In this example both markets start one stash short. A conditional bid for
-// one stash changes which market fills. No wallet or live order is involved.
+// The same 6 EH backs both bids. One other buyer bids in Pass only, so
+// both markets start one stash short. All offers here are newly issued.
 function governanceExample() {
+  const price = 2;
+  const budget = 6;
+  const buyback = budget / price;
+  const scheduled = 4;
   const scenarios = [
-    ['Pass only', 1, 0, 'Pass wins. With the reward, all 5 stash find buyers at 2 EH each. Without it, only 3 of 4 do. Your bid buys one stash and the contributor gets paid.'],
-    ['Fail only', 0, 1, 'Fail wins. Buyers cover the sale without the reward. You buy one stash for 2 EH and the contributor gets nothing.'],
-    ['Either outcome', 1, 1, 'Fail wins. Both markets fill, so the same price works without the reward. You buy one stash for 2 EH in Fail. Your Pass order expires.'],
-    ['Neither', 0, 0, 'Neither market settles. At this price, buyers leave stash unsold in both markets. No trades or payout take place.'],
+    ['Pass only', 1, 0, 'Pass wins. You buy one stash and the creator receives the reward.'],
+    ['Fail only', 0, 1, 'Fail wins. You buy one stash and the creator receives nothing.'],
+    ['Either outcome', 1, 1, 'Fail wins. Both markets fill, so buyers support this price without the reward. You buy one stash in Fail.'],
+    ['Neither', 0, 0, 'Neither market settles. No one buys stash and the reward goes unpaid.'],
   ];
   const books = h('div', { class: 'stack' });
-  const result = h('p', { role: 'status' });
+  const result = h('div', { class: 'stack tight example-result', role: 'status', 'aria-atomic': 'true' });
   const buttons = scenarios.map(([name], i) => h('button', { type: 'button', class: 'small', onclick: () => show(i) }, name));
-  const last = [0, 0];
   function show(i) {
     const [, pass, fail, outcome] = scenarios[i];
     buttons.forEach((button, index) => button.setAttribute('aria-pressed', String(index === i)));
-    const market = (side, bids, supply, index) => {
-      const percent = 100 * bids / supply;
-      const meter = governanceProgress(marketName(side) + ' coverage', side, percent, last[index]);
-      last[index] = percent;
+    const market = (side, yours, other, supply) => {
+      const bids = buyback + other + yours;
+      const units = (kind, count) => Array.from({ length: count }, () => h('span', { class: kind }));
+      const meter = h('div', { class: 'example-units', role: 'progressbar', 'aria-label': marketName(side) + ' coverage',
+        'aria-valuenow': 100 * bids / supply, 'aria-valuetext': `${bids} of ${supply} stash. Buyback ${buyback}, other buyers ${other}, you ${yours}.` },
+        units('pool-bid', buyback), units('other-bid', other), units('your-bid', yours), units('unfilled', supply - bids));
       return h('div', { class: 'stack tight' },
-        h('div', { class: 'row spread' }, h('strong', { class: side }, marketName(side)), 'Bids for ' + bids + ' of ' + supply + ' stash'), meter);
+        h('div', { class: 'row spread' }, h('strong', null, marketName(side)), 'Bids for ' + bids + ' of ' + supply + ' stash'), meter);
     };
-    fill(books, market('mint', 4 + pass, 5, 0), market('nonmint', 3 + fail, 4, 1));
-    fill(result, outcome);
+    fill(books, market('mint', pass, 1, scheduled + 1), market('nonmint', fail, 0, scheduled));
+    const issued = fail ? scheduled : pass ? scheduled + 1 : 0;
+    fill(result, h('p', null, outcome), issued
+      ? h('p', { class: 'muted' }, `The chain issues ${issued} stash. The buyback buys and burns ${buyback}, leaving `, h('strong', { class: 'stash' }, `${issued - buyback} new stash`), ' in circulation.')
+      : h('p', { class: 'muted' }, `No stash is issued or burned. The buyback’s unused ${budget} EH are burned.`));
   }
   show(0);
   return h('section', { class: 'card grid two governance-example' },
     h('div', { class: 'stack tight' },
       label('Example proposal · Simulation'),
-      h('h2', null, 'Reward a contributor with 2 EH'),
-      h('p', null, 'You expect the reward to attract more contributors. You’d pay up to 3 exahashes (EH) for one stash if the reward passes, but only 1 EH if it fails.'),
-      h('p', null, 'The proposer sets the price at ', h('strong', { class: 'hash' }, '2 EH per stash'), ' in both markets. That makes buying worthwhile for you only in Pass.'),
-      h('p', { class: 'muted' }, 'The chain offers 4 stash either way. Pass sells 1 extra stash to pay the reward. Other buyers have left each market one stash short of selling out.')),
+      h('h2', null, 'Reward the creator of a side system'),
+      h('p', null, 'Their service sends fees to the buyback. You think rewarding them could attract more services that do the same. Would that bring in enough future fees to justify issuing more stash today?'),
+      h('p', null, 'The proposer sets a price of ', h('strong', { class: 'hash' }, price + ' exahashes (EH) per stash'), '. The chain offers 4 stash either way. Pass adds 1 extra stash to pay the creator 2 EH.'),
+      h('p', null, 'The buyback has ', h('strong', { class: 'hash' }, budget + ' EH'), ', enough to bid for ', h('strong', { class: 'stash' }, buyback + ' stash'), ' in each market. One other buyer bids for 1 stash in Pass.'),
+      h('p', { class: 'muted small' }, 'Today’s buyback is the same either way. Your bid can reflect what you expect future buybacks to look like.')),
     h('div', { class: 'stack' },
       h('div', { class: 'stack tight' },
-        h('h3', { id: 'example-bid' }, 'When would you buy one stash for 2 EH?'),
+        h('h3', { id: 'example-bid' }, 'When would you buy at 2 EH?'),
         h('div', { class: 'row', role: 'group', 'aria-labelledby': 'example-bid' }, buttons)),
+      h('div', { class: 'row example-key' },
+        h('span', { class: 'pool-bid' }, 'Buyback'), h('span', { class: 'other-bid' }, 'Other buyer'),
+        h('span', { class: 'your-bid' }, 'Your bid'), h('span', { class: 'unfilled' }, 'Unsold')),
       books, result,
-      h('p', { class: 'muted small' }, 'Simulated bids only. Each result assumes the lead holds for the full decision period.')));
+      h('p', { class: 'muted small' }, 'Simulation only. The lead must hold for the full decision period.')));
 }
 
 function homeView(root) {
   const stats = h('div', { class: 'grid stats' }, skeleton('Loading network totals', 4));
   const artCard = (name, title, tone, text, route) => h('a', { class: 'card flat story', href: '#/' + route, 'aria-label': title },
-    picture(name, name === 'pool' || name === 'buyback'),
+    picture(name, name === 'pool'),
     h('div', { class: 'body' },
       h('div', { class: 'row' }, h('h2', { class: tone }, title), icon('send')),
       h('p', { class: 'muted' }, text)));
@@ -616,9 +628,19 @@ function homeView(root) {
             h('a', { class: 'button hash', href: '#/governance' }, 'Explore governance', icon('right')),
             h('a', { class: 'button', href: '#/wallet' }, icon('wallet'), me() ? 'My wallet' : 'Open wallet')))),
       stats),
+    h('section', { class: 'card flat buyback-intro', id: 'buyback' },
+      h('div', { class: 'stack tight' },
+        h('h2', null, 'Why buy stash?'),
+        h('p', null, 'Hashstash itself is a buyer. When a proposal reaches the markets, the chain bids for stash with the hashes it has collected. It makes the same bid in Pass and Fail. That’s the ', h('strong', { class: 'hash' }, 'buyback'), '.'),
+        h('p', null, 'In a later proposal, you offer one stash for sale. Three others are for sale too. Traders want just one, but the buyback bids for the other three. If that market wins, you receive hashes at the proposal’s price. The chain burns the three stash it bought.'),
+        h('p', null, 'A larger buyback can help a market sell out at a higher price. If you expect future buybacks to grow faster than the supply of stash, you might buy today hoping to sell for more hashes later.'),
+        h('p', { class: 'muted small' }, 'Holding stash pays no dividend. Neither a sale nor a higher price is guaranteed.')),
+      h('figure', null, picture('buyback', true),
+        h('figcaption', null, h('h3', null, 'Where do the hashes come from?'),
+          h('p', { class: 'muted' }, 'The buyback collects the selected proposal’s backing, a share of transaction fees, account rent and direct payments. Side systems can contribute fees, and projects can send profits or investment returns.')))),
     h('section', { class: 'stack tight why-tokens', id: 'how-it-works' },
       h('h2', null, 'Why two tokens?'),
-      h('p', null, 'The goal is to make each ', h('strong', { class: 'stash' }, 'stash'), ' worth more ', h('strong', { class: 'hash' }, 'hashes'), '. How can a blockchain tell which proposals might do that?'),
+      h('p', null, 'The goal is to make each ', h('strong', { class: 'stash' }, 'stash'), ' worth more ', h('strong', { class: 'hash' }, 'hashes'), '. Would a proposal increase the expected future buyback per stash, even after issuing extra stash to pay for it?'),
       h('div', { class: 'grid why-grid' },
         h('div', null, h('h3', null, 'A price people can trade'),
           h('p', null, 'To see what stash is worth, look at what people will give up for it. That takes a second token. On Hashstash, buyers commit hashes and sellers commit stash.')),
@@ -631,12 +653,10 @@ function homeView(root) {
     governanceExample(),
     h('section', { class: 'stack' },
       h('div', { class: 'row section-heading' }, h('h2', null, 'How to take part'), h('a', { class: 'inline-link', href: '#/explorer' }, 'Explore the chain', icon('right'))),
-      h('div', { class: 'grid two' },
-        artCard('pool', 'Propose or back a change', '', 'Anyone can propose a payment to one or more people or a change to a network setting. Back proposals with hashes. The one that stays ahead goes to market.', 'governance'),
-        artCard('buyback', 'Trade on the outcome', '', 'Bid hashes for stash or offer your own stash. The buyback also bids in both markets using fees, rent, backing and direct payments. It burns the stash it buys.', 'governance')),
-      h('div', { class: 'grid three' },
+      h('div', { class: 'grid participate' },
+        artCard('pool', 'Make a proposal', '', 'Propose a payment or a rule change. Anyone can back it with hashes. The proposal that stays ahead goes to market.', 'governance'),
+        artCard('stash', 'Trade stash', 'grad-stash', 'Bid hashes for stash or offer your own stash in either market or both. Only the winning market trades. The buyback bids alongside you.', 'governance'),
         artCard('hashes', 'Get hashes', 'grad-hash', 'Receive hashes from another address or earn them by mining. Use them to back proposals, buy stash or pay someone directly.', 'wallet'),
-        artCard('stash', 'Get stash', 'grad-stash', 'Buy stash from existing holders or from the chain’s scheduled sales. Stash changes hands only in the market that settles.', 'governance'),
         artCard('rig', 'Mine blocks', '', 'Use a Bitcoin ASIC. Each block rewards the miner with hashes equal to the expected work to find it, plus a share of fees.', 'mine')),
       h('p', { id: 'side-systems', class: 'muted small' }, 'Independent side systems can help Hashstash scale by handling activity off the main chain. They can return fees to the buyback and propose payouts for the chain to approve.')),
   ));
@@ -647,7 +667,7 @@ function homeView(root) {
       fill(stats,
         stat('Circulating hashes', hashes(s.hashes.circulating)),
         stat('Stash supply', stash(s.stash.supply)),
-        stat('Buyback', hashes(s.buyback)),
+        stat('Next buyback', h('a', { class: 'inline-link', href: '#/buyback' }, hashes(s.buyback), icon('right'))),
         stat(g.underConsideration ? 'Open proposal' : 'Proposals competing',
           h('a', { class: 'inline-link', href: '#/governance' }, g.underConsideration ? `#${g.underConsideration}` : full(g.competing), icon('right'))));
     },
@@ -1164,7 +1184,7 @@ function proposalTerms(p) {
 }
 
 /** What the buyback is, for the question mark beside it. */
-const BUYBACK = 'The buyback bids in both markets using direct payments, a share of fees, rent and the selected proposal’s backing. It burns the stash it gets and all unspent EH.';
+const BUYBACK = 'The buyback collects direct payments, a share of fees, rent and the selected proposal’s backing. It bids for stash at the proposer’s price in both markets. Only the winning market spends those hashes. The chain burns all stash the buyback receives and any hashes it leaves unspent.';
 
 /** The hashes that pay for so much stash at a proposal's price, rounded up the way the chain rounds what a buyer pays. */
 function costAt(p, wanted) {
@@ -1675,7 +1695,7 @@ function governanceView(root) {
       guide('Compare markets', 'Bids must cover everything for sale, even when there are no holder offers. Fail wins if it fills, including ties. Pass wins only if it fills and Fail does not.'),
       guide('Wait for a decision', 'The same outcome must lead for ', window_, ' of chain time. A change in the lead restarts the wait. If neither market fills, no trades or minting occur. All scheduled stash carries over to the next round.'),
       guide('Settle orders', 'Only the winning market trades and mints stash. Scheduled sale proceeds are burned. Holder offers sell in full. If bids exceed supply, buyers share the stash in proportion to their bids.'),
-      guide('Spend the buyback', BUYBACK),
+      guide('How the buyback works', BUYBACK, ' ', h('a', { href: '#/buyback' }, 'Why buy stash?')),
     ),
   );
   root.append(h('div', { class: 'stack gov-page' }, banner('governance', 'Governance'), top, orders, schedule, competition, propose, how, h('h2', null, 'Past decisions'), decided));
@@ -2034,7 +2054,7 @@ function mineView(root) {
 // Pages and the clock
 
 const ROUTES = [
-  [/^(?:side-systems|how-it-works)?$/, homeView, ''],
+  [/^(?:side-systems|how-it-works|buyback)?$/, homeView, ''],
   [/^wallet(?:\/(receive|send|activity))?$/, walletView, 'wallet'],
   [/^tx\/([0-9a-f]{64})$/, transactionView, 'explorer'],
   [/^governance$/, governanceView, 'governance'],
@@ -2069,7 +2089,7 @@ function route() {
     else link.removeAttribute('aria-current');
   }
   if (!root.textContent.trim() && !root.querySelector('.skeleton')) root.prepend(skeleton('Loading details', 3));
-  if (path === 'side-systems' || path === 'how-it-works') document.getElementById(path).scrollIntoView();
+  if (path === 'side-systems' || path === 'how-it-works' || path === 'buyback') document.getElementById(path).scrollIntoView();
   else window.scrollTo(0, 0);
   refreshView();
 }

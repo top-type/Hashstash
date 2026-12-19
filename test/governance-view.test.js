@@ -53,7 +53,7 @@ function view(detail) {
 const flatten = (node) => Array.isArray(node) ? node.flatMap(flatten) : node?.children ? [node, ...flatten(node.children)] : [node];
 const text = (node) => flatten(node).filter((x) => typeof x === 'string').join(' ').replace(/\s+/g, ' ');
 
-test('the homepage example adds the visitor’s one-stash bid only in the selected markets and follows the settlement rule', () => {
+test('the example bids the same buyback in both markets and burns its allocation only once', () => {
   const example = view().governanceExample();
   const buttons = flatten(example).filter((e) => e?.tag === 'button');
   assert.equal(buttons.length, 4);
@@ -61,13 +61,26 @@ test('the homepage example adds the visitor’s one-stash bid only in the select
     button.onclick();
     assert.equal(button['aria-pressed'], 'true');
     assert.equal(buttons.filter((b) => b['aria-pressed'] === 'true').length, 1);
-    const [pass, fail] = flatten(example).filter((e) => e?.role === 'progressbar').map((e) => BigInt(e['aria-valuenow']));
+    const meters = flatten(example).filter((e) => e?.role === 'progressbar');
+    const [pass, fail] = meters.map((e) => BigInt(e['aria-valuenow']));
     assert.deepEqual([pass, fail], {
       'Pass only': [100n, 75n], 'Fail only': [80n, 100n], 'Either outcome': [100n, 100n], Neither: [80n, 75n],
     }[text(button)]);
-    const totals = { bidMint: pass * 5n / 100n, bidNonmint: fail * 4n / 100n, offerMint: 0n, offerNonmint: 0n };
-    const outcome = standing({ totals, baseMint: 4n, mint: 1n, buybackStash: 0n });
+    const count = (meter, kind) => flatten(meter).filter((e) => e?.class === kind).length;
+    const buybackStash = 6n / 2n;
+    for (const meter of meters) {
+      assert.equal(count(meter, 'pool-bid'), Number(buybackStash));
+      assert.match(meter['aria-valuetext'], /Buyback 3/);
+    }
+    const [bidMint, bidNonmint] = meters.map((m) => BigInt(count(m, 'other-bid') + count(m, 'your-bid')));
+    const totals = { bidMint, bidNonmint, offerMint: 0n, offerNonmint: 0n };
+    const outcome = standing({ totals, baseMint: 4n, mint: 1n, buybackStash });
     assert.match(text(example), { mint: /Pass wins/, nonmint: /Fail wins/, none: /Neither market settles/ }[outcome.leader]);
+    assert.match(text(example), {
+      mint: /issues 5 stash.*burns 3.*2 new stash/,
+      nonmint: /issues 4 stash.*burns 3.*1 new stash/,
+      none: /No stash is issued or burned.*6 EH are burned/,
+    }[outcome.leader]);
   }
 });
 

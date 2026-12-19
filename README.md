@@ -2,11 +2,13 @@
 
 Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyone can propose a payment or a change to a network setting. The chain decides by comparing orders to trade its two tokens, **hashes** and **stash**, under two possible outcomes.
 
+**Why buy stash?** The chain itself bids for stash through the [buyback](#the-buyback). A buyer who expects future buybacks to grow faster than the supply of stash might expect to sell for more hashes later. Holders can sell in proposal markets. They receive hashes only if their offer is in the market that settles. Holding stash pays no dividend and guarantees no sale price.
+
 **Why two tokens?** The goal is to increase the value of each stash in hashes. A count of stash alone tells the chain nothing about its value. The second token gives people something they can actually trade for stash. That relative price gives the chain a way to test a proposal.
 
 **Why not a stablecoin?** Some issuers can block transfers to or from particular addresses. [Circle’s USDC terms](https://www.circle.com/legal/usdc-terms) describe this power. If proposal markets required that stablecoin, its issuer could keep someone from bidding. Even one missing bid could be enough to defeat a proposal. That would give the issuer a way to censor governance. Mining creates hashes on Hashstash itself, so neither market needs an outside issuer’s permission.
 
-Suppose you would pay up to 3 EH per stash if a proposed reward attracts more contributors, but only 1 EH if the proposal fails. At the proposer’s price of 2 EH you would bid in Pass alone. If buyers cover all the stash on offer in Pass, including the extra stash that pays for the reward, but leave some unsold in Fail, the proposal passes once that lead holds. This tests demand at one price. Traders can be wrong about the future.
+Suppose a side system sends some of its fees to the buyback. Rewarding its creator might encourage other services to do the same. The reward requires issuing extra stash, so a buyer can ask whether the expected **future buyback per stash** is higher with the reward than without it. If you would pay up to 3 EH per stash with the reward but only 1 EH without it, you would bid in Pass alone at a proposed price of 2 EH. The chain tests demand at that price. Traders can be wrong about the future.
 
 **Why permissionless?** Both tokens live on the chain. Each order commits funds, so creating more addresses gives a trader no extra buying power. Every node can verify the orders and settle the winning trades without anyone approving voters, providing a dollar price or releasing the payment. This is a form of [mint futarchy](#the-governance-cycle).
 
@@ -85,12 +87,18 @@ Three things to know as a holder:
 
 ## The buyback
 
+The buyback is an automatic buyer in both proposal markets. At opening, the chain calculates how much stash the collected hashes can buy at the proposer’s price. It places that bid in both markets alongside other buyers. Only the winning market can spend those hashes.
+
+For example, 6 EH at 2 EH per stash puts a bid for 3 stash in each market. If the winning market issues 5 new stash and the buyback receives all 3 it bid for, it burns those 3 and only 2 new stash remain in circulation. If buyers bid for more stash than is available, the buyback gets a proportional allocation like any other buyer.
+
+The current bid is the same under either outcome. A proposal may change what flows into **future** buybacks. That difference can matter to a buyer today.
+
 - Every transaction fee is split between the miner of its block and the buyback: half each to start with. A proposal can move that split (see [Parameters a proposal can change](#parameters-a-proposal-can-change)).
 - All rent goes into the buyback. Miners also keep the block reward.
 - Anyone can pay hashes straight into the buyback: `node src/cli.js buyback <amount>`. The whole amount goes there, where a fee would be split with the miner.
 - When a proposal is taken under consideration, its backing is added to the buyback.
-- The buyback is one buyer with one rule. What it buys is burned, and what it does not spend is burned as hashes. It makes no difference which hashes came from the backing and which were there before, and nothing goes back.
-- The buyback then starts again from nothing, for the next proposal.
+- The chain burns the stash the buyback receives and any hashes left unspent from that round. If neither market settles, the entire committed amount burns as hashes.
+- Hashes collected after the markets open go toward the next proposal.
 
 More scheduled stash makes either market harder to fill. A larger buyback does the opposite. Direct contributions can include side system fees, project profits or investment returns if their operators choose to send them.
 

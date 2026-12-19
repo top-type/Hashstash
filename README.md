@@ -14,7 +14,7 @@ Miners earn hashes for securing the chain. If they can do twice the work with th
 
 **How does the chain decide?** Anyone can bid hashes or offer stash in either market or both. Each market starts with the same scheduled amount of new stash. Pass adds extra stash to pay for the proposal. The chain checks whether bids cover everything for sale in each market at the common price.
 
-If only Pass sells out, the orders suggest stash is worth more with the proposal, even after paying for it. The proposal passes if that lead holds for the full decision period. Holder offers can differ between markets, so this test cannot establish the exact value of stash under either outcome or guarantee a future price.
+If only Pass sells out, the orders suggest stash is worth more with the proposal, even after paying for it. The proposal passes if that lead holds for the full decision period.
 
 **How does the proposer choose the price?** Before trading starts, the proposer estimates the highest price at which each market could sell all the stash on offer. If they expect Pass to support a higher price than Fail, they aim between those estimates. They have to account for the extra stash in Pass. A lower price means selling more stash to raise the same number of hashes.
 

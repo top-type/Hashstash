@@ -650,7 +650,7 @@ function homeView(root) {
       h('p', null, 'If Pass were cheaper, you might simply be choosing the better deal. With both priced at 2 EH, your bid in Pass alone suggests the proposal is what makes that price worth paying.'),
       h('h3', null, 'How does the chain decide?'),
       h('p', null, 'Anyone can bid hashes or offer their own stash in either market or both. Each order commits real tokens. Both markets start with the same amount of new stash, which builds up over time. Pass adds extra stash to pay for the proposal.'),
-      h('p', null, h('strong', null, 'The proposal passes only if Pass sells out and Fail does not.'), ' That suggests stash is worth more with the proposal. The test can’t say how much more.'),
+      h('p', null, h('strong', null, 'The proposal passes only if Pass sells out and Fail does not.'), ' That suggests stash is worth more with the proposal.'),
       h('h3', null, 'How does the proposer choose the price?'),
       h('p', null, 'The proposer estimates the highest price each market can support. Say they expect all the stash to sell at up to 1 EH per stash in Fail and 3 EH in Pass, even with the extra stash. They aim for a price between those estimates.'),
       h('div', { class: 'grid price-comparison' },

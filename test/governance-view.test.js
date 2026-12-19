@@ -53,7 +53,7 @@ function view(detail) {
 const flatten = (node) => Array.isArray(node) ? node.flatMap(flatten) : node?.children ? [node, ...flatten(node.children)] : [node];
 const text = (node) => flatten(node).filter((x) => typeof x === 'string').join(' ').replace(/\s+/g, ' ');
 
-test('the homepage example shows the protocol result for every combination of filled markets', () => {
+test('the homepage example adds the visitor’s one-stash bid only in the selected markets and follows the settlement rule', () => {
   const example = view().governanceExample();
   const buttons = flatten(example).filter((e) => e?.tag === 'button');
   assert.equal(buttons.length, 4);
@@ -62,6 +62,9 @@ test('the homepage example shows the protocol result for every combination of fi
     assert.equal(button['aria-pressed'], 'true');
     assert.equal(buttons.filter((b) => b['aria-pressed'] === 'true').length, 1);
     const [pass, fail] = flatten(example).filter((e) => e?.role === 'progressbar').map((e) => BigInt(e['aria-valuenow']));
+    assert.deepEqual([pass, fail], {
+      'Pass only': [100n, 75n], 'Fail only': [80n, 100n], 'Either outcome': [100n, 100n], Neither: [80n, 75n],
+    }[text(button)]);
     const totals = { bidMint: pass * 5n / 100n, bidNonmint: fail * 4n / 100n, offerMint: 0n, offerNonmint: 0n };
     const outcome = standing({ totals, baseMint: 4n, mint: 1n, buybackStash: 0n });
     assert.match(text(example), { mint: /Pass wins/, nonmint: /Fail wins/, none: /Neither market settles/ }[outcome.leader]);

@@ -1,6 +1,7 @@
 // The node serving its own site: files from the web folder next to the API, and nothing else.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { scaled } from '../test-support/scaled.js';
@@ -39,6 +40,9 @@ test('the node serves the site, and the API both at the top and under /api', asy
     const script = await get('/app.js');
     assert.match(script.headers.get('content-type'), /^text\/javascript/);
     assert.equal(script.headers.get('x-content-type-options'), 'nosniff');
+    const dashboard = await script.text();
+    assert.doesNotMatch(dashboard, /type: 'password'|keyFromPassphrase|signRequest\(|lib\/online\.js/);
+    assert.equal((await get('/lib/online.js')).status, 404);
     assert.equal((await get('/lib/hashstash.js')).status, 200);
     for (const font of ['space-grotesk', 'inter']) {
       const response = await get(`/fonts/${font}.woff2`);
@@ -53,7 +57,9 @@ test('the node serves the site, and the API both at the top and under /api', asy
     // The cold wallet carries its own policy, stricter than the site's, so the site's is not put on top of it.
     const cold = await get('/cold.html');
     assert.equal(cold.headers.get('content-security-policy'), null);
-    assert.match(await cold.text(), /http-equiv="Content-Security-Policy" content="default-src 'none'/);
+    const bytes = Buffer.from(await cold.arrayBuffer());
+    assert.match(bytes.toString(), /http-equiv="Content-Security-Policy" content="default-src 'none'/);
+    assert.deepEqual(bytes, fs.readFileSync(new URL('../web/cold.html', import.meta.url)));
 
     for (const path of ['/status', '/api/status', '/api']) {
       const status = await (await get(path)).json();

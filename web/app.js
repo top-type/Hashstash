@@ -1,9 +1,9 @@
-// The site remembers a public address. A reviewed request can be signed offline
-// or explicitly signed here once. Both replies pass through the same checks.
+// The hashstash site. It reads the chain from this server's node (under api/) and signs
+// nothing: it holds no key. Its wallet watches an address, and whatever is sent from it is
+// written out as a request for the cold wallet, which signs it somewhere else.
 import { encodeAddress, decodeAddress, txSize, parseAmount, exa, exaShort, human, toHex, fromHex } from './lib/hashstash.js';
 import { makeRequest, readRequest, describeRequest, readSigned, readAnswer, memoWords, cutCharacter, readHandoffFile, saveHandoffFile } from './lib/offline.js';
 import { reviewCost, orderLock } from './lib/review.js';
-import { canSignOnline, usePassphrase } from './lib/online.js';
 import { networkHistory, blockStream, trendCharts } from './lib/metrics.js';
 
 const POLL_MS = 5000;
@@ -37,7 +37,7 @@ const priceText = (p) => `${p.priceApproximate ? '≈' : ''}${p.price}`;
 const perStash = (p) => `${priceText(p)} EH per stash`;
 const stepText = (step) => (step.direction === 'up' ? `raise the ${PARAMETERS[step.param]} by half` : `halve the ${PARAMETERS[step.param]}`);
 
-const app = { status: null, online: null, view: null, mounted: 0, watch: null, browserSigning: false };
+const app = { status: null, online: null, view: null, mounted: 0, watch: null };
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -323,8 +323,7 @@ function hashrateOf(blocks) {
 }
 
 // ---------------------------------------------------------------------------
-// Only the address survives reload. Even an online wallet needs the passphrase
-// for each signature.
+// The wallet: an address that is watched. The site holds no key.
 
 function loadWallet() {
   try {
@@ -338,9 +337,8 @@ function loadWallet() {
 }
 
 /** Changes which address is watched, or stops watching. */
-function setWallet({ watch = null, browserSigning = false } = {}) {
+function setWallet({ watch = null } = {}) {
   app.watch = watch;
-  app.browserSigning = !!watch && browserSigning;
   try {
     if (watch) localStorage.setItem(STORE_WATCH, watch);
     else localStorage.removeItem(STORE_WATCH);
@@ -350,70 +348,14 @@ function setWallet({ watch = null, browserSigning = false } = {}) {
 }
 
 const me = () => app.watch;
-
-const onlineWarning = () => message('warn', 'Use a separate online wallet. Entering a cold wallet passphrase here exposes it to this site and device.');
-const insecureNote = 'Browser signing requires HTTPS or a node on this computer at localhost or 127.0.0.1.';
-
-// These inputs are never part of a form. Remove the value on every exit,
-// including browser navigation and a page entering the back/forward cache.
-function secretInput(dialog) {
-  const input = h('input', { type: 'password', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
-  const clear = () => { input.value = ''; };
-  const leave = () => { clear(); dialog.close(); };
-  window.addEventListener('pagehide', leave);
-  dialog.addEventListener('close', () => {
-    clear();
-    window.removeEventListener('pagehide', leave);
-  }, { once: true });
-  return input;
-}
-
-function openOnlineWallet(create) {
-  if (!canSignOnline()) return;
-  const dialog = h('dialog', { class: 'sheet', 'aria-labelledby': 'online-title' });
-  const phrase = secretInput(dialog);
-  const repeat = create ? secretInput(dialog) : null;
-  const note = h('div', { role: 'alert' });
-  const cancel = h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel');
-  const check = () => {
-    try {
-      const watch = usePassphrase(phrase, { repeat });
-      // A typo also gives a valid address. Let the user check it before
-      // replacing the watched address or requesting any account information.
-      fill(dialog, h('div', { class: 'stack' },
-        h('h2', { id: 'online-title' }, 'Check your address'), copyBox(watch),
-        h('p', { class: 'muted' }, create ? 'Keep your passphrase backup. You need it every time you sign.' : 'Every passphrase gives an address. Check it against your records before continuing.'),
-        h('div', { class: 'row' }, h('button', { type: 'button', class: 'hash', onclick: () => {
-          dialog.close();
-          setWallet({ watch, browserSigning: true });
-          if (location.hash === '#/wallet') route();
-          else location.hash = '#/wallet';
-        } }, 'Use this address'), cancel)));
-      cancel.focus();
-    } catch (e) {
-      fill(note, message('error', sentence(e.message)));
-      phrase.focus();
-    }
-  };
-  dialog.append(h('div', { class: 'stack' },
-    h('h2', { id: 'online-title', tabindex: '-1', autofocus: true }, create ? 'Create an online wallet' : 'Open an online wallet'),
-    onlineWarning(),
-    field(create ? 'New passphrase' : 'Passphrase', phrase, create
-      ? 'Use a long, random, unique passphrase and keep an offline backup. There is no reset.'
-      : 'Enter it exactly, including spaces and capital letters.'),
-    create && field('Repeat passphrase', repeat),
-    h('p', { class: 'muted small' }, 'The site saves only the public address. You’ll enter the passphrase again for each signature.'),
-    note,
-    h('div', { class: 'row' }, h('button', { type: 'button', class: 'hash', onclick: check }, 'Show address'), cancel)));
-  dialog.addEventListener('close', () => dialog.remove());
-  document.body.append(dialog);
-  dialog.showModal();
-}
-
-// The cold wallet is a file to keep and to use offline, so the button saves it. The same
-// file is in the repository, where it comes over https and can be compared.
+// Both links serve the same standalone file. A new tab has no opener and
+// the dashboard receives neither a key nor a message from the signer.
 const COLD_ON_GITHUB = 'https://github.com/top-type/Hashstash/blob/main/web/cold.html';
-const coldWalletButton = () => h('a', { class: 'button small', href: 'cold.html', download: 'hashstash-cold-wallet.html' }, 'Download cold wallet');
+function coldWalletLinks(primary = false) {
+  return h('div', { class: 'row cold-links' },
+    h('a', { class: primary ? 'button hash' : 'button small', href: 'cold.html', target: '_blank', rel: 'noopener noreferrer' }, 'Open cold wallet', icon('send')),
+    h('a', { class: primary ? 'button' : 'button small', href: 'cold.html', download: 'hashstash-cold-wallet.html' }, icon('download'), 'Download cold wallet'));
+}
 
 /**
  * Asks for a signature made somewhere else: shows the request for the cold wallet, takes
@@ -480,7 +422,8 @@ function signElsewhere(request, order, submit) {
       h(
         'div',
         { class: 'stack' },
-        h('div', { class: 'row spread' }, h('h2', { id: 'sign-title', tabindex: '-1', autofocus: true }, 'Sign it offline'), coldWalletButton()),
+        h('h2', { id: 'sign-title', tabindex: '-1', autofocus: true }, 'Sign it offline'),
+        coldWalletLinks(),
         h('p', { class: 'muted small' }, 'Keep this window open. Move the request to the offline wallet, review it and sign. Bring back only the signed reply.'),
         order && h('p', { class: 'muted small' }, 'Use the updated cold wallet. Check the price, full order amount and fee offline before signing.'),
         h('div', { class: 'stack tight' }, label('1 · Request'), copyBox(request, true, save)),
@@ -498,47 +441,16 @@ function signElsewhere(request, order, submit) {
   });
 }
 
-// The reviewed request stays visible while signing here. The alternative
-// exports that same request for independent verification on an offline device.
-function confirmReview(request, cost, minimums, text) {
+// Review the very same request that will go to the offline device. Keep the
+// memo in its own bounded area, separate from the wallet's instructions.
+function confirmReview(request, cost, minimums) {
   const { tx, terms } = request;
   const { does, memo, facts: details } = describeRequest(request);
   const title = { transfer: 'Transfer', bid: 'Bid', offer: 'Offer', propose: 'Proposal', back: 'Backing', buyback: 'Buyback payment' }[tx.type];
   const eh = (value) => `${exa(value)} EH`;
   return new Promise((resolve, reject) => {
     const dialog = h('dialog', { class: 'sheet review', 'aria-labelledby': 'review-title' });
-    const controls = h('div', { class: 'stack tight' });
-    const back = h('button', { type: 'button', onclick: () => dialog.close() }, 'Back');
-    const offline = h('button', { type: 'button', class: 'hash', onclick: () => dialog.close('offline') }, 'Continue to offline signing');
-    let answer;
-    function choose() {
-      fill(controls, h('div', { class: 'row' }, offline,
-        canSignOnline() && h('button', { type: 'button', onclick: () => signHere(true) }, 'Sign in browser'), back),
-        !canSignOnline() && h('p', { class: 'muted small' }, insecureNote));
-    }
-    function signHere(focus) {
-      const phrase = secretInput(dialog);
-      const note = h('div', { role: 'alert' });
-      const sign = h('button', { type: 'button', class: 'hash', onclick: () => {
-        sign.disabled = true;
-        try {
-          answer = usePassphrase(phrase, { request: { from: request.from, text } });
-          dialog.close('signed');
-        } catch (e) {
-          fill(note, message('error', sentence(e.message)));
-          sign.disabled = false;
-          phrase.focus();
-        }
-      } }, 'Sign and broadcast');
-      fill(controls, onlineWarning(), field('Online wallet passphrase', phrase, 'For this signature only.'), note,
-        h('div', { class: 'row' }, sign, h('button', { type: 'button', onclick: () => {
-          phrase.value = '';
-          dialog.close('offline');
-        } }, 'Sign offline'), back));
-      if (focus) phrase.focus();
-    }
-    if (app.browserSigning && canSignOnline()) signHere(false);
-    else choose();
+    const next = h('button', { type: 'button', class: 'hash', onclick: () => dialog.close('continue') }, 'Continue to offline signing');
     dialog.append(h('div', { class: 'stack' },
       h('div', { class: 'stack tight' }, label('Review before signing'), h('h2', { id: 'review-title', tabindex: '-1', autofocus: true }, title)),
       h('div', { class: 'review-lines stack tight' }, does.map((line) => h('p', null, line))),
@@ -557,15 +469,14 @@ function confirmReview(request, cost, minimums, text) {
         terms && message('warn', 'Orders cannot be cancelled. Funds stay locked until the proposal is decided.'),
         (tx.type === 'propose' || tx.type === 'back') && message('warn', 'Backing goes to the buyback if this proposal is selected. Otherwise it returns to you.'),
         tx.type === 'buyback' && message('warn', 'Payments into the buyback cannot be withdrawn.'),
-        h('p', { class: 'muted small' }, 'Estimate after the next rent charge and pending transactions.'),
+        h('p', { class: 'muted small' }, 'Estimate after the next rent charge and pending transactions. Check the details again on the offline device.'),
         h('details', null, h('summary', null, 'Transaction details'), facts(details.slice(2))),
       ),
-      controls,
+      h('div', { class: 'row' }, next, h('button', { type: 'button', onclick: () => dialog.close() }, 'Back')),
     ));
     dialog.addEventListener('close', () => {
       dialog.remove();
-      if (dialog.returnValue === 'signed' && answer) resolve(answer);
-      else if (dialog.returnValue === 'offline') resolve();
+      if (dialog.returnValue === 'continue') resolve();
       else reject(new Error('Not signed'));
     });
     document.body.append(dialog);
@@ -593,7 +504,7 @@ async function send(fields) {
   const request = readRequest(text);
   const cost = reviewCost(request, account, status, size);
   stillHere();
-  const signed = await confirmReview(request, cost, status.minimums, text);
+  await confirmReview(request, cost, status.minimums);
   stillHere();
   const submit = async (answer) => {
     const hex = readAnswer(answer, text);
@@ -612,7 +523,7 @@ async function send(fields) {
     const { id } = await api('tx', { hex });
     return { id, fee };
   };
-  return signed ? submit(signed) : signElsewhere(text, order, submit);
+  return signElsewhere(text, order, submit);
 }
 
 /** Send actions return a link to the receipt even if a block replaces this form during broadcast. */
@@ -646,13 +557,14 @@ const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash
 // ---------------------------------------------------------------------------
 // Home
 
-// A fixed example, independent of the live markets. Each row uses the same price.
+// In this example both markets start one stash short. A conditional bid for
+// one stash changes which market fills. No wallet or live order is involved.
 function governanceExample() {
   const scenarios = [
-    ['Only Pass fills', 5, 3, 'Pass wins. The contributor gets 2 EH and only Pass orders trade.'],
-    ['Only Fail fills', 4, 4, 'Fail wins. Buyers get stash in the Fail market. The contributor gets nothing.'],
-    ['Both fill', 5, 4, 'Fail wins even when both fill. Only Fail orders trade. The contributor gets nothing.'],
-    ['Neither fills', 4, 3, 'Neither market settles. No stash changes hands and the contributor gets nothing.'],
+    ['Pass only', 1, 0, 'Pass wins. With the reward, all 5 stash find buyers at 2 EH each. Without it, only 3 of 4 do. Your bid buys one stash and the contributor gets paid.'],
+    ['Fail only', 0, 1, 'Fail wins. Buyers cover the sale without the reward. You buy one stash for 2 EH and the contributor gets nothing.'],
+    ['Either outcome', 1, 1, 'Fail wins. Both markets fill, so the same price works without the reward. You buy one stash for 2 EH in Fail. Your Pass order expires.'],
+    ['Neither', 0, 0, 'Neither market settles. At this price, buyers leave stash unsold in both markets. No trades or payout take place.'],
   ];
   const books = h('div', { class: 'stack' });
   const result = h('p', { role: 'status' });
@@ -668,20 +580,23 @@ function governanceExample() {
       return h('div', { class: 'stack tight' },
         h('div', { class: 'row spread' }, h('strong', { class: side }, marketName(side)), 'Bids for ' + bids + ' of ' + supply + ' stash'), meter);
     };
-    fill(books, market('mint', pass, 5, 0), market('nonmint', fail, 4, 1));
+    fill(books, market('mint', 4 + pass, 5, 0), market('nonmint', 3 + fail, 4, 1));
     fill(result, outcome);
   }
   show(0);
   return h('section', { class: 'card grid two governance-example' },
     h('div', { class: 'stack tight' },
-      label('Example proposal'),
+      label('Example proposal · Simulation'),
       h('h2', null, 'Reward a contributor with 2 EH'),
-      h('p', null, 'The proposer sets a price of 2 exahashes (EH) per stash. The chain has 4 stash ready to sell in either market. Pass offers 1 extra stash to pay the contributor.'),
-      h('p', { class: 'muted' }, 'A market fills when buyers bid for all the stash on offer. Try changing which markets fill.')),
+      h('p', null, 'You expect the reward to attract more contributors. You’d pay up to 3 exahashes (EH) for one stash if the reward passes, but only 1 EH if it fails.'),
+      h('p', null, 'The proposer sets the price at ', h('strong', { class: 'hash' }, '2 EH per stash'), ' in both markets. That makes buying worthwhile for you only in Pass.'),
+      h('p', { class: 'muted' }, 'The chain offers 4 stash either way. Pass sells 1 extra stash to pay the reward. Other buyers have left each market one stash short of selling out.')),
     h('div', { class: 'stack' },
-      h('div', { class: 'row', role: 'group', 'aria-label': 'Example market outcomes' }, buttons),
+      h('div', { class: 'stack tight' },
+        h('h3', { id: 'example-bid' }, 'When would you buy one stash for 2 EH?'),
+        h('div', { class: 'row', role: 'group', 'aria-labelledby': 'example-bid' }, buttons)),
       books, result,
-      h('p', { class: 'muted small' }, 'Each result assumes the lead holds for the full decision period.')));
+      h('p', { class: 'muted small' }, 'Simulated bids only. Each result assumes the lead holds for the full decision period.')));
 }
 
 function homeView(root) {
@@ -696,16 +611,21 @@ function homeView(root) {
       h('section', { class: 'hero' },
         h('div', { class: 'inner' },
           h('h1', null, 'Permissionless', h('br'), h('span', { class: 'governance-title' }, 'governance.')),
-          h('p', null, 'Hashstash is a proof-of-work blockchain where anyone can propose a payment or a rule change. People decide by trading two tokens, ', h('strong', { class: 'hash' }, 'hashes'), ' and ', h('strong', { class: 'stash' }, 'stash'), '.'),
+          h('p', null, 'Hashstash is a proof-of-work blockchain where anyone can propose a payment or a rule change. The network decides by testing what one ', h('strong', { class: 'stash' }, 'stash'), ' is worth in ', h('strong', { class: 'hash' }, 'hashes'), ' with and without the change.'),
           h('div', { class: 'row' },
             h('a', { class: 'button hash', href: '#/governance' }, 'Explore governance', icon('right')),
             h('a', { class: 'button', href: '#/wallet' }, icon('wallet'), me() ? 'My wallet' : 'Open wallet')))),
       stats),
     h('section', { class: 'stack tight why-tokens', id: 'how-it-works' },
       h('h2', null, 'Why two tokens?'),
-      h('p', null, 'How many ', h('strong', { class: 'hash' }, 'hashes'), ' would you pay for one ', h('strong', { class: 'stash' }, 'stash'), ' if a proposal passed? What if it failed?'),
-      h('p', { class: 'muted' }, 'With two native tokens, the chain can test the value of one in terms of the other. The proposer sets a single price in hashes per stash. If you’d buy at that price only if the proposal passes, bid in Pass. If you’d buy either way, bid in both.'),
-      h('p', { class: 'muted' }, 'Anyone can buy or sell in either market. The chain compares the orders, settles the winning market and carries out the decision. No committee controls the payout.')),
+      h('p', null, 'The goal is to make each ', h('strong', { class: 'stash' }, 'stash'), ' worth more ', h('strong', { class: 'hash' }, 'hashes'), '. How can a blockchain tell which proposals might do that?'),
+      h('div', { class: 'grid why-grid' },
+        h('div', null, h('h3', null, 'A price the chain can check'),
+          h('p', null, 'To price stash, people need something they can actually trade for it. Hashes are that second token. Both tokens live on the chain, so it can settle trades without an outside issuer’s permission.')),
+        h('div', null, h('h3', null, 'One price tests both outcomes'),
+          h('p', null, 'The proposer sets one price in hashes per stash. Anyone can buy or sell at that price in Pass, Fail or both. If only Pass sells out, demand supports a price with the change that it can’t sustain without it. That’s the signal to approve.')),
+        h('div', null, h('h3', null, 'No one has to count voters'),
+          h('p', null, 'Traders commit tokens to their orders. Opening a thousand accounts gives you no extra buying power. Every node can check the orders and carry out the decision. No one has to approve voters or control a treasury.')))),
     governanceExample(),
     h('section', { class: 'stack' },
       h('div', { class: 'row section-heading' }, h('h2', null, 'How to take part'), h('a', { class: 'inline-link', href: '#/explorer' }, 'Explore the chain', icon('right'))),
@@ -1758,6 +1678,8 @@ function governanceView(root) {
   const window_ = h('span');
   const guide = (title, ...text) => h('div', null, h('h3', null, title), h('p', null, ...text));
   const how = h('details', { class: 'card how' }, h('summary', null, 'How a proposal is decided'),
+    h('p', null, 'The goal is to raise the relative price of stash in hashes. If buyers cover even the extra stash for sale in Pass but leave stash unsold in Fail, that suggests the change makes stash more valuable to them. ',
+      h('a', { href: '#/how-it-works' }, 'Try a simulated bid.')),
     h('div', { class: 'steps' },
       guide('Choose a proposal', 'Anyone can propose a payment or a rule change, or back a proposal with hashes (EH). The proposal with the most backing for ', lead, ' goes to market. Other backers get their EH back.'),
       guide('Trade at one price', 'The proposer sets a price in hashes per stash. Would you buy or sell at that price if the proposal passed? If it failed? You can trade in both markets. Each offers scheduled stash and any stash holders offer there. Pass adds extra stash to pay for the proposal.'),
@@ -1932,26 +1854,17 @@ function walletSetup(root) {
     banner('wallet', 'Wallet'),
     h('div', { class: 'grid two setup' },
       h('section', { class: 'card hash stack' },
-        h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('offline')), h('h2', null, 'Create a wallet offline')),
+        h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('offline')), h('h2', null, 'Cold wallet')),
         h('ol', null,
-          h('li', null, 'Download the cold wallet and check it against the ', h('a', { href: COLD_ON_GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'file on GitHub'), '.'),
-          h('li', null, 'Open the file on an offline device. Create your address there and verify it before receiving funds.'),
+          h('li', null, 'Open the standalone wallet in a new tab or download the same file from this node.'),
+          h('li', null, 'Check the ', h('a', { href: COLD_ON_GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'file on GitHub'), '. Only enter your passphrase on an offline device.'),
           h('li', null, 'Bring back your public address and choose ', h('strong', null, 'Watch address'), '.')),
-        h('div', { class: 'row' }, h('a', { class: 'button hash', href: 'cold.html', download: 'hashstash-cold-wallet.html' }, icon('download'), 'Download cold wallet'))),
+        coldWalletLinks(true)),
       h('form', { class: 'card stash stack', onsubmit: watch },
         h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('eye')), h('h2', null, 'Watch an existing address')),
         h('p', { class: 'muted' }, 'Track balances and prepare transactions here. Your passphrase stays on your offline device.'),
         field('Public address', address, 'This browser remembers the address until you stop watching.'),
-        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address', icon('right'))), note)),
-    h('section', { class: 'card online-setup' },
-      h('div', { class: 'stack tight' },
-        h('h2', null, 'Online wallet'),
-        h('p', { class: 'muted' }, canSignOnline()
-          ? 'Sign in this browser with a separate online passphrase. Keep your cold wallet passphrase offline.'
-          : insecureNote)),
-      canSignOnline() && h('div', { class: 'row' },
-        h('button', { type: 'button', onclick: () => openOnlineWallet(false) }, 'Open wallet'),
-        h('button', { type: 'button', onclick: () => openOnlineWallet(true) }, 'Create wallet')))));
+        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address', icon('right'))), note))));
   return { refresh() {} };
 }
 
@@ -2009,10 +1922,7 @@ function walletView(root, panel) {
   const activity = !panel || panel === 'activity';
   const title = { receive: 'Receive hashes', send: 'Send hashes', activity: 'Activity' }[panel] ?? 'Wallet';
   root.append(h('div', { class: 'stack wallet-desk' },
-    banner('wallet', title, panel ? back : app.browserSigning
-      ? h('div', { class: 'row' }, h('span', { class: 'pill stash' }, 'Online wallet'),
-          h('button', { type: 'button', class: 'small', onclick: () => { app.browserSigning = false; route(); } }, 'Switch to watch only'))
-      : h('span', { class: 'pill' }, 'Watch only')),
+    banner('wallet', title, panel ? back : h('div', { class: 'row' }, h('span', { class: 'pill' }, 'Watch only'), coldWalletLinks())),
     panel && walletActions(panel),
     panel === 'receive' && h('section', { class: 'card stack' }, h('h2', null, 'Your public address'), copyBox(address),
       h('p', { class: 'muted' }, 'Check the full address before sharing it to receive hashes or mining rewards. Stash changes hands only in proposal markets.')),
@@ -2020,7 +1930,7 @@ function walletView(root, panel) {
     (!panel || panel === 'send') && balances,
     !panel && [walletActions(panel), detail],
     transfer && h('section', { class: 'card stack tight' }, h('h2', null, 'Transfer'),
-      h('p', { class: 'muted small' }, canSignOnline() ? 'Review first, then sign offline or in this browser.' : 'Review first, then sign on your offline device.'), transfer.form),
+      h('p', { class: 'muted small' }, 'Review first, then sign on your offline device.'), transfer.form),
     activity && h('section', { class: 'card stack' },
       h('div', { class: 'row spread' }, h('h2', null, panel ? 'Transactions' : 'Recent activity'),
         !panel && h('a', { class: 'button small', href: '#/wallet/activity' }, 'View activity')), recent),

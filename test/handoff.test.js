@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { encodeAddress, keyFromSeed } from '../web/lib/hashstash.js';
-import { makeRequest, signRequest, readHandoffFile, readAnswer, readSigned } from '../web/lib/offline.js';
+import { encodeAddress, keyFromSeed, txSize, signTx, txId } from '../web/lib/hashstash.js';
+import { makeRequest, readRequest, signRequest, readHandoffFile, readAnswer, readSigned } from '../web/lib/offline.js';
+import { reviewCost } from '../web/lib/review.js';
 
 const key = keyFromSeed('04'.repeat(57));
 const from = encodeAddress(key.id);
@@ -42,7 +43,7 @@ test('the online dialog checks the imported reply, requires Broadcast and rechec
   const calls = [];
   const env = {
     document: { body: { append() {} } },
-    h, label: String, copyBox() {}, coldWalletButton() {},
+    h, label: String, copyBox() {}, coldWalletLinks() {},
     fill(el, text) { el.content = text; },
     sentence: String, message: (_, text) => text,
     saveHandoffFile: (text, kind) => calls.push([kind, text]),
@@ -87,4 +88,81 @@ test('the online dialog checks the imported reply, requires Broadcast and rechec
   await submitting;
   assert.deepEqual(await result, { id: 'accepted', fee: 10n });
   assert.deepEqual(calls.slice(1), ['checked', ['tx', readSigned(signed)]]);
+});
+
+const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+test('wallet links open and download the same standalone signer without an opener', () => {
+  const code = /^function coldWalletLinks\([\s\S]*?^}/m.exec(page)[0];
+  const links = new Function('h', 'icon', code + '\nreturn coldWalletLinks;')(
+    (tag, props, ...children) => ({ tag, ...props, children }), String);
+  for (const primary of [true, false]) {
+    const [open, download] = links(primary).children;
+    assert.equal(open.href, 'cold.html');
+    assert.equal(open.target, '_blank');
+    assert.match(open.rel, /noopener/);
+    assert.equal(download.href, open.href);
+    assert.equal(download.download, 'hashstash-cold-wallet.html');
+  }
+});
+
+const chain = '11'.repeat(32);
+const proposalHex = signTx({ type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], backing: 2n,
+  fee: 0n, born: 1, nonce: 0 }, key, chain);
+const order = { type: 'bid', auction: 'mint', proposal: 1, key: txId(proposalHex), stash: 4n };
+function signingFlow(change = () => {}) {
+  const state = {
+    mounted: 1, watch: from,
+    status: { chainId: chain, minimums: { feePerByte: '1', backing: '1' }, nextBlock: { maxTxBytes: 5000 } },
+    account: { address: from, exists: true, nextNonce: 1, born: 1, pending: { exists: true, born: 1, hashes: '10000', stash: '400', locked: [] } },
+    market: { id: 1, key: order.key },
+  };
+  const posts = [];
+  let reviewed;
+  const api = async (path, body) => {
+    if (body) {
+      posts.push([path, body]);
+      return { id: 'accepted' };
+    }
+    if (path === 'status') return state.status;
+    if (path === 'account/' + from) return state.account;
+    if (path === 'proposal/1/transaction') return { proposalHex };
+    if (path === 'proposals?status=open') return [state.market];
+    assert.fail(path);
+  };
+  const env = {
+    app: state, api, me: () => state.watch, txSize, makeRequest, readRequest, readAnswer, reviewCost,
+    confirmReview(request, cost) {
+      reviewed = request;
+      assert.equal(cost.lock.hashes, 8n);
+      change(state);
+    },
+    signElsewhere(text, isOrder, submit) {
+      assert.ok(isOrder);
+      assert.deepEqual(reviewed, readRequest(text));
+      return submit(signRequest(text, key));
+    },
+  };
+  const code = /^async function send\([\s\S]*?^}/m.exec(page)[0];
+  const send = new Function(...Object.keys(env), code + '\nreturn send;')(...Object.values(env));
+  return { send, posts };
+}
+
+test('offline signing rechecks the market and submits just the reviewed bytes once', async () => {
+  const { send, posts } = signingFlow();
+  const { id, fee } = await send(order);
+  assert.equal(id, 'accepted');
+  assert.deepEqual(posts, [['tx', { hex: signTx({ ...order, fee, nonce: 1, born: 1 }, key, chain) }]]);
+  for (const [change, error] of [
+    [(s) => s.mounted++, /page or address/],
+    [(s) => s.watch = null, /page or address/],
+    [(s) => s.account.nextNonce++, /transaction number/],
+    [(s) => s.status.chainId = 'new', /Network/],
+    [(s) => s.status.minimums.feePerByte = '5', /fee increased/],
+    [(s) => s.market.key = 'another proposal', /no longer open/],
+    [(s) => s.market = null, /no longer open/],
+  ]) {
+    const stale = signingFlow(change);
+    await assert.rejects(stale.send(order), error);
+    assert.deepEqual(stale.posts, []);
+  }
 });

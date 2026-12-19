@@ -4,7 +4,9 @@ Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyo
 
 **Why two tokens?** The goal is to make each stash worth more hashes. Miners earn hashes for securing the chain. People can send hashes to each other or trade them for stash. That exchange gives the chain a price it can test with real orders.
 
-**Why hold stash?** People may choose stash as a store of value. If more people want to save in stash, buyers may offer more hashes for each unit available. Its price can also fall.
+**Why save in stash if you can keep your hashes?** You can hold either. Mining creates one hash for each expected unit of work. If miners can do twice the work with the same electricity, they can expect to earn twice as many new hashes. That extra work creates no stash.
+
+New stash enters circulation through proposal sales. The chain [schedules new stash](#scheduled-issuance) by time, and a successful proposal can issue extra stash to pay for itself. If proposals attract enough new buyers for demand to outgrow supply, someone who saved in stash could sell it for more hashes later. They could also get fewer. Hashes can be sent at any time, while selling stash requires a proposal market to settle.
 
 **How does a price decide a proposal?** People back proposals with hashes. The one that keeps the most backing goes to market. Its author sets one price in hashes per stash. Two markets open at that price. In **Pass**, orders trade if the proposal goes ahead. In **Fail**, orders trade if it is rejected. Anyone can place orders in either market or both.
 

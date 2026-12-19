@@ -251,7 +251,7 @@ main { padding: 30px 0 72px; min-height: 76vh; }
   padding: clamp(32px, 4.5vw, 58px);
 }
 .hero h1 {
-  font-size: clamp(42px, 5.5vw, 73px);
+  font-size: clamp(40px, 5.45vw, 71px);
   letter-spacing: -0.065em;
   line-height: 1.03;
   font-weight: 650;
@@ -259,8 +259,16 @@ main { padding: 30px 0 72px; min-height: 76vh; }
 }
 .grad-hash { color: var(--hash); }
 .grad-stash { color: #639fff; }
+.governance-title {
+  background: linear-gradient(105deg, var(--hash) 12%, #f4c7b0 40%, var(--mint) 86%);
+  background-clip: text;
+  color: transparent;
+}
+@media (forced-colors: active) {
+  .governance-title { color: CanvasText; }
+}
 .hero p {
-  max-width: 400px;
+  max-width: 445px;
   color: #ccd3df;
   font-size: 17px;
   letter-spacing: -0.016em;
@@ -289,7 +297,19 @@ main { padding: 30px 0 72px; min-height: 76vh; }
 .landing .stat:last-child { border: 0; }
 .landing .stat .value { font-size: clamp(20px, 2.15vw, 27px); }
 .landing .section-heading, .story .row { justify-content: space-between; }
-.landing .section-heading h2 { font-size: 28px; }
+.landing .section-heading h2, .why-tokens h2 { font-size: 28px; }
+.why-tokens { max-width: 78ch; }
+.why-tokens p:first-of-type { font-size: 18px; letter-spacing: -0.02em; }
+.governance-example { gap: clamp(24px, 4vw, 64px); padding: clamp(18px, 3vw, 36px); }
+.governance-example > .stack { align-content: start; }
+.governance-example h2 { font-size: clamp(22px, 2.4vw, 30px); }
+.governance-example .row { gap: 8px; }
+.governance-example button[aria-pressed="true"] {
+  background: #223451;
+  border-color: var(--mint);
+  color: var(--text);
+}
+.governance-example [role="status"] { min-height: 3.1em; }
 .story { display: grid; grid-template-rows: auto 1fr; }
 .story .art {
   display: block;
@@ -1035,7 +1055,7 @@ p.small {
   pointer-events: none;
 }
 
-/* ---- the sheet that asks for a signature made elsewhere ---- */
+/* ---- wallet and signature dialogs ---- */
 
 dialog.sheet {
   width: min(620px, 100% - 24px);
@@ -1115,6 +1135,16 @@ dialog.sheet::backdrop {
 .setup label { align-content: center; gap: 10px; }
 .setup label, .setup .hint { line-height: 1.5; }
 .setup button, .setup .button { min-height: 46px; }
+.online-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: clamp(20px, 3.3vw, 38px);
+}
+.online-setup .stack { flex: 1 1 360px; max-width: 64ch; }
+.sheet [role="alert"]:empty { display: none; }
 .balance {
   position: relative;
   isolation: isolate;
@@ -1404,7 +1434,7 @@ footer a:hover {
   .story .body { padding: 16px; }
   .story h2 { font-size: 18px; }
   .story .body p { font-size: 13px; }
-  .landing .section-heading h2 { font-size: 23px; }
+  .landing .section-heading h2, .why-tokens h2 { font-size: 23px; }
   .landing .section-heading a { font-size: 13px; }
   .landing .grid.two { grid-template-columns: 1fr; }
 }
@@ -1500,14 +1530,25 @@ footer a:hover {
   dl.facts dd {
     margin-bottom: 8px;
   }
+  dialog.sheet.review { max-height: calc(100dvh - 24px); }
+  .review > .stack { gap: 10px; }
+  .review dl.facts dt { line-height: 1.5; }
+  .review dl.facts dd { margin-bottom: 4px; }
+  .review .message { font-size: 13px; }
+  .review .row > button { padding-inline: 12px; font-size: 14px; }
+  .governance-example button.small { padding: 7px 9px; }
+  .governance-example [role="group"] { display: grid; grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 500px) {
+  .story { grid-template-columns: 1fr; }
+  .story .art { aspect-ratio: 2.35 / 1; }
 }
 
 @media (max-width: 380px) {
   .top .tip { font-size: 10px; }
   .hero .button .icon { display: none; }
   .hero .button { font-size: 12px; padding-inline: 9px; }
-  .story { grid-template-columns: 1fr; }
-  .story .art { aspect-ratio: 2.35 / 1; }
   .activity-item { gap: 8px; }
   .activity-item .action-symbol { width: 26px; height: 26px; }
   .setup button, .setup .button { width: 100%; padding: 12px; }
@@ -1591,8 +1632,8 @@ footer a:hover {
 .gov-digits small { font-size: 0.6em; }
 .gov-clock .hint { line-height: 1.45; }
 .gov-clock .gov-meter { height: 6px; }
-.gov-page .mint { --accent: var(--stash); --light: var(--stash-light); }
-.gov-page :is(.hash, .nonmint) { --accent: var(--hash); --light: var(--hash-light); }
+:is(.gov-page, .governance-example) .mint { --accent: var(--stash); --light: var(--stash-light); }
+:is(.gov-page, .governance-example) :is(.hash, .nonmint) { --accent: var(--hash); --light: var(--hash-light); }
 .gov-page .gov-meter.none { --accent: var(--muted); --light: var(--text); }
 
 /* Retain the last confirmed or previewed width while drawing the next value. */

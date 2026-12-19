@@ -1,7 +1,7 @@
 {
   "name": "hashstash",
   "version": "0.1.0",
-  "description": "Proof-of-work chain with Bitcoin-compatible mining, two currencies (hashes to spend, stash to hold) and mint-futarchy governance",
+  "description": "Proof-of-work blockchain with permissionless governance through markets in hashes and stash, and Bitcoin-compatible mining",
   "type": "module",
   "private": true,
   "engines": {

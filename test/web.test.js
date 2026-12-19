@@ -871,25 +871,33 @@ test('the site obtains the whole signed proposal and the node accepts the result
     // Drive the same request builder as the page. Substitute just the dialog and the local wallet.
     const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
     const sendCode = /^async function send\([\s\S]*?^}/m.exec(page)[0];
-    let reviewed;
-    const send = new Function('api', 'me', 'txSize', 'makeRequest', 'readRequest', 'reviewCost', 'confirmReview', 'signElsewhere', `${sendCode}\nreturn send;`)(
-      api, () => address, web.txSize, makeRequest, readRequest, reviewCost,
+    let reviewed, request, hex;
+    const submit = async (path, body) => {
+      if (!body) return api(path);
+      assert.equal(path, 'tx');
+      hex = body.hex;
+      assert.deepEqual(body, { hex });
+      const res = await fetch(base + path, { method: 'POST', body: JSON.stringify(body) });
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+    const send = new Function('app', 'api', 'me', 'txSize', 'makeRequest', 'readRequest', 'readAnswer', 'reviewCost', 'confirmReview', 'signElsewhere', `${sendCode}\nreturn send;`)(
+      { mounted: 1 }, submit, () => address, web.txSize, makeRequest, readRequest, readAnswer, reviewCost,
       (request, cost) => { reviewed = cost; },
-      async (request, fee, order, beforeBroadcast) => {
+      async (text, order, broadcast) => {
+        assert.equal(order, true);
         assert.equal(reviewed.lock.hashes, 12n);
-        assert.equal(reviewed.total, 12n + fee);
-        await beforeBroadcast();
-        return request;
+        assert.equal(reviewed.total, 12n + readRequest(text).tx.fee);
+        request = text;
+        return broadcast(signRequest(text, key));
       },
     );
-    const request = await send(fields);
+    await send(fields);
     const review = describeRequest(readRequest(request)).does.join(' ');
     assert.ok(review.includes(p.price + ' EH per stash'));
     assert.ok(review.includes('0.000000000000000012 EH'));
-    const hex = readAnswer(signRequest(request, key), request);
+    assert.equal(hex, readAnswer(signRequest(request, key), request));
     assert.equal(hex, web.signTx({ ...fields, nonce: 3, born: 1, fee: 0n }, key, chainId));
-    const res = await fetch(base + 'tx', { method: 'POST', body: JSON.stringify({ hex }) });
-    assert.equal(res.status, 200);
     mine();
     assert.equal((await api(`account/${address}`)).locked[0].hashes, '12');
     mine(); // Two early blocks can have the same median time. Let the chain clock advance.

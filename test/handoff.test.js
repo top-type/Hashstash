@@ -47,12 +47,15 @@ test('the online dialog checks the imported reply, requires Broadcast and rechec
     sentence: String, message: (_, text) => text,
     saveHandoffFile: (text, kind) => calls.push([kind, text]),
     readHandoffFile, readAnswer,
-    api: async (path, data) => { calls.push([path, data.hex]); return { id: 'accepted' }; },
   };
   const open = new Function(...Object.keys(env), dialogCode + '\nreturn signElsewhere;')(...Object.values(env));
   const request = requestFor(100n);
   const signed = signRequest(request, key);
-  const result = open(request, 10n, null, async () => calls.push('checked'));
+  const result = open(request, false, async (answer) => {
+    const hex = readAnswer(answer, request);
+    calls.push('checked', ['tx', hex]);
+    return { id: 'accepted', fee: 10n };
+  });
   const button = (text) => find('button', text);
   const file = find('input');
   const answer = find('textarea');

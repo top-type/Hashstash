@@ -9,6 +9,8 @@ import { orderLock } from '../web/lib/review.js';
 // lock calculations, substituting only elements and helpers that need a browser.
 const source = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
 const marketCode = [
+  /^function governanceExample\([\s\S]*?^}/m.exec(source)[0],
+  /^const marketName = .*$/m.exec(source)[0],
   source.slice(source.indexOf('const RENT_SALE ='), source.indexOf('function rentInFull(')),
   source.slice(source.indexOf('const STATUS_TEXT ='), source.indexOf('function governanceView(')),
   /^function proposalView\([\s\S]*?^}/m.exec(source)[0],
@@ -33,6 +35,7 @@ function view(detail) {
   const h = (tag, props, ...children) => ({
     tag, ...props, children, value: tag === 'select' ? 'mint' : '',
     addEventListener(name, handler) { this[name] = handler; },
+    setAttribute(name, value) { this[name] = value; },
   });
   const status = { minimums: { feePerByte: '1' }, governance: { windowSeconds: 180 } };
   const env = {
@@ -40,15 +43,30 @@ function view(detail) {
     h, fill(el, ...children) { el.children = children; },
     hashes: exa, stash: exa, amount: exa, addressLink: String, proposalLink: String, perStash: (p) => p.price,
     facts: (pairs) => pairs, ago: String, sentence: String, help() {}, priceText: (p) => p.price, glyph() {},
-    blockLink: String, full: String, me: () => null, needWallet() {}, label: String,
+    blockLink: String, full: String, me: () => null, needWallet() {}, label: String, icon() {},
     actionForm: ({ fields, label }) => [fields, label], field: (_, input) => input, amountInput: () => h('input'),
   };
-  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView, proposalEstimate };')(...Object.values(env));
+  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { governanceExample, orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView, proposalEstimate };')(...Object.values(env));
   return { ...controls, status };
 }
 
 const flatten = (node) => Array.isArray(node) ? node.flatMap(flatten) : node?.children ? [node, ...flatten(node.children)] : [node];
 const text = (node) => flatten(node).filter((x) => typeof x === 'string').join(' ').replace(/\s+/g, ' ');
+
+test('the homepage example shows the protocol result for every combination of filled markets', () => {
+  const example = view().governanceExample();
+  const buttons = flatten(example).filter((e) => e?.tag === 'button');
+  assert.equal(buttons.length, 4);
+  for (const button of buttons) {
+    button.onclick();
+    assert.equal(button['aria-pressed'], 'true');
+    assert.equal(buttons.filter((b) => b['aria-pressed'] === 'true').length, 1);
+    const [pass, fail] = flatten(example).filter((e) => e?.role === 'progressbar').map((e) => BigInt(e['aria-valuenow']));
+    const totals = { bidMint: pass * 5n / 100n, bidNonmint: fail * 4n / 100n, offerMint: 0n, offerNonmint: 0n };
+    const outcome = standing({ totals, baseMint: 4n, mint: 1n, buybackStash: 0n });
+    assert.match(text(example), { mint: /Pass wins/, nonmint: /Fail wins/, none: /Neither market settles/ }[outcome.leader]);
+  }
+});
 
 test('market summaries distinguish a default Fail win, an unfilled outcome and a passing proposal', () => {
   const { openProposal, status } = view();

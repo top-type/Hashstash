@@ -1,46 +1,91 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:05.000
+00:00:00.310 --> 00:00:04.800
 Hashstash is a blockchain where anyone can propose a payment.
 
-00:00:05.000 --> 00:00:10.500
-Bids in hashes show what one stash is worth to you.
+00:00:04.800 --> 00:00:06.760
+Who decides?
 
-00:00:10.500 --> 00:00:15.500
-A stablecoin issuer could block your bid. Hashstash uses its own money.
+00:00:07.163 --> 00:00:10.503
+People decide by trading two tokens.
 
-00:00:15.500 --> 00:00:21.000
-Would you pay more hashes per stash with the payment or without it?
+00:00:10.503 --> 00:00:14.763
+Your bid in hashes shows what one stash is worth to you.
 
-00:00:21.000 --> 00:00:27.000
-One post makes Hashstash go viral and brings in new stash buyers.
+00:00:15.163 --> 00:00:18.453
+A stablecoin issuer could block your bid.
 
-00:00:27.000 --> 00:00:33.000
-Why pay the author? Others see they can earn hashes by doing the same.
+00:00:18.453 --> 00:00:22.863
+So you bid with hashes, mined here with Bitcoin hardware.
 
-00:00:33.000 --> 00:00:39.000
-Anyone can trade. Pass pays the author. Fail pays nothing.
+00:00:23.263 --> 00:00:26.853
+The goal is to make each stash worth more hashes.
 
-00:00:39.000 --> 00:00:45.000
-You would pay up to 3 EH per stash in Pass and 1 EH in Fail.
+00:00:26.853 --> 00:00:29.788
+Would paying someone help do that?
 
-00:00:45.000 --> 00:00:49.500
-The proposer sets the same price of 2 EH in both markets.
+00:00:30.263 --> 00:00:35.028
+One post makes Hashstash go viral and brings in new buyers.
 
-00:00:49.500 --> 00:00:53.500
-At that price you would buy only in Pass.
+00:00:35.028 --> 00:00:39.813
+Someone proposes paying the author 10,000 exahashes.
 
-00:00:53.500 --> 00:00:58.500
-Pass offers one extra stash to pay the author. The buyback bids in both.
+00:00:40.297 --> 00:00:43.752
+The post already worked. Why pay now?
 
-00:00:58.500 --> 00:01:02.500
-You bid 2 EH for 1 stash in Pass.
+00:00:43.752 --> 00:00:48.687
+Because the next person who sees that payout has a reason to try.
 
-00:01:02.500 --> 00:01:08.000
-Only Pass sells out. Fail wins a tie.
+00:00:49.163 --> 00:00:53.903
+The proposal opens two markets. Anyone can buy or sell.
 
-00:01:08.000 --> 00:01:13.000
-After a day, the chain pays the author 2 EH. You get 1 stash.
+00:00:53.903 --> 00:00:57.218
+In Pass, you trade if the author gets paid.
 
-00:01:13.000 --> 00:01:17.770
-People judge the work. The chain needs only an address and an amount.
+00:00:57.218 --> 00:01:00.243
+In Fail, you trade if they don’t.
+
+00:01:00.730 --> 00:01:04.095
+You think more posts will bring in more buyers.
+
+00:01:04.095 --> 00:01:07.840
+You’d pay three exahashes per stash with the reward,
+
+00:01:07.840 --> 00:01:10.400
+but only one without it.
+
+00:01:10.897 --> 00:01:14.312
+The proposer picks one price for both markets.
+
+00:01:14.312 --> 00:01:17.172
+Two exahashes per stash.
+
+00:01:17.663 --> 00:01:20.998
+At that price, you’d buy only in Pass.
+
+00:01:22.163 --> 00:01:25.478
+Pass offers 5,000 extra stash.
+
+00:01:25.478 --> 00:01:29.613
+At two exahashes each, that covers the reward.
+
+00:01:30.097 --> 00:01:34.057
+You bid for the last 5,000 stash in Pass.
+
+00:01:34.697 --> 00:01:36.937
+Only Pass sells out.
+
+00:01:36.937 --> 00:01:40.212
+If both sold out, Fail would win.
+
+00:01:40.697 --> 00:01:44.137
+Pass holds that lead for 24 hours.
+
+00:01:44.137 --> 00:01:48.822
+Your trade settles. The chain pays the author automatically.
+
+00:01:49.297 --> 00:01:52.337
+People decide what’s worth paying for.
+
+00:01:52.337 --> 00:01:56.022
+The chain just needs an address and an amount.

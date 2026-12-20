@@ -1,88 +1,118 @@
 WEBVTT
 
-00:00:00.390 --> 00:00:03.959
-Hashstash is a blockchain built
-for permissionless governance.
+00:00:00.320 --> 00:00:01.647
+Hashstash is a blockchain
 
-00:00:04.279 --> 00:00:06.984
-People decide together
-where the money goes
+00:00:01.647 --> 00:00:03.991
+where anyone can propose a payment
 
-00:00:06.984 --> 00:00:08.336
-and how the network runs,
+00:00:03.991 --> 00:00:05.807
+or a change to the rules.
 
-00:00:08.336 --> 00:00:10.417
-without putting anyone in charge.
+00:00:06.007 --> 00:00:07.730
+Two tokens let us decide.
 
-00:00:10.777 --> 00:00:12.646
-Anyone can make a proposal.
+00:00:07.730 --> 00:00:09.880
+You spend hashes, save in stash,
 
-00:00:12.916 --> 00:00:15.416
-People decide by trading two tokens,
+00:00:09.880 --> 00:00:12.665
+and govern by trading one for the other.
 
-00:00:15.416 --> 00:00:16.836
-hashes and stash.
+00:00:12.925 --> 00:00:15.597
+Miners use the same hardware as Bitcoin,
 
-00:00:17.086 --> 00:00:20.292
-We need both because
-the price of stash in hashes
-
-00:00:20.292 --> 00:00:23.161
-gives us a way to judge
-proposals together.
-
-00:00:23.411 --> 00:00:26.967
-Hashstash uses the same
-mining hardware as Bitcoin,
-
-00:00:26.967 --> 00:00:30.231
+00:00:15.597 --> 00:00:18.725
 and the block reward equals
 the expected work,
 
-00:00:30.231 --> 00:00:31.654
+00:00:18.725 --> 00:00:20.100
 measured in hashes.
 
-00:00:31.974 --> 00:00:35.146
+00:00:20.330 --> 00:00:22.347
+You can send hashes to anyone,
+
+00:00:22.347 --> 00:00:24.082
+pay fees, back a proposal,
+
+00:00:24.082 --> 00:00:25.203
+or buy stash.
+
+00:00:25.453 --> 00:00:28.348
+Stash changes hands only
+in proposal markets.
+
+00:00:28.348 --> 00:00:30.721
+That’s where new stash is issued,
+
+00:00:30.721 --> 00:00:33.030
+and where existing holders can sell.
+
+00:00:33.270 --> 00:00:35.040
+The network itself buys stash
+
+00:00:35.040 --> 00:00:36.613
+with hashes it collects,
+
+00:00:36.613 --> 00:00:38.619
+then burns the stash it buys.
+
+00:00:38.889 --> 00:00:41.932
 The goal is to make each stash
-worth more hashes,
+worth more hashes.
 
-00:00:35.146 --> 00:00:37.403
-so the network compares demand for stash
+00:00:41.932 --> 00:00:43.940
+So how do you test a proposal?
 
-00:00:37.403 --> 00:00:41.334
-at the same price,
-with and without the proposed change.
+00:00:44.200 --> 00:00:47.487
+Take a proposal to pay
+someone ten exahashes.
 
-00:00:41.644 --> 00:00:43.056
-When a proposal passes,
+00:00:47.487 --> 00:00:50.809
+The proposer sets one price
+for two markets.
 
-00:00:43.056 --> 00:00:45.599
-the network carries it out automatically.
+00:00:50.809 --> 00:00:52.984
+Say, two exahashes per stash.
 
-00:00:46.019 --> 00:00:48.386
+00:00:53.244 --> 00:00:56.736
+In Pass, trades happen only
+if the payment goes through.
+
+00:00:56.736 --> 00:00:58.618
+In Fail, only if it doesn’t.
+
+00:00:58.868 --> 00:01:00.909
+If you’d pay two with the proposal,
+
+00:01:00.909 --> 00:01:02.350
+but only one without it,
+
+00:01:02.350 --> 00:01:03.911
+you bid only in Pass.
+
+00:01:04.151 --> 00:01:06.440
+Holders can sell in either market.
+
+00:01:06.440 --> 00:01:08.204
+The buyback bids in both.
+
+00:01:08.434 --> 00:01:10.453
+Pass has to sell five extra stash
+
+00:01:10.453 --> 00:01:11.978
+to cover the payment.
+
+00:01:12.278 --> 00:01:14.842
+If only Pass sells out for a full day,
+
+00:01:14.842 --> 00:01:16.804
+the chain pays automatically.
+
+00:01:17.074 --> 00:01:19.446
 People decide what’s worth paying for.
 
-00:00:48.696 --> 00:00:50.401
-Once a payment is approved,
+00:01:19.446 --> 00:01:21.658
+The chain just needs to know
 
-00:00:50.401 --> 00:00:52.588
-the chain only needs to know
-
-00:00:52.588 --> 00:00:54.137
-who gets paid and how much.
-
-00:00:54.357 --> 00:00:56.443
-It doesn’t need to understand why.
-
-00:00:56.803 --> 00:00:59.258
-That’s what makes Hashstash so flexible.
-
-00:00:59.558 --> 00:01:01.861
-For example, we can back a project,
-
-00:01:01.861 --> 00:01:03.133
-reward past work,
-
-00:01:03.133 --> 00:01:06.379
-or settle withdrawals
-from an off-chain service.
+00:01:21.658 --> 00:01:23.336
+who gets paid, and how much.

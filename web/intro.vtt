@@ -28,91 +28,95 @@ the expected work,
 00:00:18.725 --> 00:00:20.100
 measured in hashes.
 
-00:00:20.330 --> 00:00:22.347
+00:00:20.230 --> 00:00:22.770
+That’s why we call
+the currency itself Hash.
+
+00:00:23.000 --> 00:00:25.017
 You can send hashes to anyone,
 
-00:00:22.347 --> 00:00:24.082
+00:00:25.017 --> 00:00:26.752
 pay fees, back a proposal,
 
-00:00:24.082 --> 00:00:25.203
+00:00:26.752 --> 00:00:27.873
 or buy stash.
 
-00:00:25.453 --> 00:00:28.348
+00:00:28.123 --> 00:00:31.018
 Stash changes hands only
 in proposal markets.
 
-00:00:28.348 --> 00:00:30.721
+00:00:31.018 --> 00:00:33.391
 That’s where new stash is issued,
 
-00:00:30.721 --> 00:00:33.030
+00:00:33.391 --> 00:00:35.700
 and where existing holders can sell.
 
-00:00:33.270 --> 00:00:35.040
+00:00:35.940 --> 00:00:37.710
 The network itself buys stash
 
-00:00:35.040 --> 00:00:36.613
+00:00:37.710 --> 00:00:39.284
 with hashes it collects,
 
-00:00:36.613 --> 00:00:38.619
+00:00:39.284 --> 00:00:41.290
 then burns the stash it buys.
 
-00:00:38.889 --> 00:00:41.932
+00:00:41.560 --> 00:00:44.603
 The goal is to make each stash
 worth more hashes.
 
-00:00:41.932 --> 00:00:43.940
+00:00:44.603 --> 00:00:46.610
 So how do you test a proposal?
 
-00:00:44.200 --> 00:00:47.487
+00:00:46.870 --> 00:00:50.157
 Take a proposal to pay
 someone ten exahashes.
 
-00:00:47.487 --> 00:00:50.809
+00:00:50.157 --> 00:00:53.480
 The proposer sets one price
 for two markets.
 
-00:00:50.809 --> 00:00:52.984
+00:00:53.480 --> 00:00:55.654
 Say, two exahashes per stash.
 
-00:00:53.244 --> 00:00:56.736
+00:00:55.914 --> 00:00:59.406
 In Pass, trades happen only
 if the payment goes through.
 
-00:00:56.736 --> 00:00:58.618
+00:00:59.406 --> 00:01:01.288
 In Fail, only if it doesn’t.
 
-00:00:58.868 --> 00:01:00.909
+00:01:01.538 --> 00:01:03.579
 If you’d pay two with the proposal,
 
-00:01:00.909 --> 00:01:02.350
+00:01:03.579 --> 00:01:05.020
 but only one without it,
 
-00:01:02.350 --> 00:01:03.911
+00:01:05.020 --> 00:01:06.581
 you bid only in Pass.
 
-00:01:04.151 --> 00:01:06.440
+00:01:06.821 --> 00:01:09.110
 Holders can sell in either market.
 
-00:01:06.440 --> 00:01:08.204
+00:01:09.110 --> 00:01:10.874
 The buyback bids in both.
 
-00:01:08.434 --> 00:01:10.453
+00:01:11.104 --> 00:01:13.124
 Pass has to sell five extra stash
 
-00:01:10.453 --> 00:01:11.978
+00:01:13.124 --> 00:01:14.649
 to cover the payment.
 
-00:01:12.278 --> 00:01:14.842
+00:01:14.949 --> 00:01:17.512
 If only Pass sells out for a full day,
 
-00:01:14.842 --> 00:01:16.804
+00:01:17.512 --> 00:01:19.475
 the chain pays automatically.
 
-00:01:17.074 --> 00:01:19.446
+00:01:19.745 --> 00:01:22.116
 People decide what’s worth paying for.
 
-00:01:19.446 --> 00:01:21.658
+00:01:22.116 --> 00:01:24.328
 The chain just needs to know
 
-00:01:21.658 --> 00:01:23.336
+00:01:24.328 --> 00:01:26.006
 who gets paid, and how much.

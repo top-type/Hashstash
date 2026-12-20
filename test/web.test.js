@@ -91,6 +91,8 @@ const TRANSACTIONS = {
   'buyback without a memo': { type: 'buyback', amount: 10n },
   'buyback with the memo given as null': { type: 'buyback', amount: 10n, memo: null },
   'buyback with a memo': { type: 'buyback', amount: 10n, memo: 'c0ffee' },
+  'set an account memo': { type: 'setmemo', memo: 'ab'.repeat(257) },
+  'clear the account memo': { type: 'setmemo', memo: null },
 };
 const HEADERS = [
   { nonce: 3, born: 12, fee: 77n },
@@ -575,6 +577,8 @@ test('every kind of transaction comes out byte for byte as the node signs it', (
   // The sizes a fee is counted on, with a key of 57 bytes and a signature of 114.
   const sizes = Object.fromEntries(['transfer', 'propose that only burns, steps left out', 'back', 'bid', 'offer', 'buyback without a memo'].map((name) => [TRANSACTIONS[name].type, web.txSize(TRANSACTIONS[name])]));
   assert.deepEqual(sizes, { transfer: 241, propose: 271, back: 257, bid: 258, offer: 258, buyback: 221 });
+  assert.equal(web.txSize(TRANSACTIONS['clear the account memo']), 205);
+  assert.equal(web.txSize(TRANSACTIONS['set an account memo']), 205 + 2 + 257);
   assert.equal(web.txSize(TRANSACTIONS['transfer with a memo of words']), 241 + 25);
   assert.equal(web.txSize(TRANSACTIONS['bid with a memo of 252 bytes, the longest whose length takes one byte']), 258 + 252);
   assert.equal(web.txSize(TRANSACTIONS['bid with a memo of 253 bytes']), 258 + 2 + 253);
@@ -609,9 +613,11 @@ test('random transactions of every kind come out the same too', () => {
     bid: () => ({ proposal: proposal(), key: key(), auction: pick(['mint', 'nonmint']), stash: amount() }),
     offer: () => ({ proposal: proposal(), key: key(), auction: pick(['mint', 'nonmint']), stash: amount() }),
     buyback: () => ({ amount: amount() }),
+    setmemo: () => ({}),
   };
+  const kinds = Object.keys(makers);
   for (let round = 0; round < 48; round++) {
-    const type = Object.keys(makers)[round % 6];
+    const type = kinds[round % kinds.length];
     const fields = { type, nonce: count(), born: count(), fee: amount(), ...makers[type](), memo: memo() };
     const seed = crypto.randomBytes(57);
     sameTransaction(fields, seed, `seed ${hex(seed)}, chain ${CHAIN_ID}, fields ${toJson(fields).slice(0, 2000)}`);
@@ -626,6 +632,8 @@ test("what the node's code refuses to sign, the library refuses in the same word
   const refused = {
     'no type': { ...header },
     'an unknown type': { ...header, type: 'gift', to: ALICE, amount: 1n },
+    'a non-string type': { ...header, type: ['setmemo'], memo: null },
+    'a property name as a type': { ...header, type: 'constructor' },
     'a negative nonce': { ...header, ...TRANSACTIONS.transfer, nonce: -1 },
     'a nonce with a fraction': { ...header, ...TRANSACTIONS.transfer, nonce: 1.5 },
     'a nonce past what a number holds exactly': { ...header, ...TRANSACTIONS.transfer, nonce: 2 ** 53 },
@@ -940,7 +948,7 @@ test('the site reads a memo as the signer does: whole characters, the same words
   const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
   const take = (name) => new RegExp(`^function ${name}\\([\\s\\S]*?^}`, 'm').exec(page)[0];
   const full = (value) => BigInt(value).toLocaleString('en-US');
-  const { memoRead, memoHex } = new Function('fromHex', 'toHex', 'memoWords', 'cutCharacter', 'full', `${take('memoRead')}\n${take('memoHex')}\nreturn { memoRead, memoHex };`)(web.fromHex, web.toHex, memoWords, cutCharacter, full);
+  const { memoRead, memoHex, editableMemo } = new Function('fromHex', 'toHex', 'memoWords', 'cutCharacter', 'full', `${take('memoRead')}\n${take('memoHex')}\n${take('editableMemo')}\nreturn { memoRead, memoHex, editableMemo };`)(web.fromHex, web.toHex, memoWords, cutCharacter, full);
   const hexOf = (words) => Buffer.from(words, 'utf8').toString('hex');
   const halved = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/; // half of a character that takes two places in a string
 
@@ -989,5 +997,8 @@ test('the site reads a memo as the signer does: whole characters, the same words
   assert.equal(memoHex('0xC0FFEE'), 'c0ffee');
   assert.equal(memoHex(' 0x c0 ff\nee '), 'c0ffee');
   assert.equal(memoHex('0x2072656e7420'), hexOf(' rent ')); // a memo that must begin or end with a blank is given as bytes
+  for (const hex of [null, 'dead00ff', hexOf('test'), hexOf(' text '), hexOf('0xface'), hexOf('0Xd'), hexOf('one\ntwo'), hexOf('x\n')]) {
+    assert.equal(memoHex(editableMemo(hex)), hex);
+  }
   for (const wrong of ['0x', '0xabc', '0xzz']) assert.throws(() => memoHex(wrong), /After 0x a memo is hex/);
 });

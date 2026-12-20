@@ -7,23 +7,15 @@
 //           also issue the extra stash that funds a proposal. Stash cannot be
 //           transferred: it changes hands only in a proposal's two auctions.
 //
-// Rent. State costs every node something for as long as it exists, so every account pays
-// for as long as it exists: the same rent in hashes every block, a fraction of the block
-// reward. Nobody is let off. An account that cannot pay is deleted, unless it holds
-// stash: then it stays, and owes what it could not pay.
-//   * The ledger keeps one running total, rentTotal: all the rent charged to each
-//     account so far. A block adds its rent to it, whatever the rate is at the time.
-//   * An account stores a level: the value of that total at which its hashes run out.
-//     Its balance is level - rentTotal, so it drops by the rent every block without the
-//     account being touched, and a change of rate needs nothing recalculated.
-//   * After adding its rent, a block looks at every account whose level is now below the
-//     total: it could not pay. What it had left goes where rent goes. If it holds no
-//     stash it is deleted, and its record leaves the ledger, nonce included.
-//   * Stash is used in governance and nowhere else, so rent never touches it: an
-//     account that holds stash and cannot pay stays. Its level stays as it is, so it
-//     goes on being charged like every other account, and rentTotal - level is what it
-//     owes. Hashes it receives, from anyone and for any reason, pay that first; only
-//     what is left over is its balance.
+// Rent pays for the entire canonical account key and value, including the memo.
+//   * rentTotal is a running meter of hashes per byte. Each stored balance is
+//     paired with the meter reading when the account last changed. Its current
+//     balance is that amount minus the meter advance times the record size.
+//   * Each block collects the rate times the total paying bytes. The heap
+//     identifies the few records that cannot pay. No ledger scan is needed.
+//   * If a memo is unaffordable, drop it and charge the rest of the account.
+//     An account that cannot pay even then is deleted unless it holds stash.
+//     With stash it stays, and future credits first pay any debt into the buyback.
 //   * Forced liquidation. If the buyback covers the scheduled stash at opening,
 //     each account that owes rent offers stash in Pass. It offers enough at the
 //     proposal's price to cover what it owes, or all it has. From there
@@ -126,7 +118,7 @@ import { SECONDS_PER_DAY } from './params.js';
 import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
 import { verifyTx, STEP_PARAMS } from './tx.js';
 import { sha256, toHex, bigMax, exa, MAX_U128 } from './util.js';
-import { syncTree, hashOf, referenceRoot, buildTree, leafName } from './statetree.js';
+import { syncTree, hashOf, referenceRoot, buildTree, leafName, accountBalance, accountSize } from './statetree.js';
 
 /**
  * A transaction that breaks a rule. Anything else thrown from here is a bug.
@@ -163,15 +155,23 @@ function copyProposal(p) {
 // ---------------------------------------------------------------------------
 // Which accounts have run out
 //
-// A block has to find the accounts whose level fell below the running total without
-// looking at every account. The ledger keeps (level, account) entries in a heap with the
-// lowest level on top, so a block only looks at the entries that are due.
-//
-// The heap is an index, not ledger data: nothing in it is hashed into the state root,
-// and which accounts it finds does not depend on how it is arranged. An entry is added
-// whenever an account's level changes. The entry for the old level stays behind and is
-// skipped when it surfaces, because the account no longer has that level. Heap nodes are
-// never modified (it is a leftist heap), so copies of the state share them.
+// Queue by the last rent meter reading at which the account can still pay.
+// An unmodified record keeps the same deadline even if the rate changes.
+// Obsolete entries are skipped when popped. The immutable leftist heap can
+// be shared by clones. None of its derived fields enter the state commitment.
+const units = (record) => record.rentAt === undefined ? 1n : BigInt(accountSize(record));
+function deadline(record) {
+  if (record.rentAt === undefined) return record.level;
+  if (record.level < 0n) return -1n;
+  return record.rentAt + record.level / units(record);
+}
+
+function accountRecord(state, old, balance, stash, nonce, memo = old?.memo ?? null) {
+  const born = old ? old.born : state.height;
+  return state.byteRent
+    ? { level: balance, stash, nonce, born, rentAt: state.rentTotal, memo }
+    : { level: state.rentTotal + balance, stash, nonce, born };
+}
 
 const rankOf = (node) => (node === null ? 0 : node.rank);
 const queueEntry = (level, id) => ({ level, id, left: null, right: null, rank: 1 });
@@ -191,7 +191,10 @@ function mergeQueues(a, b) {
 /** A heap holding one entry per account that still has hashes to run out of. */
 function buildQueue(accounts, rentTotal) {
   let layer = [];
-  for (const [id, record] of accounts) if (record.level >= rentTotal) layer.push(queueEntry(record.level, id));
+  for (const [id, record] of accounts) {
+    const last = deadline(record);
+    if (last >= rentTotal) layer.push(queueEntry(last, id));
+  }
   while (layer.length > 1) {
     const next = [];
     for (let i = 0; i < layer.length; i += 2) next.push(i + 1 < layer.length ? mergeQueues(layer[i], layer[i + 1]) : layer[i]);
@@ -212,8 +215,10 @@ function buildQueue(accounts, rentTotal) {
 export class State {
   constructor() {
     this.height = 0; // the block being processed, or the last one processed
-    this.accounts = new Map(); // account id (hex) -> { level, stash, nonce, born }
-    this.rentTotal = 0n; // all the rent charged to each account so far
+    this.accounts = new Map(); // account id -> immutable balance checkpoint, stash, nonce, birth block and memo
+    this.byteRent = false; // becomes true at the start of the first byte-priced block
+    this.rentTotal = 0n; // cumulative hashes charged per rent unit
+    this.payingUnits = 0n; // derived sum of bytes still able to pay, rebuilt on restore
     this.clock = 0; // seconds of time while blocks were coming: what the periods of governance are counted on
     this.buyback = 0n; // its part of fees, and rent, waiting for the next proposal that is taken up
     this.outOfHashes = 0; // accounts kept for their stash whose hashes have run out: they owe their rent
@@ -243,6 +248,8 @@ export class State {
     s.height = this.height;
     s.accounts = new Map(this.accounts);
     s.rentTotal = this.rentTotal;
+    s.byteRent = this.byteRent;
+    s.payingUnits = this.payingUnits;
     s.clock = this.clock;
     s.buyback = this.buyback;
     s.outOfHashes = this.outOfHashes;
@@ -281,6 +288,7 @@ export class State {
     s.height = data.height;
     s.accounts = data.accounts;
     s.rentTotal = data.rentTotal;
+    s.byteRent = data.byteRent ?? false;
     s.clock = data.clock;
     s.buyback = data.buyback;
     s.steps = Object.fromEntries(STEP_PARAMS.map((name) => [name, { up: data.steps[name].up, halve: data.steps[name].halve }]));
@@ -292,7 +300,10 @@ export class State {
     s.burned = data.burned;
     s.stashSupply = data.stashSupply;
     s.pendingStash = data.pendingStash;
-    for (const record of s.accounts.values()) if (record.level < s.rentTotal) s.outOfHashes += 1;
+    for (const record of s.accounts.values()) {
+      if (accountBalance(record, s.rentTotal) < 0n) s.outOfHashes += 1;
+      else s.payingUnits += units(record);
+    }
     s.tree = buildTree(s);
     s.changed = new Set();
     s.reindex();
@@ -311,68 +322,73 @@ export class State {
     return hashOf(this.tree);
   }
 
-  /**
-   * An account as its holder sees it: hashes (what is left after all rent charged so
-   * far; none once the total has passed its level), stash, nonce, and the block it was
-   * created in. An address with no account reads as holding nothing.
-   */
+  /** Convert the old flat meter just once, preserving both balances and arrears. */
+  beginByteRent() {
+    const before = this.rentTotal;
+    this.byteRent = true;
+    this.rentTotal = 0n;
+    this.payingUnits = 0n;
+    for (const [id, old] of this.accounts) {
+      const record = accountRecord(this, old, accountBalance(old, before), old.stash, old.nonce);
+      this.accounts.set(id, record);
+      if (record.level >= 0n) this.payingUnits += units(record);
+      this.changed.add(leafName.account(id));
+    }
+    this.reindex();
+  }
+
+  /** An address with no account reads as holding nothing. */
   account(id) {
     const record = this.accounts.get(id);
     if (!record) return EMPTY_ACCOUNT;
-    const hashes = record.level > this.rentTotal ? record.level - this.rentTotal : 0n;
-    return { hashes, stash: record.stash, nonce: record.nonce, born: record.born };
+    const hashes = bigMax(accountBalance(record, this.rentTotal), 0n);
+    return { hashes, stash: record.stash, nonce: record.nonce, born: record.born, ...(this.byteRent ? { memo: record.memo } : {}) };
   }
 
-  /**
-   * The rent an account owes: what it has been charged beyond the hashes it had. Only an
-   * account that holds stash gets that far; any other is deleted first.
-   */
   owed(id) {
     const record = this.accounts.get(id);
-    return record && record.level < this.rentTotal ? this.rentTotal - record.level : 0n;
+    return record ? bigMax(-accountBalance(record, this.rentTotal), 0n) : 0n;
   }
 
-  /**
-   * Sets an account's hashes, stash and nonce. Creating it records the current block as
-   * its birth. An account that owes rent has no hashes, so `hashes` is then what it is
-   * being given: that pays what it owes first, into the buyback, and only the rest is its
-   * balance.
-   */
-  setAccount(id, { hashes, stash, nonce }) {
-    if (hashes < 0n || stash < 0n) throw new Error('internal error: negative balance');
+  // During rent collection the old record was counted at the previous meter.
+  // Elsewhere both sides use the current meter. Replacing a record never
+  // retroactively reprices the blocks for which it has already paid.
+  replaceAccount(id, record, before = this.rentTotal) {
     const old = this.accounts.get(id);
-    this.changed.add(leafName.account(id));
-    let level = this.rentTotal + hashes;
-    if (old && old.level < this.rentTotal) {
-      this.outOfHashes -= 1; // counted again below if it still owes
-      if (hashes > 0n) {
-        const owed = this.rentTotal - old.level;
-        this.buyback += hashes < owed ? hashes : owed;
-        this.changed.add(leafName.globals);
-      }
-      level = old.level + hashes; // the level never restarts: what was charged stays charged
+    const previous = old ? deadline(old) : -1n;
+    if (old) {
+      if (previous < before) this.outOfHashes -= 1;
+      else this.payingUnits -= units(old);
     }
-    if (level < this.rentTotal) {
-      // It still owes. Only an account that holds stash is kept in that position.
-      if (stash === 0n && this.onOffer(id) === 0n) {
-        this.accounts.delete(id);
-        return;
-      }
-      this.outOfHashes += 1;
-      this.accounts.set(id, { level, stash, nonce, born: old.born });
-      return; // it has nothing left to run out of, so the queue has no use for it
-    }
-    // An account that holds nothing and never sent a transaction is no account at all.
-    // Stash it has on offer is stash it holds, here as above.
-    if (level === this.rentTotal && stash === 0n && nonce === 0 && this.onOffer(id) === 0n) {
+    if (old !== record) this.changed.add(leafName.account(id));
+    if (!record) {
       this.accounts.delete(id);
       return;
     }
-    this.accounts.set(id, { level, stash, nonce, born: old ? old.born : this.height });
-    if (!old || old.level !== level) {
-      this.queue = mergeQueues(this.queue, queueEntry(level, id));
-      this.queued += 1;
+    this.accounts.set(id, record);
+    const last = deadline(record);
+    if (last < this.rentTotal) this.outOfHashes += 1;
+    else {
+      this.payingUnits += units(record);
+      if (last !== previous) {
+        this.queue = mergeQueues(this.queue, queueEntry(last, id));
+        this.queued += 1;
+      }
     }
+  }
+
+  /** Credits first repay any outstanding rent. Only setmemo changes a memo. */
+  setAccount(id, { hashes, stash, nonce }, memo) {
+    if (hashes < 0n || stash < 0n) throw new Error('internal error: negative balance');
+    const owed = this.owed(id);
+    const balance = hashes - owed;
+    if (owed && hashes) {
+      this.buyback += hashes < owed ? hashes : owed;
+      this.changed.add(leafName.globals);
+    }
+    const empty = balance < 0n || (balance === 0n && nonce === 0);
+    if (empty && stash === 0n && this.onOffer(id) === 0n) this.replaceAccount(id, null);
+    else this.replaceAccount(id, accountRecord(this, this.accounts.get(id), balance, stash, nonce, memo));
   }
 
   /**
@@ -462,7 +478,7 @@ export function priceString(p) {
 // half:
 //
 //   stash      stash offered per governance day       = stashPerDay
-//   rent       hashes every account pays per block    = block reward / rentDivisor
+//   rent       hashes per account byte per block      = block reward / rentDivisor
 //   fee        smallest fee for a byte of transaction = minFee, an amount of hashes
 //   backing    smallest backing of a new proposal     = block reward / minBackingDivisor
 //   lead       block times a proposal must lead the competition to be taken up
@@ -543,7 +559,7 @@ export function stashPerSecond(state, params) {
   return stashPerDay(state, params) / SECONDS_PER_DAY;
 }
 
-/** Hashes every account pays in a block with this reward. */
+/** Hashes per byte of stored account data (per account on the original network). */
 export function rentPerBlock(state, reward, params) {
   return amountOf(state, params, 'rent', reward);
 }
@@ -682,6 +698,16 @@ function checkBuyback(state, tx, account) {
     state.buyback += tx.amount;
     state.changed.add(leafName.globals);
   };
+}
+
+// The memo bytes on this transaction alone replace the signer's public memo.
+// An empty payload clears it. No memo on a payment can edit either account.
+function checkSetMemo(state, tx, account) {
+  if (!state.byteRent) throw new TxError('account memos are not active yet');
+  if (account.hashes < tx.fee || (tx.memo && state.owed(tx.sender))) throw new TxError(shortOfHashes(state, tx.sender));
+  return () => state.setAccount(tx.sender, {
+    hashes: account.hashes - tx.fee, stash: account.stash, nonce: account.nonce + 1,
+  }, tx.memo ?? null);
 }
 
 /** The candidate that gives way when the competition is full: the least backed, and of those the newest. */
@@ -847,6 +873,7 @@ export function applyTx(state, tx, ctx) {
   if (tx.fee < floor) throw new TxError(`fee is below the minimum of ${exa(floor)} EH for a transaction of ${tx.size} bytes, at ${exa(perByte)} EH a byte`);
   let change; // what the transaction does, once every check of its kind has passed
   if (tx.type === 'transfer') change = checkTransfer(state, tx, account);
+  else if (tx.type === 'setmemo') change = checkSetMemo(state, tx, account);
   else if (tx.type === 'buyback') change = checkBuyback(state, tx, account);
   else if (tx.type === 'propose') change = checkPropose(state, tx, account, ctx);
   else if (tx.type === 'back') change = checkBack(state, tx, account);
@@ -952,11 +979,11 @@ function takeUp(state, c, height) {
 function liquidate(state, p) {
   if (state.outOfHashes === 0) return;
   const owing = [];
-  for (const [id, record] of state.accounts) if (record.level < state.rentTotal) owing.push(id);
+  for (const [id, record] of state.accounts) if (accountBalance(record, state.rentTotal) < 0n) owing.push(id);
   owing.sort();
   for (const id of owing) {
     const record = state.accounts.get(id);
-    const owed = state.rentTotal - record.level;
+    const owed = state.owed(id);
     // The least stash whose proceeds, rounded down as for any seller, cover what is owed.
     const needed = (owed * p.mint + p.raise - 1n) / p.raise;
     const stash = needed < record.stash ? needed : record.stash;
@@ -1167,12 +1194,13 @@ function governance(state, ctx) {
 
 /**
  * The first thing a block does: charge its rent, and deal with the accounts that cannot
- * pay it. Returns { reward, rent, deleted, collected }: the block's reward, the rent each
- * account paid, how many accounts were deleted, and the hashes that went to the buyback.
+ * pay it. Returns { reward, rent, deleted, collected }: the block's reward, the rate per rent
+ * unit, how many accounts were deleted, and the hashes that went to the buyback.
  */
 export function startBlock(state, { height, target, elapsed }, params) {
   if (height !== state.height + 1) throw new Error('block is not the next height');
   state.height = height;
+  if (height === params.byteRentHeight) state.beginByteRent();
   // The clock of governance moves on by the time that passed before this block, and by
   // ten block times at most. `elapsed` is that time in seconds, as the chain reads it off
   // the dates of the blocks (see Chain.elapsedBefore). Left out, the block counts as
@@ -1197,29 +1225,31 @@ export function startBlock(state, { height, target, elapsed }, params) {
 
   const before = state.rentTotal;
   state.rentTotal = before + rent;
-  const handled = new Set(); // an account can have more than one entry at its current level
+  out.collected = rent * state.payingUnits;
+  const handled = new Set(); // stale entries can share a deadline with a current one
   while (state.queue !== null && state.queue.level < state.rentTotal) {
     const { level, id } = state.queue;
     state.queue = mergeQueues(state.queue.left, state.queue.right);
     state.queued -= 1;
     const record = state.accounts.get(id);
-    if (!record || record.level !== level) continue; // an entry for a level the account no longer has
-    // It ran out before and stayed for its stash: in an earlier block, or a moment ago.
-    if (level < before || handled.has(id)) continue;
+    if (!record || deadline(record) !== level || level < before || handled.has(id)) continue;
     handled.add(id);
-    // The account cannot pay this block's rent. The hashes it had left go to the buyback.
-    out.collected += level - before;
-    if (record.stash > 0n || state.onOffer(id) > 0n) {
-      // It holds stash, so it stays. Its level is left where it is: from here on the
-      // total runs ahead of it, and the difference is the rent it owes.
-      state.outOfHashes += 1;
-      continue;
+
+    const available = accountBalance(record, before);
+    // Replace the full charge with what can be collected. Drop optional
+    // storage before charging a smaller bill or creating any rent debt.
+    const full = rent * units(record);
+    const due = record.memo ? full - rent * BigInt(record.memo.length / 2) : full;
+    const balance = available - due;
+    out.collected += (balance < 0n ? available : due) - full;
+    if (balance < 0n && record.stash === 0n && state.onOffer(id) === 0n) {
+      state.replaceAccount(id, null, before);
+      out.deleted += 1;
+    } else {
+      const next = record.memo ? accountRecord(state, record, balance, record.stash, record.nonce, null) : record;
+      state.replaceAccount(id, next, before);
     }
-    state.accounts.delete(id);
-    state.changed.add(leafName.account(id));
-    out.deleted += 1;
   }
-  out.collected += rent * BigInt(state.accounts.size - state.outOfHashes); // everyone who could pay
   state.buyback += out.collected;
   return out;
 }
@@ -1232,13 +1262,10 @@ export function startBlock(state, { height, target, elapsed }, params) {
  */
 export function rewardEffect(state, minerId, pending) {
   const old = state.accounts.get(minerId);
-  if (!old) {
-    // The reward creates the account.
-    return { record: { level: state.rentTotal + pending.hashes, stash: 0n, nonce: 0, born: state.height }, repaid: 0n };
-  }
-  const owed = old.level < state.rentTotal ? state.rentTotal - old.level : 0n;
+  const balance = old ? accountBalance(old, state.rentTotal) : 0n;
+  const owed = bigMax(-balance, 0n);
   return {
-    record: { ...old, level: old.level + pending.hashes },
+    record: accountRecord(state, old, balance + pending.hashes, old?.stash ?? 0n, old?.nonce ?? 0),
     repaid: pending.hashes < owed ? pending.hashes : owed,
   };
 }
@@ -1274,7 +1301,7 @@ export function finishBlock(state, { height, minerId, target, fees }, params) {
  * Applies a block's effects to `state` (callers pass a clone and discard it on failure).
  * block = { height, minerId (hex), target, txs: decoded transactions }
  * ctx   = { params, chainId }
- * Returns what finishBlock returns, plus `rent`: { perAccount, collected, deleted }.
+ * Returns what finishBlock returns, plus `rent`: the rate, amount collected and deletion count.
  */
 export function processBlock(state, block, ctx) {
   const start = startBlock(state, block, ctx.params);
@@ -1284,7 +1311,7 @@ export function processBlock(state, block, ctx) {
   const end = finishBlock(state, { height: block.height, minerId: block.minerId, target: block.target, fees }, ctx.params);
   return {
     ...end,
-    rent: { perAccount: start.rent, collected: start.collected, deleted: start.deleted },
+    rent: { [state.byteRent ? 'perByte' : 'perAccount']: start.rent, collected: start.collected, deleted: start.deleted },
   };
 }
 
@@ -1307,15 +1334,23 @@ export function audit(state, { tree = true } = {}) {
   let stash = 0n;
   if (state.buyback < 0n) throw new Error('audit: negative buyback');
   let out = 0;
+  let paying = 0n;
   for (const [id, record] of state.accounts) {
     if (record.stash < 0n || record.nonce < 0) throw new Error('audit: negative balance');
     if (record.born < 0 || record.born > state.height) throw new Error(`audit: account ${id} has an impossible birth block`);
-    if (record.level < state.rentTotal) {
+    if (state.byteRent !== (record.rentAt !== undefined) || record.rentAt > state.rentTotal) throw new Error('audit: invalid account rent checkpoint');
+    const balance = accountBalance(record, state.rentTotal);
+    if (balance < 0n) {
+      if (record.memo) throw new Error('audit: unpaid account memo');
       if (record.stash === 0n && state.onOffer(id) === 0n) throw new Error(`audit: account ${id} has run out, holds no stash, and is still there`);
       out += 1;
-    } else hashes += record.level - state.rentTotal;
+    } else {
+      hashes += balance;
+      paying += units(record);
+    }
     stash += record.stash;
   }
+  if (paying !== state.payingUnits) throw new Error('audit: incorrect total paying size');
   if (out !== state.outOfHashes) throw new Error(`audit: ${out} accounts are out of hashes, the ledger counts ${state.outOfHashes}`);
   for (const [id, c] of state.candidates) {
     if (c.status !== 'competing' || c.id !== id) throw new Error(`audit: candidate ${id} is in the wrong place`);
@@ -1376,7 +1411,8 @@ export function audit(state, { tree = true } = {}) {
   }
   if (count !== state.queued) throw new Error('audit: the rent queue miscounts its entries');
   for (const [id, record] of state.accounts) {
-    if (record.level >= state.rentTotal && !entries.has(`${id}@${record.level}`)) throw new Error(`audit: account ${id} is missing from the rent queue`);
+    const last = deadline(record);
+    if (last >= state.rentTotal && !entries.has(`${id}@${last}`)) throw new Error(`audit: account ${id} is missing from the rent queue`);
   }
   // The incrementally maintained state tree must equal one built from scratch.
   if (tree && !state.root().equals(referenceRoot(state))) throw new Error('audit: the state tree is out of step with the state');
@@ -1394,7 +1430,11 @@ export function digest(state) {
     `lead=${state.lead ? `${state.lead.id}@${state.lead.since}/${state.lead.at}` : 'none'} clock=${state.clock}`,
     `rent=${state.rentTotal} buyback=${state.buyback} out=${state.outOfHashes} steps=${STEP_PARAMS.map((name) => `${state.steps[name].up}/${state.steps[name].halve}`).join(',')}`,
   ];
-  for (const [id, a] of sortedEntries(state.accounts)) lines.push(`${id} ${a.level} ${a.stash} ${a.nonce} ${a.born}`);
+  if (state.byteRent) lines.push('byte rent');
+  for (const [id, a] of sortedEntries(state.accounts)) {
+    const extra = state.byteRent ? ` ${a.rentAt} ${a.memo ?? '-'}` : '';
+    lines.push(`${id} ${a.level} ${a.stash} ${a.nonce} ${a.born}${extra}`);
+  }
   for (const [id, c] of [...state.candidates.entries()].sort(([a], [b]) => a - b)) {
     lines.push(`c${id} ${c.key} ${c.proposer} ${c.raise} ${c.mint} ${c.burn} ${c.created} ${c.backed} ${stepsText(c.steps)}`);
     for (const pay of c.payments) lines.push(` pay ${pay.to} ${pay.amount}`);

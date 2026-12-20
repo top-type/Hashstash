@@ -484,7 +484,7 @@ export function decodeAddress(text, hrp = 'hash') {
 const AUCTIONS = ['mint', 'nonmint'];
 const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize'];
 const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
-const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, buyback: 6 };
+const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, buyback: 6, setmemo: 7 };
 const SIGNING_DOMAIN = Uint8Array.from('hashstash-tx:', (c) => c.charCodeAt(0));
 
 /** Append-only binary writer. */
@@ -541,7 +541,7 @@ function memoBytes(memo) {
 
 function encodeUnsigned(tx) {
   const code = TYPE_CODES[tx.type];
-  if (!code) throw new Error(`unknown transaction type: ${tx.type}`);
+  if (typeof tx.type !== 'string' || !Number.isInteger(code)) throw new Error(`unknown transaction type: ${tx.type}`);
   if (!(tx.publicKey instanceof Uint8Array) || tx.publicKey.length !== PUBLIC_KEY_BYTES) throw new Error(`public key must be ${PUBLIC_KEY_BYTES} bytes`);
   const w = new Writer().u8(code).bytes(tx.publicKey).u64(tx.nonce).u64(tx.born).u128(tx.fee);
   if (tx.type === 'transfer') {
@@ -564,12 +564,12 @@ function encodeUnsigned(tx) {
     w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u128(tx.amount);
   } else if (tx.type === 'buyback') {
     w.u128(tx.amount);
-  } else {
+  } else if (tx.type === 'bid' || tx.type === 'offer') {
     const auction = AUCTIONS.indexOf(tx.auction);
     if (auction < 0) throw new Error(`unknown auction: ${tx.auction}`);
     w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u8(auction).u128(tx.stash);
   }
-  // The memo comes last in every kind of transaction: its length, then its bytes. No memo is a length of 0.
+  // For setmemo this is the entire payload. Zero bytes clears the sender's account memo.
   return w.varbytes(memoBytes(tx.memo)).done();
 }
 

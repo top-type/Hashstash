@@ -99,14 +99,29 @@ test('the ASIC instructions use the actual Stratum port and never copy a loopbac
   assert.match(text(settings(null, 'site.test', null)), /no mining server/);
 });
 
-test('the example amount shown for minimum backing rounds up', () => {
+test('the account explorer shows the public memo and the full account size and rent', () => {
+  const code = source.slice(source.indexOf('function balanceCards('), source.indexOf('function accountView('));
+  const render = load(code + '\nreturn accountBody;', {
+    h, hashes: String, label: String, facts: (pairs) => pairs, exact: () => null, coin: String, plural: (n) => n + ' bytes',
+    blockLink: String, memoView: (hex, length) => `${hex} (${length} bytes)`,
+  });
+  const account = { exists: true, hashes: '50', stash: '0', backing: [], locked: [], rentOwed: '0', size: 47, rentPerBlock: '94', memo: '00ff', memoBytes: 2 };
+  const details = text(render(account));
+  assert.match(details, /Account memo 00ff \(2 bytes\)/);
+  assert.match(details, /Storage 47 bytes.*94.*per block/);
+  assert.doesNotMatch(text(render({ ...account, memo: null, memoBytes: 0 })), /Account memo/);
+});
+
+test('parameters round minimum backing up and label the active rent unit', () => {
   const parameters = load(/^function parameters\([\s\S]*?^}/m.exec(source)[0] + '\nreturn parameters;', {
     h, exaShort, hideTip() {}, hashes: String, stash: String, full: String, ago: String, plural: String, help() {},
     PARAMETERS: { backing: 'minimum backing' }, MEANINGS: {}, coin: (_value, _kind, shown) => shown,
   });
-  const cards = parameters({
-    minimums: { backing: '34722261719285059' }, rent: {}, governance: {}, nextBlock: {}, feeSplit: {},
+  const cards = (perByte) => parameters({
+    minimums: { backing: '34722261719285059' }, rent: { perByte }, governance: {}, nextBlock: {}, feeSplit: {},
     steps: new Proxy({}, { get: () => ({ up: 0, halve: 0 }) }),
   });
-  assert.match(text(cards), /minimum backing 0\.03473/);
+  assert.match(text(cards(true)), /minimum backing 0\.03473/);
+  assert.match(text(cards(true)), /each stored byte, each block/);
+  assert.match(text(cards(false)), /each account, each block/);
 });

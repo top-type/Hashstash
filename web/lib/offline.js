@@ -62,7 +62,7 @@ export function makeRequest(tx, from, chain, proposalHex) {
     });
   } else if (tx.type === 'back') Object.assign(out, { proposal: tx.proposal, key: tx.key, amount: String(tx.amount) });
   else if (isOrder(tx.type)) Object.assign(out, { proposal: tx.proposal, key: tx.key, auction: tx.auction, stash: String(tx.stash) });
-  else throw new Error(`unknown transaction type: ${tx.type}`);
+  else if (tx.type !== 'setmemo') throw new Error(`unknown transaction type: ${tx.type}`);
   const body = { chain, from, tx: out };
   if (isOrder(tx.type)) body.proposalHex = proposalHex;
   const request = (isOrder(tx.type) ? ORDER : REQUEST) + toBase64Url(JSON.stringify(body));
@@ -147,6 +147,8 @@ export function readRequest(text) {
   else if (isOrder(t.type)) {
     if (!AUCTIONS.includes(t.auction)) throw new Error("the request's market is unknown");
     Object.assign(tx, { proposal: proposalOf(t.proposal), key: hexOf(t.key, 'proposal key'), auction: t.auction, stash: amountOf(t.stash, 'stash') });
+  } else if (t.type === 'setmemo') {
+    if (t.memo === undefined) throw new Error('an account memo request must include the memo or explicitly clear it');
   } else throw new Error('the request is for a kind of transaction this signer does not know');
   const request = { chain: hexOf(body.chain, 'chain'), from: addressOf(body.from, 'sender'), tx };
   if (isOrder(tx.type)) {
@@ -236,7 +238,10 @@ export function describeRequest(request) {
   const market = (auction) => (auction === 'mint' ? 'pass' : 'fail');
   if (tx.type === 'transfer') does.push(`Send ${exa(tx.amount)} EH to ${tx.to}`);
   else if (tx.type === 'buyback') does.push(`Pay ${exa(tx.amount)} EH into the buyback`);
-  else if (tx.type === 'propose') {
+  else if (tx.type === 'setmemo') {
+    if (tx.memo) does.push('Set your public account memo. Each stored byte costs rent every block.');
+    else does.push('Clear your public account memo. Earlier versions remain in transaction history.');
+  } else if (tx.type === 'propose') {
     does.push(`If the proposal passes, raise ${exa(tx.raise)} EH by minting ${exa(tx.mint)} extra stash at ${price(tx.raise, tx.mint)} EH per stash`);
     for (const p of tx.payments) does.push(`If it passes, pay ${exa(p.amount)} EH to ${p.to}`);
     if (tx.burn > 0n) does.push(`If it passes, burn ${exa(tx.burn)} EH`);
@@ -259,7 +264,7 @@ export function describeRequest(request) {
   if (tx.memo) {
     const { text, length } = memoShown(tx.memo);
     memo = text;
-    does.push(`Attach the memo below (${length})`);
+    does.push(tx.type === 'setmemo' ? `New account memo (${length})` : `Attach the memo below (${length})`);
   }
   const facts = [
     ['Fee', `${exa(tx.fee)} EH`],

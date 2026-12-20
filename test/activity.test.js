@@ -8,7 +8,7 @@ import { Chain } from '../src/chain.js';
 import { encodeAddress, keyFromSeed, seedFromPassphrase } from '../src/keys.js';
 import { mineBlock } from '../src/mining.js';
 import { displayHash } from '../src/pow.js';
-import { signTx } from '../src/tx.js';
+import { MIN_TX_BYTES, signTx } from '../src/tx.js';
 import { toHex } from '../src/util.js';
 import { scaled } from '../test-support/scaled.js';
 
@@ -97,6 +97,29 @@ test('wallet queries follow submission, confirmation and subsequent blocks on th
   assert.deepEqual(page.items.map((item) => [item.id, item.confirmations]), [[newer, 0], [second, 2]]);
   assert.deepEqual([page.tipHeight, page.fromHeight, page.tip], [3, 1, displayHash(chain.tip.hash)]);
   assert.equal((await get(`/api/tx/${id}`)).confirmations, 2);
+});
+
+test('activity shows account memo changes only for the signer and preserves the history after clearing', async (t) => {
+  const chain = open({ byteRentHeight: 1 });
+  const get = await serve(t, chain);
+  mine(chain);
+  // The only limit is room in a block. This size uses a five-byte length prefix.
+  const memoBytes = chain.longestTx() - MIN_TX_BYTES - 4;
+  const memo = 'ac'.repeat(memoBytes);
+  assert.throws(() => send(chain, { type: 'setmemo', memo: memo + '00' }), /a block has room for/);
+  const set = send(chain, { type: 'setmemo', memo });
+  const url = `/account/${address(alice)}`;
+  const pending = await get(`/tx/${set}`);
+  assert.deepEqual([pending.status, pending.tx.type, pending.tx.memo, pending.tx.memoBytes], ['pending', 'setmemo', memo.slice(0, 512), memoBytes]);
+  assert.equal((await get(url)).memo, null);
+  mine(chain, bob);
+  assert.equal((await get(url)).memo, memo);
+  assert.deepEqual((await get(`/activity/${address(bob)}`)).items, []);
+  const clear = send(chain, { type: 'setmemo', memo: null });
+  mine(chain, bob);
+  assert.equal((await get(url)).memo, null);
+  const { items } = await get(`/activity/${address(alice)}`);
+  assert.deepEqual(items.map(({ id, status, tx }) => [id, status, tx.memoBytes]), [[clear, 'confirmed', 0], [set, 'confirmed', memoBytes]]);
 });
 
 test('projected balances and market locks apply waiting orders without counting conditional payments as transfers', async (t) => {

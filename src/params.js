@@ -12,10 +12,10 @@ export const SECONDS_PER_DAY = 86_400n;
 
 export const PARAMS = Object.freeze({
   hrp: 'hash', // address prefix
-  // Bitcoin block 980718 supplies the launch timestamp and the public anchor.
+  // Bitcoin block 980877 supplies the launch timestamp and the public anchor.
   // No network request or operator clock is used to derive the chain ID.
-  genesisTime: 1797632281, // 2026-12-18 22:18:01 UTC
-  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980718, 00000000000000000001956d0e214d11a0b495c356fb8718e0c5baf0eaa8485a. Scheduled stash v3',
+  genesisTime: 1797742532, // 2026-12-20 04:55:32 UTC
+  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980877, 00000000000000000001c522baaac4a592dbf562441f1f8e296c85ad956b6fd0. Account memos and byte rent v4',
 
   // Mining
   easiestBits: 0x1d00ffff, // Bitcoin difficulty 1: the easiest a block can ever be
@@ -38,9 +38,10 @@ export const PARAMS = Object.freeze({
   stashPerDay: 1_000n * 10n ** 18n,
 
   // Rent and minimum backing scale with the block reward. Zero disables a rate.
-  // The starting rent is a guess: no way to derive it. A year of an account costs about
-  // 1/2,000 of a block reward at this rate. Proposals correct it a factor of two at a time.
-  rentDivisor: 2 ** 30, // rent every account pays per block
+  // The per-byte rate gives a 64-byte account the former flat rent, within rounding.
+  // The launch starts with byte rent. Historical replay fixtures can specify a later switch.
+  byteRentHeight: 1,
+  rentDivisor: 2 ** 36,
   // Fixed at 5 TH per byte until governance changes it. A transfer costs 0.001205 EH.
   minFee: 5_000_000_000_000n,
   minBackingDivisor: 1, // a new proposal needs at least one block reward of backing
@@ -85,6 +86,9 @@ export function getParams(overrides = {}) {
   const daily = params.stashPerDay;
   if (typeof daily !== 'bigint' || (daily !== 0n && (daily < SECONDS_PER_DAY || daily > MAX_U128 * SECONDS_PER_DAY))) {
     throw new Error('stashPerDay must be a BigInt equivalent to 1 through 2^128 - 1 atomic units per second, or 0n for off');
+  }
+  if (params.byteRentHeight !== null && (!Number.isSafeInteger(params.byteRentHeight) || params.byteRentHeight < 1)) {
+    throw new Error('byteRentHeight must be a positive block height or null');
   }
   for (const divisor of ['rentDivisor', 'minBackingDivisor']) {
     if (!Number.isSafeInteger(params[divisor]) || params[divisor] < 0) throw new Error(`${divisor} must be a whole number, 0 for off`);

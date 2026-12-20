@@ -9,11 +9,10 @@
 //             under consideration
 //   offer     offer stash for sale in one of those two auctions
 //   buyback   pay hashes straight into the buyback
+//   setmemo   replace the sender's public account memo, or clear it with zero bytes
 //
-// Any of them can carry a memo: bytes of the sender's choosing, as many as fit in a block,
-// which the chain records and never reads. A few words, the hash of a text kept somewhere
-// else, a key to fall back on. A transaction pays for its length (see feePerByte in
-// consensus.js), so a long memo costs what it takes up.
+// Every transaction ends in a memo, as many bytes as fit in a block. All pay fees
+// for their length. Only setmemo also keeps those bytes on the account for rent.
 //
 // An instruction pays the raised hashes to addresses and/or burns them, and may also
 // carry steps that halve a governed parameter or raise it by half (see STEP_PARAMS).
@@ -35,13 +34,13 @@ export const AUCTIONS = ['mint', 'nonmint'];
 export const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize'];
 export const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
 /**
- * The shortest a transaction can be: a payment into the buyback without a memo. One byte of
- * type, 57 of public key, 8 of nonce, 8 for the account's birth block, 16 of fee, 16 of
- * amount, one byte saying the memo is empty, and 114 of signature.
+ * The shortest transaction clears an account memo. One byte of type, 57 of public key,
+ * 8 of nonce, 8 for the account's birth block, 16 of fee, one byte for an empty memo
+ * and 114 of signature.
  */
-export const MIN_TX_BYTES = 221;
+export const MIN_TX_BYTES = 205;
 
-const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, buyback: 6 };
+const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, buyback: 6, setmemo: 7 };
 const TYPE_NAMES = Object.fromEntries(Object.entries(TYPE_CODES).map(([name, code]) => [code, name]));
 const SIGNING_DOMAIN = Buffer.from('hashstash-tx:');
 
@@ -54,7 +53,7 @@ function memoBytes(memo) {
 
 function encodeUnsigned(tx) {
   const code = TYPE_CODES[tx.type];
-  if (!code) throw new Error(`unknown transaction type: ${tx.type}`);
+  if (typeof tx.type !== 'string' || !Number.isInteger(code)) throw new Error(`unknown transaction type: ${tx.type}`);
   if (!Buffer.isBuffer(tx.publicKey) || tx.publicKey.length !== PUBLIC_KEY_BYTES) throw new Error(`public key must be ${PUBLIC_KEY_BYTES} bytes`);
   const w = new Writer().u8(code).bytes(tx.publicKey).u64(tx.nonce).u64(tx.born).u128(tx.fee);
   if (tx.type === 'transfer') {
@@ -77,12 +76,12 @@ function encodeUnsigned(tx) {
     w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u128(tx.amount);
   } else if (tx.type === 'buyback') {
     w.u128(tx.amount);
-  } else {
+  } else if (tx.type === 'bid' || tx.type === 'offer') {
     const auction = AUCTIONS.indexOf(tx.auction);
     if (auction < 0) throw new Error(`unknown auction: ${tx.auction}`);
     w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u8(auction).u128(tx.stash);
   }
-  // The memo comes last in every kind of transaction: its length, then its bytes. No memo is a length of 0.
+  // For setmemo this is the entire payload. A length of zero clears the account memo.
   return w.varbytes(memoBytes(tx.memo)).done();
 }
 
@@ -130,7 +129,7 @@ export function decodeTx(raw) {
     tx.amount = r.u128();
   } else if (type === 'buyback') {
     tx.amount = r.u128();
-  } else {
+  } else if (type === 'bid' || type === 'offer') {
     tx.proposal = r.u32();
     tx.key = toHex(r.bytes(32));
     const auction = r.u8();

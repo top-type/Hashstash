@@ -298,11 +298,11 @@ test('the chain can start harder than the easiest block: slow blocks bring the d
   assert.throws(() => scaled({ initialBits: 0x207fffff, easiestBits: 0x2000ffff }), /must not be easier/);
 });
 
-test('the launch timestamp and message match the header of Bitcoin block 980718', () => {
-  const header = Buffer.from('00000020f74fe7891f403f9493bb960f718999fc5b83a08ea22b0000000000000000000060068fcccedd042c166e07a401c8c146754cf09d2a8eb23c00d7383615af3dab19b1256b091702178866e827', 'hex');
+test('the launch timestamp and message match the header of Bitcoin block 980877', () => {
+  const header = Buffer.from('00a00320b3716aedd5788da2f5fb6c4876aa1f94275af10e0237010000000000000000001469934a19b4c8acaa3e765514f4f218db3e712afbf8a8691820ff6b8c6df8e3c45f276b09170217e57e2ac6', 'hex');
   const params = getParams();
   assert.equal(params.genesisTime, parseHeader(header).time);
-  assert.ok(params.genesisMessage.includes(`Bitcoin block 980718, ${displayHash(hashHeader(header))}.`));
+  assert.ok(params.genesisMessage.includes(`Bitcoin block 980877, ${displayHash(hashHeader(header))}.`));
 });
 
 test('a block a minute: the network starts at 50 EH per day, and can fall to Bitcoin difficulty 1', () => {
@@ -312,7 +312,7 @@ test('a block a minute: the network starts at 50 EH per day, and can fall to Bit
   assert.equal(params.initialBits, targetToBits((1n << 256n) / (50n * 10n ** 18n / 1440n) - 1n));
   assert.equal(bitsToTarget(params.easiestBits), DIFF1_TARGET);
   const chain = new Chain({ params });
-  assert.equal(displayHash(chain.chainId), '4f7af1cf56229ea0984c225dfa155bb7fffcf123af229329830d74a861f7fac6');
+  assert.equal(displayHash(chain.chainId), 'd64d4d9fda510ff757b8382c042f1ef7aadaa5af496aeae3cc7cf1fceb4d9405');
   assert.equal(chain.nextBits(), params.initialBits);
   assert.equal(chain.next.reward, work(first)); // what block 1 pays: one hash for each it is expected to take
   assert.equal(chain.next.reward, 34_722_261_719_285_059n);
@@ -323,7 +323,9 @@ test('a block a minute: the network starts at 50 EH per day, and can fall to Bit
   assert.equal(params.leadPeriod * params.targetSpacing, 6 * 3600);
   assert.equal(params.stabilityWindow * params.targetSpacing, 24 * 3600);
   assert.deepEqual(params.feeSplit, { miners: 1, buyback: 1 });
-  assert.equal(params.rentDivisor, 2 ** 30);
+  assert.equal(params.rentDivisor, 2 ** 36);
+  assert.equal(params.byteRentHeight, 1);
+  assert.equal(chain.rentPerByte(), true);
   assert.equal(chain.stashReward(), 0n);
   assert.ok(Math.abs(difficulty(first) - 8_084_283) < 1, String(difficulty(first)));
   chain.close();
@@ -1134,6 +1136,7 @@ test('no transaction is shorter than the shortest one a block will take', () => 
   const head = { fee: 0n, nonce: 0, born: 0 };
   const proposal = '00'.repeat(32);
   const smallest = {
+    setmemo: { type: 'setmemo', memo: null },
     buyback: { type: 'buyback', amount: 1n, memo: null },
     transfer: { type: 'transfer', to: id('bob'), amount: 1n },
     back: { type: 'back', proposal: 1, key: proposal, amount: 1n },
@@ -1142,16 +1145,41 @@ test('no transaction is shorter than the shortest one a block will take', () => 
     propose: { type: 'propose', raise: 1n, mint: 1n, burn: 1n, backing: 1n, payments: [], steps: [] },
   };
   const sizes = Object.fromEntries(Object.entries(smallest).map(([type, fields]) => [type, signTx({ ...head, ...fields }, key('alice'), chainId).length]));
-  assert.equal(sizes.buyback, MIN_TX_BYTES);
+  assert.equal(sizes.setmemo, MIN_TX_BYTES);
   for (const [type, size] of Object.entries(sizes)) assert.ok(size >= MIN_TX_BYTES, `${type}: ${size}`);
   // A public key is 57 bytes and a signature 114: 171 of every transaction's bytes.
-  assert.deepEqual(sizes, { buyback: 221, transfer: 241, back: 257, bid: 258, offer: 258, propose: 271 });
+  assert.deepEqual(sizes, { setmemo: 205, buyback: 221, transfer: 241, back: 257, bid: 258, offer: 258, propose: 271 });
   // What is worked out before signing is what the signed transaction comes to.
   for (const [type, fields] of Object.entries(smallest)) assert.equal(txSize(fields), sizes[type], type);
   // The largest proposal there can be without a memo: 32 payment lines and a step on each of the nine numbers.
   const fullest = { ...smallest.propose, payments: Array.from({ length: 32 }, () => ({ to: id('bob'), amount: 1n })), steps: ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize'].map((param) => ({ param, direction: 'up' })) };
   assert.equal(txSize(fullest), 1441);
   assert.ok(BLOCK_OVERHEAD_BYTES + listedBytes(1441) <= MIN_BLOCK_BYTES); // it fits in the smallest block there can be
+});
+
+test('an account memo fits up to the block limit, survives a fresh peer replay, and clears with a signed empty payload', () => {
+  const params = scaled({ ...PARAMS, byteRentHeight: 1 });
+  const { chain, mine, send, t } = setup({ params });
+  mine('alice');
+  const memo = 'ab'.repeat(chain.longestTx() - 209); // a 5-byte length above 65,535 bytes
+  assert.equal(txSize({ type: 'setmemo', memo }), chain.longestTx());
+  assert.throws(() => send('alice', { type: 'setmemo', memo: memo + '00' }), /a block has room for/);
+  send('alice', { type: 'setmemo', memo });
+  assert.equal(chain.pendingState().account(id('alice')).memo, memo);
+  mine('alice');
+  const peer = new Chain({ params, clock: () => t.now });
+  peer.addBlock(chain.rawBlock(1));
+  peer.addBlock(chain.rawBlock(2));
+  assert.deepEqual(peer.stateRoot, chain.stateRoot);
+  assert.equal(peer.state.account(id('alice')).memo, memo);
+  send('alice', { type: 'setmemo', memo: null });
+  mine('alice');
+  peer.addBlock(chain.rawBlock(3));
+  assert.deepEqual(peer.stateRoot, chain.stateRoot);
+  assert.equal(peer.state.account(id('alice')).memo, null);
+  audit(peer.state);
+  peer.close();
+  chain.close();
 });
 
 test('a transaction can be as long as a block has room for, and one no block has room for any more stops waiting', () => {

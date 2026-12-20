@@ -5,6 +5,7 @@
 import { getParams, SECONDS_PER_DAY } from '../src/params.js';
 
 const SMALL = {
+  byteRentHeight: null, // older scenarios assert the original flat rate; use 1 for the new network
   initialBits: 0x1f00ffff, // about 65 thousand expected hashes per block
   targetSpacing: 5,
   stashPerDay: SECONDS_PER_DAY, // one atomic unit per second of the governance clock

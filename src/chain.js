@@ -239,7 +239,7 @@ function summaryOf(step) {
     reward: step.outcome.reward,
     stash: step.outcome.stash, // legacy miner stash field, always zero
     fees: step.outcome.fees, // what the miner received on top of the reward
-    rent: step.outcome.rent.perAccount,
+    rent: step.outcome.rent.perByte ?? step.outcome.rent.perAccount,
     deleted: step.outcome.rent.deleted, // accounts that could not pay the rent
     txCount: step.txs.length,
   };
@@ -510,6 +510,7 @@ export class Chain extends EventEmitter {
     if (known === undefined) return null;
     try {
       const state = readLedger(known.file, { chainId: toHex(this.chainId), height: entry.height, hex: entry.hex });
+      if (state.byteRent !== this.rentPerByte(entry.height)) throw new Error('ledger uses different rent rules');
       const committed = parseCoinbase(parseBlock(this.rawOf(entry)).coinbase).stateRoot;
       if (!state.root().equals(committed)) throw new Error('it does not have the state root its block commits to');
       audit(state, { tree: false }); // its tree was built from this very data a moment ago
@@ -1460,7 +1461,11 @@ export class Chain extends EventEmitter {
     return 0n;
   }
 
-  /** Hashes every account pays in the next block. */
+  rentPerByte(height = this.tip.height + 1) {
+    return this.params.byteRentHeight !== null && height >= this.params.byteRentHeight;
+  }
+
+  /** Hashes per rent unit in the next block. */
   rent() {
     return rentPerBlock(this.state, this.next.reward, this.params);
   }
@@ -1683,6 +1688,7 @@ export class Chain extends EventEmitter {
       stash: did ? did.stash : 0n, // legacy miner stash field, always zero
       fees: did ? did.fees : 0n,
       rent: did ? did.rent : 0n,
+      rentPerByte: this.rentPerByte(height),
       accountsDeleted: did ? did.deleted : 0,
       transactions: did ? did.txCount : 0,
     };

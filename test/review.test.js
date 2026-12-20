@@ -11,6 +11,17 @@ const account = {
 const request = (fields) => ({ chain: 'chain', from, tx: { fee: 250n, nonce: 3, born: 1, ...fields } });
 const preview = (fields) => reviewCost(request(fields), account, status, 250);
 
+test('account memos require activation and changes are checked against the pending version', () => {
+  const current = { ...status, rent: { perByte: true } };
+  const wallet = { ...account, memo: null, pending: { ...account.pending, memo: '00' } };
+  const review = (memo, network = current) => reviewCost(request({ type: 'setmemo', memo }), wallet, network, 206);
+  assert.throws(() => review('01', status), /not active/);
+  assert.throws(() => review('01', { ...status, rent: { perByte: false } }), /not active/);
+  assert.throws(() => review('00'), /unchanged/);
+  assert.equal(review('ab').total, 250n);
+  assert.equal(review(null).remaining, 950n);
+});
+
 test('review charges the fee exactly once, accounts for queued debits, and credits a self-transfer back', () => {
   const transfer = { type: 'transfer', amount: 900n, to: 'other' };
   assert.equal(preview(transfer).remaining, 50n);

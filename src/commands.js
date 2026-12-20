@@ -40,8 +40,8 @@ Mine
 Wallet
   wallet new                    create a wallet file
   address                       show your address
-  balance [ADDR]                hashes and stash of an address (default: yours), and
-                                how many blocks of rent its hashes cover
+  balance [ADDR]                balances, public memo and rent coverage of an address
+                                (default: yours)
   proof [ADDR]                  balances with a proof that a block commits to them,
                                 checked here. Shows that block's hash and the work
                                 behind it, to compare with a second source.
@@ -49,16 +49,20 @@ Wallet
                                 only in a proposal's two auctions.
   buyback AMOUNT                pay hashes straight into the buyback. All of the
                                 amount goes there.
+  setmemo --memo-text WORDS     set or replace your public account memo
+  setmemo --clear               remove it from your account. History keeps old memos.
 
-  Anything that sends a transaction (send, buyback, propose, back, bid, offer) takes:
+  Memo options for setmemo, send, buyback, propose, back, bid and offer
       --memo-text WORDS         attach a memo: these words, or
       --memo HEX                the bytes this hex stands for, or
       --memo-file FILE          the bytes of this file. Any length that fits in a block.
-                                The chain records it and does nothing with it. The fee is
-                                paid on every byte of a transaction, its memo included.
+                                All transactions pay for the bytes of their memo.
+                                Only setmemo changes the public memo on your account.
 
-  Every account pays rent in hashes each block. One that cannot pay is deleted, unless it
-  holds stash: then it stays and owes the rent, which the first hashes it receives pay.
+  Accounts pay rent in hashes each block for every byte stored. If the balance
+  cannot cover the full account, the memo expires first. If the remaining rent
+  goes unpaid, the account is deleted unless it holds stash. In that case it
+  stays and owes the rent, which the first hashes it receives pay.
   When the buyback covers the scheduled sale, enough of its stash to cover the
   debt is offered in the pass auction, where it sells if the proposal passes.
 
@@ -68,7 +72,7 @@ Governance: the competition, open while no proposal is under consideration
       --burn AMOUNT             burn raised hashes; pay + burn must equal the raise
       --up NAME                 also raise a parameter by half if the proposal passes (repeatable)
       --halve NAME              or halve one. NAME is one of:
-                                  rent       rent every account pays per block
+                                  rent       rent per account byte per block
                                   fee        minimum transaction fee
                                   backing    minimum backing of a new proposal
                                   lead       how long a proposal must lead to be taken up
@@ -118,7 +122,7 @@ Hashes are written in exahashes (EH). One exahash is 10^18 hashes, the unit hash
 counted in: 100 TH/s for a day is 8.64 EH. Stash is written in stash, at the same scale.
 Write decimals with a point: 2, 0.5, 0.000001. Eighteen decimal places reach a single hash.`;
 
-const BOOLEAN_FLAGS = new Set(['all', 'version-rolling', 'help']);
+const BOOLEAN_FLAGS = new Set(['all', 'version-rolling', 'help', 'clear']);
 const REPEATABLE = new Set(['peer', 'seed', 'pay', 'up', 'halve']);
 // What each command takes: how many words after its name at most, and which options on
 // top of the common ones. Anything else is refused, so a slip of the keyboard is not
@@ -134,6 +138,7 @@ const COMMANDS = {
   proof: [1, []],
   send: [2, ['asset', ...MEMO_OPTIONS]],
   buyback: [1, MEMO_OPTIONS],
+  setmemo: [0, ['clear', ...MEMO_OPTIONS]],
   propose: [0, ['raise', 'price', 'mint', 'pay', 'burn', 'up', 'halve', 'backing', ...MEMO_OPTIONS]],
   back: [1, ['hashes', ...MEMO_OPTIONS]],
   bid: [2, ['stash', 'hashes', ...MEMO_OPTIONS]],
@@ -203,7 +208,8 @@ function shownMemo(memo, total) {
   const part = length > bytes.length; // only its start is here
   // Cut by whole characters: one that takes two places in a string is never cut in half.
   const shown = (text, most, quote = '') => {
-    const characters = Array.from(text);
+    // At most two UTF-16 code units per character. A whole block can fit in this field.
+    const characters = Array.from(text.slice(0, 2 * most + 1));
     return part || characters.length > most ? `${quote}${characters.slice(0, most).join('')}...${quote} (${length} bytes)` : `${quote}${text}${quote}`;
   };
   try {
@@ -346,6 +352,9 @@ function main(params) {
       if (status.chainId !== displayHash(chainId)) {
         throw new Error(`the node at ${apiBase} is on another chain than this program: its first block is ${status.chainId}, and ours is ${displayHash(chainId)}. Nothing was signed.`);
       }
+      if (size > status.nextBlock.maxTxBytes) {
+        throw new Error(`the transaction is ${size} bytes, and a block has room for one of ${status.nextBlock.maxTxBytes} at most`);
+      }
       const account = await api(`/account/${address}`);
       if (!account.exists) {
         throw new Error(`your address ${address} holds nothing on this chain, so there is no account to send from. If hashes are on their way to it, wait for the block that carries them.`);
@@ -373,7 +382,7 @@ function main(params) {
     const { fee, born, nonce } = await signingContext(address, chainId, size, status);
     const raw = signTx({ ...fields, fee, born, nonce }, key, chainId);
     if (fee > 0n) say(`fee ${fmt(fee)} EH for ${size} bytes`);
-    if (fields.memo && fields.type !== 'buyback' && fields.type !== 'propose') say(`memo ${shownMemo(fields.memo)}`);
+    if (fields.memo && !['buyback', 'propose', 'setmemo'].includes(fields.type)) say(`memo ${shownMemo(fields.memo)}`);
     const { id } = await api('/tx', { hex: toHex(raw) });
     return id;
   }
@@ -466,7 +475,7 @@ function main(params) {
       say(`  reward     ${fmt(chain.next.reward)} EH to the miner of the next block`);
       say(`  schedule   ${fmt(stashPerDay(chain.state, params))} stash per day of chain time`);
       say(`  governance one proposal at a time: ${span(leadSeconds(chain.state, params))} in the lead, then at least ${span(windowSeconds(chain.state, params))} of trading`);
-      say(`  rent       ${chain.rent() > 0n ? `${fmt(chain.rent())} EH per account per block; the buyback holds ${fmt(chain.state.buyback)} EH` : 'off'}`);
+      say(`  rent       ${chain.rent() > 0n ? `${fmt(chain.rent())} EH per ${chain.rentPerByte() ? 'byte' : 'account'} per block; the buyback holds ${fmt(chain.state.buyback)} EH` : 'off'}`);
       say('Waiting for miners. Stop with Ctrl+C.');
       chain.on('block', (b) => {
         const notes = [];
@@ -561,12 +570,16 @@ function main(params) {
       say(`address  ${a.address}`);
       say(`hashes   ${fmt(a.hashes)} EH`);
       say(`stash    ${fmt(a.stash)} stash`);
+      if (a.memo) say(`memo     ${shownMemo(a.memo, a.memoBytes)}`);
+      if (a.exists && a.size) say(`size     ${num(a.size)} bytes`);
       if (a.exists && a.rentCoversBlocks !== null) {
         if (BigInt(a.rentOwed) > 0n) {
           say(`rent     ${fmt(a.rentPerBlock)} EH per block: out of hashes, so it adds up. The account owes ${fmt(a.rentOwed)} EH, and the first hashes it receives pay that`);
           say('         if it still owes when a proposal opens and the buyback covers the scheduled sale, enough of its stash to cover it is offered in the pass auction, and sold if that proposal passes');
         } else {
-          const after = BigInt(a.stash) > 0n ? 'the account stays for its stash and owes its rent' : 'the account is deleted';
+          const holdsStash = BigInt(a.stash) > 0n || a.locked.some((lock) => BigInt(lock.stash) > 0n);
+          const after = a.memo ? 'the memo expires and rent applies to the remaining bytes'
+            : holdsStash ? 'the account stays for its stash and owes its rent' : 'the account is deleted';
           const blocks = BigInt(a.rentCoversBlocks) === 1n ? 'block' : 'blocks';
           say(`rent     ${fmt(a.rentPerBlock)} EH per block: covered for ${num(a.rentCoversBlocks)} more ${blocks} at this rate, then ${after}`);
         }
@@ -587,6 +600,8 @@ function main(params) {
       say(`as of    block ${checked.asOfBlock}, dated ${new Date(checked.time * 1000).toISOString().replace('T', ' ').slice(0, 19)} UTC`);
       say(`hashes   ${fmt(checked.hashes)} EH`);
       say(`stash    ${fmt(checked.stash)} stash`);
+      if (checked.memo) say(`memo     ${shownMemo(checked.memo)}`);
+      if (checked.exists && checked.size) say(`size     ${num(checked.size)} bytes`);
       if (checked.rentOwed > 0n) say(`owes     ${fmt(checked.rentOwed)} EH of rent`);
       if (!checked.exists) say('the proof shows this account holds nothing');
       say(`checked here: block ${checked.committedInBlock} (${checked.blockHash}) commits to these balances, and its header carries proof of work`);
@@ -611,6 +626,20 @@ function main(params) {
       const memo = memoOption();
       const id = await submit({ type: 'buyback', amount: parseAmount(amount), memo });
       say(`paid ${fmt(parseAmount(amount))} EH into the buyback${memo ? `, with memo ${shownMemo(memo)}` : ''}`);
+      say(`transaction ${id} (waiting for the next block)`);
+    },
+
+    async setmemo() {
+      const clear = opt('clear', false);
+      const memo = memoOption();
+      if (clear !== (memo === null)) throw new Error('usage: setmemo --memo-text WORDS | --memo HEX | --memo-file FILE | --clear');
+      const status = await api('/status');
+      if (!status.rent?.perByte) {
+        const height = status.rent?.activationHeight;
+        throw new Error(height ? `account memos start at block ${height}` : 'account memos are not active on this node');
+      }
+      const id = await submit({ type: 'setmemo', memo }, status);
+      say(clear ? 'clearing your public account memo' : `setting your public account memo to ${shownMemo(memo)}`);
       say(`transaction ${id} (waiting for the next block)`);
     },
 
@@ -756,9 +785,10 @@ function main(params) {
       say(`fee split   miners ${weights[0]} : ${weights[1]} buyback (${percent(weights[0])} / ${percent(weights[1])} of every transaction fee)`);
       if (BigInt(s.rent.perBlock) > 0n) {
         const owing = s.rent.owing > 0 ? `, ${s.rent.owing} of them out of hashes and owing it` : '';
-        say(`rent        ${fmt(s.rent.perBlock)} EH per account per block, ${s.rent.accounts} account(s)${owing}`);
+        say(`rent        ${fmt(s.rent.perBlock)} EH per ${s.rent.perByte ? 'byte' : 'account'} per block, ${s.rent.accounts} account(s)${owing}`);
       }
       else say('rent        off');
+      if (!s.rent.perByte && s.rent.activationHeight) say(`            per-byte rent and account memos begin at block ${s.rent.activationHeight}`);
       say(`buyback     ${fmt(s.buyback)} EH of fees and rent, waiting for the next proposal: it buys stash and burns it`);
       const moved = Object.entries(s.steps).filter(([, k]) => k.up !== 0 || k.halve !== 0);
       if (moved.length) {
@@ -775,11 +805,13 @@ function main(params) {
       say(`  difficulty  ${b.difficulty} (bits ${b.bits})`);
       say(`  miner       ${b.miner ?? '-'}`);
       say(`  reward      ${fmt(b.reward)} EH, plus ${fmt(b.fees)} EH as the miner's part of the fees`);
-      if (BigInt(b.rent) > 0n) say(`  rent        ${fmt(b.rent)} EH per account${b.accountsDeleted ? `; ${b.accountsDeleted} account(s) could not pay and were deleted` : ''}`);
+      if (BigInt(b.rent) > 0n) say(`  rent        ${fmt(b.rent)} EH per ${b.rentPerByte ? 'byte' : 'account'}${b.accountsDeleted ? `; ${b.accountsDeleted} account(s) could not pay and were deleted` : ''}`);
       if (b.stateRoot) say(`  state root  ${b.stateRoot}`);
       for (const tx of b.txs) {
-        const paid = `${tx.type === 'buyback' ? `: ${fmt(tx.amount)} EH into the buyback` : ''}${tx.memo ? `, memo ${shownMemo(tx.memo, tx.memoBytes)}` : ''}`;
-        say(`  tx ${tx.id.slice(0, 16)}... ${tx.type} from ${tx.from}${paid}`);
+        let detail = tx.type === 'buyback' ? `: ${fmt(tx.amount)} EH into the buyback` : '';
+        if (tx.memo) detail += `, memo ${shownMemo(tx.memo, tx.memoBytes)}`;
+        else if (tx.type === 'setmemo') detail = ', account memo cleared';
+        say(`  tx ${tx.id.slice(0, 16)}... ${tx.type} from ${tx.from}${detail}`);
       }
     },
 

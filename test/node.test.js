@@ -67,9 +67,8 @@ const BASE = {
   rentDivisor: 0, // no rent and no minimum fee, unless a test is about them
   minFee: 0n,
 };
-// A minimum fee is so many hashes for each byte of a transaction, and the shortest
-// transaction is 221 bytes: more than a block of 256 hashes pays its miner. The tests
-// about the fee run on blocks of 65,537 hashes.
+// Even the 205-byte transaction to clear an account memo costs more than a block of
+// 256 hashes pays its miner at two hashes per byte. Fee tests use 65,537-hash blocks.
 const PAYING = { ...BASE, initialBits: 0x1f00ffff };
 const REWARD = 65537;
 const hexOf = (words) => Buffer.from(words, 'utf8').toString('hex');
@@ -678,7 +677,7 @@ test('with minimums switched on, the CLI pays the fee without being asked and re
     out = await cli('alice', 'block');
     assert.match(out, said(`buyback from ${address.alice}: ${EH(50)} into the buyback, memo ${memo}`));
     assert.match(out, said(`bid from ${address.bob}, memo c0ffee\n`));
-    // Without a memo it is 221 bytes, the shortest transaction there is.
+    // Without a memo a payment into the buyback is 221 bytes.
     out = await cli('alice', 'buyback', eh(5));
     assert.match(out, said(`fee ${EH(4 * 221)} for 221 bytes`));
     assert.match(out, said(`paid ${EH(5)} into the buyback\n`));
@@ -708,6 +707,51 @@ test('with minimums switched on, the CLI pays the fee without being asked and re
     // One that no block has room for is refused whatever it pays, and the answer says how much room there is.
     fs.writeFileSync(path.join(h.dir, 'too-long'), noise(100000, 'too long'));
     assert.match(await fails('alice', 'send', address.bob, eh(1), '--memo-file', path.join(h.dir, 'too-long'), '--fee', eh(1)), /the transaction is 100245 bytes, and a block has room for one of 99595 at most/);
+  });
+});
+
+test('setmemo requires an explicit update or clear and the CLI reads the public memo and byte rent', async () => {
+  await withNode(scaled({ ...PAYING, byteRentHeight: 3, minFee: 1n, rentDivisor: 65536 }), async (h) => {
+    const { cli, fails, mine, get } = h;
+    const { alice } = await h.wallets('alice');
+    mine(alice);
+    assert.match(await fails('alice', 'setmemo', '--memo-text', 'too soon'), /account memos start at block 3/);
+    mine();
+    assert.match(await fails('alice', 'setmemo'), /usage: setmemo/);
+    assert.match(await fails('alice', 'setmemo', '--clear=false'), /usage: setmemo/);
+    assert.match(await fails('alice', 'setmemo', '--clear', '--memo', 'ff'), /usage: setmemo/);
+    assert.match(await fails('alice', 'setmemo', '--memo-text='), /takes the words/);
+    assert.deepEqual(await get('/mempool'), []);
+
+    const words = 'public café';
+    const size = 205 + Buffer.byteLength(words);
+    const out = await cli('alice', 'setmemo', '--memo-text', words);
+    assert.match(out, said(`fee ${EH(size)} for ${size} bytes`));
+    mine();
+    const a = await get(`/account/${alice}`);
+    assert.equal(a.memo, hexOf(words));
+    for (const command of ['balance', 'proof']) {
+      const printed = await cli('alice', command);
+      assert.match(printed, row('memo', `"${words}"`));
+      assert.match(printed, row('size', `${a.size} bytes`));
+      if (command === 'balance') assert.match(printed, /then the memo expires/);
+    }
+    assert.match(await cli('alice', 'status'), /EH per byte per block/);
+    assert.match(await cli('alice', 'block'), /EH per byte/);
+    assert.match(await cli('alice', 'block', '2'), /EH per account/);
+
+    const file = path.join(h.dir, 'account-memo');
+    const binary = Buffer.alloc(512, 0xff);
+    fs.writeFileSync(file, binary);
+    await cli('alice', 'setmemo', '--memo-file', file);
+    mine();
+    assert.equal((await get(`/account/${alice}`)).memo, binary.toString('hex'));
+    fs.writeFileSync(file, Buffer.alloc(100000));
+    assert.match(await fails('alice', 'setmemo', '--memo-file', file), /a block has room for/);
+    assert.match(await cli('alice', 'setmemo', '--clear'), said(`fee ${EH(205)} for 205 bytes`));
+    mine();
+    assert.equal((await get(`/account/${alice}`)).memo, null);
+    assert.match(await cli('alice', 'block'), /account memo cleared/);
   });
 });
 

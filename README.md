@@ -38,7 +38,7 @@ In this example, buyers cover the entire sale at up to 1 EH per stash in Fail an
 - **Mining creates hashes.** A block mints exactly the expected number of hashes needed to find it, so 10 expected hashes of work make 10 hashes. The hashes ever mined equal the total work in the chain, and the supply is that less what has been burned (see [Money](#money)). Anyone can transfer hashes, back proposals with them or bid for stash.
 - **Proposal markets issue stash.** The chain starts with zero stash. Miners earn hashes. Buyers acquire newly issued stash in the market that settles each proposal, including proposals that fail. Stash changes hands only in these markets.
 - **Governance decides one proposal at a time**, in the cycle below.
-- **State pays rent.** Every account is charged a little every block, with no exceptions. One that cannot pay is deleted, unless it holds stash: then it stays and owes the rent.
+- **Accounts pay by size.** Each block charges for every byte of the account, including its [public memo](#account-memos). The memo expires first if the account runs short of hashes.
 - **Fees are paid by size, and split between miners and the buyback.** A transaction pays for each of its bytes, and can carry a memo of any length a block has room for. Half of every fee goes to the miner and half to the buyback, to start with. The buyback, which also gets all the rent, buys and burns stash through governance.
 - **Side systems** let Hashstash scale by handling activity off-chain. They can send fees to the buyback and request payouts through proposals. Future fees give traders a reason to support the payouts. Nodes can settle them without running the side system’s software.
 - **Every block commits to the ledger state** with a Merkle root, so a balance can be proven from a block without replaying the chain.
@@ -76,33 +76,46 @@ Suppose 4 stash has accrued and the proposal would sell 1 extra stash at 2 EH pe
 
 The scheduled sale uses the proposal's exact price. Its proceeds round down to whole hashes, like a holder's sale. The ledger burns any rounding remainder separately. The proposer cannot redirect scheduled sale proceeds to a recipient.
 
+## Account memos
+
+An account can publish a short description, contact details or arbitrary bytes. Only the owner can set, replace or clear it. In **Wallet → Account memo**, enter text or hex starting with `0x`, then sign the update. Leaving the field empty clears it. Sending a payment with a transaction memo never changes either account’s public memo.
+
+```sh
+node src/cli.js setmemo --memo-text "Payouts every Friday"
+node src/cli.js setmemo --memo 00ff
+node src/cli.js setmemo --memo-file ./memo.txt
+node src/cli.js setmemo --clear
+```
+
+Every update pays the usual transaction fee. The signed transaction must fit in a block. At launch that leaves up to **15,774 bytes** for an account memo. Replacing or clearing it changes the live account. Previous versions remain in the blocks that recorded them.
+
 ## Rent
 
-Every node stores account records, so the chain charges rent for each one. An account that holds stash can carry unpaid rent. The chain may offer some of that stash for sale when a proposal opens, subject to the price check below.
+**Rent per block = account size in bytes × rent per byte.** All rent goes to the buyback. Governance can change the rate per byte.
 
-- **Every account pays the same rent every block**, in hashes. The rent is a set fraction of the block reward, so it keeps its meaning as difficulty grows.
+The chain counts the exact bytes of the account’s state-tree key and value. That includes the address and its tag, the signed balance and rent checkpoint, stash, nonce, birth block and memo. Each memo byte adds exactly one byte. The balances use variable-length integers, so receiving a payment can also change the size.
+
+- **An unaffordable memo expires first.** When hashes fall short, the chain clears the memo and charges only for the remaining bytes that block.
 - **An account without stash is deleted in the block its hashes no longer cover the rent.** The remaining hashes go to the buyback. The ledger removes the account record, including its nonce.
-- **An account that holds stash is not deleted, and it still owes its rent.** Rent continues to accrue after the account runs out of hashes. Incoming hashes pay the debt first. The rest becomes spendable.
+- **Stash keeps an account open while rent accrues.** Rent continues to accrue after the account runs out of hashes. Incoming hashes pay the debt first. The rest becomes spendable.
 - **Rent sales require a price check.** When trading opens, the ledger checks whether the buyback alone could buy all the scheduled stash. If it could, each account that owes rent offers enough stash in Pass to cover its debt at that price, up to its balance. If it could not, the debt carries forward without a forced sale in this round.
 - **Why this condition matters.** A shortage of bids for scheduled stash can leave Fail unfilled even if nobody volunteered to sell. Requiring the buyback to cover scheduled supply before forcing a sale means that, for the sale to execute, holders must also have offered more stash in Fail than the remaining bids could absorb. If Pass loses, the forced offers return to the accounts.
 - **An account that has sold all its stash and still cannot pay is deleted.** It holds nothing by then. Stash on offer counts as stash the account holds, so it is not deleted while a sale is still open.
 - **Hashes backing a proposal or locked in an order pay no rent.** They are not in an account. When they are released they are credited to the address, which creates the account again if it is gone.
 - **An address can be funded again later.** That is a new account. Every transaction carries the number of the block in which its sender's account was created, so nothing signed for the address's earlier life can be replayed. That number stays the same for as long as the account lives, so it sets no deadline for a signed transaction.
 
-How it is done without touching every account every block:
+### How rent is collected
 
-- **One running total.** The chain keeps one number: all the rent charged to each account so far. Each block adds its rent to it, whatever the rate is at the time.
-- **Each account stores a level:** the value of that total at which its hashes run out. Its balance is the level minus the total, so it drops by the rent every block by itself. Once the total has passed the level, the difference is what the account owes. Nothing more is stored for that, and a payment to the account simply raises its level.
-- **The check each block.** After adding its rent, a block looks at every account whose level is now below the total, and deletes those that hold no stash. The node keeps accounts ordered by level, so it only looks at the ones that are due.
+Each block adds its rate to a running total of hashes per byte. Whenever an account changes, the ledger records its balance and the total at that moment. Subtracting the subsequent increase times the stored size gives the current balance. A negative balance is rent owed.
 
-For example: the total stands at 1,000 and an account holds 50 hashes and no stash, so its level is 1,050. At a rent of 2 per block the total passes 1,050 on the 26th block, and the account is deleted in that block. If a proposal raises the rent along the way, the total climbs faster and the account goes sooner. Its level never changes, so a change of rate needs nothing recalculated.
+At 2 hashes per byte, a 60-byte account pays 120 hashes per block. Adding 100 bytes raises the bill to 320 hashes per block if the other fields keep their size. A rate change affects only future charges.
 
-A block charges rent first, before its transactions. Every account that exists when a block begins pays for that block; an account created in a block first pays in the next one.
+The node tracks the total paying size and orders accounts by when they run out. It only needs to inspect accounts that come due. Rent runs before transactions, so a new account or an edit affects the bill starting with the next block.
 
 Three things to know as a holder:
 
 - **Keep some hashes in an account that holds stash.** `node src/cli.js balance` shows how many blocks of rent your hashes cover, or what the account owes once they have run out.
-- **Unpaid rent is owed, not forgiven.** It adds up every block and comes out of the first hashes the account receives: a transfer, a mining reward, a refund, or what the forced sale of its stash brings in.
+- **Incoming hashes pay unpaid rent first.** This includes transfers, mining rewards, refunds and proceeds from stash sales.
 - **A forced sale can execute only in Pass.** Paying the rent before a proposal is taken up avoids a forced offer. Until the debt is paid it keeps growing with each block.
 
 ## The buyback
@@ -127,7 +140,7 @@ More scheduled stash makes either market harder to fill. A larger buyback makes 
 - **Fees depend on transaction size.** The minimum starts at 5 TH (0.000005 EH) per byte. A plain transfer of 241 bytes costs at least 0.001205 EH. A bid of 258 bytes costs at least 0.00129 EH in fees. Only a proposal can change the rate.
 - **Any transaction can carry a memo**: bytes of its sender's choosing. It is part of what is signed, and each of its bytes pays the fee like any other byte of the transaction.
 - **A memo can be as long as a block has room for.** With the initial 16,384-byte blocks, a node accepts a transfer with up to 15,738 bytes of memo. If a memo exceeds the limit, the node reports how many bytes will fit.
-- **The chain records a memo and does nothing with it.** It is in the block that carries its transaction, and no rule reads it: no balance and no decision depends on what it says. One kind is also kept in the ledger: a proposal's own memo stays beside the proposal for as long as it competes or is under consideration, for whoever reads it. The state root covers a proposal by the id of the transaction that entered it, and that id covers the memo; no other memo touches a state root.
+- **Only a signed `setmemo` update changes an account memo.** The current value is covered by the account proof. A proposal’s memo stays with its proposal, committed by its transaction ID. Other memos remain in their transactions.
 
 On the command line, anything that sends a transaction takes `--memo-text <words>`, `--memo <hex>` or `--memo-file <file>`. On the site, the forms that send hashes, pay into the buyback and enter a proposal have a memo field: the words typed, without the blanks and line ends before and after them, or `0x` and hex for bytes. Wherever a memo is shown it stands as words in quotes if its bytes read as words, and as hex if they do not. They read as words when they are text and every character of it is one a reader sees: a memo holding anything else (a control character, one that changes the direction of writing, one a screen leaves out) is shown as hex, so that a memo shown as words shows all there is of it. A line end inside the words is the one exception: the site and the cold wallet show such a memo as words, with its lines, and the command line, which prints a memo on one line, shows it as hex.
 
@@ -135,6 +148,7 @@ How long a transaction is:
 
 | | Bytes |
 |---|---|
+| Set or clear an account memo | 205 |
 | Payment into the buyback | 221 |
 | Transfer | 241 |
 | Backing a proposal | 257 |
@@ -151,7 +165,7 @@ Nine numbers are only starting values. An instruction can carry steps that move 
 | Name | What it is | Stays between |
 |---|---|---|
 | `stash` | scheduled issuance per day of governance time | 86,400 to 86,400 × (2^128 − 1) atomic units of stash per day |
-| `rent` | hashes every account pays per block | 1 hash and up |
+| `rent` | hashes per account byte per block | 1 hash and up |
 | `fee` | minimum fee for each byte of a transaction | 1 hash and up |
 | `backing` | minimum backing of a new proposal | 1 hash and up |
 | `lead` | the lead period: how long a proposal must lead the competition to be taken up, in block times | 1 block time and 2^32 - 1 block times |
@@ -175,7 +189,7 @@ Governance can raise rent if dust accounts pile up or lower it if active account
 
 ## Run it
 
-Use Node.js 22 or newer. There are no packages to install. The chain ID shown by `/status` is `4f7af1cf56229ea0984c225dfa155bb7fffcf123af229329830d74a861f7fac6`. The [genesis parameters](src/params.js) use the timestamp and hash of [Bitcoin block 980718](https://blockstream.info/block/00000000000000000001956d0e214d11a0b495c356fb8718e0c5baf0eaa8485a), chosen after the block was mined. Use a separate data directory for each chain ID.
+Use Node.js 22 or newer. There are no packages to install. The chain ID shown by `/status` is `d64d4d9fda510ff757b8382c042f1ef7aadaa5af496aeae3cc7cf1fceb4d9405`. The [genesis parameters](src/params.js) use the timestamp and hash of [Bitcoin block 980877](https://blockstream.info/block/00000000000000000001c522baaac4a592dbf562441f1f8e296c85ad956b6fd0), chosen after the block was mined. Use a separate data directory for each chain ID.
 
 Join the [public launch node](https://144.202.10.107/) with the command below. Its public peer port is 8443. The default data directory is `data/launch`. Keep the same directory and peer settings when you restart. You can add more peers independently of this node.
 
@@ -281,7 +295,7 @@ A block's body is matched to its header by the merkle root of its transactions. 
 Each node serves [web](web) alongside its API at `http://127.0.0.1:8442/` by default. The site loads its assets from the node.
 
 - **Overview** shows circulating hashes, stash supply, pending issuance, the next buyback, current proposals and recent blocks. Select the introduction to play the [video](web/intro.mp4) with optional [captions](web/intro.vtt).
-- **Wallet** watches a public address. Check available and locked balances, prepare a transfer or open the [cold wallet](#the-cold-wallet). **Stop watching** clears the saved address. Expand **Account details & advanced actions** to pay into the buyback or broadcast a signed transaction.
+- **Wallet** watches a public address. Check available and locked balances, edit the [public account memo](#account-memos), prepare a transfer or open the [cold wallet](#the-cold-wallet). **Stop watching** clears the saved address. Expand **Account details & advanced actions** to pay into the buyback or broadcast a signed transaction.
 - **Governance** lets you propose a change or back a candidate. When trading opens, compare the Pass and Fail orders, check how much your order would lock and submit a bid or offer. Under **Past decisions**, expand a proposal to inspect its settlement.
 - **Explorer** finds a block by height or hash, a transaction by ID or an account by address.
 - **Mine** shows Stratum settings, difficulty, rewards and the node’s mining activity.
@@ -297,7 +311,7 @@ For a local preview, run `npm run preview` and open `http://127.0.0.1:18442/`. T
 The main wallet page only watches an address. It never asks for your passphrase. Each node serves a separate [cold wallet](https://144.202.10.107/cold.html) at `/cold.html`.
 
 - **Open cold wallet** opens the standalone page in a separate tab. **Download cold wallet** saves the same [file](web/cold.html) for offline use. Both options are on the Wallet page and in the signing dialog. For cold storage, verify the file and open it on a device that stays offline before you enter any passphrase.
-- **Its SHA-256** is `555eeb7f4f6a07a53141867c970b6f9454fbb3bf92581e76a5cee4fdaedc4905`. The same file is in this repository, and a saved copy is that file if it has this hash, wherever it was saved from: compare the two before a passphrase is typed into it. `sha256sum hashstash-cold-wallet.html` prints a file's hash on Linux, `shasum -a 256 hashstash-cold-wallet.html` on a Mac and `certutil -hashfile hashstash-cold-wallet.html SHA256` on Windows. The script that builds the file writes its hash here, and a test fails if the two differ.
+- **Its SHA-256** is `68418fd46e428c07194f63696b579368f6528fbd6efff5f6f81ef1b290ef3728`. The same file is in this repository, and a saved copy is that file if it has this hash, wherever it was saved from: compare the two before a passphrase is typed into it. `sha256sum hashstash-cold-wallet.html` prints a file's hash on Linux, `shasum -a 256 hashstash-cold-wallet.html` on a Mac and `certutil -hashfile hashstash-cold-wallet.html SHA256` on Windows. The script that builds the file writes its hash here, and a test fails if the two differ.
 - **The wallet is a passphrase.** Its key is SHAKE256 of the passphrase's UTF-8 text, exactly as typed: capitals, spaces and every character count. The first 57 bytes of it are the seed of an Ed448 key. Typing the passphrase shows the address, so a new passphrase is a new wallet. Nothing is stored; the same passphrase gives the same key every time. Anyone who guesses the passphrase has the key, so it has to be long and unguessable.
 - **The site watches.** Give the Wallet page your public address. Before requesting a signature, review the transaction, fee, any new locks and the estimated balance for the next block. This estimate can change before inclusion.
 - **Signing.** Keep the signing dialog open. Copy the request or choose **Save request** and take `hashstash-request.txt` to the offline device. Paste the request or use **Open request** in the saved cold wallet. Check all details and fees there before signing. The wallet displays the memo separately and signs only for its own address. Copy the reply or use **Save signed reply** to bring `hashstash-signed.txt` back. Anyone holding that reply can broadcast it. Paste it or use **Open signed reply**, then select **Broadcast**. The site checks the signed fields, sender, signature, chain, account and current minimum fee. Direct broadcast under advanced actions skips request matching.
@@ -404,7 +418,7 @@ The ledger is account-based, not UTXO: each account id maps to its level (which 
 How the tree works:
 
 - **Every leaf has a fixed place**, given by the bits of SHA-256 of its key: 0 goes left, 1 goes right. An empty branch has a fixed hash, and a branch holding one leaf is just that leaf, so the tree is only as deep as the number of leaves demands. Its shape depends only on what is in it, never on the order things happened.
-- **A block rehashes only what it touches.** Changing a leaf changes the hashes between it and the root; every other branch is reused. Rent touches no account leaf at all: it moves the one total. Measured with 100,000 accounts: charging rent to all of them takes under a tenth of a millisecond, a block touching 50 accounts rehashes in about 1.5 ms, and a block in which 1,000 accounts run out and are deleted takes about 20 ms. Rebuilding the tree from every leaf takes about 750 ms.
+- **A block rehashes only what it touches.** Changing a leaf changes the hashes between it and the root; every other branch is reused. Ordinary rent advances the meter in the totals leaf. Expiring a memo or deleting an account also updates that account’s leaf.
 - **Old versions stay valid.** Nodes are never modified; a new root points at the untouched branches of the old one.
 - **Every miner gets its own root cheaply.** The node works out the state all miners share once per job, and each miner's reward moves a single leaf (and the totals with it, when the miner owed rent and the reward pays it).
 
@@ -417,7 +431,7 @@ node src/cli.js proof <address>  # anyone's, including proof that an address has
 
 The command line fetches the account, its Merkle proof, the ledger totals with their own Merkle proof, and the tip block's header and coinbase. It verifies all of it itself, including the block's proof of work, and it refuses a header that asks for less work than the easiest block the chain allows, and a proof for another address than the one it asked about.
 
-What that shows is that a block with that much work behind it commits to those balances. It does not show that the block is on the chain with the most work, because the node picks the block. So the command prints the block's hash and the work its header carries, which is what making the answer up would cost, for you to compare with a second source. The totals are needed because an account stores a level: its hashes are that level minus the rent charged so far. Once the rent charged has passed the level it has none, and the difference is the rent it owes. At 100,000 accounts each of the two proofs is about 17 hashes long, a few more or fewer by where its leaf sits.
+What that shows is that a block with that much work behind it commits to those balances. It does not show that the block is on the chain with the most work, because the node picks the block. So the command prints the block's hash and the work its header carries, which is what making the answer up would cost, for you to compare with a second source. The proof commits to the account memo and its balance checkpoint. The totals provide the current rent meter used to verify the spendable balance and any debt. At 100,000 accounts each of the two proofs is about 17 hashes long, a few more or fewer by where its leaf sits.
 
 The tests rebuild the tree from scratch after every block and require it to equal the incrementally updated one. There is no separate light-client program yet, only the proof and its verification.
 
@@ -490,7 +504,7 @@ Starting values of the nine numbers proposals can halve or raise by half:
 | Block time | 60 seconds |
 | Block size | 16 KiB (16,384 bytes), room for 66 plain transfers |
 | Scheduled stash issuance | 1,000 stash per 86,400 seconds of governance time |
-| Rent per account per block | 1 / 2^30 of a block reward (a year costs about 1/2,000 of one) |
+| Rent per account byte per block | 1 / 2^36 of a block reward, rounded down to a minimum of 1 hash |
 | Minimum fee for each byte of a transaction | 5 TH (0.000005 EH), or 0.001205 EH for a plain transfer |
 | Minimum backing for a new proposal | 1 block reward, initially about 0.03472 EH |
 | Lead period (how long the best-backed proposal must lead) | 360 block times (6 hours) |
@@ -522,9 +536,9 @@ GET  /proof/<address>     balances as of the tip (or proof that the address has 
 
 `/status` reports the exact daily rate in `stashPerDay` and the amount awaiting the next proposal in `pendingStash`. Both are decimal strings in atomic units. For compatibility, `stashPerSecond` gives the daily rate divided by 86,400 and rounded down. To reproduce the ledger, compute `floor(stashPerDay × clock / 86400)` at both ends of each block's governance interval using that block's rate and subtract the earlier value from the later one. This preserves the full daily amount even when the rate per second has a fractional part.
 
-`stash.supply` counts issued stash still in circulation. `nextBlock.stash` is always `0`. The response also includes the next mining reward in hashes, the rent per block, the fee split, the buyback, the block time and block size in force, how many times each parameter has been raised by half and halved, how many nodes are connected, and whether this node is still catching up. Its `minimums` are the fee for each byte of a transaction (`feePerByte`) and the backing of a new proposal. `/account` includes the block the account was created in, which a transaction must name, and how many blocks of rent its hashes cover. `/block` takes a height, a block's hash or `latest`, and lists the block's transactions with their fields. Each has its `size` in bytes, its `fee`, and its `memo` as hex (or `null`) with `memoBytes`, the memo's length. `/block` gives a memo whole, and so does `/proposal` for a proposal that is not yet decided and for the 500 that closed last. `/mempool` and `/proposals`, which list many at once, give the first 256 bytes of a longer one, and `memoBytes` still says how long it is. A posted transaction can be as long as a block has room for.
+`stash.supply` counts issued stash still in circulation. `nextBlock.stash` is always `0`. The response also includes the next mining reward in hashes, the rent per byte per block (`rent.perBlock` when `rent.perByte` is true), the fee split, the buyback, the block time and block size in force, how many times each parameter has been raised by half and halved, how many nodes are connected, and whether this node is still catching up. Its `minimums` are the fee for each byte of a transaction (`feePerByte`) and the backing of a new proposal. `/account` includes the block the account was created in, which a transaction must name, and how many blocks of rent its hashes cover. `/block` takes a height, a block's hash or `latest`, and lists the block's transactions with their fields. Each has its `size` in bytes, its `fee`, and its `memo` as hex (or `null`) with `memoBytes`, the memo's length. `/block` gives a memo whole, and so does `/proposal` for a proposal that is not yet decided and for the 500 that closed last. `/mempool` and `/proposals`, which list many at once, give the first 256 bytes of a longer one, and `memoBytes` still says how long it is. A posted transaction can be as long as a block has room for.
 
-The account's `pending` projection includes the next rent charge and this node's queue, before mining rewards and market settlement. The maximum signed transaction size is `/status` → `nextBlock.maxTxBytes`.
+`/account` gives the full `memo` as hex or `null`, `memoBytes`, total account `size` in bytes and the account’s `rentPerBlock`. The `pending` projection includes the latest queued account memo, the next rent charge and this node's queue, before mining rewards and market settlement. The maximum signed transaction size is `/status` → `nextBlock.maxTxBytes`.
 
 `/tx/<id>` and `/activity/<address>` cover the queue and the most recent 1,440 blocks or 4 MiB of blocks, whichever limit comes first. The latest block is always included in full. Responses give the inclusive range in `fromHeight` and `tipHeight` and identify the tip by hash. On an empty chain `fromHeight` is null. Transaction status is `pending`, `confirmed` or `unknown`. An unknown ID can be older than the index. Activity lists pending entries first, then confirmed entries, newest first, with a maximum of 100 results. The `more` flag indicates additional entries within the index. Both endpoints preview at most 256 memo bytes.
 

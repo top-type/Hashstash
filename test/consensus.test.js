@@ -1,6 +1,7 @@
 // Ledger and governance rules, driven block by block without proof of work.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { accountKey, accountValue, accountSize } from '../src/statetree.js';
 import { getParams } from '../src/params.js';
 import { ledgerFromText, ledgerText } from '../src/ledgerfile.js';
 import { scaled } from '../test-support/scaled.js';
@@ -1084,6 +1085,105 @@ test('when mint wins, the buyback buys its share of the sale and that stash is b
 // ---------------------------------------------------------------------------
 // Rent: every account pays every block, and one that cannot pay is deleted
 
+test('byte rent charges the exact key and value once, even through memo edits and a miner credit', () => {
+  const w = world({ byteRentHeight: 1, rentDivisor: 65_536, minFee: 1n });
+  const alice = w.id('alice');
+  const bytes = () => {
+    const value = w.state.accounts.get(alice);
+    const size = accountKey(alice).length + accountValue(value).length;
+    assert.equal(accountSize(value), size);
+    return BigInt(size);
+  };
+  w.block([], 'alice');
+  const initial = w.state.accounts.get(alice);
+  const firstSize = bytes();
+  const memo = '00ff'.repeat(500);
+  const edit = w.tx('alice', { type: 'setmemo', memo });
+  assert.equal(edit.fee, BigInt(edit.size));
+  const posted = w.block([edit], 'bob');
+  assert.equal(posted.rent.perByte, 1n);
+  assert.equal(posted.rent.collected, firstSize);
+  assert.equal(w.account('alice').hashes, REWARD - firstSize - edit.fee);
+  assert.equal(w.account('alice').memo, memo);
+  const enlarged = bytes();
+  assert.equal(enlarged, firstSize + 999n); // the balance became one byte shorter
+  assert.equal(initial.memo, null);
+  const before = w.account('alice').hashes;
+  const bob = w.state.accounts.get(w.id('bob'));
+  const tx = w.tx('bob', { type: 'transfer', to: alice, amount: 741n, memo: 'bad0' });
+  const received = w.block([tx], 'alice');
+  assert.equal(received.rent.collected, enlarged + BigInt(accountSize(bob)));
+  assert.equal(w.account('alice').memo, memo);
+  assert.equal(w.account('bob').memo, null);
+  assert.equal(w.account('alice').hashes, before - enlarged + 741n + REWARD + received.fees);
+  const replace = w.tx('alice', { type: 'setmemo', memo: 'ff' });
+  const clear = w.tx('alice', { type: 'setmemo', memo: null });
+  const prior = w.account('alice').hashes;
+  const lastSize = bytes();
+  w.block([replace, clear]);
+  assert.equal(w.account('alice').hashes, prior - lastSize - replace.fee - clear.fee);
+  assert.equal(w.account('alice').memo, null);
+  assert.equal(w.account('alice').nonce, 3);
+  assert.equal(bytes(), firstSize);
+  w.rejects('alice', { type: 'setmemo', memo: 'aa', fee: 0n }, /below the minimum/);
+  w.rejects('alice', { type: 'setmemo', memo, nonce: 1 }, /nonce/);
+});
+
+test('an unaffordable memo expires before base rent, account deletion or stash debt', () => {
+  const w = world({ byteRentHeight: 1, rentDivisor: 65_536 });
+  w.block([], 'alice');
+  const to = w.id('bob');
+  w.block([w.tx('alice', { type: 'transfer', to, amount: 189n })]);
+  const memo = '77'.repeat(300);
+  w.block([w.tx('bob', { type: 'setmemo', memo })]);
+  const before = w.account('bob').hashes;
+  const base = BigInt(accountSize(w.state.accounts.get(to)) - 300);
+  assert.ok(before > base && before < base + 300n);
+  const old = w.state;
+  const out = w.block();
+  assert.equal(old.account(to).memo, memo);
+  assert.equal(w.account('bob').memo, null);
+  assert.equal(w.account('bob').hashes, before - base);
+  assert.equal(out.rent.collected, old.payingUnits - 300n);
+  assert.equal(w.state.buyback - old.buyback, out.rent.collected);
+  w.blocks(4);
+  assert.equal(w.state.accounts.has(to), false);
+  w.block([w.tx('alice', { type: 'transfer', to, amount: 55n })]);
+  seedStash(w, { bob: 99n });
+  w.block([w.tx('bob', { type: 'setmemo', memo })]);
+  const last = w.account('bob').hashes;
+  const basic = BigInt(accountSize(w.state.accounts.get(to)) - 300);
+  w.block();
+  assert.equal(w.state.owed(to), basic - last);
+  assert.equal(w.account('bob').memo, null);
+  assert.equal(w.account('bob').stash, 99n);
+  w.rejects('bob', { type: 'setmemo', memo }, /owes/);
+  const currentSize = BigInt(accountSize(w.state.accounts.get(to)));
+  w.block([w.tx('alice', { type: 'transfer', to, amount: 3n })]);
+  assert.equal(w.state.owed(to), basic - last + currentSize - 3n);
+  const debt = w.scratch().owed(to);
+  w.block([], 'bob');
+  assert.equal(w.account('bob').hashes, REWARD - debt);
+  assert.equal(w.state.owed(to), 0n);
+});
+
+test('changing the rent price moves the meter without repricing previous blocks', () => {
+  const w = governed({ byteRentHeight: 1, rentDivisor: 16_384, stabilityWindow: 1 });
+  w.block([w.tx('bob', { type: 'setmemo', memo: '00'.repeat(320) })]);
+  const stored = w.state.accounts.get(w.id('bob'));
+  const opening = w.account('bob').hashes;
+  const height = w.state.height;
+  mintWith(w, 'alice', [{ param: 'rent', direction: 'halve' }]);
+  const charged = 4n * BigInt(w.state.height - height);
+  assert.equal(rentPerBlock(w.state, REWARD, w.params), 2n);
+  w.blocks(3);
+  assert.equal(w.state.accounts.get(w.id('bob')), stored);
+  assert.equal(w.account('bob').hashes, opening - (charged + 6n) * BigInt(accountSize(stored)));
+  const copy = ledgerFromText(ledgerText(w.state));
+  audit(copy);
+  assert.equal(digest(copy), digest(w.state));
+});
+
 const RENT = 65n; // with rentDivisor 1000: a thousandth of the 65537-hash reward
 
 test('every account pays the same rent every block, and the rent collects in the buyback', () => {
@@ -2144,6 +2244,7 @@ test('the minimum fee is so many hashes for each byte of a transaction, an amoun
 
   // Every kind of transaction pays by the same count: its own length, signature and all.
   const kinds = {
+    setmemo: { type: 'setmemo', memo: null },
     buyback: { type: 'buyback', amount: 5n },
     transfer,
     back: { type: 'back', proposal: 1, key: '11'.repeat(32), amount: 5n },
@@ -2152,8 +2253,8 @@ test('the minimum fee is so many hashes for each byte of a transaction, an amoun
     propose: { type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], backing: 5n },
   };
   const sizes = Object.fromEntries(Object.entries(kinds).map(([kind, fields]) => [kind, txSize(fields)]));
-  assert.deepEqual(sizes, { buyback: 221, transfer: 241, back: 257, bid: 258, offer: 258, propose: 271 });
-  assert.equal(sizes.buyback, MIN_TX_BYTES); // nothing is shorter
+  assert.deepEqual(sizes, { setmemo: 205, buyback: 221, transfer: 241, back: 257, bid: 258, offer: 258, propose: 271 });
+  assert.equal(sizes.setmemo, MIN_TX_BYTES); // nothing is shorter
   for (const [kind, fields] of Object.entries(kinds)) {
     const signed = w.signed('alice', { ...fields, nonce: 1 });
     assert.equal(signed.size, sizes[kind], kind); // what was worked out beforehand is what gets signed

@@ -3,7 +3,7 @@
 // finishes in about a minute; the rules are the network's own.
 //   1. a miner connects over Stratum and mines hashes, one coin per expected hash
 //   2. stash accrues on the ledger clock for sale when a market settles
-//   3. every account pays rent each block; one that runs out is deleted
+//   3. an account memo adds to the bytes paying rent, and a small account expires
 //   4. proposals compete on hash backing; the best-backed one is taken under consideration,
 //      and its backing joins the buyback (all the rent, half of every transaction fee)
 //   5. its two conditional auctions run, pass and fail; it passes, the buyback buys and
@@ -19,6 +19,7 @@ import { signTx, txSize } from '../src/tx.js';
 import { exa, human, toHex } from '../src/util.js';
 import { targetToBits, bitsToTarget, work, hashHeader } from '../src/pow.js';
 import { audit, rentPerBlock } from '../src/consensus.js';
+import { accountSize } from '../src/statetree.js';
 
 const say = (line = '') => console.log(line);
 // Hashes are written in exahashes and stash in stash, as everywhere. This chain is mined by one
@@ -45,7 +46,8 @@ function measureHashrate() {
 const hashrate = measureHashrate();
 // The first block, which here is also the easiest allowed, takes this CPU about 0.4 seconds; difficulty adjusts from there.
 const firstBits = targetToBits((1n << 256n) / BigInt(Math.max(Math.round(hashrate * 0.4), 2)));
-const demoStashPerSecond = work(bitsToTarget(firstBits)) / 20n;
+const firstReward = work(bitsToTarget(firstBits));
+const demoStashPerSecond = firstReward / 20n;
 const params = getParams({
   initialBits: firstBits,
   easiestBits: firstBits,
@@ -57,7 +59,8 @@ const params = getParams({
   // stash scheduled while they mine, transfer hashes and compete.
   stashPerDay: demoStashPerSecond * SECONDS_PER_DAY,
   minBackingDivisor: 100, // scale backing to the balances available in this short demo
-  rentDivisor: 2000, // every account pays 1/2000 of the block reward per block
+  // Leave at least four hashes per byte so halving the rate is visible on a slow CPU.
+  rentDivisor: Math.min(100_000, Number(firstReward / 4n)),
   minFee: BigInt(Math.max(Math.round((hashrate * 0.4) / 2_410_000), 1)), // and a transaction pays at least this for each of its bytes: a plain transfer, 241 bytes, about 1/10,000 of the first block's reward
   startDifficulty: 0.0001,
 });
@@ -149,7 +152,7 @@ try {
   const memo = Buffer.from('for Carol, with thanks').toString('hex');
   const noted = await transact('Alice', { type: 'transfer', to: people.Carol.id, amount: (balance('Alice').hashes * 4n) / 10n, memo });
   say('   Alice also sends hashes to Carol. Both can use their hashes to buy stash at auction.');
-  say(`   She attaches a memo, "for Carol, with thanks". Any transaction can carry one, of any length, and its bytes pay like the rest: ${eh(noted.fee)} for ${noted.size} bytes.`);
+  say(`   Her transfer memo, "for Carol, with thanks", stays with the payment. The fee is ${eh(noted.fee)} for ${noted.size} bytes.`);
   if (noted.size !== plain.size + memo.length / 2 || noted.fee <= plain.fee) throw new Error('demo check failed: a memo should cost what its bytes cost');
   table(['Alice', 'Bob', 'Carol', 'Dave']);
   if (balance('Alice').stash !== 0n || chain.state.stashSupply !== 0n) {
@@ -159,12 +162,23 @@ try {
   // ------------------------------------------------------------------ rent
   say();
   const rentNow = () => chain.rent();
-  say(`3. Rent. Every account pays 1/${params.rentDivisor} of the block reward each block: ${eh(rentNow())} right now.`);
-  say(`   It collects in the buyback together with half of every transaction fee; the other half goes to the miner. The buyback holds ${eh(chain.state.buyback)}.`);
-  const forErin = rentNow() * 3n + rentNow() / 2n;
+  say('3. Rent. Each block charges for every byte of the account, including its address and public memo.');
+  const note = 'Carol’s workshop';
+  const hex = Buffer.from(note).toString('hex');
+  if (balance('Carol').memo !== null) throw new Error('demo check failed: a transfer should never edit the recipient’s account memo');
+  await transact('Carol', { type: 'setmemo', memo: hex });
+  const carol = chain.state.accounts.get(people.Carol.id);
+  const bytes = accountSize(carol);
+  const extra = bytes - accountSize({ ...carol, memo: null });
+  if (carol.memo !== hex || extra !== Buffer.byteLength(note)) throw new Error('demo check failed: account memo bytes must count toward rent');
+  say(`   Carol sets her own public account memo to "${note}". It adds ${extra} bytes to her account.`);
+  say(`   Next block, her ${bytes} bytes cost ${eh(rentNow() * BigInt(bytes))} at ${eh(rentNow())} per byte.`);
+  say(`   Rent joins the buyback along with half of each fee. The buyback holds ${eh(chain.state.buyback)}.`);
+  const forErin = rentNow() * BigInt(accountSize(chain.state.accounts.get(people.Bob.id))) * 7n / 2n;
   await transact('Alice', { type: 'transfer', to: people.Erin.id, amount: forErin });
   const erinBorn = balance('Erin').born;
-  say(`   Alice sends Erin ${eh(forErin)}: about three blocks of rent. Erin's account is created in block ${erinBorn}.`);
+  const erinBytes = accountSize(chain.state.accounts.get(people.Erin.id));
+  say(`   Alice sends Erin ${eh(forErin)} in block ${erinBorn}. Her ${erinBytes}-byte account has enough for ${forErin / (rentNow() * BigInt(erinBytes))} blocks at the current rate.`);
   await until(() => !chain.state.accounts.has(people.Erin.id), "Erin's account to run out");
   const last = chain.tip.height;
   say(`   Block ${last}: Erin's hashes no longer cover the rent, so her account is deleted. It lasted ${last - erinBorn - 1} blocks after the one that created it.`);
@@ -205,7 +219,7 @@ try {
   say(`   Both auctions offer ${asStash(p1.baseMint)} from the schedule. Pass also offers ${asStash(mint)} to fund Bob's proposal.`);
   say(`   The buyback bids for ${asStash(p1.buybackStash)} in each auction. Neither fills yet.`);
   if (p1.leader !== 'none') throw new Error('demo check failed: the first buyback should fall short of the scheduled sale');
-  const rentShare = () => params.rentDivisor * 2 ** chain.state.steps.rent.halve; // the rent is the block reward divided by this
+  const rentShare = () => params.rentDivisor * 2 ** chain.state.steps.rent.halve; // denominator of the per-byte rate
   await transact('Alice', { type: 'bid', proposal: first, key: p1.key, auction: 'mint', stash: p1.baseMint });
   say(`   Alice bids for ${asStash(p1.baseMint)} in the pass auction.`);
   await transact('Carol', { type: 'bid', proposal: first, key: p1.key, auction: 'mint', stash: mint });
@@ -222,8 +236,8 @@ try {
       done1.result.stashMinted !== p1.baseMint + mint || chain.state.stashSupply !== done1.result.stashMinted - done1.result.stashBurned) {
     throw new Error('demo check failed: pass should mint the scheduled and additional stash and burn the scheduled proceeds');
   }
-  say(`   And the rent is halved: 1/${rentShare()} of the block reward instead of 1/${shareBefore}.`);
-  say(`   At the current reward that is ${eh(rentNow())} per block instead of ${eh(chain.next.reward / BigInt(shareBefore))}.`);
+  say(`   Rent per byte falls from 1/${shareBefore} to 1/${rentShare()} of the block reward.`);
+  say(`   At the current reward that is ${eh(rentNow())} per byte per block instead of ${eh(chain.next.reward / BigInt(shareBefore))}.`);
   if (done1.status !== 'minted') throw new Error('demo check failed: the first proposal should have passed');
   if (chain.state.steps.rent.halve !== 1 || chain.state.steps.rent.up !== 0 || rentPerBlock(chain.state, chain.next.reward, params) !== chain.next.reward / BigInt(params.rentDivisor * 2)) {
     throw new Error('demo check failed: the rent should have been halved');

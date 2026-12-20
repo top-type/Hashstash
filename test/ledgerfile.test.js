@@ -13,7 +13,10 @@ import { parseBlock } from '../src/block.js';
 import { hashHeader } from '../src/pow.js';
 import { audit, digest } from '../src/consensus.js';
 import { signTx } from '../src/tx.js';
-import { keyFromSeed, seedFromPassphrase } from '../src/keys.js';
+import { encodeAddress, keyFromSeed, seedFromPassphrase } from '../src/keys.js';
+import { ApiServer } from '../src/api.js';
+import { verifyBalanceProof } from '../src/proof.js';
+import { accountKey, accountValue } from '../src/statetree.js';
 import { sha256, toHex } from '../src/util.js';
 import { LEDGER_EVERY, ledgerHeights, ledgerText, ledgerFromText, toPlain, fromPlain, openOutcomes } from '../src/ledgerfile.js';
 
@@ -144,8 +147,8 @@ const copyOf = (dir, body) =>
 
 test('a data directory from the previous genesis is rejected without changing its contents', () => {
   inFolder((dir) => {
-    const genesisMessage = 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980039, 000000000000000000018027c3bbdca1ace2430c5cdb2f7d893c5648a399c139. Scheduled stash v2';
-    const prior = new Chain({ params: scaled({ ...PARAMS, genesisMessage, genesisTime: 1797199444 }), dataDir: dir, clock: FAR });
+    const genesisMessage = 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980718, 00000000000000000001956d0e214d11a0b495c356fb8718e0c5baf0eaa8485a. Scheduled stash v3';
+    const prior = new Chain({ params: scaled({ ...PARAMS, genesisMessage, genesisTime: 1797632281 }), dataDir: dir, clock: FAR });
     mine(prior, 'alice');
     prior.close();
 
@@ -192,6 +195,69 @@ test('amounts and maps are written as text and read back as they were, in the sa
   assert.throws(() => toPlain({ '#': 'x' }), /read back as an amount or a map/);
   assert.throws(() => fromPlain({ '#': '-1' }), /not written in digits/);
   assert.throws(() => fromPlain({ '#': '007' }), /not written in digits/);
+});
+
+test('account memos and byte rent survive a restart, including debt carried across activation', () => {
+  inFolder((dataDir) => {
+    const params = scaled({ ...PARAMS, byteRentHeight: LEDGER_EVERY });
+    const start = () => new Chain({ params, dataDir, clock: FAR });
+    const chain = start();
+    const api = new ApiServer({ chain });
+    const proof = (name) => {
+      const value = api.proof(encodeAddress(params.hrp, key(name).id));
+      return JSON.parse(JSON.stringify(value, (_, x) => typeof x === 'bigint' ? x.toString() : x));
+    };
+    until(chain, LEDGER_EVERY - 1);
+    assert.ok(chain.state.owed(id('owen')) > 0n);
+    const old = proof('alice');
+    assert.equal(verifyBalanceProof(old, params).memo, null);
+    assert.throws(() => verifyBalanceProof({ ...old, account: { ...old.account, memo: 'ff' } }, params), /memo/);
+
+    const memo = '00ff'.repeat(140);
+    send(chain, 'alice', { type: 'setmemo', memo });
+    mine(chain, 'alice'); // activation, and a snapshot on disk
+    mine(chain, 'bob'); // advance rent without rewriting Alice's checkpoint
+    const alice = chain.state.accounts.get(id('alice'));
+    const size = accountKey(id('alice')).length + accountValue(alice).length;
+    assert.ok(alice.rentAt < chain.state.rentTotal);
+    assert.ok(chain.state.accounts.get(id('owen')).level < 0n);
+    const shown = proof('alice');
+    const checked = verifyBalanceProof(shown, params);
+    assert.equal(checked.memo, memo);
+    assert.equal(checked.size, size);
+    assert.equal(checked.hashes, alice.level - (chain.state.rentTotal - alice.rentAt) * BigInt(size));
+    assert.equal(verifyBalanceProof(proof('owen'), params).rentOwed, chain.state.owed(id('owen')));
+    const absent = proof('unknown');
+    assert.equal(verifyBalanceProof(absent, params).size, 0);
+    assert.throws(() => verifyBalanceProof({ ...absent, account: { ...absent.account, memo } }, params), /memo/);
+    assert.throws(() => verifyBalanceProof(shown, { ...params, byteRentHeight: null }), /wrong rent rules/);
+    const changes = [
+      { memo: 'ff' + memo.slice(2) }, // same length and rent, different bytes
+      { memo: null }, { memo: 'F' }, { memo: '' }, { memo: undefined },
+      { rentAt: undefined }, { rentAt: String(chain.state.rentTotal + 1n) }, { level: '-0' },
+    ];
+    for (const change of changes) {
+      assert.throws(() => verifyBalanceProof({ ...shown, account: { ...shown.account, ...change } }, params));
+    }
+
+    const body = ledgerText(chain.state);
+    for (const [column, value] of [[1, '-0'], [5, String(chain.state.rentTotal + 1n)], [6, 'ff0'], [6, 'AA'], [6, '']]) {
+      const parsed = JSON.parse(body);
+      parsed.accounts.find(([who]) => who === id('alice'))[column] = value;
+      assert.throws(() => ledgerFromText(JSON.stringify(parsed)));
+    }
+    const before = picture(chain);
+    chain.close();
+    const { ran, result: restored } = watching(start);
+    try {
+      assert.deepEqual(ran, [LEDGER_EVERY + 1]);
+      assert.deepEqual(picture(restored), before);
+      assert.equal(restored.state.accounts.get(id('alice')).memo, memo);
+      audit(restored.state);
+    } finally {
+      restored.close();
+    }
+  });
 });
 
 test('a ledger written as text reads back as the same ledger, whatever it holds', () => {

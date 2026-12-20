@@ -104,6 +104,28 @@ test('a request signed by the cold wallet is the transaction the node itself wou
   }
 });
 
+test('offline signing distinguishes setting and clearing a public account memo from attaching a payment note', () => {
+  const cold = keyFromPassphrase('memo signer');
+  const from = webAddress(cold.id);
+  const request = (memo) => makeRequest({ type: 'setmemo', nonce: 12, born: 3, fee: 50n, memo }, from, CHAIN);
+  const clear = request(null);
+  const set = request(hexOf(LONG_WORDS));
+  const { does, memo } = describeRequest(readRequest(set));
+  assert.match(does[0], /Set your public account memo.*rent/);
+  assert.equal(does[1], 'New account memo (81,600 bytes)');
+  assert.equal(memo, `"${LONG_WORDS}"`);
+  assert.match(describeRequest(readRequest(clear)).does[0], /Clear your public account memo/);
+  assert.equal(describeRequest(readRequest(request('00ff'))).memo, '00ff');
+  for (const text of [set, clear]) {
+    const answer = signRequest(text, cold);
+    const tx = decodeTx(Buffer.from(readAnswer(answer, text), 'hex'));
+    assert.ok(verifyTx(tx, CHAIN_RAW));
+    assert.equal(tx.type, 'setmemo');
+    assert.equal(tx.memo, text === clear ? null : hexOf(LONG_WORDS));
+    assert.throws(() => readAnswer(answer, text === clear ? set : clear), /not the one/);
+  }
+});
+
 test('a request reads back as what was written, and says what it does in words', () => {
   const from = webAddress(keyFromPassphrase('reader').id);
   for (const fields of SAMPLES) {

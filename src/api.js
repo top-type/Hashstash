@@ -34,6 +34,7 @@ import { standing, priceQuote, compareCandidates, rentPerBlock, stashPerDay, sta
 import { parseBlock, MAX_BLOCK_BYTES } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { decodeTx } from './tx.js';
+import { accountSize } from './statetree.js';
 import { RecentTransactions } from './activity.js';
 
 // A transaction is posted as hex inside a little JSON: twice its bytes, and a bit. One can be as long as a block has room for.
@@ -355,7 +356,9 @@ export class ApiServer {
       },
       minimums: chain.minimums(), // for the next block: the fee for each byte of a transaction, and the backing of a new proposal
       rent: {
-        perBlock: chain.rent(), // hashes every account is charged in the next block
+        perBlock: chain.rent(), // rate for the next block
+        perByte: chain.rentPerByte(),
+        activationHeight: params.byteRentHeight,
         accounts: state.accounts.size,
         owing: state.outOfHashes, // of those, accounts kept for their stash that are out of hashes and owe their rent
       },
@@ -421,7 +424,13 @@ export class ApiServer {
       const amount = c.backing.get(id);
       if (amount) backing.push({ proposal: c.id, hashes: amount });
     }
-    const rent = this.chain.rent();
+    const record = state.accounts.get(id);
+    const size = record ? accountSize(record) : 0;
+    // At the boundary the first charge uses the converted checkpoint.
+    const billable = record && !state.byteRent && this.chain.rentPerByte()
+      ? accountSize({ ...record, level: account.hashes - state.owed(id), rentAt: 0n, memo: null })
+      : size;
+    const rent = this.chain.rent() * (this.chain.rentPerByte() ? BigInt(billable) : 1n);
     const pending = this.chain.pendingState();
     const next = pending.account(id);
     const existsNext = pending.accounts.has(id);
@@ -432,6 +441,8 @@ export class ApiServer {
       stash: account.stash,
       nonce: account.nonce,
       born: state.accounts.has(id) ? account.born : null, // the block this account was created in; transactions must name it
+      ...memoView(record?.memo, true),
+      size,
       rentPerBlock: rent,
       // Blocks of rent the hashes cover at the current rate. In the block after that the
       // account is deleted, unless it holds stash: then it stays and owes its rent.
@@ -448,6 +459,7 @@ export class ApiServer {
         born: existsNext ? next.born : null,
         hashes: next.hashes,
         stash: next.stash,
+        ...(pending.byteRent ? { memo: next.memo ?? null } : {}),
         locked: lockedIn(pending, id),
       },
       backing, // hashes behind proposals still competing (returned if another one is taken up)
@@ -509,7 +521,8 @@ export class ApiServer {
         stash: p.account.stash,
         nonce: p.account.nonce,
         born: p.record ? p.record.born : null,
-        level: p.record ? p.record.level : null, // what the ledger stores: hashes = level - rent charged so far
+        level: p.record ? p.record.level : null,
+        ...(p.record?.rentAt !== undefined ? { rentAt: p.record.rentAt, memo: p.record.memo } : {}),
       },
       stateRoot: toHex(p.stateRoot),
       siblings: p.siblings.map(toHex), // sibling hash at each level, from the root down
@@ -541,7 +554,7 @@ export class ApiServer {
         backing: tx.backing,
       });
     } else if (tx.type === 'back') Object.assign(view, { proposal: tx.proposal, key: tx.key, amount: tx.amount });
-    else Object.assign(view, { proposal: tx.proposal, key: tx.key, auction: tx.auction, stash: tx.stash });
+    else if (tx.type === 'bid' || tx.type === 'offer') Object.assign(view, { proposal: tx.proposal, key: tx.key, auction: tx.auction, stash: tx.stash });
     return view;
   }
 

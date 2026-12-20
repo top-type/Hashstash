@@ -2,11 +2,9 @@
 //
 // A balance proof ties five things together:
 //   1. the account's record (or its absence) and a Merkle proof lead to a state root;
-//   2. the ledger totals and their own Merkle proof lead to the same root. An account
-//      stores a level, not a balance: its hashes are that level minus the rent charged
-//      to every account so far, which is one of the totals. Once the rent charged has
-//      passed the level it has none, and the difference is rent it owes (only an account
-//      with stash, in it or on offer in a proposal's auctions, is kept that long);
+//   2. the ledger totals and their own Merkle proof lead to the same root. The rent
+//      total, the account record and, after activation, its size determine the balance.
+//      A negative balance means the account owes rent;
 //   3. that state root sits in the coinbase of a block;
 //   4. that coinbase hashes, through Bitcoin's merkle branch, to the block header's merkle root;
 //   5. the header carries proof of work, and no less of it than a block of this chain can.
@@ -21,14 +19,15 @@ import { sha256, sha256d, fromHex, toHex } from './util.js';
 import { parseHeader, hashHeader, bitsToTarget, meetsTarget, displayHash, work, difficulty } from './pow.js';
 import { parseCoinbase } from './coinbase.js';
 import { rootFromBranch } from './merkle.js';
-import { smtRootFromProof, accountLeaf, totalsPath, decodeTotals } from './statetree.js';
+import { smtRootFromProof, accountLeaf, accountBalance, accountSize, totalsPath, decodeTotals } from './statetree.js';
 import { decodeAddress } from './keys.js';
 
 const MAX_AMOUNT_DIGITS = 615; // the state tree states an amount in up to 255 bytes, and 2^2040 has 615 digits
 
 /** An amount as the API writes it: a string of digits. Nothing else is read as one. */
-function amountOf(value, what) {
-  if (typeof value !== 'string' || value.length > MAX_AMOUNT_DIGITS || !/^(0|[1-9]\d*)$/.test(value)) {
+function amountOf(value, what, signed = false) {
+  const form = signed ? /^(0|-?[1-9]\d*)$/ : /^(0|[1-9]\d*)$/;
+  if (typeof value !== 'string' || value.length > MAX_AMOUNT_DIGITS + (value.startsWith('-') ? 1 : 0) || !form.test(value)) {
     throw new Error(`the proof's ${what} is not an amount written in digits`);
   }
   return BigInt(value);
@@ -68,6 +67,8 @@ export function verifyBalanceProof(proof, params, address) {
   if (!smtRootFromProof(where, totalsProof).equals(stateRoot)) throw new Error('the ledger totals do not lead to the state root');
   const totals = decodeTotals(totalsBytes);
   if (totals.height !== asOfBlock) throw new Error('the ledger totals are not from the block the proof is for');
+  const byteRent = params.byteRentHeight != null && asOfBlock >= params.byteRentHeight;
+  if (Boolean(totals.byteRent) !== byteRent) throw new Error('the ledger totals use the wrong rent rules for this block');
   // A proposal moves a number one step, and no chain has decided more proposals than it
   // has blocks. Counts beyond that are not this chain's ledger, and they are not worked
   // with: the fee is computed from them, and a made-up count of billions would be too.
@@ -78,16 +79,23 @@ export function verifyBalanceProof(proof, params, address) {
   // The account, or its absence.
   const { exists } = proof;
   const stated = { hashes: amountOf(proof.account.hashes, 'hashes'), stash: amountOf(proof.account.stash, 'stash'), nonce: countOf(proof.account.nonce, 'nonce') };
+  if ((!exists || !byteRent) && (proof.account.memo !== undefined || proof.account.rentAt !== undefined)) {
+    throw new Error('this proof cannot include an account memo or rent checkpoint');
+  }
   let record = null;
   if (exists) {
-    record = { level: amountOf(proof.account.level, 'level'), stash: stated.stash, nonce: stated.nonce, born: countOf(proof.account.born, 'first block') };
-    // Its hashes are what is left of its level after all the rent charged so far.
-    const left = record.level > totals.rentTotal ? record.level - totals.rentTotal : 0n;
-    if (stated.hashes !== left) throw new Error('the balances do not match the state root');
+    record = { level: amountOf(proof.account.level, 'level', byteRent), stash: stated.stash, nonce: stated.nonce, born: countOf(proof.account.born, 'first block') };
+    if (byteRent) {
+      record.rentAt = amountOf(proof.account.rentAt, 'rent checkpoint');
+      if (record.rentAt > totals.rentTotal) throw new Error('account rent checkpoint exceeds the ledger total');
+      record.memo = proof.account.memo;
+    }
   } else if (stated.hashes !== 0n || stated.stash !== 0n || stated.nonce !== 0) {
     throw new Error('an account that does not exist cannot have balances');
   }
   const expected = accountLeaf(id, record);
+  const balance = exists ? accountBalance(record, totals.rentTotal) : 0n;
+  if (stated.hashes !== (balance > 0n ? balance : 0n)) throw new Error('the balances do not match the state root');
   const terminal = proof.terminal ? { path: fromHex(proof.terminal.path, 32), valueHash: fromHex(proof.terminal.valueHash, 32) } : null;
   const implied = smtRootFromProof(expected.path, { siblings: hashes32(proof.siblings), terminal });
   if (!implied.equals(stateRoot)) throw new Error('the proof does not lead to the state root');
@@ -125,7 +133,9 @@ export function verifyBalanceProof(proof, params, address) {
     asOfBlock,
     hashes: stated.hashes,
     stash: stated.stash,
-    rentOwed: exists && record.level < totals.rentTotal ? totals.rentTotal - record.level : 0n,
+    rentOwed: balance < 0n ? -balance : 0n,
+    memo: record?.memo ?? null,
+    size: exists ? accountSize(record) : 0,
     nonce: stated.nonce,
     born: exists ? record.born : null,
     committedInBlock: coinbase.height,

@@ -176,13 +176,44 @@ export const keyPath = (key) => sha256(key);
 
 export const accountKey = (id) => Buffer.concat([tag('a'), fromHex(id, 20)]);
 
-/**
- * An account record as the ledger stores it: level, stash, nonce, birth block. The
- * level is the value of the ledger's running rent total at which the account's hashes
- * run out, so its balance is level minus that total (which is in the totals leaf).
- */
+// Before byte rent a level included the running total. With byte rent we record
+// the signed balance and the rent meter when it last changed. Using that pair
+// avoids making the encoded size depend on the very charge it determines.
+function accountHeader(record) {
+  const tail = [big(record.stash), u64(record.nonce), u64(record.born)];
+  if (record.rentAt === undefined) return Buffer.concat([big(record.level), ...tail]);
+  const { level, rentAt } = record;
+  const sign = level < 0n ? 1 : 0;
+  return Buffer.concat([Buffer.from([sign]), big(sign ? -level : level), big(rentAt), ...tail]);
+}
+
 export function accountValue(record) {
-  return Buffer.concat([big(record.level), big(record.stash), u64(record.nonce), u64(record.born)]);
+  const header = accountHeader(record);
+  if (record.rentAt === undefined || record.memo === null) return header;
+  const { memo } = record;
+  if (typeof memo !== 'string' || !memo.length || memo.length % 2 || !/^[0-9a-f]+$/.test(memo)) {
+    throw new Error('invalid account memo');
+  }
+  // The memo occupies the remainder of the value, with no length prefix.
+  return Buffer.concat([header, Buffer.from(memo, 'hex')]);
+}
+
+// Authoritative size is exactly the state-tree key and value, including their
+// tags and length bytes. Cache it by immutable record, never trust a supplied size.
+const sizes = new WeakMap();
+const keyBytes = accountKey('00'.repeat(20)).length;
+export function accountSize(record) {
+  if (!sizes.has(record)) {
+    // Avoid copying a large memo again each time its owner gets paid.
+    const payload = record.rentAt === undefined || !record.memo ? 0 : record.memo.length / 2;
+    sizes.set(record, keyBytes + accountHeader(record).length + payload);
+  }
+  return sizes.get(record);
+}
+
+export function accountBalance(record, rentTotal) {
+  if (record.rentAt === undefined) return record.level - rentTotal;
+  return record.level - (rentTotal - record.rentAt) * BigInt(accountSize(record));
 }
 
 /** Position of the totals leaf. A balance proof needs it to turn a level into a balance. */
@@ -204,6 +235,7 @@ export function encodeTotals(state) {
     big(state.rentTotal),
     big(state.buyback),
     ...STEP_PARAMS.flatMap((name) => [u32(state.steps[name].up), u32(state.steps[name].halve)]),
+    ...(state.byteRent ? [tag('B')] : []),
   ]);
 }
 
@@ -240,6 +272,10 @@ export function decodeTotals(bytes) {
   totals.rentTotal = amount();
   totals.buyback = amount();
   totals.steps = Object.fromEntries(STEP_PARAMS.map((name) => [name, { up: number(4), halve: number(4) }]));
+  if (pos + 1 === bytes.length && bytes[pos] === 0x42) {
+    totals.byteRent = true;
+    pos += 1;
+  }
   if (pos !== bytes.length) throw new Error('the ledger totals have trailing data');
   return totals;
 }
@@ -248,7 +284,7 @@ const LEADER_CODE = { none: 0, mint: 1, nonmint: 2 };
 
 /**
  * Leaves are referred to by short names while the ledger tracks what changed:
- *   a<account>              an account: level, stash, nonce, birth block
+ *   a<account>              an account: balance checkpoint, stash, nonce, birth block, memo
  *   b<proposal>:<account>   hashes an account put behind a competing proposal
  *   c<proposal>             a competing proposal: its terms and total backing
  *   g                       the totals: supply, counters, who leads the competition, the rent

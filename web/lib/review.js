@@ -26,6 +26,10 @@ export function reviewCost(request, account, status, size) {
   const { pending } = account;
   if (!pending) throw new Error('Update the node to see the balance after pending transactions');
   if (status.chainId !== chain || account.address !== from) throw new Error('Network or address changed. Start a new request');
+  if (tx.type === 'setmemo') {
+    if (!status.rent?.perByte) throw new Error('Account memos are not active on this network');
+    if (tx.memo === pending.memo) throw new Error('The account memo is unchanged');
+  }
   if (!pending.exists) throw new Error('No funds will be available in the next block. Add hashes before sending');
   if (account.born !== tx.born || pending.born !== tx.born || account.nextNonce !== tx.nonce) throw new Error('The account or its transaction number changed. Start a new request');
   if (size > status.nextBlock.maxTxBytes) throw new Error('This transaction is too large for a block. Try a shorter memo');

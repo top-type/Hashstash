@@ -22,10 +22,13 @@ import { sha256, toHex } from './util.js';
 import { State } from './consensus.js';
 
 /**
- * The format of both files. Raise it whenever a State, or the record of a proposal,
- * comes to hold something else: files written before are then run again from blocks.
+ * The byte-rent ledger stores a signed balance, a rent checkpoint and a memo.
+ * Earlier ledgers and the unchanged outcomes log keep their original format.
  */
-export const FORMAT = 2;
+export const FORMAT = 3;
+const LEGACY_FORMAT = 2;
+const OUTCOMES_FORMAT = 2;
+const ledgerFormat = (state) => state.byteRent ? FORMAT : LEGACY_FORMAT;
 /** How many blocks apart the ledger is written to disk. */
 export const LEDGER_EVERY = 64;
 
@@ -94,8 +97,9 @@ export function fromPlain(value) {
 // ---------------------------------------------------------------------------
 // A ledger as text
 
-const digits = (text) => {
-  if (typeof text !== 'string' || !/^(0|[1-9]\d*)$/.test(text)) throw new Error('an amount is not written in digits');
+const digits = (text, signed = false) => {
+  const form = signed ? /^(0|-?[1-9]\d*)$/ : /^(0|[1-9]\d*)$/;
+  if (typeof text !== 'string' || !form.test(text)) throw new Error('an amount is not written in digits');
   return BigInt(text);
 };
 const count = (n) => {
@@ -109,6 +113,7 @@ export function ledgerText(state) {
     height: state.height,
     clock: state.clock,
     rentTotal: state.rentTotal.toString(),
+    byteRent: state.byteRent || undefined, // preserve the old ledger format before activation
     buyback: state.buyback.toString(),
     minted: state.minted.toString(),
     burned: state.burned.toString(),
@@ -118,7 +123,11 @@ export function ledgerText(state) {
     steps: state.steps,
     lead: state.lead,
     // Accounts are most of a ledger, so each is one short list: id, level, stash, nonce, birth block.
-    accounts: [...state.accounts].map(([id, a]) => [id, a.level.toString(), a.stash.toString(), a.nonce, a.born]),
+    accounts: [...state.accounts].map(([id, a]) => {
+      const row = [id, a.level.toString(), a.stash.toString(), a.nonce, a.born];
+      if (state.byteRent) row.push(a.rentAt.toString(), a.memo);
+      return row;
+    }),
     candidates: toPlain(state.candidates),
     active: toPlain(state.active),
   });
@@ -128,10 +137,21 @@ export function ledgerText(state) {
 export function ledgerFromText(text) {
   const plain = JSON.parse(text);
   if (plain === null || typeof plain !== 'object' || !Array.isArray(plain.accounts)) throw new Error('it is not a ledger');
+  if (plain.byteRent !== undefined && plain.byteRent !== true) throw new Error('invalid rent format');
+  const byteRent = plain.byteRent === true;
+  const rentTotal = digits(plain.rentTotal);
   const accounts = new Map();
-  for (const [id, level, stash, nonce, born] of plain.accounts) {
+  for (const row of plain.accounts) {
+    if (!Array.isArray(row) || row.length !== (byteRent ? 7 : 5)) throw new Error('invalid account record');
+    const [id, level, stash, nonce, born, rentAt, memo] = row;
     if (typeof id !== 'string' || !/^[0-9a-f]{40}$/.test(id) || accounts.has(id)) throw new Error('an account is not named by its 20 bytes, or is there twice');
-    accounts.set(id, { level: digits(level), stash: digits(stash), nonce: count(nonce), born: count(born) });
+    const record = { level: digits(level, byteRent), stash: digits(stash), nonce: count(nonce), born: count(born) };
+    if (byteRent) {
+      record.rentAt = digits(rentAt);
+      if (record.rentAt > rentTotal) throw new Error('account rent checkpoint exceeds the ledger total');
+      record.memo = memo; // accountValue validates the bytes while State.restore rebuilds the tree
+    }
+    accounts.set(id, record);
   }
   const steps = {};
   for (const [name, step] of Object.entries(plain.steps ?? {})) steps[name] = { up: count(step.up), halve: count(step.halve) };
@@ -142,7 +162,8 @@ export function ledgerFromText(text) {
   return State.restore({
     height: count(plain.height),
     clock: count(plain.clock),
-    rentTotal: digits(plain.rentTotal),
+    rentTotal,
+    byteRent,
     buyback: digits(plain.buyback),
     minted: digits(plain.minted),
     burned: digits(plain.burned),
@@ -180,7 +201,7 @@ export function listLedgers(dir, remove = (file) => fs.rmSync(file, { force: tru
  */
 export function writeLedger(dir, { chainId, height, hex }, state) {
   const body = Buffer.from(ledgerText(state));
-  const head = Buffer.from(`hashstash ledger ${FORMAT} ${chainId} ${height} ${hex} ${toHex(sha256(body))}\n`);
+  const head = Buffer.from(`hashstash ledger ${ledgerFormat(state)} ${chainId} ${height} ${hex} ${toHex(sha256(body))}\n`);
   const file = path.join(dir, ledgerName(height, hex));
   const fd = fs.openSync(`${file}.tmp`, 'w');
   try {
@@ -204,11 +225,12 @@ export function readLedger(file, { chainId, height, hex }) {
   if (end < 0) throw new Error('it has no first line');
   const [name, kind, format, chain, at, block, sum] = bytes.subarray(0, end).toString('latin1').split(' ');
   if (name !== 'hashstash' || kind !== 'ledger') throw new Error('it is not a ledger file');
-  if (format !== String(FORMAT)) throw new Error(`it is in format ${format}, and this node writes format ${FORMAT}`);
+  if (format !== String(LEGACY_FORMAT) && format !== String(FORMAT)) throw new Error(`it is in format ${format}, and this node writes format ${LEGACY_FORMAT} or ${FORMAT}`);
   if (chain !== chainId || at !== String(height) || block !== hex) throw new Error('it is the ledger of another block');
   const body = bytes.subarray(end + 1);
   if (toHex(sha256(body)) !== sum) throw new Error('it is damaged: the checksum does not fit');
   const state = ledgerFromText(body.toString('utf8'));
+  if (format !== String(ledgerFormat(state))) throw new Error('the ledger does not match its format');
   if (state.height !== height) throw new Error('it holds the ledger of another height');
   return state;
 }
@@ -275,7 +297,7 @@ const outcomeFrom = (text) => {
  */
 export function openOutcomes(dir, { chainId, fresh = false }) {
   const file = path.join(dir, OUTCOMES);
-  const head = `hashstash outcomes ${FORMAT} ${chainId}\n`;
+  const head = `hashstash outcomes ${OUTCOMES_FORMAT} ${chainId}\n`;
   const lines = new Map(); // block hash (hex) -> [where the line's JSON starts in the file, how many bytes it is]
   const SUM = 9; // a line begins with eight characters of checksum and a space
   let fd = fs.openSync(file, fs.existsSync(file) ? 'r+' : 'w+');

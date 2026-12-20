@@ -23,7 +23,7 @@ const PARAMETERS = {
 };
 /** What each of them means, for the question mark beside it. */
 const MEANINGS = {
-  rent: 'What every account pays each block for being kept in the ledger. It goes into the buyback. An account that cannot pay is deleted, unless it holds stash: then it owes the rent.',
+  rent: 'Accounts pay the buyback each block for space in the ledger. If an account runs out of hashes, it closes unless it holds stash. Then unpaid rent accumulates.',
   fee: 'The least a transaction has to pay for each of its bytes, so a long memo costs what it takes up. Every fee is shared between the miner of the block and the buyback.',
   backing: 'The fewest hashes a new proposal has to be backed with. The backing of the proposal that is taken up is not returned: it joins the buyback, which buys stash and burns it.',
   lead: 'How long a proposal has to stay the best-backed one before it is taken up: so many block times. The time is counted only while blocks are coming.',
@@ -237,7 +237,7 @@ function help(text) {
 function parameters(s) {
   hideTip(); // the cells are made anew, and an explanation would be left behind without its mark
   const cards = {
-    rent: [hashes(s.rent.perBlock), 'each account, each block'],
+    rent: [hashes(s.rent.perBlock), s.rent.perByte ? 'each stored byte, each block' : 'each account, each block'],
     fee: [hashes(s.minimums.feePerByte), 'each byte of a transaction'],
     backing: [coin(s.minimums.backing, 'hashes', exaShort(s.minimums.backing, true)), 'to enter a proposal'],
     lead: [ago(s.governance.leadSeconds), `in the lead · ${plural(s.governance.leadPeriod, 'block time')}`],
@@ -429,7 +429,7 @@ function signElsewhere(request, order, submit) {
 function confirmReview(request, cost, minimums) {
   const { tx, terms } = request;
   const { does, memo, facts: details } = describeRequest(request);
-  const title = { transfer: 'Transfer', bid: 'Bid', offer: 'Offer', propose: 'Proposal', back: 'Backing', buyback: 'Buyback payment' }[tx.type];
+  const title = { transfer: 'Transfer', bid: 'Bid', offer: 'Offer', propose: 'Proposal', back: 'Backing', buyback: 'Buyback payment', setmemo: 'Account memo' }[tx.type];
   const eh = (value) => `${exa(value)} EH`;
   return new Promise((resolve, reject) => {
     const dialog = h('dialog', { class: 'sheet review', 'aria-labelledby': 'review-title' });
@@ -480,6 +480,7 @@ async function send(fields) {
   if (!account.exists) throw new Error('Receive hashes at this address before sending');
   const tx = { ...fields, nonce: account.nextNonce, born: account.born };
   const size = txSize(tx);
+  if (size > status.nextBlock.maxTxBytes) throw new Error('This transaction is too large for a block. Try a shorter memo');
   const fee = fields.fee ?? BigInt(status.minimums.feePerByte) * BigInt(size);
   const order = tx.type === 'bid' || tx.type === 'offer';
   const proposalHex = order ? (await api(`proposal/${tx.proposal}/transaction`)).proposalHex : undefined;
@@ -648,14 +649,14 @@ function memoRead(hex, total) {
   const part = length > bytes.length; // only its start is here
   // Cut by whole characters: one that takes two places in a string is never cut in half.
   const cut = (text, most, quote) => {
-    const characters = Array.from(text);
+    const characters = Array.from(text.slice(0, 2 * most + 1));
     return `${quote}${characters.slice(0, most).join('')}${part || characters.length > most ? '…' : ''}${quote} (${full(length)} bytes)`;
   };
   // Where only the start is here, it may stop in the middle of a character: read up to that character.
   const words = memoWords(part ? bytes.subarray(0, bytes.length - cutCharacter(bytes)) : bytes);
   if (words !== null) {
     const flat = words.replace(/\n+/g, ' ');
-    if (!part && flat === words && Array.from(words).length <= 120) return { line: `"${words}"`, whole: null };
+    if (!part && flat === words && words.length <= 240 && Array.from(words).length <= 120) return { line: `"${words}"`, whole: null };
     return { line: cut(flat, 120, '"'), whole: part ? null : words };
   }
   if (!part && hex.length <= 64) return { line: hex, whole: null };
@@ -670,7 +671,7 @@ function memoView(hex, total) {
 }
 
 const txLink = (id) => h('a', { class: 'mono', href: `#/tx/${id}`, title: id }, short(id));
-const txTypes = { transfer: 'Transfer', bid: 'Buy order', offer: 'Sell order', propose: 'Proposal', back: 'Backing', buyback: 'Buyback payment' };
+const txTypes = { transfer: 'Transfer', bid: 'Buy order', offer: 'Sell order', propose: 'Proposal', back: 'Backing', buyback: 'Buyback payment', setmemo: 'Account memo' };
 const txBadge = (item) => h('span', { class: `pill ${item.status === 'confirmed' ? 'stash' : item.status === 'pending' ? 'hash' : ''}` },
   item.status === 'confirmed' ? 'Confirmed' : item.status === 'pending' ? 'Pending' : 'Unknown');
 const indexRange = (data) => data.fromHeight === null ? 'No blocks indexed yet.' : `Indexed from block ${full(data.fromHeight)} through ${full(data.tipHeight)}.`;
@@ -685,7 +686,8 @@ function activityList(data) {
       const transfer = tx.type === 'transfer';
       const title = transfer && !self ? (incoming ? 'Incoming' : 'Outgoing') : txTypes[tx.type];
       const other = transfer ? (self ? 'Own address' : short(incoming ? tx.from : tx.to)) : tx.proposal ? `Proposal ${tx.proposal}` : short(item.id);
-      const value = tx.stash !== undefined ? stash(tx.stash) : hashes(tx.amount ?? tx.backing);
+      const value = tx.type === 'setmemo' ? (tx.memoBytes ? plural(tx.memoBytes, 'byte') : 'Cleared')
+        : tx.stash !== undefined ? stash(tx.stash) : hashes(tx.amount ?? tx.backing);
       const state = item.status === 'pending' ? 'Awaiting inclusion' : `Block ${full(item.height)} · ${plural(item.confirmations, 'confirmation')}`;
       const symbol = transfer && !self ? incoming ? 'receive' : 'send' : tx.stash !== undefined ? 'buy' : 'governance';
       return h('a', { class: 'activity-item', href: `#/tx/${item.id}` },
@@ -735,7 +737,7 @@ function transactionView(root, id) {
         tx.raise !== undefined && ['If passed', `${exa(tx.raise)} EH for ${exa(tx.mint)} extra stash`],
         ['Network fee', `${exa(tx.fee)} EH`],
         time && ['Included', when(time)],
-        tx.memo && ['Memo', memoView(tx.memo, tx.memoBytes)],
+        tx.memo ? ['Memo', memoView(tx.memo, tx.memoBytes)] : tx.type === 'setmemo' && ['Memo', 'Cleared'],
       ]));
     },
   };
@@ -745,6 +747,7 @@ function txLine(tx) {
   const from = addressLink(tx.from);
   let what;
   if (tx.type === 'transfer') what = [from, ' sent ', hashes(tx.amount), ' to ', addressLink(tx.to)];
+  else if (tx.type === 'setmemo') what = [from, tx.memo ? ' set their account memo' : ' cleared their account memo'];
   else if (tx.type === 'buyback') what = [from, ' paid ', hashes(tx.amount), ' into the buyback'];
   else if (tx.type === 'propose') what = [from, ' proposed raising ', hashes(tx.raise), ' by minting an extra ', stash(tx.mint), ', backed with ', hashes(tx.backing)];
   else if (tx.type === 'back') what = [from, ' backed ', proposalLink(tx.proposal), ' with ', hashes(tx.amount)];
@@ -938,7 +941,7 @@ function explorerView(root) {
       showQueue(pool);
       queueAt = queueKey;
     }
-    const made = JSON.stringify([s.rent.perBlock, s.minimums, s.governance.leadPeriod, s.governance.stabilityWindow, s.feeSplit, s.stashPerDay, s.nextBlock.blockTime, s.nextBlock.maxBytes, s.steps]);
+    const made = JSON.stringify([s.rent.perBlock, s.rent.perByte, s.minimums, s.governance.leadPeriod, s.governance.stabilityWindow, s.feeSplit, s.stashPerDay, s.nextBlock.blockTime, s.nextBlock.maxBytes, s.steps]);
     if (made !== numbersFor) {
       numbersFor = made;
       fill(numbers, parameters(s));
@@ -995,7 +998,7 @@ function blockView(root, which) {
             b.height > 0 && ['Expected work', `${full(b.expectedHashes)} hashes`],
             b.height > 0 && ['Reward', hashes(b.reward)],
             b.height > 0 && ['Miner fees', hashes(b.fees)],
-            b.height > 0 && ['Rent', [hashes(b.rent), ' per account', b.accountsDeleted ? ` · ${plural(b.accountsDeleted, 'account')} deleted` : '']],
+            b.height > 0 && ['Rent', [hashes(b.rent), b.rentPerByte ? ' per byte' : ' per account', b.accountsDeleted ? ` · ${plural(b.accountsDeleted, 'account')} deleted` : '']],
             b.stateRoot && ['Ledger root', copyBox(b.stateRoot)],
           ])),
         h('h2', null, plural(b.txs.length, 'transaction')),
@@ -1060,7 +1063,14 @@ function accountBody(a) {
   const rent = rentInFull(a);
   return [
     balanceCards(a),
-    rent || a.backing.length || a.locked.length || a.exists ? h('div', { class: 'card' }, facts([rent && ['Rent', rent], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')], ...tiedUp(a)])) : null,
+    rent || a.backing.length || a.locked.length || a.exists ? h('div', { class: 'card' }, facts([
+      a.memo && ['Account memo', memoView(a.memo, a.memoBytes)],
+      a.exists && a.size && ['Storage', [plural(a.size, 'byte'), ' · ', hashes(a.rentPerBlock), ' per block']],
+      rent && ['Rent', rent],
+      a.exists && ['Since', blockLink(a.born)],
+      a.exists && ['Sent', plural(a.nonce, 'transaction')],
+      ...tiedUp(a),
+    ])) : null,
   ];
 }
 
@@ -1757,11 +1767,68 @@ function memoHex(text) {
   }
   return toHex(new TextEncoder().encode(clean));
 }
-/** The box a memo is typed or pasted into: one line tall, and taller as it gets lines of its own. */
-function memoField() {
-  const box = h('textarea', { name: 'memo', rows: 1, autocomplete: 'off', placeholder: 'words, or 0x and hex' });
-  box.addEventListener('input', () => (box.rows = Math.min(box.value.split('\n').length, 8)));
-  return field('Memo', box);
+/** Expand a memo field as lines are added. */
+function memoField(title = 'Memo', rows = 1) {
+  const box = h('textarea', { name: 'memo', rows, autocomplete: 'off', placeholder: 'words, or 0x and hex' });
+  box.addEventListener('input', () => (box.rows = Math.max(rows, box.value.split('\n', 8).length)));
+  return field(title, box);
+}
+
+// Preserve binary memos and text that the input would otherwise trim or parse as hex.
+function editableMemo(hex) {
+  if (!hex) return '';
+  const words = memoWords(fromHex(hex));
+  return words === null || words.trim() !== words || /^0x/i.test(words) ? '0x' + hex : words;
+}
+
+function accountMemoEditor() {
+  const summary = h('summary');
+  const estimate = h('div', { class: 'hint', role: 'status' });
+  const form = actionForm({
+    label: 'Review memo',
+    fields: [memoField('Public account memo', 3), estimate,
+      h('p', { class: 'muted small' }, 'Leave it empty to clear it. Unpaid memos expire. Past versions stay in public transaction history.')],
+    run: async () => {
+      const memo = memoHex(form.memo.value);
+      if (memo === previous) throw new Error('Your account memo is unchanged');
+      return sent(await send({ type: 'setmemo', memo }));
+    },
+  });
+  const panel = h('details', { class: 'card how', hidden: true }, summary, form);
+  let previous;
+  let editing = false;
+  function quote() {
+    fill(estimate);
+    try {
+      const memo = editing ? memoHex(form.memo.value) : previous;
+      const bytes = (memo?.length ?? 0) / 2;
+      const rent = BigInt(bytes) * BigInt(app.status.rent.perBlock);
+      fill(estimate, plural(bytes, 'byte'), ` · Memo rent ${exa(rent)} EH per block`);
+      if (memo !== previous) {
+        const fee = BigInt(txSize({ type: 'setmemo', memo })) * BigInt(app.status.minimums.feePerByte);
+        estimate.append(` · Fee ${exa(fee)} EH`);
+      }
+    } catch {
+      // Validation errors appear on submit.
+    }
+  }
+  form.memo.addEventListener('input', () => {
+    editing = true;
+    quote();
+  });
+  function update(a) {
+    panel.hidden = !a.exists || !app.status.rent.perByte;
+    if (panel.hidden) return;
+    const memo = a.pending.memo;
+    fill(summary, 'Account memo', memo && ' · ' + plural(memo.length / 2, 'byte'), memo !== a.memo && ' · Pending');
+    if (!editing && memo !== previous) {
+      form.memo.value = editableMemo(memo);
+      form.memo.rows = Math.max(3, form.memo.value.split('\n', 8).length);
+    }
+    previous = memo;
+    quote();
+  }
+  return { panel, update };
 }
 
 function walletSetup(root) {
@@ -1841,6 +1908,7 @@ function walletView(root, panel) {
   } }, 'Stop watching');
   const raw = h('textarea', { class: 'mono', rows: 3, required: true, placeholder: 'hashstash:signed:…', spellcheck: 'false' });
   const transfer = panel === 'send' ? transferForm() : null;
+  const accountMemo = !panel ? accountMemoEditor() : null;
   const back = h('a', { href: '#/wallet', class: 'back-link' }, '← Overview');
   const activity = !panel || panel === 'activity';
   const title = { receive: 'Receive hashes', send: 'Send hashes', activity: 'Activity' }[panel] ?? 'Wallet';
@@ -1851,7 +1919,7 @@ function walletView(root, panel) {
       h('p', { class: 'muted' }, 'Check the full address before sharing it to receive hashes or mining rewards. Stash changes hands only in proposal markets.')),
     !panel && copyBox(address, false, stop),
     (!panel || panel === 'send') && balances,
-    !panel && [walletActions(panel), detail],
+    !panel && [walletActions(panel), detail, accountMemo.panel],
     transfer && h('section', { class: 'card stack tight' }, h('h2', null, 'Transfer'),
       h('p', { class: 'muted small' }, 'Review first, then sign on your offline device.'), transfer.form),
     activity && h('section', { class: 'card stack' },
@@ -1876,6 +1944,7 @@ function walletView(root, panel) {
         h('span', null, 'Available balance · ', hashes(a.pending?.hashes ?? a.hashes))));
       else if (!panel) paintBalances(balances, detail, a);
       transfer?.update();
+      accountMemo?.update(a);
       if (activity) fill(recent, activityList(data));
       fill(account, facts([['Watching', addressLink(address, true)], ['Confirmed hashes', `${exa(a.hashes)} EH`], ['Confirmed stash', `${exa(a.stash)} stash`], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')]]));
     },

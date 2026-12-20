@@ -223,7 +223,9 @@ test('three simulated days of launch issuance, an offline miner and a sale that 
   // 60-second spacing, 6-hour competition, 24-hour window and daily rate.
   const params = getParams({
     genesisMessage: 'three-node rehearsal',
-    initialBits: 0x2000ffff, easiestBits: 0x2000ffff, minFee: 1n,
+    // Each account pays at least one hash per byte per block on this small chain.
+    // Give each miner enough to bid above the accumulated rent in the buyback.
+    initialBits: 0x20005555, easiestBits: 0x20005555, minFee: 1n,
   });
   const unit = 10n ** 18n;
   const [a, b, c] = [newChain(params), newChain(params), newChain(params)];
@@ -243,7 +245,7 @@ test('three simulated days of launch issuance, an offline miner and a sale that 
     await until(() => [netA, netB, netC].every((net) => net.peers().length === 2), 'all nodes connected');
     await advance(a, 1085);
     await until(() => sameTip(a, b, c), 'the block before hour 18');
-    const proposal = { type: 'propose', raise: 37n, mint: unit, burn: 37n, payments: [], backing: a.next.reward };
+    const proposal = { type: 'propose', raise: 250n, mint: unit, burn: 250n, payments: [], backing: a.next.reward };
     send(c, 'carol', { ...proposal, fee: BigInt(txSize(proposal)) });
     await until(() => a.mempool.length === 1, 'proposal relay');
     await advance(a, 361);
@@ -251,6 +253,7 @@ test('three simulated days of launch issuance, an offline miner and a sale that 
     const p = a.state.active;
     assert.equal(a.state.clock, 86_400);
     assert.equal(p.baseMint, 1_000n * unit);
+    assert.ok(p.buybackStash < p.baseMint, 'both markets still need outside bids');
     await netA.close();
     await until(() => netB.peers().length === 1 && netC.peers().length === 1, 'the first miner to disconnect');
     for (const [name, auction, stash] of [['alice', 'nonmint', p.baseMint], ['bob', 'mint', p.baseMint + p.mint]]) {

@@ -16,7 +16,7 @@ import { StratumMiner } from '../src/miner.js';
 import { keyFromSeed, seedFromPassphrase, encodeAddress } from '../src/keys.js';
 import { scaled } from './scaled.js';
 
-const params = scaled({ targetSpacing: 4, asertHalflife: 40, leadPeriod: 3, stabilityWindow: 5, stashPerSecond: 100n });
+const params = scaled({ byteRentHeight: 1, targetSpacing: 4, asertHalflife: 40, leadPeriod: 3, stabilityWindow: 5, stashPerSecond: 100n });
 const apiPort = Number(process.env.PORT ?? 18442);
 const node = await startNode({ params, dataDir: null, apiPort, stratumPort: apiPort + 1, p2pPort: apiPort + 2, log: (line) => console.log(line) });
 const key = keyFromSeed(seedFromPassphrase('preview'));

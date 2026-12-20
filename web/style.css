@@ -248,12 +248,15 @@ main { padding: 30px 0 72px; min-height: 76vh; }
 .landing .stat .value .coin.long { font-size: .76em; letter-spacing: -.02em; }
 .landing .stat .unit { font: 500 14px var(--sans); color: var(--muted); }
 .landing .stat .coin svg { width: .6em; height: .6em; }
-.overview-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
-  gap: clamp(32px, 5vw, 72px);
+.overview-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.overview-columns > * { align-content: start; min-width: 0; }
+.overview-markets:not(:has(.gov-meter)) { padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+@media (min-width: 981px) {
+  .overview-columns:has(.gov-meter) {
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+    gap: clamp(32px, 5vw, 72px);
+  }
 }
-.overview-columns > section, .overview-left { align-content: start; min-width: 0; }
 .overview-columns h2 { font-size: 23px; }
 .overview-columns .inline-link { color: var(--muted); font-size: 14px; }
 .overview-columns .inline-link:hover { color: var(--text); }
@@ -261,51 +264,6 @@ main { padding: 30px 0 72px; min-height: 76vh; }
 .overview-markets { font-size: 14px; }
 .overview-markets .gov-meter.mint { --accent: var(--stash); --light: var(--mint); }
 .overview-markets .gov-meter.nonmint { --accent: var(--hash); --light: var(--nonmint); }
-.overview-left .governance-example {
-  padding-top: 24px;
-  border-top: 1px solid var(--line);
-  gap: 20px;
-}
-.example-terms { color: var(--muted); font-size: 14px; gap: 5px 20px; margin-top: -10px; }
-.bid-switch { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.bid-switch button.small {
-  border-radius: 5px;
-  min-height: 38px;
-  border: 1px solid var(--line-strong);
-  font-size: 14px;
-  background: transparent;
-  padding: 6px 2px;
-  font-weight: 500;
-}
-.bid-switch button:hover { background: var(--panel-strong); }
-.bid-switch button[aria-pressed="true"] {
-  background: var(--text);
-  color: var(--bg);
-  border-color: var(--text);
-}
-.governance-example .stack.tight { gap: 7px; }
-.example-key { color: var(--muted); font-size: 13px; gap: 8px 18px; }
-.example-key span { display: inline-flex; align-items: center; gap: 6px; }
-.example-key span::before { content: ''; width: 9px; height: 9px; }
-.example-units { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
-.example-units span { height: 14px; }
-.example-units span, .example-key span::before { background: var(--bid-color); border-radius: 2px; }
-.pool-bid { --bid-color: var(--nonmint); }
-.other-bid { --bid-color: #8996a9; }
-.your-bid { --bid-color: var(--mint); }
-.unfilled { --bid-color: var(--line-strong); }
-.example-result {
-  display: flex;
-  align-items: center;
-  gap: 6px 20px;
-  flex-wrap: wrap;
-  font-size: 14px;
-  color: var(--muted);
-  padding-top: 17px;
-  border-top: 1px solid var(--line);
-}
-.example-result strong { font: 600 19px var(--display); margin-right: auto; }
-.example-result b { color: var(--text); font-weight: 550; }
 .recent-blocks { min-width: 0; }
 .recent-blocks table { font: 14px/1.5 var(--mono); }
 .recent-blocks :is(td, th) { padding: 12px 0; text-align: right; }
@@ -1279,7 +1237,6 @@ footer a:hover {
 @media (max-width: 980px) {
   .landing .grid.stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
   .landing .stats .skeleton { grid-template-columns: 1fr 1fr; }
-  .overview-columns { grid-template-columns: minmax(0, 1fr); }
   .balance-pair.grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -1301,13 +1258,6 @@ footer a:hover {
   .landing .stat .unit { font-size: 12px; }
   .landing .stat .coin.long svg { display: none; }
   .overview-columns h2 { font-size: 20px; }
-  .overview-left .governance-example { padding-top: 18px; gap: 16px; }
-  .example-terms { font-size: 12px; gap: 4px 12px; }
-  .bid-switch button.small { font-size: clamp(12px, 3.4vw, 14px); min-height: 42px; }
-  .example-key { gap: 4px 10px; font-size: 12px; }
-  .example-key span { gap: 4px; }
-  .example-result { font-size: 13px; }
-  .example-result strong { flex-basis: 100%; }
   .recent-blocks table { font-size: clamp(11px, 3.35vw, 14px); }
   .recent-blocks th { font-size: 10px; }
   .balance-pair.grid.two { grid-template-columns: 1fr; gap: 10px; }

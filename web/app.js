@@ -541,62 +541,15 @@ const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash
 // ---------------------------------------------------------------------------
 // Home
 
-// A local example, kept separate from the node's proposal and order forms.
-// Each outcome starts one bid short. Only one of the two buyback bids can settle.
-function governanceExample() {
-  const price = 2;
-  const budget = 6;
-  const buyback = budget / price;
-  const scheduled = 4;
-  const scenarios = [['Pass only', 1, 0], ['Fail only', 0, 1], ['Both', 1, 1], ['Neither', 0, 0]];
-  const books = h('div', { class: 'stack' });
-  const result = h('div', { class: 'example-result', role: 'status', 'aria-atomic': 'true' });
-  const buttons = scenarios.map(([name], i) => h('button', { type: 'button', class: 'small', onclick: () => show(i) }, name));
-  function show(i) {
-    const [, pass, fail] = scenarios[i];
-    buttons.forEach((button, index) => button.setAttribute('aria-pressed', String(index === i)));
-    const market = (side, yours, other, supply) => {
-      const bids = buyback + other + yours;
-      const units = (kind, count) => Array.from({ length: count }, () => h('span', { class: kind }));
-      return h('div', { class: 'stack tight' },
-        h('div', { class: 'row spread' }, h('strong', null, marketName(side)), h('span', { class: 'mono' }, bids + ' / ' + supply + ' stash')),
-        h('div', { class: 'example-units', role: 'progressbar', 'aria-label': marketName(side) + ' coverage',
-          'aria-valuenow': 100 * bids / supply, 'aria-valuetext': `${bids} of ${supply} stash. Buyback ${buyback}, other buyers ${other}, you ${yours}.` },
-          units('pool-bid', buyback), units('other-bid', other), units('your-bid', yours), units('unfilled', supply - bids)));
-    };
-    fill(books, market('mint', pass, 1, scheduled + 1), market('nonmint', fail, 0, scheduled));
-    const issued = fail ? scheduled : pass ? scheduled + 1 : 0;
-    const winner = fail ? 'Fail' : pass ? 'Pass' : null;
-    fill(result,
-      h('strong', { class: fail ? 'nonmint' : pass ? 'mint' : 'muted' }, winner ? winner + ' wins' : 'No settlement'),
-      h('span', null, 'Payout ', h('b', null, winner === 'Pass' ? price + ' EH' : '0 EH')),
-      h('span', null, 'Net issuance ', h('b', null, (issued ? issued - buyback : 0) + ' stash')));
-  }
-  show(0);
-  return h('section', { class: 'governance-example stack', id: 'example', 'aria-label': 'Proposal simulation' },
-    h('div', { class: 'row spread' }, h('h2', null, 'Proposal simulator'), h('span', { class: 'mono muted' }, price + ' EH / stash')),
-    h('div', { class: 'row example-terms' },
-      h('span', null, 'Payout ' + price + ' EH'), h('span', null, 'Buyback ' + budget + ' EH'), h('span', null, 'Scheduled ' + scheduled + ' stash')),
-    h('div', { class: 'stack tight' },
-      h('span', { class: 'label', id: 'example-bid' }, 'Your bid · 1 stash'),
-      h('div', { class: 'bid-switch', role: 'group', 'aria-labelledby': 'example-bid' }, buttons)),
-    books,
-    h('div', { class: 'row example-key' },
-      h('span', { class: 'pool-bid' }, 'Buyback'), h('span', { class: 'other-bid' }, 'Other bids'),
-      h('span', { class: 'your-bid' }, 'Your bid'), h('span', { class: 'unfilled' }, 'Unsold')),
-    result);
-}
-
-function homeView(root, path) {
+function homeView(root) {
   const stats = h('div', { class: 'grid stats', id: 'buyback' }, skeleton('Loading network totals', 4));
   const markets = h('div', { class: 'stack overview-markets' }, skeleton('Loading proposals'));
-  const example = governanceExample();
   const blocks = h('div', { class: 'recent-blocks' }, skeleton('Loading blocks', 4));
   const link = (text, route) => h('a', { class: 'inline-link', href: '#/' + route }, text, icon('right'));
   root.append(h('div', { class: 'stack landing' },
     h('h1', { class: 'sr-only' }, 'Network overview'), stats,
     h('div', { class: 'overview-columns' },
-      h('div', { class: 'stack overview-left' }, markets, example),
+      markets,
       h('section', { class: 'stack overview-right' },
         h('div', { class: 'row spread' }, h('h2', null, 'Latest blocks'), link('Explorer', 'explorer')),
         blocks))));
@@ -616,7 +569,6 @@ function homeView(root, path) {
         stat('Pending issuance', stash(s.pendingStash)),
         stat('Next buyback', hashes(s.buyback)));
       const p = open[0];
-      example.hidden = !!p && path !== 'example' && path !== 'how-it-works';
       if (p) {
         fill(markets,
           h('div', { class: 'row spread' }, h('h2', null, 'Proposal #' + p.id), link('Trade', 'governance')),
@@ -627,8 +579,7 @@ function homeView(root, path) {
               h('div', { class: 'row spread' }, h('strong', { class: side }, marketTitle(side)), marketReadout(totals)),
               governanceProgress(marketTitle(side) + ' coverage', side, marketPercent(totals)));
           }),
-          h('div', { class: 'row spread' }, h('strong', null, leadTitle(p.leader)), h('span', null, governanceTime(p.locksInAfter) + ' remaining')),
-          example.hidden && link('Simulator', 'example'));
+          h('div', { class: 'row spread' }, h('strong', null, leadTitle(p.leader)), h('span', null, governanceTime(p.locksInAfter) + ' remaining')));
       } else {
         fill(markets, h('div', { class: 'row spread' },
           g.leader ? h('div', { class: 'row' }, proposalLink(g.leader.proposal), h('span', null, hashes(g.leader.backing), ' backing'))
@@ -1521,8 +1472,7 @@ function proposeForm() {
 function competitionStatus(g, leader, previous) {
   if (!leader) {
     return h('section', { class: 'card stack gov-contest' },
-      h('div', { class: 'row spread' }, h('h2', null, 'No active proposals'),
-        h('a', { class: 'inline-link', href: '#/example' }, 'Simulator', icon('right'))),
+      h('h2', null, 'No active proposals'),
       h('div', { class: 'row muted' }, h('span', null, 'Backing · ' + governanceTime(g.leadSeconds)), h('span', null, 'Decision · ' + governanceTime(g.windowSeconds))),
       !me() && needWallet());
   }
@@ -1987,7 +1937,7 @@ function mineView(root) {
 // Pages and the clock
 
 const ROUTES = [
-  [/^(side-systems|how-it-works|buyback|example)?$/, homeView, 'overview'],
+  [/^(?:side-systems|how-it-works|buyback|example)?$/, homeView, 'overview'],
   [/^wallet(?:\/(receive|send|activity))?$/, walletView, 'wallet'],
   [/^tx\/([0-9a-f]{64})$/, transactionView, 'explorer'],
   [/^governance$/, governanceView, 'governance'],
@@ -2022,8 +1972,7 @@ function route() {
     else link.removeAttribute('aria-current');
   }
   if (!root.textContent.trim() && !root.querySelector('.skeleton')) root.prepend(skeleton('Loading details', 3));
-  if (path === 'example' || path === 'how-it-works') document.getElementById('example').scrollIntoView();
-  else window.scrollTo(0, 0);
+  window.scrollTo(0, 0);
   refreshView();
 }
 

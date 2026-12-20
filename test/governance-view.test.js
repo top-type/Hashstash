@@ -10,7 +10,6 @@ import { orderLock } from '../web/lib/review.js';
 const source = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
 const marketCode = [
   /^function homeView\([\s\S]*?^}/m.exec(source)[0],
-  /^function governanceExample\([\s\S]*?^}/m.exec(source)[0],
   /^const marketName = .*$/m.exec(source)[0],
   source.slice(source.indexOf('const RENT_SALE ='), source.indexOf('function rentInFull(')),
   source.slice(source.indexOf('const STATUS_TEXT ='), source.indexOf('function governanceView(')),
@@ -47,14 +46,14 @@ function view(detail, request = async () => detail) {
     blockLink: String, full: String, me: () => null, needWallet() {}, label: String, icon() {}, skeleton() {}, stat: (name, value) => [name, value], when: (t) => new Date(t * 1000).toISOString(),
     actionForm: ({ fields, label }) => [fields, label], field: (_, input) => input, amountInput: () => h('input'),
   };
-  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { homeView, governanceExample, orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView, proposalEstimate };')(...Object.values(env));
+  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { homeView, orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView, proposalEstimate };')(...Object.values(env));
   return { ...controls, status };
 }
 
 const flatten = (node) => Array.isArray(node) ? node.flatMap(flatten) : node?.children ? [node, ...flatten(node.children)] : [node];
 const text = (node) => flatten(node).filter((x) => typeof x === 'string').join(' ').replace(/\s+/g, ' ');
 
-test('overview shows the network, keeps the simulator local and prioritizes open markets', async () => {
+test('overview switches between network activity and real proposal markets', async () => {
   const requests = [];
   const { homeView, status } = view(null, async (url) => {
     requests.push(url);
@@ -65,60 +64,29 @@ test('overview shows the network, keeps the simulator local and prioritizes open
   const root = { children: [], append(child) { this.children.push(child); } };
   Object.assign(status, { tip: 'a', hashes: { circulating: String(unit) }, stash: { supply: '0' }, pendingStash: '0', buyback: '0' });
   const page = homeView(root);
-  const demo = flatten(root).find((item) => item?.id === 'example');
-  assert.ok(demo);
   await page.refresh(() => true);
   assert.match(text(root), /Circulating hashes.*Stash supply.*Pending issuance.*Next buyback.*No active proposals.*Latest blocks/);
   assert.ok(flatten(root).some((node) => node?.href === '#/block/23'));
   assert.ok(!flatten(root).some((node) => node?.tag === 'img'));
-  assert.equal(demo.hidden, false);
-  const both = flatten(demo).find((el) => el?.tag === 'button' && text(el) === 'Both');
-  both.onclick();
+  assert.doesNotMatch(text(root), /simulator/i);
   await page.refresh(() => true);
   assert.deepEqual(requests, ['blocks?limit=8']);
   status.tip = 'b';
   status.governance.underConsideration = proposal.id;
   await page.refresh(() => false);
-  assert.equal(demo.hidden, false);
+  assert.match(text(root), /No active proposals/);
   await page.refresh(() => true);
-  assert.equal(demo.hidden, true);
+  assert.ok(flatten(root).some((el) => el?.href === '#/governance' && text(el).includes('Trade')));
   assert.match(text(root), /Proposal #3.*60%.*No offers.*Fail leads/);
   status.tip = 'c';
   status.governance.underConsideration = null;
   await page.refresh(() => true);
-  assert.equal(demo.hidden, false);
-  assert.equal(both['aria-pressed'], 'true');
+  assert.match(text(root), /No active proposals/);
+  assert.ok(!flatten(root).some((el) => el?.role === 'progressbar'));
 });
 
-test('the example bids the same buyback in both markets and burns its allocation only once', () => {
-  const example = view().governanceExample();
-  const buttons = flatten(example).filter((e) => e?.tag === 'button');
-  assert.equal(buttons.length, 4);
-  for (const button of buttons) {
-    button.onclick();
-    assert.equal(button['aria-pressed'], 'true');
-    assert.equal(buttons.filter((b) => b['aria-pressed'] === 'true').length, 1);
-    const meters = flatten(example).filter((e) => e?.role === 'progressbar');
-    const [pass, fail] = meters.map((e) => BigInt(e['aria-valuenow']));
-    assert.deepEqual([pass, fail], {
-      'Pass only': [100n, 75n], 'Fail only': [80n, 100n], Both: [100n, 100n], Neither: [80n, 75n],
-    }[text(button)]);
-    const count = (meter, kind) => flatten(meter).filter((e) => e?.class === kind).length;
-    const buybackStash = 6n / 2n;
-    for (const meter of meters) {
-      assert.equal(count(meter, 'pool-bid'), Number(buybackStash));
-      assert.match(meter['aria-valuetext'], /Buyback 3/);
-    }
-    const [bidMint, bidNonmint] = meters.map((m) => BigInt(count(m, 'other-bid') + count(m, 'your-bid')));
-    const totals = { bidMint, bidNonmint, offerMint: 0n, offerNonmint: 0n };
-    const outcome = standing({ totals, baseMint: 4n, mint: 1n, buybackStash });
-    assert.match(text(example), { mint: /Pass wins/, nonmint: /Fail wins/, none: /No settlement/ }[outcome.leader]);
-    assert.match(text(example), {
-      mint: /Pass wins.*Payout 2 EH.*Net issuance 2 stash/,
-      nonmint: /Fail wins.*Payout 0 EH.*Net issuance 1 stash/,
-      none: /No settlement.*Payout 0 EH.*Net issuance 0 stash/,
-    }[outcome.leader]);
-  }
+test('overview and governance contain no simulated proposals or simulator links', () => {
+  assert.doesNotMatch(source, /governanceExample|proposal simulator|#\/example/i);
 });
 
 test('market summaries distinguish a default Fail win, an unfilled outcome and a passing proposal', () => {
@@ -170,10 +138,9 @@ test('the schedule shows the exact daily rate and keeps accrued stash intact aft
   }
 });
 
-test('the governance empty state shows the current windows and links to the simulator', () => {
+test('the governance empty state shows the current windows', () => {
   const page = view().competitionStatus({ leadSeconds: 21600, windowSeconds: 86400 });
   assert.match(text(page), /No active proposals.*Backing · 6 h.*Decision · 1 d/);
-  assert.ok(flatten(page).some((item) => item?.href === '#/example'));
 });
 
 test('proposal estimate uses exact live backing and fees for the selected payments, steps and memo', () => {

@@ -20,26 +20,30 @@ People decide by trading two tokens,
 00:00:14.868 --> 00:00:16.288
 hashes and stash.
 
-00:00:16.598 --> 00:00:18.010
+00:00:16.608 --> 00:00:19.780
+The goal is to make each stash
+worth more hashes,
+
+00:00:19.780 --> 00:00:22.036
+so the network compares demand for stash
+
+00:00:22.036 --> 00:00:25.968
+at the same price,
+with and without the proposed change.
+
+00:00:26.278 --> 00:00:27.690
 When a proposal passes,
 
-00:00:18.010 --> 00:00:20.552
+00:00:27.690 --> 00:00:30.232
 the network carries it out automatically.
 
-00:00:20.912 --> 00:00:23.795
+00:00:30.592 --> 00:00:33.475
 That makes Hashstash remarkably flexible.
 
-00:00:24.075 --> 00:00:26.946
+00:00:33.755 --> 00:00:36.626
 Together, we can reward
 anyone, for anything.
 
-00:00:26.946 --> 00:00:30.399
+00:00:36.626 --> 00:00:40.079
 We can even change the rules
 of the network itself.
-
-00:00:30.889 --> 00:00:34.494
-That’s why we call Hashstash
-the first real DAO.
-
-00:00:34.494 --> 00:00:37.340
-A decentralized autonomous organization.

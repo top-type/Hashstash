@@ -542,7 +542,7 @@ const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash
 
 // The overview doesn't request any media until the visitor chooses to watch.
 function playIntro() {
-  const title = 'How Hashstash works';
+  const title = 'What is Hashstash?';
   const player = h('video', { controls: true, playsinline: true, src: 'intro.mp4', 'aria-label': title },
     h('track', { kind: 'captions', srclang: 'en', label: 'English', src: 'intro.vtt' }));
   const dialog = h('dialog', { class: 'sheet intro', 'aria-label': title },
@@ -575,7 +575,7 @@ function homeView(root) {
   root.append(h('div', { class: 'stack landing' },
     h('h1', { class: 'sr-only' }, 'Network overview'),
     h('button', { class: 'intro-link', type: 'button', 'aria-haspopup': 'dialog', onclick: playIntro },
-      icon('play'), 'How Hashstash works', h('span', { class: 'mono muted' }, '2:01')),
+      icon('play'), 'What is Hashstash?', h('span', { class: 'mono muted' }, '0:39')),
     stats,
     h('div', { class: 'overview-columns' },
       markets,

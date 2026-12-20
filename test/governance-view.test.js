@@ -66,7 +66,7 @@ test('overview switches between network activity and real proposal markets', asy
   Object.assign(status, { tip: 'a', hashes: { circulating: String(unit) }, stash: { supply: '0' }, pendingStash: '0', buyback: '0' });
   const page = homeView(root);
   const intro = flatten(root).find((node) => node?.class === 'intro-link');
-  assert.match(text(intro), /How Hashstash works/);
+  assert.match(text(intro), /What is Hashstash\?/);
   assert.equal(intro['aria-haspopup'], 'dialog');
   assert.ok(!flatten(root).some((node) => node?.tag === 'video'));
   await page.refresh(() => true);

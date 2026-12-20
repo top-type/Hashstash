@@ -1,164 +1,45 @@
 WEBVTT
 
-00:00:00.440 --> 00:00:02.805
-Who decides what a blockchain pays for?
+00:00:00.390 --> 00:00:03.959
+Hashstash is a blockchain built
+for permissionless governance.
 
-00:00:03.065 --> 00:00:05.707
-Hashstash is a proof-of-work blockchain.
+00:00:04.279 --> 00:00:06.635
+People can decide together who to pay,
 
-00:00:05.707 --> 00:00:09.108
-Anyone can propose
-a payment or a rule change.
+00:00:06.635 --> 00:00:09.869
+without giving any one
+person control of the money.
 
-00:00:09.108 --> 00:00:10.897
-People decide by trading.
+00:00:10.229 --> 00:00:12.098
+Anyone can make a proposal.
 
-00:00:11.217 --> 00:00:13.807
-Miners use the same hardware as Bitcoin.
+00:00:12.368 --> 00:00:14.868
+People decide by trading two tokens,
 
-00:00:13.807 --> 00:00:15.939
-Each block pays them in hashes,
+00:00:14.868 --> 00:00:16.288
+hashes and stash.
 
-00:00:15.939 --> 00:00:19.717
-one for every guess it should
-take, on average, to find it.
+00:00:16.598 --> 00:00:18.010
+When a proposal passes,
 
-00:00:19.937 --> 00:00:22.865
-You can send hashes
-or trade them for stash.
+00:00:18.010 --> 00:00:20.552
+the network carries it out automatically.
 
-00:00:22.865 --> 00:00:25.182
-More mining creates more hashes.
+00:00:20.912 --> 00:00:23.795
+That makes Hashstash remarkably flexible.
 
-00:00:25.182 --> 00:00:27.143
-It creates no extra stash.
+00:00:24.075 --> 00:00:26.946
+Together, we can reward
+anyone, for anything.
 
-00:00:27.383 --> 00:00:28.479
-Why hold stash?
+00:00:26.946 --> 00:00:30.399
+We can even change the rules
+of the network itself.
 
-00:00:28.479 --> 00:00:31.751
-Governance aims to make each
-stash worth more hashes.
+00:00:30.889 --> 00:00:34.494
+That’s why we call Hashstash
+the first real DAO.
 
-00:00:31.931 --> 00:00:33.060
-The test is simple.
-
-00:00:33.060 --> 00:00:34.973
-Would you pay more for one stash
-
-00:00:34.973 --> 00:00:36.852
-with the proposal, or without it?
-
-00:00:37.122 --> 00:00:40.134
-That takes a second
-currency to trade against.
-
-00:00:40.134 --> 00:00:42.628
-A stablecoin issuer could block your bid.
-
-00:00:42.628 --> 00:00:45.340
-Here, both tokens live on the chain.
-
-00:00:45.640 --> 00:00:48.640
-Take a service that handles
-payments off the chain.
-
-00:00:48.640 --> 00:00:50.377
-It sends fees to the buyback.
-
-00:00:50.567 --> 00:00:53.039
-The buyback spends hashes to buy stash,
-
-00:00:53.039 --> 00:00:54.959
-then burns the stash it buys.
-
-00:00:55.199 --> 00:00:57.662
-Now three customers want to cash out.
-
-00:00:57.662 --> 00:00:59.955
-Someone proposes paying all three.
-
-00:01:00.155 --> 00:01:01.117
-Why say yes?
-
-00:01:01.117 --> 00:01:03.451
-If customers trust they can cash out,
-
-00:01:03.451 --> 00:01:06.117
-future fees could buy back more stash.
-
-00:01:06.377 --> 00:01:08.381
-People back proposals with hashes.
-
-00:01:08.381 --> 00:01:10.576
-The one that keeps the most backing
-
-00:01:10.576 --> 00:01:11.510
-gets two markets.
-
-00:01:11.720 --> 00:01:13.510
-Pass means pay the customers.
-
-00:01:13.510 --> 00:01:14.722
-Fail means don't.
-
-00:01:14.932 --> 00:01:17.355
-The proposer sets one price for both.
-
-00:01:17.355 --> 00:01:19.492
-Say, two exahashes per stash.
-
-00:01:19.732 --> 00:01:22.195
-Say you'd pay three with the payout,
-
-00:01:22.195 --> 00:01:23.648
-but only one without it.
-
-00:01:23.648 --> 00:01:25.442
-At two, you bid only in Pass.
-
-00:01:25.692 --> 00:01:28.863
-Anyone can buy or sell
-stash in either market.
-
-00:01:28.863 --> 00:01:30.454
-Both offer new stash.
-
-00:01:30.454 --> 00:01:33.132
-Pass adds extra to pay the customers.
-
-00:01:33.342 --> 00:01:35.527
-The buyback bids equally in both.
-
-00:01:35.527 --> 00:01:38.357
-Here, other buyers take the rest in Pass.
-
-00:01:38.577 --> 00:01:39.871
-Only Pass sells out.
-
-00:01:39.871 --> 00:01:42.142
-If both sold out, Fail would win.
-
-00:01:42.402 --> 00:01:44.375
-Once that lead holds long enough,
-
-00:01:44.375 --> 00:01:46.592
-only the winning trades go through.
-
-00:01:46.592 --> 00:01:48.985
-The chain pays all three customers.
-
-00:01:49.225 --> 00:01:51.771
-That's how side systems scale Hashstash.
-
-00:01:51.771 --> 00:01:53.750
-They can work any way they like.
-
-00:01:53.750 --> 00:01:56.211
-The chain just decides on the payout.
-
-00:01:56.591 --> 00:01:57.406
-Hashstash.
-
-00:01:57.406 --> 00:01:58.885
-Permissionless governance.
+00:00:34.494 --> 00:00:37.340
+A decentralized autonomous organization.

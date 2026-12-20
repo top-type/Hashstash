@@ -7,8 +7,8 @@
 //   headers      the answer: up to 2000 block headers of the sender's chain, in order
 //   getblocks    "send me these blocks", by hash
 //   block        one whole block: an answer to getblocks, or a new block passed on
-//   tip          the header of the sender's newest block, passed on to a peer that is
-//                more than one block behind
+//   tip          the header of the sender's newest block, to announce it or confirm
+//                that the sender has caught up
 //   tx           one transaction passed on
 //   ping, pong   to notice a dead connection
 //
@@ -53,6 +53,8 @@ const MAX_HEADERS = 2000; // headers in one message
 const MAX_HASHES = 64; // hashes in a locator or a getblocks
 const WINDOW = 16; // blocks asked for at a time, at most
 const MAX_REPLY_BYTES = 8 * 1024 * 1024; // blocks sent in answer to one getblocks
+const TX_BATCH_BYTES = 64 * 1024; // wait for a batch to drain before sending more (one larger tx may go alone)
+const TX_BATCH_SIZE = 32;
 const SEED_REFRESH_MS = 60_000;
 const SEED_DEADLINE_MS = 6000;
 
@@ -282,6 +284,11 @@ export class PeerNetwork extends EventEmitter {
       nonce: null,
       work: 0n, // the most work this peer's chain is known to have
       height: 0,
+      reportsTip: false,
+      txTip: null, // the peer's active tip, as distinct from headers it may have but not yet applied
+      txSeen: new WeakSet(),
+      txIndex: 0,
+      sendingTx: false,
       chunks: [], // what has arrived of a message that is not complete yet
       buffered: 0, // bytes in chunks
       need: HEAD, // bytes that have to be there before anything can be read
@@ -481,6 +488,7 @@ export class PeerNetwork extends EventEmitter {
       nonce: this.nonce,
       height: this.chain.tip.height,
       work: this.chain.tip.work.toString(16),
+      tip: this.chain.tip.hex,
     };
     peer.statedWork = this.chain.tip.work;
     this.send(peer, HELLO, Buffer.from(JSON.stringify(hello)));
@@ -529,6 +537,10 @@ export class PeerNetwork extends EventEmitter {
     peer.nonce = hello.nonce;
     peer.work = BigInt(`0x${hello.work}`);
     peer.height = hello.height;
+    // Older v2 nodes only report work and height. Equal work alone need not mean the same branch.
+    peer.reportsTip = typeof hello.tip === 'string' && /^[0-9a-f]{64}$/.test(hello.tip);
+    if (peer.reportsTip) peer.txTip = hello.tip;
+    else if (peer.work === this.chain.tip.work && peer.height === this.chain.tip.height) peer.txTip = this.chain.tip.hex;
     if (peer.target) peer.target.delay = this.retryMs;
     this.log(`peer ${peer.address} connected (${peer.inbound ? 'it called' : 'called it'}); it is at block ${hello.height}`);
     this.emit('peer', peer);
@@ -536,6 +548,7 @@ export class PeerNetwork extends EventEmitter {
     // went only to the peers that were ready then.
     if (this.chain.tip.work > peer.statedWork && this.chain.tip.work > peer.work) this.send(peer, TIP, this.chain.headerOf(this.chain.tip));
     if (peer.work > this.chain.bestHeader.work) this.askHeaders(peer);
+    this.flushTx(peer);
     return undefined;
   }
 
@@ -655,6 +668,10 @@ export class PeerNetwork extends EventEmitter {
     }
     if (entry.status === 'invalid') return this.drop(peer, 'follows a chain that breaks the rules');
     this.heard(peer, entry);
+    if (entry.work >= peer.work) {
+      peer.txTip = entry.hex;
+      this.flushTx(peer);
+    }
     return this.fetch();
   }
 
@@ -672,6 +689,11 @@ export class PeerNetwork extends EventEmitter {
       if (entry.work > peer.work) {
         peer.work = entry.work; // once this arrives, it has that much
         peer.height = entry.height;
+      }
+      // Older nodes do not confirm activation. Put the transactions after the block on this socket.
+      if (!peer.reportsTip && entry === this.chain.tip) {
+        peer.txTip = entry.hex;
+        this.flushTx(peer);
       }
     }
     return undefined;
@@ -698,6 +720,12 @@ export class PeerNetwork extends EventEmitter {
       peer.work = result.entry.work;
       peer.height = result.entry.height;
     }
+    // A block from two peers changes our tip only once. The other sender is
+    // caught up as well, even if our own copy crossed its copy on the wire.
+    if (result.entry === this.chain.tip && result.entry.work === peer.work) {
+      peer.txTip = result.entry.hex;
+      this.flushTx(peer);
+    }
     // Only its header was kept: the block came before the one it builds on, and there was
     // no room to hold it. Asking for it again right away would only bring it again.
     if (result.status === 'header' && result.entry.prev.status !== 'valid') {
@@ -712,6 +740,7 @@ export class PeerNetwork extends EventEmitter {
       this.chain.addTx(payload, { source: peer.id });
       this.useful(peer); // a transaction this node did not have, in order
     } catch (e) {
+      if (e.code === 'pending-storage') return undefined; // local disk failure
       if (!(e instanceof TxError)) throw e;
       // A node passes on what it has taken itself, and it takes nothing that cannot be read
       // or that its sender did not sign. Whoever sends such a thing is no node doing its work.
@@ -819,21 +848,60 @@ export class PeerNetwork extends EventEmitter {
   relayTip({ entry, source }) {
     const raw = this.chain.rawOf(entry);
     for (const peer of this.ready()) {
-      if (peer.id === source || peer.work >= entry.work) continue;
-      if (peer.work >= entry.prev.work) {
+      // The chain has revalidated the queue. It can shrink or gain transactions at the front.
+      peer.txIndex = 0;
+      if (peer.id === source || peer.work >= entry.work) {
+        if (peer.work > entry.work) continue;
+        if (peer.id === source || !peer.reportsTip) peer.txTip = entry.hex;
+        // Headers and even whole blocks can arrive out of order from different peers.
+        // Only now can a sender safely replay transactions that spend this block's rewards.
+        if (peer.reportsTip) this.send(peer, TIP, raw.subarray(0, 80));
+      } else if (peer.work >= entry.prev.work) {
         // It has the block before this one: send the whole block.
         peer.work = entry.work;
         peer.height = entry.height;
         this.send(peer, BLOCK, raw);
+        if (!peer.reportsTip) peer.txTip = entry.hex;
       } else {
         // It is further behind. The header is enough to tell it there is more, and it
         // will ask from where it is.
         this.send(peer, TIP, raw.subarray(0, 80)); // the block begins with its header
       }
+      this.flushTx(peer);
     }
   }
 
   relayTx(tx, source) {
-    for (const peer of this.ready()) if (peer.id !== source) this.send(peer, TX, tx.raw);
+    for (const peer of this.ready()) {
+      if (peer.id === source) peer.txSeen.add(tx);
+      this.flushTx(peer);
+    }
+  }
+
+  /** Catch-up and live relay share one cursor so new transactions cannot overtake earlier nonces. */
+  flushTx(peer) {
+    if (peer.closed || peer.sendingTx || peer.txTip !== this.chain.tip.hex) return;
+    const pool = this.chain.mempool;
+    const batch = [];
+    let bytes = 0;
+    while (peer.txIndex < pool.length && batch.length < TX_BATCH_SIZE) {
+      const { tx, raw } = pool[peer.txIndex];
+      // The chain keeps the same objects across tips, but decodes transactions from
+      // displaced blocks anew. Weak references never keep a removed transaction alive.
+      if (!peer.txSeen.has(tx)) {
+        if (batch.length && bytes + HEAD + raw.length > TX_BATCH_BYTES) break;
+        batch.push(raw);
+        bytes += HEAD + raw.length;
+        peer.txSeen.add(tx);
+      }
+      peer.txIndex++;
+    }
+    if (!batch.length) return;
+    peer.sendingTx = true;
+    const sent = () => setImmediate(() => this.guard(peer, () => {
+      peer.sendingTx = false;
+      this.flushTx(peer);
+    }));
+    for (let i = 0; i < batch.length; i++) this.send(peer, TX, batch[i], i === batch.length - 1 ? sent : undefined);
   }
 }

@@ -218,6 +218,97 @@ test('a block mined on one node reaches the others, and so does a transaction', 
   });
 });
 
+test('pending payments reach a late miner after block sync, in nonce order with live payments', async () => {
+  await withNetworks(async (start) => {
+    const wallet = newChain();
+    const miner = newChain();
+    for (let i = 0; i < 5; i++) mine(wallet, 'carol');
+    mine(wallet, 'alice'); // none of the payments is valid until this last reward has arrived
+    const pay = () => send(wallet, 'alice', { type: 'transfer', to: id('bob'), amount: 1n });
+    const ids = Array.from({ length: 36 }, pay);
+    const net = await start(wallet, { headersPerMessage: 2 });
+    const write = net.send.bind(net);
+    let resume;
+    let relayed = 0;
+    // Hold the write completion of the first batch while another payment arrives.
+    net.send = (peer, type, payload, sent) => {
+      if (type === MESSAGE.TX) {
+        relayed++;
+        if (sent && !resume) {
+          resume = sent;
+          return write(peer, type, payload);
+        }
+      }
+      return write(peer, type, payload, sent);
+    };
+    await start(miner, { peers: [at(net)], window: 1 });
+    await until(() => resume && miner.mempool.length === relayed, 'the first batch after sync');
+    assert.ok(sameTip(wallet, miner));
+    assert.ok(relayed > 0 && relayed < ids.length);
+    const firstBatch = relayed;
+    ids.push(pay());
+    assert.equal(relayed, firstBatch);
+    resume();
+    await until(() => miner.mempool.length === ids.length, 'the remaining payments');
+    assert.deepEqual(miner.mempool.map((entry) => entry.idHex), ids);
+    mine(miner, 'carol');
+    await until(() => sameTip(wallet, miner), 'the payments to confirm');
+    assert.equal(wallet.mempool.length, 0);
+    assert.equal(wallet.state.account(id('bob')).hashes, BigInt(ids.length));
+    assert.equal(relayed, ids.length);
+  });
+});
+
+test('a wallet reconnecting at the same tip relays payments made while offline without a new block', async () => {
+  await withNetworks(async (start) => {
+    const wallet = newChain();
+    const miner = newChain();
+    wallet.receive(mine(miner, 'alice'));
+    const net = await start(miner);
+    const first = await start(wallet, { peers: [at(net)] });
+    await until(() => net.peers().length === 1, 'the original connection');
+    await first.close();
+    await until(() => net.peers().length === 0, 'the wallet to disconnect');
+    const tx = send(wallet, 'alice', { type: 'transfer', to: id('bob'), amount: 30n });
+    await start(wallet, { peers: [at(net)] });
+    await until(() => miner.mempool.length === 1, 'the offline payment on reconnect');
+    assert.equal(miner.mempool[0].idHex, tx);
+    assert.equal(miner.tip.height, 1);
+  });
+});
+
+test('a wallet catching up relays only payments still pending on the new tip, once each', async () => {
+  await withNetworks(async (start) => {
+    const wallet = newChain();
+    const miner = newChain();
+    const other = newChain();
+    const reward = mine(miner, 'alice');
+    wallet.receive(reward);
+    other.receive(reward);
+    const pay = () => send(wallet, 'alice', { type: 'transfer', to: id('bob'), amount: 10n });
+    pay();
+    const pending = pay();
+    other.addTx(wallet.mempool[0].raw);
+    for (let i = 0; i < 4; i++) miner.receive(mine(other, 'carol'));
+    const net = await start(miner, { headersPerMessage: 2 });
+    const receive = net.onTxMessage.bind(net);
+    const received = [];
+    net.onTxMessage = (peer, raw) => {
+      received.push(toHex(raw));
+      return receive(peer, raw);
+    };
+    await start(wallet, { peers: [at(net)], window: 1 });
+    await until(() => miner.mempool.length === 1, 'the pending payment');
+    assert.equal(miner.mempool[0].idHex, pending);
+    // An unrelated block keeps this payment pending. Only the next payment should be sent.
+    miner.receive(mine(other, 'carol'));
+    await until(() => sameTip(wallet, miner), 'the unrelated block');
+    pay();
+    await until(() => miner.mempool.length === 2, 'the next payment');
+    assert.deepEqual(received, wallet.mempool.map((entry) => toHex(entry.raw)));
+  });
+});
+
 test('three simulated days of launch issuance, an offline miner and a sale that settles on Fail', async () => {
   // Use a separate genesis and CPU-sized work and fees. Keep the actual
   // 60-second spacing, 6-hour competition, 24-hour window and daily rate.
@@ -345,10 +436,12 @@ test('two nodes that mined apart end up on the branch with more work, with the s
     assert.equal(a.proposal(1).proposer, id('bob'));
     assert.equal(a.state.account(id('erin')).hashes, 0n); // the transfer was on the dropped branch
 
-    // What a's dropped blocks carried waits again on a, and goes into the next block there.
+    // What a's dropped blocks carried waits again on a and reaches b in the same order.
     assert.equal(a.mempool.length, 2);
-    mine(a, 'alice');
-    await until(() => b.tip.height === 18, 'the next block');
+    await until(() => b.mempool.length === 2, 'the transactions from the displaced branch');
+    assert.deepEqual(b.mempool.map((entry) => entry.idHex), a.mempool.map((entry) => entry.idHex));
+    mine(b, 'alice');
+    await until(() => a.tip.height === 18, 'the next block');
     assert.equal(b.state.account(id('erin')).hashes, 70n);
     assert.equal(b.state.proposal(2).proposer, id('alice'));
     assert.equal(digest(a.state), digest(b.state));

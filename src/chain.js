@@ -67,6 +67,15 @@ export const BLOCK_VERSION = 0x20000000;
 const RECORD_MAGIC = Buffer.from('BHB1');
 const RECORD_HEAD = 12;
 
+// Unconfirmed transactions are only a cache. Keep their original signed bytes, in
+// arrival order. Each length is followed by exactly one transaction.
+function pendingRecord({ raw }) {
+  const record = Buffer.allocUnsafe(4 + raw.length);
+  record.writeUInt32LE(raw.length, 0);
+  raw.copy(record, 4);
+  return record;
+}
+
 function readFully(fd, buf, position) {
   let done = 0;
   while (done < buf.length) {
@@ -291,6 +300,8 @@ export class Chain extends EventEmitter {
     this.mempoolIds = new Set(); // their ids, and
     this.mempoolBytes = 0; // their bytes all together: kept, so that neither is counted afresh for every transaction that comes
     this.pending = null; // state with the mempool applied
+    this.pendingFile = dataDir ? path.join(dataDir, 'pending.dat') : null;
+    this.pendingDirty = false; // retry a failed rewrite before appending anything else
     this.fd = null;
     this.fileEnd = 0;
     this.stored = 0; // blocks in the block file
@@ -387,6 +398,7 @@ export class Chain extends EventEmitter {
       }
       // Even a clear partial write is trimmed only after the preceding chain loaded.
       if (problem !== null) fs.ftruncateSync(fd, pos);
+      this.loadPending();
     } catch (e) {
       this.close();
       throw e;
@@ -1220,6 +1232,7 @@ export class Chain extends EventEmitter {
     this.pruneLedgers();
     if (!live) return;
 
+    const previousCount = this.mempool.length;
     const included = new Set();
     for (const step of steps) for (const tx of step.txs) included.add(toHex(tx.id));
     if (dropped.length > 0) {
@@ -1235,6 +1248,11 @@ export class Chain extends EventEmitter {
       this.mempool = [...back, ...this.mempool.filter((m) => !returning.has(m.idHex))];
     }
     this.refreshMempool(included);
+    // On a straight extension the queue can only shrink. A reorg can replace entries
+    // without changing its length.
+    if (this.pendingFile && (this.pendingDirty || this.mempool.length !== previousCount || dropped.length)) {
+      this.rewritePending();
+    }
     if (dropped.length > 0) {
       this.emit('reorg', { fork: fork.height, dropped: dropped.length, added: path.length, from: from.hash, to: target.hash });
     }
@@ -1480,6 +1498,60 @@ export class Chain extends EventEmitter {
   // -------------------------------------------------------------------------
   // Mempool
 
+  // Only after the best chain has been restored. A crash may have left a partial
+  // final record, or a completely written block whose transactions are still here.
+  loadPending() {
+    const file = this.pendingFile;
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (!stat) return;
+    const limit = Math.max(MAX_BLOCK_BYTES, MAX_MEMPOOL_BYTES) + 4 * MAX_MEMPOOL;
+    if (!stat.isFile()) throw new Error(`invalid pending transaction file: ${file}`);
+    const data = Buffer.allocUnsafe(Math.min(limit, stat.size));
+    const fd = fs.openSync(file, 'r');
+    try {
+      readFully(fd, data, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    let pos = 0;
+    let skipped = 0;
+    for (let n = 0; n < MAX_MEMPOOL && pos + 4 <= data.length; n++) {
+      const length = data.readUInt32LE(pos);
+      const end = pos + 4 + length;
+      if (!length || end > data.length) break;
+      try {
+        this.#queueTx(data.subarray(pos + 4, end), true);
+      } catch (e) {
+        if (!(e instanceof TxError)) throw e;
+        skipped++;
+      }
+      pos = end;
+    }
+    if (skipped || pos !== stat.size) {
+      this.log(`discarding ${skipped} stale or invalid pending transaction(s) and ${stat.size - pos} trailing byte(s)`);
+      this.rewritePending();
+    }
+  }
+
+  // The block file has priority. If replacing the cache fails, keep processing
+  // blocks and retry from the live queue. Never append behind a torn record.
+  rewritePending() {
+    const file = this.pendingFile;
+    try {
+      if (this.mempool.length) {
+        const bytes = Buffer.concat(this.mempool.map(pendingRecord));
+        fs.writeFileSync(file + '.tmp', bytes, { mode: 0o600, flush: true });
+        fs.renameSync(file + '.tmp', file);
+      } else {
+        fs.rmSync(file, { force: true });
+      }
+      this.pendingDirty = false;
+    } catch (e) {
+      this.pendingDirty = true;
+      this.log(`could not update pending transactions (will retry): ${e.message}`);
+    }
+  }
+
   txContext() {
     return { height: this.tip.height + 1, params: this.params, chainId: this.chainId, reward: this.next.reward };
   }
@@ -1534,6 +1606,12 @@ export class Chain extends EventEmitter {
    * is not valid. `source` says which peer it came from, if any.
    */
   addTx(raw, { source = null } = {}) {
+    const entry = this.#queueTx(raw, false, source);
+    this.emit('tx', entry.tx, source);
+    return entry.idHex;
+  }
+
+  #queueTx(raw, restoring, source = null) {
     let tx;
     try {
       tx = decodeTx(raw);
@@ -1558,11 +1636,27 @@ export class Chain extends EventEmitter {
       throw new TxError("the sending address cannot pay the next block's rent, so it will be gone before this could be mined");
     }
     applyTx(pending, tx, this.txContext());
-    this.mempool.push({ raw: tx.raw, tx, idHex });
+    const entry = { raw: tx.raw, tx, idHex };
+    if (this.pendingFile && !restoring) {
+      try {
+        if (this.pendingDirty) this.rewritePending();
+        if (this.pendingDirty) throw new Error('pending file is still out of sync');
+        fs.appendFileSync(this.pendingFile, pendingRecord(entry), { mode: 0o600, flush: source === null });
+      } catch (e) {
+        // applyTx changed the scratch ledger. No acknowledgement, relay or spend
+        // against that state if the transaction could not be saved.
+        this.pending = null;
+        if (!this.pendingDirty) this.rewritePending(); // the write may have failed partway through
+        this.log(`could not store a pending transaction: ${e.message}`);
+        const error = new Error('could not store a pending transaction', { cause: e });
+        error.code = 'pending-storage';
+        throw error;
+      }
+    }
+    this.mempool.push(entry);
     this.mempoolIds.add(idHex);
     this.mempoolBytes += tx.raw.length;
-    this.emit('tx', tx, source);
-    return idHex;
+    return entry;
   }
 
   /** Everything a miner needs to build the next block. */

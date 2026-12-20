@@ -14,6 +14,7 @@
   --line: #252b35;
   --text: #f4f6fa;
   --muted: #a0acbe;
+  --accent: #ff7926;
   --hash: #ff944e;
   --stash: #68a7ff;
   --mono: 'SFMono-Regular', 'Cascadia Mono', Consolas, 'Liberation Mono', Menlo, monospace;
@@ -44,14 +45,14 @@ header .wrap {
   gap: clamp(24px, 4vw, 60px);
 }
 
-.brand { font: 700 26px/1 system-ui, sans-serif; letter-spacing: -0.06em; }
+.brand { color: var(--accent); font: 700 26px/1 system-ui, sans-serif; letter-spacing: -0.06em; }
 .brand span { color: var(--stash); }
 
 h1 {
   align-self: stretch;
   display: flex;
   align-items: center;
-  border-bottom: 2px solid #ff7926;
+  border-bottom: 2px solid var(--accent);
   margin-bottom: -1px;
   font-size: 14px;
   letter-spacing: -0.015em;

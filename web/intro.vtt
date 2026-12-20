@@ -23,56 +23,53 @@ People decide by trading two tokens,
 00:00:15.416 --> 00:00:16.836
 hashes and stash.
 
-00:00:17.086 --> 00:00:19.332
-Miners make guesses called hashes.
+00:00:17.086 --> 00:00:19.883
+The block reward equals the expected work,
 
-00:00:19.332 --> 00:00:21.663
-Each block pays the average number
+00:00:19.883 --> 00:00:21.262
+measured in hashes.
 
-00:00:21.663 --> 00:00:23.280
-of hashes needed to find it.
-
-00:00:23.600 --> 00:00:26.772
+00:00:21.582 --> 00:00:24.754
 The goal is to make each stash
 worth more hashes,
 
-00:00:26.772 --> 00:00:29.029
+00:00:24.754 --> 00:00:27.010
 so the network compares demand for stash
 
-00:00:29.029 --> 00:00:32.960
+00:00:27.010 --> 00:00:30.942
 at the same price,
 with and without the proposed change.
 
-00:00:33.270 --> 00:00:34.682
+00:00:31.252 --> 00:00:32.664
 When a proposal passes,
 
-00:00:34.682 --> 00:00:37.224
+00:00:32.664 --> 00:00:35.206
 the network carries it out automatically.
 
-00:00:37.644 --> 00:00:40.012
+00:00:35.626 --> 00:00:37.993
 People decide what’s worth paying for.
 
-00:00:40.322 --> 00:00:42.026
+00:00:38.303 --> 00:00:40.008
 Once a payment is approved,
 
-00:00:42.026 --> 00:00:44.214
+00:00:40.008 --> 00:00:42.196
 the chain only needs to know
 
-00:00:44.214 --> 00:00:45.763
+00:00:42.196 --> 00:00:43.745
 who gets paid and how much.
 
-00:00:45.983 --> 00:00:48.069
+00:00:43.965 --> 00:00:46.051
 It doesn’t need to understand why.
 
-00:00:48.429 --> 00:00:50.884
+00:00:46.411 --> 00:00:48.865
 That’s what makes Hashstash so flexible.
 
-00:00:51.184 --> 00:00:53.487
+00:00:49.165 --> 00:00:51.469
 For example, we can back a project,
 
-00:00:53.487 --> 00:00:54.759
+00:00:51.469 --> 00:00:52.740
 reward past work,
 
-00:00:54.759 --> 00:00:58.005
+00:00:52.740 --> 00:00:55.987
 or settle withdrawals
 from an off-chain service.

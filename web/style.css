@@ -104,8 +104,8 @@ code, .mono { font: 0.93em/1.5 var(--mono); }
   gap: 9px;
   font: 700 26px/1 var(--display);
   letter-spacing: -0.06em;
-  color: var(--text);
 }
+.brand, .brand:hover { color: var(--hash); }
 .brand .s { color: var(--mint); }
 nav {
   gap: clamp(14px, 2.5vw, 38px);

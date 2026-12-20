@@ -57,7 +57,7 @@ test('peer and sync notices change between blocks and distinguish solo operation
   let status = { tip: 'a', chainId: 'b', mempool: 0, height: 0, peers: 0, sync: { behind: false } };
   const elements = {};
   const document = { getElementById: (name) => elements[name] ??= { dataset: {} }, querySelector: () => null };
-  const code = source.slice(source.indexOf('let refreshing ='), source.indexOf("for (const link of document.querySelectorAll('#nav a')) link.prepend"));
+  const code = source.slice(source.indexOf('let refreshing ='), source.indexOf('\nloadWallet();'));
   const tick = load(code + '\nreturn tick;', {
     app: { view: { refresh() {} } }, h, document, message, full: String, since: String,
     api: async () => { if (!status) throw new Error('offline'); return status; },

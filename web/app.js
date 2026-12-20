@@ -89,22 +89,6 @@ const full = (value) => BigInt(value).toLocaleString('en-US');
 const plural = (n, one, many = `${one}s`) => `${full(n)} ${BigInt(n) === 1n ? one : many}`;
 const short = (address) => (address.length > 22 ? `${address.slice(0, 12)}…${address.slice(-6)}` : address);
 
-/**
- * The pictures on the cards of the first page, and what each shows, in words for whoever
- * cannot see it. Each shows what its thing is for. The glowing liquid is hashes, a blue
- * sphere is stash and a stone bowl is an account, in every one of them. A sphere is the
- * liquid gone cold in water: that is the only way one comes to be, in any picture.
- */
-const PICTURES = {
-  hashes: 'One person tips a stone bowl and pours glowing liquid into the bowl another person holds out.',
-  stash: 'Two hands held together around one glowing blue sphere.',
-  rig: 'A mining machine with two glowing fans. Glowing liquid pours from under it into a stone bowl.',
-  pool: 'Hands pour glowing liquid from a stone bowl into a pool of clear water, and steam rises. In the water lies a row of balls: the first still glowing orange, the next going blue around a glowing heart, the last ones blue. Other hands lift a blue sphere out of the water.',
-  buyback: 'A big stone bowl full of glowing liquid. A hand has let go of a blue sphere above it. Two that fell before are cracked and burning with blue flame.',
-};
-/** One of them. Browsers keep a picture for a day, so the number goes up when pictures are replaced. */
-const picture = (name, wide = false) => h('img', { class: wide ? 'art wide' : 'art', src: `art/${name}.webp?v=7`, alt: PICTURES[name], loading: 'lazy' });
-
 // All action symbols share a single stroke width and keep their text labels.
 const paths = {
   wallet: 'M19 8V5a2 2 0 0 0-2-2L5 6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1H3m18 5h-5a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h5',
@@ -557,138 +541,109 @@ const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash
 // ---------------------------------------------------------------------------
 // Home
 
-// The same 6 EH backs both bids. One other buyer bids in Pass only, so
-// both markets start one stash short. All offers here are newly issued.
+// A local example, kept separate from the node's proposal and order forms.
+// Each outcome starts one bid short. Only one of the two buyback bids can settle.
 function governanceExample() {
   const price = 2;
   const budget = 6;
   const buyback = budget / price;
   const scheduled = 4;
-  const scenarios = [
-    ['Pass only', 1, 0, 'Pass wins. At 2 EH, your bid covers the last stash in Pass. One stash is still unsold in Fail. You buy one stash and the author receives the reward.'],
-    ['Fail only', 0, 1, 'Fail wins. You buy one stash and the author receives nothing.'],
-    ['Either outcome', 1, 1, 'Fail wins. Both markets sell out at 2 EH. You buy one stash in Fail.'],
-    ['Neither', 0, 0, 'Neither market settles. No one buys stash and the reward goes unpaid.'],
-  ];
+  const scenarios = [['Pass only', 1, 0], ['Fail only', 0, 1], ['Both', 1, 1], ['Neither', 0, 0]];
   const books = h('div', { class: 'stack' });
-  const result = h('div', { class: 'stack tight example-result', role: 'status', 'aria-atomic': 'true' });
+  const result = h('div', { class: 'example-result', role: 'status', 'aria-atomic': 'true' });
   const buttons = scenarios.map(([name], i) => h('button', { type: 'button', class: 'small', onclick: () => show(i) }, name));
   function show(i) {
-    const [, pass, fail, outcome] = scenarios[i];
+    const [, pass, fail] = scenarios[i];
     buttons.forEach((button, index) => button.setAttribute('aria-pressed', String(index === i)));
     const market = (side, yours, other, supply) => {
       const bids = buyback + other + yours;
       const units = (kind, count) => Array.from({ length: count }, () => h('span', { class: kind }));
-      const meter = h('div', { class: 'example-units', role: 'progressbar', 'aria-label': marketName(side) + ' coverage',
-        'aria-valuenow': 100 * bids / supply, 'aria-valuetext': `${bids} of ${supply} stash. Buyback ${buyback}, other buyers ${other}, you ${yours}.` },
-        units('pool-bid', buyback), units('other-bid', other), units('your-bid', yours), units('unfilled', supply - bids));
       return h('div', { class: 'stack tight' },
-        h('div', { class: 'row spread' }, h('strong', null, marketName(side)), 'Bids for ' + bids + ' of ' + supply + ' stash'), meter);
+        h('div', { class: 'row spread' }, h('strong', null, marketName(side)), h('span', { class: 'mono' }, bids + ' / ' + supply + ' stash')),
+        h('div', { class: 'example-units', role: 'progressbar', 'aria-label': marketName(side) + ' coverage',
+          'aria-valuenow': 100 * bids / supply, 'aria-valuetext': `${bids} of ${supply} stash. Buyback ${buyback}, other buyers ${other}, you ${yours}.` },
+          units('pool-bid', buyback), units('other-bid', other), units('your-bid', yours), units('unfilled', supply - bids)));
     };
     fill(books, market('mint', pass, 1, scheduled + 1), market('nonmint', fail, 0, scheduled));
     const issued = fail ? scheduled : pass ? scheduled + 1 : 0;
-    fill(result, h('p', null, outcome), issued
-      ? h('p', { class: 'muted' }, `The chain issues ${issued} stash. The buyback buys and burns ${buyback}, leaving `, h('strong', { class: 'stash' }, `${issued - buyback} new stash`), ' in circulation.')
-      : h('p', { class: 'muted' }, `No stash is issued or burned. The buyback’s unused ${budget} EH are burned.`));
+    const winner = fail ? 'Fail' : pass ? 'Pass' : null;
+    fill(result,
+      h('strong', { class: fail ? 'nonmint' : pass ? 'mint' : 'muted' }, winner ? winner + ' wins' : 'No settlement'),
+      h('span', null, 'Payout ', h('b', null, winner === 'Pass' ? price + ' EH' : '0 EH')),
+      h('span', null, 'Net issuance ', h('b', null, (issued ? issued - buyback : 0) + ' stash')));
   }
   show(0);
-  return h('section', { class: 'card grid two governance-example', id: 'example' },
+  return h('section', { class: 'governance-example stack', id: 'example', 'aria-label': 'Proposal simulation' },
+    h('div', { class: 'row spread' }, h('h2', null, 'Proposal simulator'), h('span', { class: 'mono muted' }, price + ' EH / stash')),
+    h('div', { class: 'row example-terms' },
+      h('span', null, 'Payout ' + price + ' EH'), h('span', null, 'Buyback ' + budget + ' EH'), h('span', null, 'Scheduled ' + scheduled + ' stash')),
     h('div', { class: 'stack tight' },
-      label('Example proposal · Simulation'),
-      h('h2', null, 'Reward the author of a popular guide'),
-      h('p', null, 'A guide brought new people to Hashstash. Rewarding its author might encourage others to spread the word. Would demand from new holders outweigh the extra stash issued for the reward?'),
-      h('p', null, 'The proposer sets a price of ', h('strong', { class: 'hash' }, price + ' exahashes (EH) per stash'), '. The chain offers 4 stash either way. Pass adds 1 extra stash to pay the author 2 EH.'),
-      h('p', null, 'The buyback has ', h('strong', { class: 'hash' }, budget + ' EH'), ', enough to bid for ', h('strong', { class: 'stash' }, buyback + ' stash'), ' in each market. One other buyer bids for 1 stash in Pass.'),
-      h('p', { class: 'muted small' }, 'The buyback stays the same in every scenario. Try changing when you’d be willing to buy.')),
-    h('div', { class: 'stack' },
-      h('div', { class: 'stack tight' },
-        h('h3', { id: 'example-bid' }, 'When would you buy at 2 EH?'),
-        h('div', { class: 'row', role: 'group', 'aria-labelledby': 'example-bid' }, buttons)),
-      h('div', { class: 'row example-key' },
-        h('span', { class: 'pool-bid' }, 'Buyback'), h('span', { class: 'other-bid' }, 'Other buyer'),
-        h('span', { class: 'your-bid' }, 'Your bid'), h('span', { class: 'unfilled' }, 'Unsold')),
-      books, result,
-      h('p', { class: 'muted small' }, 'The lead must hold for the full decision period.')));
+      h('span', { class: 'label', id: 'example-bid' }, 'Your bid · 1 stash'),
+      h('div', { class: 'bid-switch', role: 'group', 'aria-labelledby': 'example-bid' }, buttons)),
+    books,
+    h('div', { class: 'row example-key' },
+      h('span', { class: 'pool-bid' }, 'Buyback'), h('span', { class: 'other-bid' }, 'Other bids'),
+      h('span', { class: 'your-bid' }, 'Your bid'), h('span', { class: 'unfilled' }, 'Unsold')),
+    result);
 }
 
-function homeView(root) {
-  const stats = h('div', { class: 'grid stats' }, skeleton('Loading network totals', 4));
-  const artCard = (name, title, tone, text, route) => h('a', { class: 'card flat story', href: '#/' + route, 'aria-label': title },
-    picture(name, name === 'pool'),
-    h('div', { class: 'body' },
-      h('div', { class: 'row' }, h('h2', { class: tone }, title), icon('send')),
-      h('p', { class: 'muted' }, text)));
+function homeView(root, path) {
+  const stats = h('div', { class: 'grid stats', id: 'buyback' }, skeleton('Loading network totals', 4));
+  const markets = h('div', { class: 'stack overview-markets' }, skeleton('Loading proposals'));
+  const example = governanceExample();
+  const blocks = h('div', { class: 'recent-blocks' }, skeleton('Loading blocks', 4));
+  const link = (text, route) => h('a', { class: 'inline-link', href: '#/' + route }, text, icon('right'));
   root.append(h('div', { class: 'stack landing' },
-    h('section', { class: 'hero' },
-      h('div', { class: 'inner' },
-        h('h1', null, 'Permissionless', h('br'), h('span', { class: 'governance-title' }, 'governance.')),
-        h('p', null, 'Hashstash is a proof-of-work blockchain where anyone can propose a payment or a rule change. People decide together by trading two tokens, ', h('strong', { class: 'hash' }, 'hashes'), ' and ', h('strong', { class: 'stash' }, 'stash'), '.'),
-        h('div', { class: 'row' },
-          h('a', { class: 'button hash', href: '#/how-it-works' }, 'How it works', icon('right')),
-          h('a', { class: 'button', href: '#/governance' }, icon('governance'), 'View proposals')))),
-    h('section', { class: 'stack tight why-tokens', id: 'how-it-works' },
-      h('h2', null, 'Why two tokens?'),
-      h('p', null, 'Would people pay more ', h('strong', { class: 'hash' }, 'hashes'), ' for one ', h('strong', { class: 'stash' }, 'stash'), ' if a proposal went ahead? Having a second token to spend lets people answer with real offers to trade. Anyone can verify those offers.'),
-      h('div', { class: 'grid why-grid' },
-        h('div', null, h('h3', null, 'What are hashes?'),
-          h('p', null, 'Miners earn hashes for securing the chain. You can keep them, send them or buy stash. If miners do twice the work with the same electricity, they can expect twice as many new hashes. That extra work creates no stash.')),
-        h('div', null, h('h3', null, 'Why save in stash instead?'),
-          h('p', null, 'Governance is designed to select proposals that make each stash worth more hashes. A change that attracts new buyers could let you sell the stash you hold today for more hashes later.')),
-        h('div', null, h('h3', null, 'Why not a stablecoin?'),
-          h('p', null, 'Some stablecoin issuers can block transfers. If a decision depended on those trades, the issuer could censor governance. Both Hashstash tokens trade directly on the chain without an outside issuer.')))),
-    h('section', { class: 'stack market-intro', id: 'markets' },
-      h('h2', null, 'One proposal, two markets'),
-      h('p', null, 'Anyone can back a proposal with hashes. The proposal that keeps the most backing gets two markets, one for each possible outcome. The proposer sets the same asking price for both when submitting the proposal.'),
-      h('p', null, 'Suppose the asking price is ', h('strong', { class: 'hash' }, '2 exahashes (EH) per stash'), '. How much would you be willing to pay in each case?'),
-      h('div', { class: 'grid outcomes' },
-        h('div', { class: 'card stack tight' },
-          h('h3', { class: 'mint' }, 'Pass'), h('p', null, 'Buy or sell stash if the proposal goes ahead.'),
-          h('p', null, 'You’d pay up to 3 EH. ', h('strong', { class: 'mint' }, 'At 2 EH, you bid.'))),
-        h('div', { class: 'card stack tight' },
-          h('h3', { class: 'nonmint' }, 'Fail'), h('p', null, 'Buy or sell stash if the proposal is rejected.'),
-          h('p', null, 'You’d pay up to 1 EH. ', h('strong', { class: 'nonmint' }, 'At 2 EH, you sit out.')))),
-      h('p', null, 'If Pass were cheaper, you might simply be choosing the better deal. With both priced at 2 EH, your bid in Pass alone suggests the proposal is what makes that price worth paying.'),
-      h('h3', null, 'How does the chain decide?'),
-      h('p', null, 'Anyone can bid hashes or offer their own stash in either market or both. Each order commits real tokens. Both markets start with the same amount of new stash, which builds up over time. Pass adds extra stash to pay for the proposal.'),
-      h('p', null, h('strong', null, 'The proposal passes only if Pass sells out and Fail does not.'), ' That suggests stash is worth more with the proposal.'),
-      h('h3', null, 'How does the proposer choose the price?'),
-      h('p', null, 'The proposer estimates the highest price each market can support. Say they expect all the stash to sell at up to 1 EH per stash in Fail and 3 EH in Pass, even with the extra stash. They aim for a price between those estimates.'),
-      h('div', { class: 'grid price-comparison' },
-        h('div', null, h('strong', null, '1 EH · Too low'), h('p', null, 'Both markets sell out. Fail wins.')),
-        h('div', null, h('strong', { class: 'mint' }, '2 EH · Between the two'), h('p', null, 'Only Pass sells out. The proposal passes.')),
-        h('div', null, h('strong', null, '4 EH · Too high'), h('p', null, 'Neither market sells out. No trades happen.'))),
-      h('p', { class: 'muted' }, 'Fail wins whenever it sells out. Once the lead holds for the full decision period, only the winning market trades.')),
-    h('section', { class: 'card flat buyback-intro', id: 'buyback' },
-      h('div', { class: 'stack tight' },
-        h('h2', null, 'The chain also buys stash'),
-        h('p', null, 'Hashstash uses the hashes it collects to place the same bid for stash in both markets. This is the ', h('strong', { class: 'hash' }, 'buyback'), '.'),
-        h('p', null, 'You can send hashes at any time. You can sell stash only in a winning market, at the proposal’s price. The chain burns the stash it buys, permanently removing it from circulation. This can offset some or all of the new supply.'),
-        h('p', null, 'A proposal could increase future buybacks per stash. It could also attract people who want to hold stash as a store of value. ', h('strong', null, 'The price can rise even if the buyback stays the same.'))),
-      h('figure', null, picture('buyback', true),
-        h('figcaption', null, h('h3', null, 'Where do the hashes come from?'),
-          h('p', { class: 'muted' }, 'The buyback collects the selected proposal’s backing, a share of transaction fees, account rent and direct payments. Side systems can contribute fees, and projects can send profits or investment returns.')))),
-    governanceExample(),
-    h('section', { class: 'stack' },
-      h('div', { class: 'row section-heading' }, h('h2', null, 'Live network'), h('a', { class: 'inline-link', href: '#/explorer' }, 'Explore the chain', icon('right'))),
-      stats,
-      h('div', { class: 'row section-heading' }, h('h2', null, 'How to take part'), h('a', { class: 'inline-link', href: '#/wallet' }, me() ? 'My wallet' : 'Open wallet', icon('right'))),
-      h('div', { class: 'grid participate' },
-        artCard('pool', 'Make a proposal', '', 'Propose a payment or a rule change. Anyone can back it with hashes. The proposal that stays ahead goes to market.', 'governance'),
-        artCard('stash', 'Trade stash', 'grad-stash', 'Bid hashes for stash or offer your own stash in either market or both. Only the winning market trades. The buyback bids alongside you.', 'governance'),
-        artCard('hashes', 'Get hashes', 'grad-hash', 'Receive hashes from another address or earn them by mining. Use them to back proposals, buy stash or pay someone directly.', 'wallet'),
-        artCard('rig', 'Mine blocks', '', 'Use a Bitcoin ASIC. Each block rewards the miner with hashes equal to the expected work to find it, plus a share of fees.', 'mine')),
-      h('p', { id: 'side-systems', class: 'muted small' }, 'Independent side systems can help Hashstash scale by handling activity off the main chain. They can return fees to the buyback and propose payouts for the chain to approve.')),
-  ));
+    h('h1', { class: 'sr-only' }, 'Network overview'), stats,
+    h('div', { class: 'overview-columns' },
+      h('div', { class: 'stack overview-left' }, markets, example),
+      h('section', { class: 'stack overview-right' },
+        h('div', { class: 'row spread' }, h('h2', null, 'Latest blocks'), link('Explorer', 'explorer')),
+        blocks))));
+  let tip;
   return {
-    refresh() {
+    async refresh(alive) {
       const s = app.status;
+      if (tip === s.tip) return;
       const g = s.governance;
+      const [recent, open] = await Promise.all([
+        api('blocks?limit=8'), g.underConsideration != null ? api('proposals?status=open') : [],
+      ]);
+      if (!alive()) return;
       fill(stats,
         stat('Circulating hashes', hashes(s.hashes.circulating)),
         stat('Stash supply', stash(s.stash.supply)),
-        stat('Next buyback', h('a', { class: 'inline-link', href: '#/buyback' }, hashes(s.buyback), icon('right'))),
-        stat(g.underConsideration ? 'Open proposal' : 'Proposals competing',
-          h('a', { class: 'inline-link', href: '#/governance' }, g.underConsideration ? `#${g.underConsideration}` : full(g.competing), icon('right'))));
+        stat('Pending issuance', stash(s.pendingStash)),
+        stat('Next buyback', hashes(s.buyback)));
+      const p = open[0];
+      example.hidden = !!p && path !== 'example' && path !== 'how-it-works';
+      if (p) {
+        fill(markets,
+          h('div', { class: 'row spread' }, h('h2', null, 'Proposal #' + p.id), link('Trade', 'governance')),
+          proposalTerms(p),
+          ['mint', 'nonmint'].map((side) => {
+            const totals = marketTotals(p, side);
+            return h('div', { class: 'stack tight' },
+              h('div', { class: 'row spread' }, h('strong', { class: side }, marketTitle(side)), marketReadout(totals)),
+              governanceProgress(marketTitle(side) + ' coverage', side, marketPercent(totals)));
+          }),
+          h('div', { class: 'row spread' }, h('strong', null, leadTitle(p.leader)), h('span', null, governanceTime(p.locksInAfter) + ' remaining')),
+          example.hidden && link('Simulator', 'example'));
+      } else {
+        fill(markets, h('div', { class: 'row spread' },
+          g.leader ? h('div', { class: 'row' }, proposalLink(g.leader.proposal), h('span', null, hashes(g.leader.backing), ' backing'))
+            : h('span', { class: 'muted' }, g.competing ? plural(g.competing, 'proposal') : 'No active proposals'),
+          link(g.competing ? 'View proposals' : 'Governance', 'governance')));
+      }
+      fill(blocks, recent.length ? h('table', { 'aria-label': 'Latest blocks' },
+        h('thead', null, h('tr', null, ['Height', 'Tx', 'Reward', 'UTC'].map((title) => h('th', { scope: 'col' }, title)))),
+        h('tbody', null, recent.map((b) => h('tr', null,
+          h('td', null, h('a', { href: '#/block/' + b.height }, full(b.height))),
+          h('td', null, full(b.transactions)),
+          h('td', null, amount(b.reward, 'hashes')),
+          h('td', { title: when(b.time) }, when(b.time).slice(11, 19))))))
+        : h('p', { class: 'muted' }, 'Waiting for the first block'));
+      tip = s.tip;
     },
   };
 }
@@ -1072,7 +1027,7 @@ function blockView(root, which) {
 /** An account's two balances. The whole numbers go under the short ones only where asked for. */
 function balanceCards(a, whole, prefix = '') {
   const asset = (kind, name, tone) => h('div', { class: `card balance ${tone} stack tight`, 'data-asset': kind, 'data-amount': a[kind] },
-    h('div', { class: 'balance-title' }, h('span', { class: 'asset-mark', 'aria-hidden': 'true' }), label(prefix + name)),
+    h('div', { class: 'balance-title' }, label(prefix + name)),
     h('div', { class: 'big' }, coin(a[kind], kind)), whole ? exact(a[kind], kind) : null);
   return h('div', { class: 'grid two balance-pair' }, asset('hashes', 'hashes', 'hash'), asset('stash', 'stash', 'stash'));
 }
@@ -1526,11 +1481,9 @@ function proposeForm() {
     fields: [
       h('div', { class: 'fields' }, field('Raise', amountInput('raise', 'EH')), field('Price', amountInput('price', 'EH per stash')), field('Backing', amountInput('backing', 'EH'))),
       estimate,
-      h('p', { class: 'hint' }, 'Aim for a price where buyers cover all the stash in Pass but leave some unsold in Fail. Too low and both may sell out, so Fail wins. Too high and neither may sell out.'),
-      h('p', { class: 'hint' }, 'Pass sells extra stash to pay for your proposal. A lower price means more extra stash for the same raise. Both markets offer the same scheduled stash. Its sale proceeds are burned.'),
-      h('p', { class: 'hint' }, 'Backing cannot be withdrawn. If your proposal reaches the markets, your backing goes to the buyback. Otherwise it returns to you.'),
+      h('p', { class: 'hint' }, 'Backing locks until selection. Selected proposals send it to the buyback. Others get a refund.'),
       h('h3', null, 'If it passes'),
-      h('p', { class: 'hint' }, 'Payments and burn must add up to the raise. To burn it all, leave the recipient blank and enter the full raise in Burn.'),
+      h('p', { class: 'hint' }, 'Payments + burn must equal the raise.'),
       payments,
       h('div', { class: 'fields' }, field('Burn in EH', h('input', { name: 'burn', placeholder: '0.00', autocomplete: 'off', inputmode: 'decimal' })), h('div', { class: 'row' }, h('button', { type: 'button', class: 'small', onclick: addPayment }, 'Another payment'))),
       // Most proposals only raise and pay. What else one can carry is closed until asked for.
@@ -1567,26 +1520,17 @@ function proposeForm() {
 
 function competitionStatus(g, leader, previous) {
   if (!leader) {
-    const step = (title, text) => h('li', null, h('h3', null, title), h('p', { class: 'muted' }, text));
     return h('section', { class: 'card stack gov-contest' },
-      h('div', { class: 'row spread' },
-        h('div', { class: 'stack tight' }, label('Proposal competition'), h('h2', null, 'Waiting for a proposal')),
-        !me() && needWallet(),
-      ),
-      h('ol', { class: 'gov-phases' },
-        step('Propose a change', `Anyone can propose a payout or a rule change. Set a price in hashes per stash. Keep the most backing for ${governanceTime(g.leadSeconds)} to open trading.`),
-        step('Trade on each outcome', 'Two markets open at that price. One trades if the proposal goes ahead (Pass), the other if it is rejected (Fail). You can place orders in Pass, Fail or both.'),
-        step('Settle orders', `If Fail fills, it wins. Pass wins only if it fills alone. The outcome locks in after ${governanceTime(g.windowSeconds)} in the lead.`),
-      ),
-      h('a', { class: 'inline-link', href: '#/example' }, 'Try an example', icon('right')),
-    );
+      h('div', { class: 'row spread' }, h('h2', null, 'No active proposals'),
+        h('a', { class: 'inline-link', href: '#/example' }, 'Simulator', icon('right'))),
+      h('div', { class: 'row muted' }, h('span', null, 'Backing · ' + governanceTime(g.leadSeconds)), h('span', null, 'Decision · ' + governanceTime(g.windowSeconds))),
+      !me() && needWallet());
   }
   const prior = previous?.key === leader.key && previous?.ledFor != null ? g.leadSeconds - previous.ledFor : null;
   return h('section', { class: 'card gov-head gov-contest' },
     h('div', { class: 'stack tight' },
       label('Proposal competition'),
       h('h2', null, proposalLink(leader.id), ' leads with ', hashes(leader.backing)),
-      h('p', null, 'Trading opens if this proposal keeps the most backing. Other proposals drop out and their backers get their EH back.'),
       !me() && needWallet(),
     ),
     governanceClock('Time to trading', 'hash', g.leadSeconds - leader.ledFor, g.leadSeconds, prior),
@@ -1626,18 +1570,10 @@ function candidateCard(p) {
   };
 }
 
-function stashSchedule(s, account) {
-  return h('section', { class: 'card stack tight' },
-    h('div', { class: 'row spread' },
-      h('h2', null, 'Scheduled stash'),
-      h('div', null, stash(s.pendingStash), ' pending for the next opening'),
-    ),
-    h('p', { class: 'muted' }, 'Stash accrues at ', amount(s.stashPerDay, 'stash'),
-      ' per day on the governance clock. Rate changes affect only future accrual. When trading opens, both markets offer the entire pending amount and the next round starts accruing. Only the winning market mints the scheduled stash and burns the sale proceeds.'),
-    s.stash?.supply === '0' && h('p', null, 'Stash starts at zero. The first sale needs a proposal and enough bids to fill at least one market. Even a rejected proposal can distribute stash to Fail bidders.'),
-    !BigInt(account?.pending?.hashes ?? account?.hashes ?? 0) && h('p', { class: 'muted' }, 'To bid without mining, ask a holder to send hashes to ',
-      h('a', { href: me() ? '#/wallet/receive' : '#/wallet' }, 'your wallet address'), '. Wait for a block to confirm the transfer and keep enough EH for fees.'),
-  );
+function stashSchedule(s) {
+  return h('section', { class: 'row spread schedule' },
+    h('h2', null, 'Scheduled stash'), h('span', null, stash(s.pendingStash), ' pending'),
+    h('span', { class: 'muted' }, amount(s.stashPerDay, 'stash'), ' / day'));
 }
 
 function settlementFacts(p) {
@@ -1654,7 +1590,6 @@ function settlementFacts(p) {
 }
 
 function decisionTimeline(closed, expanded) {
-  if (!closed.length) return h('p', { class: 'card muted' }, 'Proposals will appear here when they settle or drop out.');
   const newest = [...closed].sort((a, b) => b.resolved - a.resolved || b.id - a.id);
   return h('ol', { class: 'card gov-history' }, newest.map((p) => {
     const result = p.result;
@@ -1693,7 +1628,7 @@ function governanceView(root) {
     orders.scrollIntoView({ block: 'start' });
   };
   const competition = h('div', { class: 'stack tight gov-list' });
-  const decided = h('div');
+  const decided = h('section', { class: 'stack tight', hidden: true });
   const propose = h('div', { class: 'stack tight gov-list' });
   let proposalForm;
   let trading = null;
@@ -1703,22 +1638,7 @@ function governanceView(root) {
   let generation = 0;
   let previous;
   let lastClosed;
-  const lead = h('span');
-  const window_ = h('span');
-  const guide = (title, ...text) => h('div', null, h('h3', null, title), h('p', null, ...text));
-  const how = h('details', { class: 'card how' }, h('summary', null, 'How a proposal is decided'),
-    h('p', null, 'The goal is to make each stash worth more hashes. Two markets test what buyers will pay with and without a proposal. One trades if the proposal goes ahead (Pass), the other if it is rejected (Fail). ',
-      h('a', { href: '#/example' }, 'Try a simulated bid.')),
-    h('div', { class: 'steps' },
-      guide('Choose a proposal', 'Anyone can propose a payment or a rule change, or back a proposal with hashes (EH). The proposal with the most backing for ', lead, ' goes to market. Other backers get their EH back.'),
-      guide('Choose a price', 'The proposer aims for a price only Pass can support. Too low and both markets may sell out. Too high and neither may sell out. If you’d pay up to 3 EH with the change and 1 EH without it, at 2 EH you’d bid only in Pass.'),
-      guide('Compare markets', 'Both markets offer scheduled stash plus whatever holders offer there. Pass also offers extra stash to pay for the proposal. If only Pass sells out, the orders suggest stash is worth more with the change. Fail wins if it sells out, including ties.'),
-      guide('Wait for a decision', 'The same outcome must lead for ', window_, ' of chain time. A change in the lead restarts the wait. If neither market fills, no trades or minting occur. All scheduled stash carries over to the next round.'),
-      guide('Settle orders', 'Only the winning market trades and mints stash. Scheduled sale proceeds are burned. Holder offers sell in full. If bids exceed supply, buyers share the stash in proportion to their bids.'),
-      guide('How the buyback works', BUYBACK, ' ', h('a', { href: '#/buyback' }, 'What drives demand for stash?')),
-    ),
-  );
-  root.append(h('div', { class: 'stack gov-page' }, banner('governance', 'Governance'), top, orders, schedule, competition, propose, how, h('h2', null, 'Past decisions'), decided));
+  root.append(h('div', { class: 'stack gov-page' }, banner('governance', 'Governance'), top, orders, schedule, competition, propose, decided));
   return {
     async refresh(alive) {
       const current = ++generation;
@@ -1731,11 +1651,9 @@ function governanceView(root) {
       if (!alive() || current !== generation || address !== me()) return;
       const g = s.governance;
       const p = open[0];
-      lead.textContent = governanceTime(g.leadSeconds);
-      window_.textContent = governanceTime(g.windowSeconds);
       const leader = competing.find((x) => x.leading);
       fill(top, p ? openProposal(p, s, account, jump, previous) : competitionStatus(g, leader, previous));
-      fill(schedule, stashSchedule(s, account));
+      fill(schedule, stashSchedule(s));
       previous = p ?? leader;
       const openId = p ? `${p.id}:${p.key}:${address}:${!!account}` : null;
       if (openId !== ordersFor) {
@@ -1768,7 +1686,8 @@ function governanceView(root) {
       const snapshot = JSON.stringify(closed);
       if (lastClosed !== snapshot) {
         const expanded = new Set([...decided.querySelectorAll('details[open]')].map((row) => row.dataset.key));
-        fill(decided, decisionTimeline(closed, expanded));
+        decided.hidden = !closed.length;
+        fill(decided, h('h2', null, 'Past decisions'), decisionTimeline(closed, expanded));
         lastClosed = snapshot;
       }
     },
@@ -1884,14 +1803,10 @@ function walletSetup(root) {
     h('div', { class: 'grid two setup' },
       h('section', { class: 'card hash stack' },
         h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('offline')), h('h2', null, 'Cold wallet')),
-        h('ol', null,
-          h('li', null, 'Open the standalone wallet in a new tab or download the same file from this node.'),
-          h('li', null, 'Check the ', h('a', { href: COLD_ON_GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'file on GitHub'), '. Only enter your passphrase on an offline device.'),
-          h('li', null, 'Bring back your public address and choose ', h('strong', null, 'Watch address'), '.')),
+        h('p', { class: 'muted' }, 'Verify the ', h('a', { href: COLD_ON_GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'file on GitHub'), '. Only enter your passphrase on an offline device.'),
         coldWalletLinks(true)),
       h('form', { class: 'card stash stack', onsubmit: watch },
         h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('eye')), h('h2', null, 'Watch an existing address')),
-        h('p', { class: 'muted' }, 'Track balances and prepare transactions here. Your passphrase stays on your offline device.'),
         field('Public address', address, 'This browser remembers the address until you stop watching.'),
         h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address', icon('right'))), note))));
   return { refresh() {} };
@@ -2015,7 +1930,7 @@ function miningSettings(mining, hostname, address) {
     address ? [copyBox(address), h('p', { class: 'hint' }, 'Your ASIC’s block rewards go to this address. Verify it against your own wallet before mining.')]
       : h('div', null, h('a', { class: 'button small hash', href: '#/wallet' }, 'Get an address')),
     label('Password'), copyBox('x'),
-    h('p', { class: 'muted small' }, 'Any password works. The node adjusts share difficulty automatically. Use ', h('code', null, 'd=65536'), ' to start at 65,536. Version rolling is supported.'),
+    h('p', { class: 'hint' }, 'Variable difficulty · Version rolling · Optional ', h('code', null, 'd=65536')),
   ];
 }
 
@@ -2032,9 +1947,7 @@ function mineView(root) {
       h('section', { class: 'card stack' },
         h('div', { class: 'hs-section-head' }, h('h2', null, 'Connect an ASIC'), h('span', { class: 'hs-bounds' }, 'Solo · Stratum v1')),
         settings),
-      h('section', { class: 'card stack' }, h('h2', null, 'Mining overview'), stats,
-        h('details', { class: 'hs-payout' }, h('summary', null, 'How rewards work'),
-          h('p', { class: 'muted small' }, 'Solo miners earn hashes only when they find a block. Each block pays its expected work in hashes plus a share of transaction fees. At 100 TH/s, the long-run average is 8.64 EH per day before fees.')))));
+      h('section', { class: 'card stack' }, h('h2', null, 'Mining overview'), stats)));
   root.append(h('div', { class: 'stack' }, banner('mine', 'Mine'), loading, content));
   let latest, connection;
   return {
@@ -2074,7 +1987,7 @@ function mineView(root) {
 // Pages and the clock
 
 const ROUTES = [
-  [/^(?:side-systems|how-it-works|buyback|example)?$/, homeView, ''],
+  [/^(side-systems|how-it-works|buyback|example)?$/, homeView, 'overview'],
   [/^wallet(?:\/(receive|send|activity))?$/, walletView, 'wallet'],
   [/^tx\/([0-9a-f]{64})$/, transactionView, 'explorer'],
   [/^governance$/, governanceView, 'governance'],
@@ -2109,7 +2022,7 @@ function route() {
     else link.removeAttribute('aria-current');
   }
   if (!root.textContent.trim() && !root.querySelector('.skeleton')) root.prepend(skeleton('Loading details', 3));
-  if (path === 'side-systems' || path === 'how-it-works' || path === 'buyback' || path === 'example') document.getElementById(path).scrollIntoView();
+  if (path === 'example' || path === 'how-it-works') document.getElementById('example').scrollIntoView();
   else window.scrollTo(0, 0);
   refreshView();
 }
@@ -2121,7 +2034,7 @@ function nodeNotice(status) {
       ? 'No peers connected. Sync is incomplete. Balances and markets may be out of date.'
       : 'This node is syncing. Wait for it to catch up before relying on balances or placing orders.';
   }
-  return status.peers === 0 ? 'No peers connected. Solo mining can continue, but this node cannot exchange blocks or transactions with other nodes.' : '';
+  return status.peers === 0 ? 'No peers connected · Solo mining only' : '';
 }
 
 function connectionMessage(error) {
@@ -2197,7 +2110,6 @@ async function tick(force = false) {
   paintTip();
 }
 
-for (const link of document.querySelectorAll('#nav a')) link.prepend(icon(link.dataset.route));
 loadWallet();
 window.addEventListener('hashchange', route);
 route();

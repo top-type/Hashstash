@@ -50,9 +50,11 @@ test('the node serves the site, and the API both at the top and under /api', asy
       assert.equal(Buffer.from(await response.arrayBuffer()).subarray(0, 4).toString(), 'wOF2');
     }
     assert.equal((await get('/metrics.css')).status, 200);
-    const picture = await get('/art/hero.webp');
-    assert.equal(picture.headers.get('content-type'), 'image/webp');
-    assert.match(picture.headers.get('cache-control'), /max-age=86400/);
+    const favicon = await get('/logo-64.png');
+    assert.equal(favicon.headers.get('content-type'), 'image/png');
+    assert.match(favicon.headers.get('cache-control'), /max-age=86400/);
+    assert.doesNotMatch(dashboard, /\bhero\b|art\/.*\.webp/);
+    assert.doesNotMatch(await (await get('/style.css')).text(), /\.webp/);
 
     // The cold wallet carries its own policy, stricter than the site's, so the site's is not put on top of it.
     const cold = await get('/cold.html');

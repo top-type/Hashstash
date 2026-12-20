@@ -211,19 +211,18 @@ button.hs-details {
 }
 .hs-expanded dl.facts, .hs-mine-stats dl.facts { font-size: 14px; }
 .hs-queue.card, .hs-parameters.card { padding: 16px 18px; }
-:is(.hs-queue, .hs-parameters, .hs-payout) > summary {
+:is(.hs-queue, .hs-parameters) > summary {
   margin: 0;
   font: 600 16px/1.4 var(--display);
   letter-spacing: -0.015em;
   text-transform: none;
   color: var(--text);
 }
-:is(.hs-queue, .hs-parameters, .hs-payout)[open] > summary { margin-bottom: 14px; }
+:is(.hs-queue, .hs-parameters)[open] > summary { margin-bottom: 14px; }
 .hs-more { margin: 14px 18px; }
 .hs-mine-stats dl.facts { grid-template-columns: max-content minmax(0, 1fr); gap: 10px; }
 .hs-mine-stats dl.facts dd { text-align: right; margin: 0; }
 .hs-mine-stats .coin.long { white-space: normal; flex-wrap: wrap; justify-content: flex-end; }
-.hs-payout { padding-top: 16px; border-top: 1px solid var(--line); }
 
 @media (max-width: 1100px) {
   .hs-blocks :is(th, .hs-summary > td):nth-child(7) { display: none; }

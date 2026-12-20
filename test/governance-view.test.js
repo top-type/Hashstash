@@ -32,7 +32,7 @@ const locked = {
 };
 const account = { address: 'holder', hashes: String(20n * unit), stash: String(5n * unit), locked: [], rentOwed: '0' };
 
-function view(detail) {
+function view(detail, request = async () => detail) {
   const h = (tag, props, ...children) => ({
     tag, ...props, children, value: tag === 'select' ? 'mint' : '',
     addEventListener(name, handler) { this[name] = handler; },
@@ -40,11 +40,11 @@ function view(detail) {
   });
   const status = { minimums: { feePerByte: '1' }, governance: { windowSeconds: 180 } };
   const env = {
-    app: { status }, exa, exaShort, txSize, parseAmount, orderLock, api: async () => detail, banner() {}, PARAMETERS: { stash: 'stash' },
+    app: { status }, exa, exaShort, txSize, parseAmount, orderLock, api: request, banner() {}, PARAMETERS: { stash: 'stash' },
     h, fill(el, ...children) { el.children = children; },
     hashes: exa, stash: exa, amount: exa, addressLink: String, proposalLink: String, perStash: (p) => p.price,
     facts: (pairs) => pairs, ago: String, sentence: String, help() {}, priceText: (p) => p.price, glyph() {},
-    blockLink: String, full: String, me: () => null, needWallet() {}, label: String, icon() {}, picture() {}, skeleton() {},
+    blockLink: String, full: String, me: () => null, needWallet() {}, label: String, icon() {}, skeleton() {}, stat: (name, value) => [name, value], when: (t) => new Date(t * 1000).toISOString(),
     actionForm: ({ fields, label }) => [fields, label], field: (_, input) => input, amountInput: () => h('input'),
   };
   const controls = new Function(...Object.keys(env), marketCode + '\nreturn { homeView, governanceExample, orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView, proposalEstimate };')(...Object.values(env));
@@ -54,24 +54,40 @@ function view(detail) {
 const flatten = (node) => Array.isArray(node) ? node.flatMap(flatten) : node?.children ? [node, ...flatten(node.children)] : [node];
 const text = (node) => flatten(node).filter((x) => typeof x === 'string').join(' ').replace(/\s+/g, ' ');
 
-test('the introduction explains saving and conditional trades before the buyback and example', () => {
+test('overview shows the network, keeps the simulator local and prioritizes open markets', async () => {
+  const requests = [];
+  const { homeView, status } = view(null, async (url) => {
+    requests.push(url);
+    if (url === 'blocks?limit=8') return [{ height: 23, transactions: 1, time: 60, reward: String(unit) }];
+    if (url === 'proposals?status=open') return [proposal];
+    throw new Error(url);
+  });
   const root = { children: [], append(child) { this.children.push(child); } };
-  view().homeView(root);
-  const intro = text(root);
-  const markets = intro.indexOf('One proposal, two markets');
-  assert.ok(markets > 0);
-  assert.match(intro.slice(0, markets), /two tokens.*hashes.*stash.*twice the work.*twice as many new hashes/);
-  assert.match(intro.slice(0, markets), /creates no stash.*Why save in stash instead\?.*Governance.*proposals.*each stash worth more hashes.*sell the stash you hold today for more hashes later/);
-  assert.doesNotMatch(intro.slice(0, markets), /\b(Pass|Fail|buyback)\b/);
-  const example = intro.slice(markets, intro.indexOf('How does the chain decide?'));
-  assert.match(example, /same asking price.*2 exahashes \(EH\) per stash/);
-  assert.match(example, /Pass .*up to 3 EH.*At 2 EH, you bid.*Fail .*up to 1 EH.*At 2 EH, you sit out/);
-  const pricing = intro.slice(intro.indexOf('How does the proposer choose the price?'), intro.indexOf('The chain also buys stash'));
-  assert.match(pricing, /estimates.*1 EH.*Fail.*3 EH.*Pass.*extra stash/);
-  assert.match(pricing, /1 EH · Too low.*Both markets sell out.*Fail wins/);
-  assert.match(pricing, /2 EH · Between the two.*Only Pass sells out.*proposal passes/);
-  assert.match(pricing, /4 EH · Too high.*Neither market sells out.*No trades happen/);
-  assert.match(intro.slice(markets), /Pass Buy or sell stash if the proposal goes ahead.*Fail Buy or sell stash if the proposal is rejected.*buyback.*price can rise even if the buyback stays the same.*Example proposal/);
+  Object.assign(status, { tip: 'a', hashes: { circulating: String(unit) }, stash: { supply: '0' }, pendingStash: '0', buyback: '0' });
+  const page = homeView(root);
+  const demo = flatten(root).find((item) => item?.id === 'example');
+  assert.ok(demo);
+  await page.refresh(() => true);
+  assert.match(text(root), /Circulating hashes.*Stash supply.*Pending issuance.*Next buyback.*No active proposals.*Latest blocks/);
+  assert.ok(flatten(root).some((node) => node?.href === '#/block/23'));
+  assert.ok(!flatten(root).some((node) => node?.tag === 'img'));
+  assert.equal(demo.hidden, false);
+  const both = flatten(demo).find((el) => el?.tag === 'button' && text(el) === 'Both');
+  both.onclick();
+  await page.refresh(() => true);
+  assert.deepEqual(requests, ['blocks?limit=8']);
+  status.tip = 'b';
+  status.governance.underConsideration = proposal.id;
+  await page.refresh(() => false);
+  assert.equal(demo.hidden, false);
+  await page.refresh(() => true);
+  assert.equal(demo.hidden, true);
+  assert.match(text(root), /Proposal #3.*60%.*No offers.*Fail leads/);
+  status.tip = 'c';
+  status.governance.underConsideration = null;
+  await page.refresh(() => true);
+  assert.equal(demo.hidden, false);
+  assert.equal(both['aria-pressed'], 'true');
 });
 
 test('the example bids the same buyback in both markets and burns its allocation only once', () => {
@@ -85,7 +101,7 @@ test('the example bids the same buyback in both markets and burns its allocation
     const meters = flatten(example).filter((e) => e?.role === 'progressbar');
     const [pass, fail] = meters.map((e) => BigInt(e['aria-valuenow']));
     assert.deepEqual([pass, fail], {
-      'Pass only': [100n, 75n], 'Fail only': [80n, 100n], 'Either outcome': [100n, 100n], Neither: [80n, 75n],
+      'Pass only': [100n, 75n], 'Fail only': [80n, 100n], Both: [100n, 100n], Neither: [80n, 75n],
     }[text(button)]);
     const count = (meter, kind) => flatten(meter).filter((e) => e?.class === kind).length;
     const buybackStash = 6n / 2n;
@@ -96,11 +112,11 @@ test('the example bids the same buyback in both markets and burns its allocation
     const [bidMint, bidNonmint] = meters.map((m) => BigInt(count(m, 'other-bid') + count(m, 'your-bid')));
     const totals = { bidMint, bidNonmint, offerMint: 0n, offerNonmint: 0n };
     const outcome = standing({ totals, baseMint: 4n, mint: 1n, buybackStash });
-    assert.match(text(example), { mint: /Pass wins/, nonmint: /Fail wins/, none: /Neither market settles/ }[outcome.leader]);
+    assert.match(text(example), { mint: /Pass wins/, nonmint: /Fail wins/, none: /No settlement/ }[outcome.leader]);
     assert.match(text(example), {
-      mint: /issues 5 stash.*burns 3.*2 new stash/,
-      nonmint: /issues 4 stash.*burns 3.*1 new stash/,
-      none: /No stash is issued or burned.*6 EH are burned/,
+      mint: /Pass wins.*Payout 2 EH.*Net issuance 2 stash/,
+      nonmint: /Fail wins.*Payout 0 EH.*Net issuance 1 stash/,
+      none: /No settlement.*Payout 0 EH.*Net issuance 0 stash/,
     }[outcome.leader]);
   }
 });
@@ -149,21 +165,15 @@ test('the schedule shows the exact daily rate and keeps accrued stash intact aft
   const pendingStash = String(3n * rate);
   for (const current of [rate, rate / 2n]) {
     const next = text(stashSchedule({ pendingStash, stashPerDay: String(current), stashPerSecond: String(current / 86400n) }));
-    assert.match(next, /3000 pending for the next opening.*governance clock.*Rate changes affect only future accrual/);
-    assert.ok(next.includes(`accrues at ${exa(current)} per day`));
-    assert.match(next, /entire pending amount.*winning market mints the scheduled stash/);
+    assert.match(next, /Scheduled stash 3000 pending/);
+    assert.ok(next.includes(exa(current) + ' / day'));
   }
 });
 
-test('first sale guidance explains funding and distribution without promising an allocation', () => {
-  const { stashSchedule, competitionStatus } = view();
-  const s = { stash: { supply: '0' }, pendingStash: '0', stashPerDay: String(1000n * unit) };
-  const intro = text(stashSchedule(s));
-  assert.match(intro, /first sale needs a proposal.*fill at least one market.*Fail bidders/);
-  assert.match(intro, /without mining.*send hashes.*wallet address.*confirm.*fees/);
-  assert.match(text(competitionStatus({ leadSeconds: 21600, windowSeconds: 86400 })), /Pass, Fail or both/);
-  s.stash.supply = '1';
-  assert.doesNotMatch(text(stashSchedule(s, account)), /first sale|without mining/);
+test('the governance empty state shows the current windows and links to the simulator', () => {
+  const page = view().competitionStatus({ leadSeconds: 21600, windowSeconds: 86400 });
+  assert.match(text(page), /No active proposals.*Backing · 6 h.*Decision · 1 d/);
+  assert.ok(flatten(page).some((item) => item?.href === '#/example'));
 });
 
 test('proposal estimate uses exact live backing and fees for the selected payments, steps and memo', () => {
@@ -292,7 +302,7 @@ test('the block clock and coverage bars advance from the preceding confirmed pro
   const g = { leadSeconds: 172800, windowSeconds: 86400 };
   const leader = { key: 'one', id: 1, ledFor: 3599, backing: '80' };
   assert.match(text(competitionStatus(g, leader)), /1d\s+23:00:01/);
-  assert.match(text(competitionStatus(g)), /Waiting for a proposal.*2 d.*1 d/);
+  assert.match(text(competitionStatus(g)), /No active proposals.*2 d.*1 d/);
 });
 
 test('past decisions are expandable, newest first and keyed by the proposal transaction', () => {

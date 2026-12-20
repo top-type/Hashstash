@@ -14,7 +14,7 @@ import { hashHeader, meetsTarget, difficulty, shareTarget, displayHash, DIFF1_TA
 import { audit } from '../src/consensus.js';
 import { signTx } from '../src/tx.js';
 import { keyFromSeed, seedFromPassphrase, encodeAddress } from '../src/keys.js';
-import { sha256, toHex, fromHex } from '../src/util.js';
+import { toHex, fromHex } from '../src/util.js';
 
 // 256 hashes a block. No rent, and no minimum fee: that is so much a byte, and a transfer would cost a whole block here.
 const EASY = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, stabilityWindow: 2, rentDivisor: 0, minFee: 0n });

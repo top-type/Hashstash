@@ -88,6 +88,35 @@ test('recent blocks come newest first, a page at a time', async () => {
   });
 });
 
+test('the intro streams with captions and supports seeking without loading the whole movie', async () => {
+  await withSite(async (get) => {
+    const bytes = fs.readFileSync(new URL('../web/intro.mp4', import.meta.url));
+    const info = await get('/intro.mp4', { method: 'HEAD' });
+    assert.equal(info.headers.get('content-type'), 'video/mp4');
+    assert.equal(info.headers.get('accept-ranges'), 'bytes');
+    assert.equal(Number(info.headers.get('content-length')), bytes.length);
+    assert.equal((await info.arrayBuffer()).byteLength, 0);
+
+    const part = (range) => get('/intro.mp4', { headers: { range } });
+    for (const [range, start, end] of [
+      ['bytes=0-15', 0, 15],
+      ['bytes=-10', bytes.length - 10, bytes.length - 1],
+      [`bytes=${bytes.length - 30}-`, bytes.length - 30, bytes.length - 1],
+    ]) {
+      const response = await part(range);
+      assert.equal(response.status, 206);
+      assert.equal(response.headers.get('content-range'), `bytes ${start}-${end}/${bytes.length}`);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes.subarray(start, end + 1));
+    }
+    const outside = await part(`bytes=${bytes.length}-`);
+    assert.equal(outside.status, 416);
+    assert.equal(outside.headers.get('content-range'), 'bytes */' + bytes.length);
+    const captions = await get('/intro.vtt');
+    assert.match(captions.headers.get('content-type'), /^text\/vtt/);
+    assert.match(await captions.text(), /^WEBVTT[\s\S]+Hashstash/);
+  });
+});
+
 test('only files of the site are served: nothing outside the web folder, nothing of another kind', async () => {
   await withSite(async (get) => {
     for (const path of [

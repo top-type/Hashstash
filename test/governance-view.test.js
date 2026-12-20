@@ -9,6 +9,7 @@ import { orderLock } from '../web/lib/review.js';
 // lock calculations, substituting only elements and helpers that need a browser.
 const source = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
 const marketCode = [
+  /^function playIntro\([\s\S]*?^}/m.exec(source)[0],
   /^function homeView\([\s\S]*?^}/m.exec(source)[0],
   /^const marketName = .*$/m.exec(source)[0],
   source.slice(source.indexOf('const RENT_SALE ='), source.indexOf('function rentInFull(')),
@@ -64,6 +65,10 @@ test('overview switches between network activity and real proposal markets', asy
   const root = { children: [], append(child) { this.children.push(child); } };
   Object.assign(status, { tip: 'a', hashes: { circulating: String(unit) }, stash: { supply: '0' }, pendingStash: '0', buyback: '0' });
   const page = homeView(root);
+  const intro = flatten(root).find((node) => node?.class === 'intro-link');
+  assert.match(text(intro), /How Hashstash works/);
+  assert.equal(intro['aria-haspopup'], 'dialog');
+  assert.ok(!flatten(root).some((node) => node?.tag === 'video'));
   await page.refresh(() => true);
   assert.match(text(root), /Circulating hashes.*Stash supply.*Pending issuance.*Next buyback.*No active proposals.*Latest blocks/);
   assert.ok(flatten(root).some((node) => node?.href === '#/block/23'));

@@ -160,12 +160,6 @@ function u64(n) {
   return b;
 }
 
-function i16(n) {
-  const b = Buffer.alloc(2);
-  b.writeInt16BE(n);
-  return b;
-}
-
 const tag = (letter) => Buffer.from(letter);
 
 function paymentsHash(payments) {

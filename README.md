@@ -2,6 +2,8 @@
 
 Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyone can propose a payment or a change to a network setting. People decide together by trading two tokens, **hashes** and **stash**.
 
+[Live overview and introduction](https://144.202.10.107/) · [Run a node](#run-it) · [Cold wallet](#the-cold-wallet) · [Mining](#pointing-an-asic-at-it) · [Governance](#the-governance-cycle) · [API](#http-api)
+
 **Why two tokens?** Would people pay more hashes for one stash if a proposal went ahead? Having a second token to spend lets people answer with real offers to trade. Anyone can verify those offers.
 
 **Why save in stash if you can keep your hashes?** Governance is designed to select proposals that make **each stash worth more hashes**. A change that attracts new buyers could let you sell the stash you hold today for more hashes later.
@@ -38,12 +40,10 @@ In this example, buyers cover the entire sale at up to 1 EH per stash in Fail an
 - **Governance decides one proposal at a time**, in the cycle below.
 - **State pays rent.** Every account is charged a little every block, with no exceptions. One that cannot pay is deleted, unless it holds stash: then it stays and owes the rent.
 - **Fees are paid by size, and split between miners and the buyback.** A transaction pays for each of its bytes, and can carry a memo of any length a block has room for. Half of every fee goes to the miner and half to the buyback, to start with. The buyback, which also gets all the rent, buys and burns stash through governance.
-- **Side systems** can help hashstash scale by handling transactions off the main chain. Anyone can build one.
+- **Side systems** let Hashstash scale by handling activity off-chain. They can send fees to the buyback and request payouts through proposals. Future fees give traders a reason to support the payouts. Nodes can settle them without running the side system’s software.
 - **Every block commits to the ledger state** with a Merkle root, so a balance can be proven from a block without replaying the chain.
 - **Nodes form a network.** They pass blocks and transactions to each other, a new node catches up from the others, and all of them follow the branch with the most work.
 - **A node serves the site.** Watch a public address, prepare transactions, follow proposals and explore the chain. Each node also serves a separate, self-contained [cold wallet](web/cold.html). See [The site](#the-site).
-
-**Network compatibility.** These launch parameters change the genesis ID. Use a separate data directory and connect only to peers running these rules. The [setup instructions](#run-it) include the new chain ID.
 
 ## The governance cycle
 
@@ -175,7 +175,7 @@ Governance can raise rent if dust accounts pile up or lower it if active account
 
 ## Run it
 
-Use Node.js 22 or newer. There are no packages to install. The launch chain ID shown by `/status` is `4f7af1cf56229ea0984c225dfa155bb7fffcf123af229329830d74a861f7fac6`. This release uses the timestamp and displayed hash of [Bitcoin block 980718](https://blockstream.info/block/00000000000000000001956d0e214d11a0b495c356fb8718e0c5baf0eaa8485a) in [its genesis](src/params.js). The block was already mined when it was chosen. There was no advance commitment to a future Bitcoin block. Earlier releases have different blocks, balances and signatures. Preserve their data and use a fresh directory for this network.
+Use Node.js 22 or newer. There are no packages to install. The chain ID shown by `/status` is `4f7af1cf56229ea0984c225dfa155bb7fffcf123af229329830d74a861f7fac6`. The [genesis parameters](src/params.js) use the timestamp and hash of [Bitcoin block 980718](https://blockstream.info/block/00000000000000000001956d0e214d11a0b495c356fb8718e0c5baf0eaa8485a), chosen after the block was mined. Use a separate data directory for each chain ID.
 
 Join the [public launch node](https://144.202.10.107/) with the command below. Its public peer port is 8443. The default data directory is `data/launch`. Keep the same directory and peer settings when you restart. You can add more peers independently of this node.
 
@@ -278,30 +278,31 @@ A block's body is matched to its header by the merkle root of its transactions. 
 
 ## The site
 
-The files in [web](web) are the whole site: they are served as they are, and nothing is loaded from anywhere else. Only the cold wallet among them is made by a script (see below), and it is kept there ready made. A node serves them itself, next to its API, so `http://127.0.0.1:8442/` is the site of the node you run.
+Each node serves [web](web) alongside its API at `http://127.0.0.1:8442/` by default. The site loads its assets from the node.
 
-- **Wallet.** Choose **Open cold wallet**, **Download cold wallet** or **Watch an existing address**. The browser remembers only the public address. **Stop watching** clears it. The dashboard shows available balances, recent activity and any funds locked in markets or backing proposals. **Receive** shows the address to share. **Send** prepares a transfer for review. **Buy stash** opens Governance. **Activity** lists up to 100 recent transactions involving the address. Confirmed balances, buyback payments and direct broadcast of an already signed transaction are under **Account details & advanced actions**.
-- **Governance.** See the leading outcome and how long it must hold, demand in each market, and what each outcome means for confirmed orders. Preview a bid or offer to see how it would change market coverage and the leading outcome. The simulation adds the order to confirmed totals. Watching an address also shows the additional funds it would lock, taking pending orders into account. Expand past decisions to see the result and settlement. Orders cannot be cancelled. Only one market can settle, so both markets can use the same collateral.
-- **Explorer.** Search by block height, block hash, transaction ID or address. A receipt shows whether the transaction is pending, confirmed with a block and confirmation count, or unknown to this node within its recent history. A submission can leave the queue and a chain reorganisation can change its status.
-- **Mine.** The server's address and the username to put in a miner, the difficulty and what a block pays.
+- **Overview** shows circulating hashes, stash supply, pending issuance, the next buyback, current proposals and recent blocks. Select the introduction to play the [video](web/intro.mp4) with optional [captions](web/intro.vtt).
+- **Wallet** watches a public address. Check available and locked balances, prepare a transfer or open the [cold wallet](#the-cold-wallet). **Stop watching** clears the saved address. Expand **Account details & advanced actions** to pay into the buyback or broadcast a signed transaction.
+- **Governance** lets you propose a change or back a candidate. When trading opens, compare the Pass and Fail orders, check how much your order would lock and submit a bid or offer. Under **Past decisions**, expand a proposal to inspect its settlement.
+- **Explorer** finds a block by height or hash, a transaction by ID or an account by address.
+- **Mine** shows Stratum settings, difficulty, rewards and the node’s mining activity.
 
-**Explorer and Mine** show the latest blocks and linked charts of network hashrate and difficulty. Choose the last 20, 50 or 90 blocks. Drag on a chart or use its arrow keys to inspect the same block on both charts. Each hashrate estimate uses expected work over up to ten preceding block intervals. A gap means no positive elapsed time was available. Expand a block row for exact values.
+Explorer and Mine show hashrate and difficulty over the last 20, 50 or 90 blocks. Drag on a chart or use the arrow keys to inspect the same block on both charts. Each hashrate estimate uses up to ten preceding block intervals. A gap means no positive elapsed time was available.
 
 The site honors reduced motion settings. It serves two Latin variable fonts from [web/fonts](web/fonts), [Inter](web/fonts/inter-LICENSE.txt) from Fontsource 5.3.2 and [Space Grotesk](web/fonts/space-grotesk-LICENSE.txt) from Fontsource 5.3.1. Both ship under the SIL Open Font License. The standalone cold wallet uses system fonts.
 
-The signing code is [web/lib/hashstash.js](web/lib/hashstash.js): SHA-256, SHAKE256, Ed448, addresses and the transaction encoding in plain JavaScript. It asks nothing of the browser's own cryptography, which a page has no access to when it is served over plain http, as a node serves its own site. The cold wallet signs with it, and the site uses it for addresses, amounts and the length of what it asks to have signed. The tests require it to produce the same bytes as the node's code for every kind of transaction, and to agree with the node on which signatures count.
+For a local preview, run `npm run preview` and open `http://127.0.0.1:18442/`. This starts a temporary chain in memory, with a CPU miner and a public test address. It uses different parameters from the launch network.
 
 ### The cold wallet
 
 The main wallet page only watches an address. It never asks for your passphrase. Each node serves a separate [cold wallet](https://144.202.10.107/cold.html) at `/cold.html`.
 
 - **Open cold wallet** opens the standalone page in a separate tab. **Download cold wallet** saves the same [file](web/cold.html) for offline use. Both options are on the Wallet page and in the signing dialog. For cold storage, verify the file and open it on a device that stays offline before you enter any passphrase.
-- **Its SHA-256** is `44c085dea923e6c856a888e2433b6ef8bf4845fcd9bf35ee8f8d4cd8b2df62b1`. The same file is in this repository, and a saved copy is that file if it has this hash, wherever it was saved from: compare the two before a passphrase is typed into it. `sha256sum hashstash-cold-wallet.html` prints a file's hash on Linux, `shasum -a 256 hashstash-cold-wallet.html` on a Mac and `certutil -hashfile hashstash-cold-wallet.html SHA256` on Windows. The script that builds the file writes its hash here, and a test fails if the two differ.
+- **Its SHA-256** is `80d581b9a67db93da31181cc9ad35b85993c783736656c39d909eb9d282e4157`. The same file is in this repository, and a saved copy is that file if it has this hash, wherever it was saved from: compare the two before a passphrase is typed into it. `sha256sum hashstash-cold-wallet.html` prints a file's hash on Linux, `shasum -a 256 hashstash-cold-wallet.html` on a Mac and `certutil -hashfile hashstash-cold-wallet.html SHA256` on Windows. The script that builds the file writes its hash here, and a test fails if the two differ.
 - **The wallet is a passphrase.** Its key is SHAKE256 of the passphrase's UTF-8 text, exactly as typed: capitals, spaces and every character count. The first 57 bytes of it are the seed of an Ed448 key. Typing the passphrase shows the address, so a new passphrase is a new wallet. Nothing is stored; the same passphrase gives the same key every time. Anyone who guesses the passphrase has the key, so it has to be long and unguessable.
 - **The site watches.** Give the Wallet page your public address. Before requesting a signature, review the transaction, fee, any new locks and the estimated balance for the next block. This estimate can change before inclusion.
 - **Signing.** Keep the signing dialog open. Copy the request or choose **Save request** and take `hashstash-request.txt` to the offline device. Paste the request or use **Open request** in the saved cold wallet. Check all details and fees there before signing. The wallet displays the memo separately and signs only for its own address. Copy the reply or use **Save signed reply** to bring `hashstash-signed.txt` back. Anyone holding that reply can broadcast it. Paste it or use **Open signed reply**, then select **Broadcast**. The site checks the signed fields, sender, signature, chain, account and current minimum fee. Direct broadcast under advanced actions skips request matching.
 - **Market orders.** Update the node, site and saved cold wallet together. A bid or offer needs the original signed proposal. The wallet verifies its transaction ID and signature, then displays the terms, price in EH per stash and amount for a full fill. Buyer costs round up to a whole hash and seller proceeds round down. The fee is separate. Existing orders can reduce the additional collateral needed because the two markets share a lock. The offline wallet cannot know whether a proposal is still open. If the proposal changes, review the new terms and generate a fresh request.
-- **The ideal way** is written on the cold wallet itself. It is a computer that never goes online: a spare one kept offline, or one started without a network from a USB stick, with a system that forgets everything when switched off. A USB stick carries the file and each request to it, and the address and each signed transaction back. Disconnecting an everyday computer while the passphrase is typed is less than that, because whatever already runs on it can keep the passphrase and send it later. What a transaction does is read on the cold wallet, not on the site. The passphrase is one nobody can guess and is kept off anything that is online, and a new address is checked by typing the passphrase a second time before anything is sent to it.
+- **Offline setup.** Open **Verify file and offline safety** in the cold wallet. Use a dedicated offline computer or boot from a USB drive into a system that stays offline and discards changes at shutdown. A device that reconnects later could transmit a recorded passphrase. Before sending funds to a new address, reenter the passphrase offline and confirm that it produces the same address.
 
 What travels between the two ([web/lib/offline.js](web/lib/offline.js)):
 
@@ -311,15 +312,9 @@ order     hashstash:order:<base64url JSON containing chain, from, tx and proposa
 answer    hashstash:signed:<the signed transaction as hex>
 ```
 
-A request names addresses and whole-number amounts. The cold wallet builds the transaction to sign from those fields and its own public key. For orders, `proposalHex` contains the signed proposal, including its memo. This evidence travels with the signing request only. It adds no on-chain bytes or fees. Older cold wallets reject the order prefix. The updated wallet rejects old order requests without the signed proposal. Other transaction types retain the existing request format.
+A request names addresses and whole-number amounts. The cold wallet builds the transaction from those fields and its own public key. For orders, the wallet requires `proposalHex`, the original signed proposal including its memo. This evidence travels with the request only. It adds no on-chain bytes or fees.
 
-The cold wallet is built from [cold](cold) and the site's own key and transaction code by `node scripts/build-cold.js`. A test fails if `web/cold.html` is not what the sources build; the same test runs the page's script and requires its signatures to equal the node's.
-
-To look at the site without waiting for real blocks:
-
-```
-node test-support/preview.js    # a throwaway chain on small numbers, a block every few seconds
-```
+Run `node scripts/build-cold.js` to rebuild [web/cold.html](web/cold.html) from [cold](cold) and the shared JavaScript libraries. This also updates the SHA-256 above. The tests compare the file byte for byte with a fresh build and verify that the wallet and node produce identical signatures.
 
 ## Putting it on a server
 
@@ -554,19 +549,21 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
 | [src/statetree.js](src/statetree.js), [src/proof.js](src/proof.js) | the sparse Merkle state tree, balance proofs and their verification |
 | [src/chain.js](src/chain.js) | the tree of blocks, which branch is the chain, switching branches, block validation, storage, mempool |
 | [src/ledgerfile.js](src/ledgerfile.js) | the ledger written to disk every 64 blocks, and the line that says what each block did |
-| [src/p2p.js](src/p2p.js) | talking to other nodes: handshake, catching up, passing on blocks and transactions |
+| [src/p2p.js](src/p2p.js), [src/discovery.js](src/discovery.js) | peer discovery, handshakes, syncing and relaying blocks and transactions |
 | [src/stratum.js](src/stratum.js) | Stratum v1 mining server |
 | [src/places.js](src/places.js) | who gets a place when nodes and miners call, and who gives one up |
 | [src/coinbase.js](src/coinbase.js), [src/merkle.js](src/merkle.js) | Bitcoin-format coinbase and merkle tree |
 | [src/tx.js](src/tx.js), [src/keys.js](src/keys.js) | transactions, Ed448 keys, `hash1...` addresses |
-| [src/api.js](src/api.js) | HTTP API, and the site's files |
+| [src/api.js](src/api.js), [src/activity.js](src/activity.js) | HTTP API, static files and recent transaction history |
 | [src/node.js](src/node.js) | a node put together: the chain, the network, the mining server and the API, on one data folder |
 | [src/cli.js](src/cli.js), [src/commands.js](src/commands.js) | the command line: where it starts, and its commands |
 | [src/miner.js](src/miner.js) | CPU miner that speaks Stratum |
 | [src/mining.js](src/mining.js) | solving a block inside the program, for the tests and the demo |
 | [src/util.js](src/util.js), [src/bech32.js](src/bech32.js) | hashing, bytes and amounts; the Bech32 writing of addresses |
-| [web](web) | the site: [web/app.js](web/app.js) the pages, [web/lib/hashstash.js](web/lib/hashstash.js) keys and signing in the browser, [web/lib/offline.js](web/lib/offline.js) requests for a signer elsewhere, [web/cold.html](web/cold.html) the cold wallet, [web/art](web/art) the pictures |
-| [cold](cold), [scripts/build-cold.js](scripts/build-cold.js) | the cold wallet's page, and the script that puts it and its code into one file |
+| [web/app.js](web/app.js), [web/lib/metrics.js](web/lib/metrics.js) | the site, live block stream and charts |
+| [web/lib/review.js](web/lib/review.js), [web/lib/offline.js](web/lib/offline.js) | transaction review, signing requests and signed replies |
+| [web/lib/hashstash.js](web/lib/hashstash.js) | shared address, amount, transaction and signature code |
+| [cold](cold), [scripts/build-cold.js](scripts/build-cold.js) | source and build script for the standalone [cold wallet](web/cold.html) |
 | [deploy](deploy) | the server: creating it, the install script, the script that gets the site its certificate, the service and the nginx site; and [deploy/rigs.mjs](deploy/rigs.mjs), renting hashrate |
 | [scripts/demo.js](scripts/demo.js) | the demo: the rules on small numbers, from a first block to two governance rounds |
 | [test](test), [test-support](test-support) | the tests, and what they share: the small numbers, the preview node |

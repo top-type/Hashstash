@@ -457,6 +457,9 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   assert.match(built, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-[A-Za-z0-9+\/=]+'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">/);
   // Nothing in it is fetched from anywhere: every picture is inside the file, and there is one script, inline.
   assert.equal(/(?:src|href)="(?!data:)[^"]*"/.test(built), false);
+  assert.doesNotMatch(built, /<img\b/i);
+  assert.doesNotMatch(/<style>([\s\S]*)<\/style>/.exec(built)[1], /@import\b|\burl\(/i);
+  assert.match(built, /<div class="brand">hash<span>stash<\/span><\/div>/);
   assert.equal(built.match(/<script/g).length, 1);
   const code = built.split('\n').filter((line) => !/^\s*(\/\/|\/\*|\*)/.test(line)).join('\n'); // comments aside
   assert.equal(/\bfetch\(|XMLHttpRequest|WebSocket|\bimport\(/.test(code), false);
@@ -466,6 +469,7 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   // The script in the page signs like the modules do: run it with a stand-in page.
   const script = /<script>([\s\S]*)<\/script>/.exec(built)[1];
   const elements = new Map();
+  let focused;
   const element = (id) => {
     if (!elements.has(id)) {
       elements.set(id, {
@@ -476,6 +480,7 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
         disabled: false,
         type: 'password',
         listeners: {},
+        focus() { focused = id; },
         children: [],
         classList: { toggle() {} },
         addEventListener(name, fn) {
@@ -531,7 +536,22 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   assert.equal(element('review').children[0].textContent, `Send 123456789012.34567890123456789 EH to ${encodeAddress('hash', other('bob'))}`);
   assert.equal(element('review').children.some((node) => node.className === 'memo'), false);
   element('sign').listeners.click();
+  assert.equal(focused, 'signed');
   assert.equal(element('signed').textContent, `hashstash:signed:${toHex(signTx(fields, reference, CHAIN_RAW))}`);
+
+  // No old address or signed reply remains usable during the delay after a keystroke.
+  element('phrase').value = phrase + ' ';
+  element('phrase').listeners.input();
+  assert.equal(element('sign').disabled, true);
+  assert.equal(element('address-box').hidden, true);
+  assert.equal(element('signed-box').hidden, true);
+  assert.equal(element('signed').textContent, '');
+  timers.pop()();
+  assert.equal(element('sign').disabled, true);
+  element('phrase').value = phrase;
+  element('phrase').listeners.input();
+  timers.pop()();
+  assert.equal(element('sign').disabled, false);
 
   // A memo is on the page whole, short or long, in a place of its own below the lines and above the fee, and it is what gets signed.
   const lines = () => element('review').children.map((node) => [node.className, node.textContent || node.children.map((part) => part.textContent).join(': ')]);

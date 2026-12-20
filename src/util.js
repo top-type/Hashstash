@@ -70,7 +70,6 @@ export function floorDiv(a, b) {
 }
 
 export const bigMax = (a, b) => (a > b ? a : b);
-export const bigMin = (a, b) => (a < b ? a : b);
 
 /** Append-only binary writer. */
 export class Writer {

@@ -101,7 +101,8 @@ const WEB_TYPES = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
-  '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
+  '.vtt': 'text/vtt; charset=utf-8',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
 };
@@ -211,17 +212,19 @@ export class ApiServer {
     const file = path.join(this.webDir, relative);
     if (relative.includes(String.fromCharCode(0)) || !file.startsWith(this.webDir + path.sep)) return plain(404, 'not found');
     const type = WEB_TYPES[path.extname(file).toLowerCase()];
-    let body;
+    if (!type) return plain(404, 'not found');
+    let size;
     try {
-      if (!type) throw new Error('not a kind of file the site has');
-      body = await fs.promises.readFile(file);
+      const stat = await fs.promises.stat(file);
+      if (!stat.isFile()) return plain(404, 'not found');
+      size = stat.size;
     } catch {
       return plain(404, 'not found');
     }
     const page = type.startsWith('text/html');
     const headers = {
       'content-type': type,
-      'content-length': body.length,
+      'content-length': size,
       // Pictures may be kept for a day. Pages, scripts and styles are asked for again each
       // time, so the parts of the site always match each other.
       'cache-control': type.startsWith('image/') ? 'public, max-age=86400' : 'no-cache',
@@ -230,8 +233,29 @@ export class ApiServer {
     };
     // The cold wallet is one file with its script inside and carries its own, stricter policy.
     if (page && path.basename(file) !== 'cold.html') headers['content-security-policy'] = WEB_POLICY;
-    res.writeHead(200, headers);
-    res.end(req.method === 'HEAD' ? undefined : body);
+    // A browser may probe the first few bytes, then seek straight to a later scene.
+    // Serve one range at a time. For multipart or unknown ranges send the full file.
+    headers['accept-ranges'] = 'bytes';
+    const range = req.method === 'GET' && !req.headers['if-range'] &&
+      /^bytes=(\d*)-(\d*)$/i.exec(req.headers.range ?? '');
+    let slice;
+    if (range && (range[1] || range[2])) {
+      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
+      if (start > end) {
+        res.writeHead(416, { ...headers, 'content-range': 'bytes */' + size, 'content-length': 0 });
+        return res.end();
+      }
+      slice = { start, end };
+      headers['content-range'] = `bytes ${start}-${end}/${size}`;
+      headers['content-length'] = end - start + 1;
+    }
+    res.writeHead(slice ? 206 : 200, headers);
+    if (req.method === 'HEAD') return res.end();
+    const stream = fs.createReadStream(file, slice);
+    res.on('close', () => stream.destroy());
+    stream.on('error', () => res.destroy());
+    stream.pipe(res);
   }
 
   async route(req, parts, query) {

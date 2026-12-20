@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#090b0f">
-<!-- This page may run its own script and nothing else, and it may not connect to anything. -->
 <meta http-equiv="Content-Security-Policy" content="{{POLICY}}">
 <title>Cold wallet · Hashstash</title>
 <link rel="icon" href="{{LOGO}}">
@@ -13,70 +12,65 @@
 </style>
 </head>
 <body>
-<main>
-  <header>
-    <div class="brand"><img src="{{LOGO}}" width="40" height="40" alt=""><span>hash<span>stash</span></span></div>
+<header>
+  <div class="wrap">
+    <div class="brand">hash<span>stash</span></div>
     <h1>Cold wallet</h1>
-  </header>
-
+  </div>
+</header>
+<main class="wrap">
   <p id="offline" role="status" aria-atomic="true">Connection unknown. Disconnect before entering your passphrase.</p>
+  <details>
+    <summary>File verification and offline safety</summary>
+    <p>Before entering your passphrase, check this file’s SHA-256 against the README at <code>github.com/top-type/Hashstash</code>. The original file is <code>web/cold.html</code>.</p>
+    <ul>
+      <li>Use a computer that stays offline. Software on a device that reconnects could send your passphrase later.</li>
+      <li>Choose a long, unpredictable passphrase and keep a backup offline. The key is SHAKE256 of the passphrase, exactly as typed.</li>
+      <li>Retype a new passphrase and compare the full address before sending anything to it.</li>
+      <li>Bring this file and the signing request to the offline computer by USB. Only your public address and signed replies go back.</li>
+    </ul>
+  </details>
 
-  <div class="wallet">
-    <section aria-labelledby="phrase-label">
-      <h2 id="phrase-label"><span class="n">01</span> Passphrase</h2>
-      <div class="line">
-        <input id="phrase" aria-labelledby="phrase-label" aria-describedby="phrase-note" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter your passphrase">
-        <button id="show" aria-controls="phrase" type="button">Show</button>
-      </div>
-      <p class="note" id="phrase-note">The key is SHAKE256 of the passphrase, exactly as typed.</p>
-      <div class="out" id="address-box" hidden>
-        <span class="label">Your address</span>
+  <section aria-labelledby="phrase-label">
+    <h2 id="phrase-label">Passphrase</h2>
+    <div class="row">
+      <input id="phrase" aria-labelledby="phrase-label" aria-describedby="phrase-note" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter your passphrase">
+      <button id="show" aria-controls="phrase" type="button">Show</button>
+    </div>
+    <p class="note" id="phrase-note">Every character counts, including spaces. Keep a backup offline.</p>
+    <div id="address-box" hidden>
+      <span class="label">Your address</span>
+      <div class="row">
         <code id="address"></code>
         <button id="copy-address" type="button" aria-label="Copy address">Copy</button>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <section aria-labelledby="request-label">
-      <div class="step-head">
-        <h2 id="request-label"><span class="n">02</span> Review request</h2>
-        <input id="request-file" type="file" accept=".txt,text/plain" hidden>
-        <button id="open-request" type="button">Open request</button>
-      </div>
-      <textarea id="request" aria-labelledby="request-label" rows="3" autocomplete="off" spellcheck="false" placeholder="Paste a request here or open its .txt file"></textarea>
-      <div id="review" aria-live="polite"></div>
-    </section>
+  <section aria-labelledby="request-label">
+    <div class="row">
+      <h2 id="request-label">Review request</h2>
+      <input id="request-file" type="file" accept=".txt,text/plain" hidden>
+      <button id="open-request" type="button">Open request</button>
+    </div>
+    <textarea id="request" aria-labelledby="request-label" rows="3" autocomplete="off" spellcheck="false" placeholder="Paste a request or open its .txt file"></textarea>
+    <div id="review" aria-live="polite"></div>
+    <div class="row actions">
+      <p class="note" id="sign-note">Check all details and the fee before signing.</p>
+      <button id="sign" aria-describedby="sign-note" type="button" disabled>Sign transaction</button>
+    </div>
+  </section>
 
-    <section aria-labelledby="reply-label">
-      <div class="step-head">
-        <div>
-          <h2 id="reply-label"><span class="n">03</span> Signed reply</h2>
-          <p class="note" id="sign-note">Check the details and fee above. Signing creates a reply to take back to the site.</p>
-        </div>
-        <button id="sign" aria-describedby="sign-note" type="button" disabled>Sign transaction</button>
-      </div>
-      <div class="out" id="signed-box" hidden>
-        <code id="signed" tabindex="0" aria-label="Signed transaction"></code>
-        <button id="copy-signed" type="button" aria-label="Copy signed reply">Copy</button>
-        <button id="save-signed" type="button">Save signed reply</button>
-        <p class="note">Take only the signed reply back to the site. Anyone with this reply can broadcast this transaction.</p>
-        <span role="alert" class="error" id="save-error" hidden></span>
-      </div>
-    </section>
-  </div>
-
-  <aside>
-    <p class="note">Before entering your passphrase, check this file’s SHA-256 against the README at <code>github.com/top-type/Hashstash</code>. The original file is <code>web/cold.html</code>.</p>
-    <details>
-      <summary>Offline safety checklist</summary>
-      <ul>
-        <li><b>Use a computer that stays offline.</b> A spare computer or a system that starts from USB and forgets everything at shutdown is ideal. Software already on an everyday computer can save your passphrase and send it when you reconnect.</li>
-        <li><b>Keep your passphrase private.</b> Anyone who guesses it has the key. Choose a long, unpredictable phrase and keep a backup offline. There is no reset.</li>
-        <li><b>Check a new address twice.</b> Retype the passphrase and compare the entire address before sending anything to it.</li>
-        <li><b>Transfer files by USB.</b> Bring this wallet and the request to the offline computer. Only your public address and signed replies go back.</li>
-        <li><b>Review every request here.</b> Check the destination, amounts, fee and any memo before signing. For a market order, also check the market and price.</li>
-      </ul>
-    </details>
-  </aside>
+  <section id="signed-box" aria-labelledby="reply-label" hidden>
+    <h2 id="reply-label">Signed reply</h2>
+    <div class="row actions">
+      <code id="signed" tabindex="0" aria-label="Signed transaction"></code>
+      <button id="copy-signed" type="button" aria-label="Copy signed reply">Copy</button>
+      <button id="save-signed" type="button">Save signed reply</button>
+    </div>
+    <p class="note">Take the signed reply back to the site. Anyone with this reply can broadcast the transaction.</p>
+    <span role="alert" class="error" id="save-error" hidden></span>
+  </section>
 </main>
 <script>{{SCRIPT}}</script>
 </body>

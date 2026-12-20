@@ -1,10 +1,15 @@
 node_modules/
 data/
 data-*/
-wallet*.json
 *.log
 
-# Keys for the rental market, the server host and the picture service. Never committed, never uploaded.
+# Personal wallets, downloads and signing files
+wallet*.json
+hashstash-cold-wallet*.html
+hashstash-request*.txt
+hashstash-signed*.txt
+
+# Local credentials, including keys from older installations.
 mining.txt
 vultr.txt
 venice.txt
@@ -12,4 +17,6 @@ venice.txt
 # Which server this computer deploys to: written by deploy/deploy.mjs create.
 deploy/server.json
 
-.claude/settings.local.json
+# Editor and assistant settings
+.claude/
+.codex/

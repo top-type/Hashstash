@@ -15,6 +15,11 @@ function el(tag, className, text) {
 /** Works out the key and address for what is typed, a moment after the typing stops. */
 function readPhrase() {
   clearTimeout(pending);
+  // Invalidate the previous address and reply before waiting for typing to stop.
+  key = null;
+  $('address').textContent = '';
+  $('address-box').hidden = true;
+  clearReply();
   pending = setTimeout(() => {
     const phrase = $('phrase').value;
     key = phrase ? keyFromPassphrase(phrase) : null;
@@ -24,15 +29,19 @@ function readPhrase() {
   }, 150);
 }
 
+function clearReply() {
+  $('signed-box').hidden = true;
+  $('signed').textContent = '';
+  $('save-error').hidden = true;
+  $('sign').disabled = true;
+}
+
 /** Shows what the pasted or imported request does, or why it cannot be signed. */
 function review() {
   const box = $('review');
   const text = $('request').value.trim();
   box.replaceChildren();
-  $('signed-box').hidden = true;
-  $('signed').textContent = '';
-  $('save-error').hidden = true;
-  $('sign').disabled = true;
+  clearReply();
   if (!text) return;
   let request;
   try {
@@ -61,6 +70,7 @@ function sign() {
   try {
     $('signed').textContent = signRequest($('request').value, key);
     $('signed-box').hidden = false;
+    $('signed').focus();
   } catch (e) {
     $('review').append(el('div', 'error', e.message));
   }

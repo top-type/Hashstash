@@ -91,10 +91,7 @@ const short = (address) => (address.length > 22 ? `${address.slice(0, 12)}…${a
 
 // All action symbols share a single stroke width and keep their text labels.
 const paths = {
-  wallet: 'M19 8V5a2 2 0 0 0-2-2L5 6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1H3m18 5h-5a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h5',
   governance: 'M3 9 12 3l9 6H3Zm2 3v6m7-6v6m7-6v6M3 21h18',
-  explorer: 'M3 7l9-5 9 5v10l-9 5-9-5V7Zm0 0 9 5 9-5m-9 5v10',
-  mine: 'M3 21 16 8M8 4q6-3 11 4 4 5 1 10L8 4Z',
   receive: 'M5 5v14h14M5 19 19 5',
   send: 'M5 19 19 5M5 5h14v14',
   buy: 'M3 7h17l-4-4m5 14H4l4 4',
@@ -105,6 +102,8 @@ const paths = {
   offline: 'M4 10h16v11H4ZM7 10V7a5 5 0 0 1 10 0v3m-5 5v2',
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
   right: 'M3 12h17m-7-7 7 7-7 7',
+  play: 'M7 4v16l13-8Z',
+  close: 'M5 5l14 14M19 5 5 19',
   next: 'm9 6 6 6-6 6',
 };
 
@@ -202,7 +201,7 @@ function difficultyText(d) {
 const addressLink = (address, whole = false) => h('a', { class: 'addr', href: `#/account/${address}`, title: address }, whole ? address : short(address));
 const blockLink = (height) => h('a', { href: `#/block/${height}` }, `block ${full(height)}`);
 const proposalLink = (id) => h('a', { href: `#/proposal/${id}` }, `proposal ${id}`);
-const stat = (label, value, note) => h('div', { class: 'stat' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), note ? h('div', { class: 'note' }, note) : null);
+const stat = (label, value) => h('div', { class: 'stat' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value));
 const facts = (pairs) => h('dl', { class: 'facts' }, pairs.filter(Boolean).map(([name, value]) => [h('dt', null, name), h('dd', null, value)]));
 
 // A question mark that says what something means: when the pointer is on it, when the
@@ -261,7 +260,7 @@ function parameters(s) {
   );
 }
 const message = (kind, ...content) => h('div', { class: `message ${kind}` }, ...content);
-const banner = (kind, title, ...extra) => h('section', { class: `banner ${kind}` }, h('div', { class: 'inner' }, h('h1', null, title), extra));
+const banner = (title, ...extra) => h('section', { class: 'banner' }, h('div', { class: 'inner' }, h('h1', null, title), extra));
 const label = (text) => h('div', { class: 'label' }, text);
 
 /** Text with a Copy button beside it, and after that any other buttons that belong to the same thing. */
@@ -541,13 +540,43 @@ const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash
 // ---------------------------------------------------------------------------
 // Home
 
+// The overview doesn't request any media until the visitor chooses to watch.
+function playIntro() {
+  const title = 'How Hashstash works';
+  const player = h('video', { controls: true, playsinline: true, src: 'intro.mp4', 'aria-label': title },
+    h('track', { kind: 'captions', srclang: 'en', label: 'English', src: 'intro.vtt' }));
+  const dialog = h('dialog', { class: 'sheet intro', 'aria-label': title },
+    h('div', { class: 'row spread' }, h('strong', null, title),
+      h('button', { type: 'button', class: 'small', 'aria-label': 'Close video', onclick: () => dialog.close() }, icon('close'))),
+    player);
+  dialog.addEventListener('click', (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+  dialog.addEventListener('close', () => {
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+    dialog.remove();
+  });
+  player.addEventListener('error', () => {
+    player.replaceWith(h('p', { role: 'alert' }, 'Video unavailable on this node. ',
+      h('a', { href: 'https://144.202.10.107/intro.mp4', target: '_blank', rel: 'noopener noreferrer' }, 'Watch on the public site')));
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  player.play().catch(() => {}); // The browser may require a tap on the native controls.
+}
+
 function homeView(root) {
   const stats = h('div', { class: 'grid stats', id: 'buyback' }, skeleton('Loading network totals', 4));
   const markets = h('div', { class: 'stack overview-markets' }, skeleton('Loading proposals'));
   const blocks = h('div', { class: 'recent-blocks' }, skeleton('Loading blocks', 4));
   const link = (text, route) => h('a', { class: 'inline-link', href: '#/' + route }, text, icon('right'));
   root.append(h('div', { class: 'stack landing' },
-    h('h1', { class: 'sr-only' }, 'Network overview'), stats,
+    h('h1', { class: 'sr-only' }, 'Network overview'),
+    h('button', { class: 'intro-link', type: 'button', 'aria-haspopup': 'dialog', onclick: playIntro },
+      icon('play'), 'How Hashstash works', h('span', { class: 'mono muted' }, '2:01')),
+    stats,
     h('div', { class: 'overview-columns' },
       markets,
       h('section', { class: 'stack overview-right' },
@@ -674,7 +703,7 @@ function transactionView(root, id) {
   const status = h('div', { role: 'status', class: 'row' }, skeleton('Checking transaction'));
   const body = h('div', { class: 'stack tight' });
   root.append(h('div', { class: 'stack' },
-    banner('explorer', 'Transaction'),
+    banner('Transaction'),
     h('section', { class: 'card stack' }, status, label('Transaction ID'), copyBox(id), body),
     h('div', { class: 'row' }, me() && h('a', { class: 'button', href: '#/wallet/activity' }, 'Wallet activity'), h('a', { class: 'button', href: '#/explorer' }, 'Explorer')),
   ));
@@ -801,7 +830,7 @@ function explorerView(root) {
         h('div', { class: 'hs-page-actions' }, newest, newer, older)),
       h('div', { class: 'scroll' }, h('table', { class: 'hs-blocks', 'aria-label': 'Blocks on the active chain' }, head, body))),
     h('details', { class: 'card hs-queue' }, queue, waiting), parametersBox);
-  root.append(h('div', { class: 'stack hs-explorer' }, banner('explorer', 'Explorer', form), searchNote, loading, content));
+  root.append(h('div', { class: 'stack hs-explorer' }, banner('Explorer', form), searchNote, loading, content));
 
   // Keep open details and focused links in place while new blocks arrive.
   let rows = new Map();
@@ -932,7 +961,7 @@ function blockView(root, which) {
       } catch (e) {
         if (alive()) {
           displayed = undefined;
-          fill(box, banner('explorer', 'Block'), message('error', sentence(e.message)), h('a', { href: '#/explorer' }, 'Back to explorer'));
+          fill(box, banner('Block'), message('error', sentence(e.message)), h('a', { href: '#/explorer' }, 'Back to explorer'));
         }
         return;
       }
@@ -955,7 +984,7 @@ function blockView(root, which) {
       }
       showMore();
       fill(box,
-        banner('explorer', `Block ${full(b.height)}`, nav),
+        banner(`Block ${full(b.height)}`, nav),
         h('section', { class: 'card stack' },
           h('div', { class: 'hs-section-head' }, h('h2', null, 'Block details'), count),
           facts([
@@ -975,11 +1004,11 @@ function blockView(root, which) {
   };
 }
 
-/** An account's two balances. The whole numbers go under the short ones only where asked for. */
-function balanceCards(a, whole, prefix = '') {
+/** Show exact balances below the short amounts when the two differ. */
+function balanceCards(a, prefix = '') {
   const asset = (kind, name, tone) => h('div', { class: `card balance ${tone} stack tight`, 'data-asset': kind, 'data-amount': a[kind] },
     h('div', { class: 'balance-title' }, label(prefix + name)),
-    h('div', { class: 'big' }, coin(a[kind], kind)), whole ? exact(a[kind], kind) : null);
+    h('div', { class: 'big' }, coin(a[kind], kind)), exact(a[kind], kind));
   return h('div', { class: 'grid two balance-pair' }, asset('hashes', 'hashes', 'hash'), asset('stash', 'stash', 'stash'));
 }
 
@@ -1030,7 +1059,7 @@ function tiedUp(a) {
 function accountBody(a) {
   const rent = rentInFull(a);
   return [
-    balanceCards(a, true),
+    balanceCards(a),
     rent || a.backing.length || a.locked.length || a.exists ? h('div', { class: 'card' }, facts([rent && ['Rent', rent], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')], ...tiedUp(a)])) : null,
   ];
 }
@@ -1043,7 +1072,7 @@ function walletBody(a) {
   const pending = a.pending;
   const available = pending && a.exists ? pending : a;
   return [
-    balanceCards(available, true, 'Available '),
+    balanceCards(available, 'Available '),
     !a.exists && message('ok', pending?.exists ? 'An incoming transaction is waiting for a block.' : 'Ready to receive. This address will appear on the ledger when it receives funds.'),
     pending && a.exists && (BigInt(pending.hashes) !== BigInt(a.hashes) || BigInt(pending.stash) !== BigInt(a.stash)) &&
       h('p', { class: 'muted small' }, 'Confirmed balance of ', hashes(a.hashes), ' and ', stash(a.stash), '. Available amounts are estimates for the next block.'),
@@ -1062,14 +1091,14 @@ function accountView(root, address) {
       try {
         a = await api(`account/${address}`);
       } catch (e) {
-        if (alive()) fill(box, banner('explorer', 'Account'), message('error', sentence(e.message)));
+        if (alive()) fill(box, banner('Account'), message('error', sentence(e.message)));
         return;
       }
       if (!alive()) return;
       const mine = me() === address;
       const recent = await api(`activity/${address}?limit=20`);
       if (!alive()) return;
-      fill(box, banner('explorer', 'Account', mine ? null : h('button', { class: 'small', type: 'button', onclick: () => (setWallet({ watch: a.address }), (location.hash = '#/wallet')) }, 'Watch address')),
+      fill(box, banner('Account', mine ? null : h('button', { class: 'small', type: 'button', onclick: () => (setWallet({ watch: a.address }), (location.hash = '#/wallet')) }, 'Watch address')),
         copyBox(a.address), accountBody(a), h('div', { class: 'card stack' }, h('h2', null, 'Recent transactions'), activityList(recent)));
     },
   };
@@ -1588,7 +1617,7 @@ function governanceView(root) {
   let generation = 0;
   let previous;
   let lastClosed;
-  root.append(h('div', { class: 'stack gov-page' }, banner('governance', 'Governance'), top, orders, schedule, competition, propose, decided));
+  root.append(h('div', { class: 'stack gov-page' }, banner('Governance'), top, orders, schedule, competition, propose, decided));
   return {
     async refresh(alive) {
       const current = ++generation;
@@ -1655,12 +1684,12 @@ function proposalView(root, id) {
       try {
         p = await api(`proposal/${id}`);
       } catch (e) {
-        if (alive()) fill(box, banner('governance', 'Proposal'), message('error', sentence(e.message)));
+        if (alive()) fill(box, banner('Proposal'), message('error', sentence(e.message)));
         return;
       }
       const account = me() && p.status === 'open' ? await api(`account/${me()}`).catch(() => null) : null;
       if (!alive()) return;
-      const parts = [banner('governance', `Proposal ${p.id}`, statusPill(p))];
+      const parts = [banner(`Proposal ${p.id}`, statusPill(p))];
       if (p.status === 'open') parts.push(...openProposal(p, app.status, account, null, previous));
       else parts.push(h('div', { class: 'card' }, proposalTerms(p)));
       previous = p;
@@ -1749,7 +1778,7 @@ function walletSetup(root) {
     }
   };
   root.append(h('div', { class: 'stack' },
-    banner('wallet', 'Wallet'),
+    banner('Wallet'),
     h('div', { class: 'grid two setup' },
       h('section', { class: 'card hash stack' },
         h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('offline')), h('h2', null, 'Cold wallet')),
@@ -1816,7 +1845,7 @@ function walletView(root, panel) {
   const activity = !panel || panel === 'activity';
   const title = { receive: 'Receive hashes', send: 'Send hashes', activity: 'Activity' }[panel] ?? 'Wallet';
   root.append(h('div', { class: 'stack wallet-desk' },
-    banner('wallet', title, panel ? back : h('div', { class: 'row' }, h('span', { class: 'pill' }, 'Watch only'), coldWalletLinks())),
+    banner(title, panel ? back : h('div', { class: 'row' }, h('span', { class: 'pill' }, 'Watch only'), coldWalletLinks())),
     panel && walletActions(panel),
     panel === 'receive' && h('section', { class: 'card stack' }, h('h2', null, 'Your public address'), copyBox(address),
       h('p', { class: 'muted' }, 'Check the full address before sharing it to receive hashes or mining rewards. Stash changes hands only in proposal markets.')),
@@ -1898,7 +1927,7 @@ function mineView(root) {
         h('div', { class: 'hs-section-head' }, h('h2', null, 'Connect an ASIC'), h('span', { class: 'hs-bounds' }, 'Solo · Stratum v1')),
         settings),
       h('section', { class: 'card stack' }, h('h2', null, 'Mining overview'), stats)));
-  root.append(h('div', { class: 'stack' }, banner('mine', 'Mine'), loading, content));
+  root.append(h('div', { class: 'stack' }, banner('Mine'), loading, content));
   let latest, connection;
   return {
     poll: true,

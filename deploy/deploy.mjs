@@ -176,8 +176,7 @@ const commands = {
   },
 
   /**
-   * Publishes the site only: pages, scripts, styles and pictures. The node is not touched,
-   * so miners stay connected.
+   * Publishes the web folder. The node keeps running and miners stay connected.
    */
   async site() {
     const { ip } = server();

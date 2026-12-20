@@ -4,46 +4,58 @@ WEBVTT
 Hashstash is a blockchain built
 for permissionless governance.
 
-00:00:04.279 --> 00:00:06.635
-People can decide together who to pay,
+00:00:04.279 --> 00:00:06.984
+People decide together
+where the money goes
 
-00:00:06.635 --> 00:00:09.869
-without giving any one
-person control of the money.
+00:00:06.984 --> 00:00:08.336
+and how the network runs,
 
-00:00:10.229 --> 00:00:12.098
+00:00:08.336 --> 00:00:10.417
+without putting anyone in charge.
+
+00:00:10.777 --> 00:00:12.646
 Anyone can make a proposal.
 
-00:00:12.368 --> 00:00:14.868
+00:00:12.916 --> 00:00:15.416
 People decide by trading two tokens,
 
-00:00:14.868 --> 00:00:16.288
+00:00:15.416 --> 00:00:16.836
 hashes and stash.
 
-00:00:16.608 --> 00:00:19.780
+00:00:17.156 --> 00:00:20.328
 The goal is to make each stash
 worth more hashes,
 
-00:00:19.780 --> 00:00:22.036
+00:00:20.328 --> 00:00:22.584
 so the network compares demand for stash
 
-00:00:22.036 --> 00:00:25.968
+00:00:22.584 --> 00:00:26.516
 at the same price,
 with and without the proposed change.
 
-00:00:26.278 --> 00:00:27.690
+00:00:26.826 --> 00:00:28.238
 When a proposal passes,
 
-00:00:27.690 --> 00:00:30.232
+00:00:28.238 --> 00:00:30.780
 the network carries it out automatically.
 
-00:00:30.592 --> 00:00:33.475
-That makes Hashstash remarkably flexible.
+00:00:31.190 --> 00:00:34.031
+The same process can
+finance a new project,
 
-00:00:33.755 --> 00:00:36.626
-Together, we can reward
-anyone, for anything.
+00:00:34.031 --> 00:00:35.874
+reward work already done,
 
-00:00:36.626 --> 00:00:40.079
-We can even change the rules
-of the network itself.
+00:00:35.874 --> 00:00:38.468
+or pay people who cash out of a service
+
+00:00:38.468 --> 00:00:40.403
+that runs off the main chain.
+
+00:00:40.753 --> 00:00:43.593
+A single proposal can
+even combine payments
+
+00:00:43.593 --> 00:00:46.220
+with changes to the network’s own rules.

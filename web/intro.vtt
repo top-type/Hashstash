@@ -40,22 +40,20 @@ When a proposal passes,
 00:00:28.238 --> 00:00:30.780
 the network carries it out automatically.
 
-00:00:31.190 --> 00:00:34.031
-The same process can
-finance a new project,
+00:00:31.200 --> 00:00:33.567
+People decide what’s worth paying for.
 
-00:00:34.031 --> 00:00:35.874
-reward work already done,
+00:00:33.877 --> 00:00:35.582
+Once a payment is approved,
 
-00:00:35.874 --> 00:00:38.468
-or pay people who cash out of a service
+00:00:35.582 --> 00:00:37.770
+the chain only needs to know
 
-00:00:38.468 --> 00:00:40.403
-that runs off the main chain.
+00:00:37.770 --> 00:00:39.319
+who gets paid and how much.
 
-00:00:40.753 --> 00:00:43.593
-A single proposal can
-even combine payments
+00:00:39.539 --> 00:00:41.625
+It doesn’t need to understand why.
 
-00:00:43.593 --> 00:00:46.220
-with changes to the network’s own rules.
+00:00:41.985 --> 00:00:44.439
+That’s what makes Hashstash so flexible.

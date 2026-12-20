@@ -129,8 +129,7 @@ export class PeerNetwork extends EventEmitter {
     this.nextDiscovery = 0;
     this.connections = new Set();
     this.places = new Places(maxInbound);
-    this.inflight = new Map(); // block hash -> { peer, at, announced, tried }: bodies asked for and not yet here
-    this.announcers = new Map(); // block hash -> the peer that sent its header, so it has the block
+    this.inflight = new Map(); // block hash -> { peer, at } for each request still pending
     this.deferred = new Set(); // block hashes that came when there was no room to keep them: asked for again in their turn
     this.nextId = 1;
     this.server = null;
@@ -297,6 +296,7 @@ export class PeerNetwork extends EventEmitter {
       askedHeaders: 0, // when headers were last asked for and not yet answered
       askedFrom: null, // the header they were asked from
       lastHeader: null, // the last header it sent in an answer
+      offered: null, // end of the branch it can serve, identified by a checked header
       retraced: -1, // height its last answer ended at, if that answer held nothing new (see onHeaders)
       more: false, // it has more headers to give than it has sent so far
       answeredAt: 0, // when it last sent a block it had been asked for
@@ -348,8 +348,7 @@ export class PeerNetwork extends EventEmitter {
     this.connections.delete(peer);
     if (peer.place !== null) this.places.leave(peer.place);
     peer.chunks = [];
-    for (const [hex, asked] of this.inflight) if (asked.peer === peer.id) asked.at = 0; // ask someone else at once, and not this one again first
-    for (const [hex, id] of this.announcers) if (id === peer.id) this.announcers.delete(hex);
+    for (const [hex, asked] of this.inflight) if (asked.peer === peer.id) this.inflight.delete(hex);
     if (peer.ready) this.log(`peer ${peer.address} disconnected${peer.reason ? `: ${peer.reason}` : ''}`);
     else if (peer.reason && peer.reason !== 'this node is stopping') this.log(`peer ${peer.address} refused: ${peer.reason}`);
     this.emit('gone', peer);
@@ -547,7 +546,9 @@ export class PeerNetwork extends EventEmitter {
     // This node's hello may be out of date by now: a block that came in after it was sent
     // went only to the peers that were ready then.
     if (this.chain.tip.work > peer.statedWork && this.chain.tip.work > peer.work) this.send(peer, TIP, this.chain.headerOf(this.chain.tip));
-    if (peer.work > this.chain.bestHeader.work) this.askHeaders(peer);
+    // Even a shorter branch may be the only one we can finish downloading.
+    // Learn what this peer can serve independently of other peers' headers.
+    if (peer.work > this.chain.tip.work) this.askHeaders(peer);
     this.flushTx(peer);
     return undefined;
   }
@@ -555,21 +556,24 @@ export class PeerNetwork extends EventEmitter {
   askHeaders(peer) {
     if (peer.askedHeaders !== 0 || peer.closed) return;
     peer.askedHeaders = Date.now();
-    // From the last header this peer gave, if it gave any. Its chain need not be this
-    // node's, and a question put from this node's own best header would then get the
-    // same answer every time.
+    // Start from the checked tip, not another source's unfinished branch.
+    // Subsequent batches continue from the end of this peer's own answer.
     const last = peer.lastHeader;
-    const from = last && last.status !== 'invalid' && this.chain.entries.get(last.hex) === last ? last : this.chain.bestHeader;
+    const from = last && last.status !== 'invalid' && this.chain.entries.get(last.hex) === last ? last : this.chain.tip;
     peer.askedFrom = from;
     this.send(peer, GETHEADERS, encodeHashes(this.chain.locator(from).slice(0, MAX_HASHES)));
   }
 
+  /** A tip can overtake a header batch in transit. The batch's last header
+   * advances the pagination cursor without withdrawing the newer offer. */
+  offer(peer, entry) {
+    const last = peer.offered && this.chain.entries.get(peer.offered);
+    if (!last || last.status === 'invalid' || entry.work > last.work) peer.offered = entry.hex;
+  }
+
   /** A peer has shown this header: it should have the block, and its chain has at least that much work. */
   heard(peer, entry) {
-    if (entry.status === 'header' && !this.announcers.has(entry.hex)) {
-      if (this.announcers.size >= 100_000) this.announcers.clear(); // only a hint for whom to ask first
-      this.announcers.set(entry.hex, peer.id);
-    }
+    this.offer(peer, entry);
     if (entry.work > peer.work) {
       peer.work = entry.work;
       peer.height = entry.height;
@@ -705,7 +709,6 @@ export class PeerNetwork extends EventEmitter {
     const asked = this.inflight.get(hex);
     if (asked && asked.peer === peer.id) peer.answeredAt = Date.now(); // it is sending what it was asked for
     this.inflight.delete(hex);
-    this.announcers.delete(hex);
     let result;
     try {
       result = this.chain.receive(payload, { source: peer.id });
@@ -716,6 +719,8 @@ export class PeerNetwork extends EventEmitter {
       return this.drop(peer, `sent an invalid block: ${e.message}`);
     }
     if (result.status === 'tip' || result.status === 'side') this.useful(peer); // a block this node did not have, checked
+    // An unsolicited block can extend a branch before its parents' bodies arrive.
+    if (!asked) this.offer(peer, result.entry);
     if (result.entry.work > peer.work) {
       peer.work = result.entry.work;
       peer.height = result.entry.height;
@@ -759,6 +764,8 @@ export class PeerNetwork extends EventEmitter {
   /** Asks for the next bodies this node needs, from peers that should have them. */
   fetch() {
     if (!this.running) return;
+    const ready = this.ready();
+    const target = this.chain.selectDownload(ready.map((p) => p.offered).filter(Boolean));
     // No more blocks at a time than fit in one answer, so that what is asked for is what comes back.
     const room = Math.max(1, Math.floor(MAX_REPLY_BYTES / this.chain.blockBytes()));
     const missing = this.chain.missingBodies(Math.min(this.window, room));
@@ -767,8 +774,9 @@ export class PeerNetwork extends EventEmitter {
     const wanted = new Set(missing.map((entry) => entry.hex));
     for (const hex of this.inflight.keys()) if (!wanted.has(hex)) this.inflight.delete(hex);
     if (missing.length === 0) {
-      // Every header known so far has its block. A peer that has more headers is asked for them.
-      const peer = this.ready().find((p) => p.more);
+      // Even if a different, unavailable branch has more work, continue a
+      // reachable side branch across as many header batches as it needs.
+      const peer = ready.find((p) => p.more && !p.askedHeaders);
       if (peer) {
         peer.more = false;
         this.askHeaders(peer);
@@ -776,46 +784,30 @@ export class PeerNetwork extends EventEmitter {
       return;
     }
     const now = Date.now();
-    const byId = new Map(this.ready().map((peer) => [peer.id, peer]));
+    const byId = new Map(ready.map((peer) => [peer.id, peer]));
     // A request is waited on for as long as its peer keeps sending blocks it was asked
     // for: a long answer is not a missing one.
     const waiting = (asked) => now - Math.max(asked.at, byId.get(asked.peer)?.answeredAt ?? 0) < this.requestMs;
-    const requests = new Map();
-    const slow = new Set(); // peers that announced a block, were asked for it, and sent nothing they were asked for in time
-    for (const entry of missing) {
-      const asked = this.inflight.get(entry.hex);
-      if (asked && asked.announced && byId.has(asked.peer) && !waiting(asked)) slow.add(asked.peer);
+    // Only the peer that offered this branch (or another provider of the
+    // same branch) is expected to have these blocks. Work alone cannot
+    // establish this. Dropping a timed-out source calls fetch() again.
+    for (const asked of this.inflight.values()) {
+      const peer = byId.get(asked.peer);
+      if (peer && !waiting(asked)) return this.drop(peer, 'did not send a block it was asked for');
     }
-    const able = this.ready().filter((peer) => !slow.has(peer.id));
+    const source = ready.find((p) => p.offered === target.hex);
+    if (!source) return;
+    const hashes = [];
     for (const entry of missing) {
       if (this.deferred.has(entry.hex)) {
-        if (entry.prev.status !== 'valid') continue; // its turn comes when the block before it has been checked
+        if (entry.prev.status !== 'valid') continue; // wait until the previous block has been checked
         this.deferred.delete(entry.hex);
       }
-      const asked = this.inflight.get(entry.hex);
-      if (asked && waiting(asked)) continue;
-      // Whoever sent the header has the block. Failing that, anyone whose chain has at
-      // least that much work may have it. Each of them is asked before anyone is asked
-      // twice, so a peer that has the block is reached however many do not.
-      const tried = asked ? asked.tried : new Set();
-      const announcer = this.announcers.get(entry.hex);
-      const candidates = able.filter((p) => p.id === announcer || p.work >= entry.work);
-      let peer = candidates.find((p) => p.id === announcer && !tried.has(p.id)) ?? candidates.find((p) => !tried.has(p.id));
-      if (!peer && candidates.length > 0) {
-        tried.clear(); // everyone has had a turn: start over
-        peer = candidates[0];
-      }
-      if (!peer) {
-        this.inflight.delete(entry.hex);
-        continue;
-      }
-      tried.add(peer.id);
-      this.inflight.set(entry.hex, { peer: peer.id, at: now, announced: peer.id === announcer, tried });
-      if (!requests.has(peer)) requests.set(peer, []);
-      requests.get(peer).push(entry.hash);
+      if (this.inflight.has(entry.hex)) continue;
+      this.inflight.set(entry.hex, { peer: source.id, at: now });
+      hashes.push(entry.hash);
     }
-    for (const [peer, hashes] of requests) this.send(peer, GETBLOCKS, encodeHashes(hashes));
-    for (const peer of this.ready()) if (slow.has(peer.id)) this.drop(peer, 'did not send a block it was asked for');
+    if (hashes.length) this.send(source, GETBLOCKS, encodeHashes(hashes));
   }
 
   tick() {

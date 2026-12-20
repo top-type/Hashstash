@@ -1,0 +1,28 @@
+name: Public node check
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '8,23,38,53 * * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.repository == 'top-type/Hashstash'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check the website, certificate and chain
+        env:
+          HASHSTASH_REQUIRE_BLOCKS: ${{ vars.HASHSTASH_REQUIRE_BLOCKS }}
+          HASHSTASH_PEER_URL: ${{ vars.HASHSTASH_PEER_URL }}
+        run: node scripts/watch-site.mjs

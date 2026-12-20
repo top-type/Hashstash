@@ -700,8 +700,7 @@ test('a header whose block never arrives does not silence a node or cost honest 
     assert.equal(a.tip.height, 4);
 
     // When the real blocks turn up, all three move to them: that branch has more work.
-    // The two honest peers have as much work as the first withheld block and do not have
-    // it. They are asked, one after the other, and then the node that has it is.
+    // Peers with similar work on a different branch are still connected.
     await start(c, { peers: [at(netA)] });
     await until(() => a.tip.height === 5 && b.tip.height === 5 && d.tip.height === 5, 'the withheld branch to arrive for real');
     assert.ok(sameTip(a, b, c, d));
@@ -905,6 +904,82 @@ test('a node deep on its own branch gets to a heavier one a batch of headers at 
     await until(() => a.tip.height === 48, 'a to move to the heavier branch');
     assert.ok(sameTip(a, b));
     assert.equal(digest(a.state), digest(b.state));
+  });
+});
+
+test('losing a source resumes a reachable fork and a returning source can still win', async () => {
+  await withNetworks(async (start) => {
+    const local = newChain();
+    const longer = newChain();
+    const available = newChain();
+    for (let i = 0; i < 3; i++) {
+      const raw = mine(local, 'alice');
+      longer.receive(raw);
+      available.receive(raw);
+    }
+    // Both alternatives fork further back than the cached ledgers.
+    for (let i = 0; i < 21; i++) mine(local, 'alice');
+    for (let i = 0; i < 31; i++) mine(available, 'bob');
+    const headers = [];
+    for (let i = 0; i < 37; i++) headers.push(mine(longer, 'carol').subarray(0, 80));
+    const net = await start(local, { requestMs: 10_000, window: 4 });
+    const first = rawPeer(net.port, local);
+    first.hello();
+    for (const header of headers) first.send(MESSAGE.TIP, header);
+    await until(() => local.bestHeader.hex === longer.tip.hex, 'the strongest headers');
+    const other = await start(available, { peers: [at(net)], headersPerMessage: 8 });
+    await until(() => net.ready().some((p) => p.lastHeader && p.lastHeader.height > 3 && p.lastHeader.hex === available.index[p.lastHeader.height]?.hex),
+      'the second peer to offer its first batch', 5000);
+    first.socket.destroy();
+    await until(() => sameTip(local, available), 'catch-up over the available fork without a restart', 5000);
+    assert.equal(digest(local.state), digest(available.state));
+    assert.equal(local.bestHeader.hex, available.tip.hex);
+    assert.equal(net.inflight.size, 0);
+    assert.equal(other.peers().length, 1);
+    assert.equal(local.entries.get(longer.tip.hex).status, 'header');
+
+    await start(longer, { peers: [at(net)], headersPerMessage: 9 });
+    await until(() => sameTip(local, longer, available), 'the known stronger branch to become reachable again', 7500);
+    assert.equal(digest(local.state), digest(longer.state));
+  });
+});
+
+test('a short header batch cannot withdraw a newer tip already shown by its sender', async () => {
+  await withNetworks(async (start) => {
+    const local = newChain();
+    const source = newChain();
+    const net = await start(local, { requestMs: 10_000 });
+    const first = rawPeer(net.port, local);
+    const h1 = mine(source, 'bob').subarray(0, 80);
+    const h2 = mine(source, 'bob').subarray(0, 80);
+    first.hello({ height: 2, work: source.tip.work.toString(16) });
+    await until(() => first.frames.some((f) => f.type === MESSAGE.GETHEADERS), 'request for the first batch');
+    first.send(MESSAGE.TIP, h1);
+    first.send(MESSAGE.TIP, h2);
+    first.send(MESSAGE.HEADERS, Buffer.concat([Buffer.from([1, 0]), h1]));
+    await until(() => net.ready()[0]?.lastHeader?.height === 1, 'the short batch to arrive');
+    assert.equal(local.bestHeader.hex, source.tip.hex);
+    assert.equal(net.inflight.size, 2);
+    first.socket.destroy();
+  });
+});
+
+test('a replacement source can supply the same known headers after a disconnect', async () => {
+  await withNetworks(async (start) => {
+    const local = newChain();
+    const source = newChain();
+    const net = await start(local, { requestMs: 10_000 });
+    const first = rawPeer(net.port, local);
+    first.hello();
+    for (let i = 0; i < 7; i++) first.send(MESSAGE.TIP, mine(source, 'bob').subarray(0, 80));
+    await until(() => local.bestHeader.hex === source.tip.hex, 'headers without bodies');
+    first.socket.destroy();
+    await until(() => net.peers().length === 0, 'source departure');
+    assert.equal(net.inflight.size, 0);
+    assert.equal(local.bestHeader, local.tip);
+    await start(source, { peers: [at(net)] });
+    await until(() => sameTip(local, source), 'download of the same headers from a new source', 5000);
+    assert.equal(net.inflight.size, 0);
   });
 });
 

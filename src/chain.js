@@ -286,7 +286,7 @@ export class Chain extends EventEmitter {
     // nothing is read from disk for it (see extend and headersAfter).
     this.headers = ownCopy(g.headerBytes); // room for the genesis block's to begin with, and for twice as many whenever it is full
     this.tip = this.genesis; // the last block of the active chain
-    this.bestHeader = this.genesis; // the known header with the most work behind it, checked or not
+    this.bestHeader = this.genesis; // strongest header to pursue, restricted to live sources during sync
     this.state = new State(); // the ledger after the tip
     this.states = new Map([[this.genesis.hex, this.state]]); // ledgers after recent blocks, by hash
     this.held = 0; // bytes of block bodies currently held
@@ -1338,6 +1338,23 @@ export class Chain extends EventEmitter {
     const out = Buffer.allocUnsafeSlow(80); // filled in the next line
     readFully(this.fd, out, entry.offset);
     return out;
+  }
+
+  /**
+   * Choose a download target among headers actually shown by connected peers.
+   * A lost source does not invalidate a header. A later announcement, even of
+   * an already known header, can put the same branch back in contention.
+   * Only receive() can activate a branch, after checking its blocks.
+   */
+  selectDownload(headers) {
+    let best = this.tip;
+    for (const hex of headers) {
+      const entry = this.entries.get(hex);
+      if (entry?.status !== 'header') continue;
+      if (entry.work > best.work || (entry.work === best.work && entry === this.bestHeader && best !== this.tip)) best = entry;
+    }
+    this.bestHeader = best;
+    return best;
   }
 
   /**

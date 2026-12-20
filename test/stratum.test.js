@@ -655,13 +655,15 @@ test('miners get places as nodes do: one address a quarter at most, and with all
     const over = idle('127.0.0.2');
     await until(() => over.closed, 5000, 'the third connection from one address to be turned away');
     assert.equal(server.places.holders.size, 3);
-    // Three more addresses, and every place is taken.
+    // Seven idle callers compete for the five remaining places.
     for (const address of ['127.0.0.3', '127.0.0.4', '127.0.0.5']) {
       idle(address);
       idle(address);
     }
     idle('127.0.0.6');
     await settled(8);
+    // The server can reuse a place before its previous caller sees the socket close.
+    await until(() => there().length <= 7, 5000, 'both displaced callers to disconnect');
     assert.equal(there().length, 7);
 
     // The miner sends a share. Then callers come from addresses that hold nothing yet, one

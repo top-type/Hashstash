@@ -57,6 +57,18 @@ test('monitor defaults to solo unless bootstrap targets are configured', async (
   assert.deepEqual(await monitor(id, thresholds({}), now, () => live, () => now + 86401), []);
 });
 
+test('waiting for block one still checks peers and TLS, and never exempts a mined block', async () => {
+  const limits = thresholds({ HASHSTASH_WAIT_FOR_FIRST_BLOCK: '1', HASHSTASH_MIN_PEERS: '1' });
+  const check = (s) => monitor(id, limits, now, () => s, () => now + 86401);
+  assert.throws(() => thresholds({ HASHSTASH_WAIT_FOR_FIRST_BLOCK: '2' }), /WAIT_FOR_FIRST_BLOCK/);
+  assert.deepEqual(await check({ ...status, peers: 1 }), []);
+  assert.match((await check({ ...status, peers: 0 }))[0], /peers/);
+  const errors = await check({ ...status, height: 1, peers: 1, mining: { hashrate: 0 } });
+  assert.match(errors[0], /stale tip/);
+  assert.match(errors[1], /hashrate/);
+  assert.equal((await monitor(id, thresholds({}), now, () => status, () => now + 86401)).length, 2);
+});
+
 test('a stopped tip, absent peer, low local hashrate and expiring TLS certificate all alert in the same run', async () => {
   const limits = thresholds({ HASHSTASH_MIN_PEERS: '1', HASHSTASH_MIN_HPS: '1001', HASHSTASH_MAX_TIP_AGE: '30' });
   const alerts = await monitor(id, limits, now, () => live, () => now + 86400);

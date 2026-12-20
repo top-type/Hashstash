@@ -58,7 +58,10 @@ export function thresholds(env) {
     if (!/^\d+$/.test(env[name]) || !Number.isSafeInteger(value)) throw new Error(`${name} must be a nonnegative whole number`);
     return value;
   };
+  const wait = env.HASHSTASH_WAIT_FOR_FIRST_BLOCK ?? '0';
+  if (!['0', '1'].includes(wait)) throw new Error('HASHSTASH_WAIT_FOR_FIRST_BLOCK must be 0 or 1');
   return {
+    ...(wait === '1' ? { waitForFirstBlock: true } : {}),
     age: n('HASHSTASH_MAX_TIP_AGE', 900),
     peers: n('HASHSTASH_MIN_PEERS', peerCount(env.HASHSTASH_PEERS) ? 1 : 0),
     hashrate: n('HASHSTASH_MIN_HPS', 1),
@@ -76,14 +79,15 @@ export function checkIdentity(status, id) {
 
 export function healthAlerts(status, limits, now) {
   const alerts = [];
-  if (limits.age && now - status.tipTime >= limits.age) {
+  const waiting = limits.waitForFirstBlock && status.height === 0;
+  if (!waiting && limits.age && now - status.tipTime >= limits.age) {
     alerts.push(`stale tip at height ${status.height}, ${now - status.tipTime}s old (limit ${limits.age}s)`);
   }
   if (limits.peers && (!Number.isInteger(status.peers) || status.peers < limits.peers)) {
     alerts.push(`peers ${status.peers ?? 'unknown'}, need ${limits.peers}`);
   }
   const rate = status.mining?.hashrate;
-  if (limits.hashrate && (!Number.isFinite(rate) || rate < limits.hashrate)) {
+  if (!waiting && limits.hashrate && (!Number.isFinite(rate) || rate < limits.hashrate)) {
     alerts.push(`local Stratum hashrate ${rate ?? 'unknown'} H/s, need ${limits.hashrate} H/s`);
   }
   return alerts;

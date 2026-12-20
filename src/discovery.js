@@ -38,7 +38,7 @@ for (const [network, bits] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16
   reserved.addSubnet(network, bits, 'ipv6');
 }
 
-function publicAddress(ip) {
+export function publicAddress(ip) {
   if (typeof ip !== 'string' || ip.includes('%')) return null;
   const family = isIP(ip);
   if (family === 4 && !reserved.check(ip)) return ip;

@@ -1,207 +1,145 @@
 WEBVTT
 
-00:00:00.320 --> 00:00:01.647
+00:00:00.300 --> 00:00:01.974
 Hashstash is a blockchain
 
-00:00:01.647 --> 00:00:03.991
+00:00:01.974 --> 00:00:04.175
 where anyone can propose a payment
 
-00:00:03.991 --> 00:00:05.807
-or a change to the rules.
+00:00:04.175 --> 00:00:05.475
+or a rule change.
 
-00:00:06.007 --> 00:00:07.730
-Two tokens let us decide.
-
-00:00:07.730 --> 00:00:09.880
+00:00:05.645 --> 00:00:07.419
 You spend hashes, save in stash,
 
-00:00:09.880 --> 00:00:12.665
-and govern by trading one for the other.
+00:00:07.419 --> 00:00:10.172
+and decide together by trading the two.
 
-00:00:12.925 --> 00:00:15.597
-Miners use the same hardware as Bitcoin,
+00:00:10.342 --> 00:00:13.068
+Miners use the same hardware as Bitcoin.
 
-00:00:15.597 --> 00:00:18.725
-and the block reward equals
-the expected work,
+00:00:13.068 --> 00:00:16.481
+Block rewards equal
+the expected work in hashes.
 
-00:00:18.725 --> 00:00:20.100
-measured in hashes.
-
-00:00:20.230 --> 00:00:22.770
+00:00:16.591 --> 00:00:19.131
 That’s why we call
 the currency itself Hash.
 
-00:00:23.000 --> 00:00:25.017
-You can send hashes to anyone,
+00:00:19.341 --> 00:00:21.846
+Stash trades only in proposal markets.
 
-00:00:25.017 --> 00:00:26.752
-pay fees, back a proposal,
+00:00:21.846 --> 00:00:23.652
+New stash is issued there,
 
-00:00:26.752 --> 00:00:27.873
-or buy stash.
+00:00:23.652 --> 00:00:25.089
+and holders can sell.
 
-00:00:28.123 --> 00:00:31.018
-Stash changes hands only
-in proposal markets.
+00:00:25.239 --> 00:00:27.083
+The network buys and burns stash
 
-00:00:31.018 --> 00:00:33.391
-That’s where new stash is issued,
+00:00:27.083 --> 00:00:28.407
+with hashes it collects.
 
-00:00:33.391 --> 00:00:35.700
-and where existing holders can sell.
-
-00:00:35.940 --> 00:00:37.710
-The network itself buys stash
-
-00:00:37.710 --> 00:00:39.284
-with hashes it collects,
-
-00:00:39.284 --> 00:00:41.290
-then burns the stash it buys.
-
-00:00:41.560 --> 00:00:44.603
-The goal is to make each stash
+00:00:28.567 --> 00:00:31.287
+The goal? Make each stash
 worth more hashes.
 
-00:00:44.603 --> 00:00:46.610
-So how do you test a proposal?
+00:00:31.477 --> 00:00:34.608
+Say Alex’s video brought in
+a thousand users.
 
-00:00:46.820 --> 00:00:48.189
-Say Alex made a video
-
-00:00:48.189 --> 00:00:50.975
-that brought a thousand new users
-to Hashstash.
-
-00:00:51.205 --> 00:00:54.153
+00:00:34.738 --> 00:00:37.596
 Someone proposes paying Alex
 two exahashes.
 
-00:00:54.393 --> 00:00:56.417
-Those users are here either way.
+00:00:37.756 --> 00:00:38.669
+Why pay now?
 
-00:00:56.417 --> 00:00:57.980
-So why pay Alex now?
-
-00:00:58.230 --> 00:01:00.370
+00:00:38.669 --> 00:00:40.901
 Because the next creator is watching.
 
-00:01:00.580 --> 00:01:03.269
-Seeing Alex get paid could inspire others
+00:00:41.071 --> 00:00:43.572
+Rewarding Alex could inspire more videos
 
-00:01:03.269 --> 00:01:05.759
-to make videos in more languages.
+00:00:43.572 --> 00:00:45.396
+and attract new stash buyers.
 
-00:01:05.979 --> 00:01:08.175
-Some of their viewers might buy stash.
+00:00:45.526 --> 00:00:47.749
+Part of their fees goes to the buyback.
 
-00:01:08.175 --> 00:01:09.954
-A share of their transaction fees
-
-00:01:09.954 --> 00:01:11.857
-would also go to the buyback.
-
-00:01:12.087 --> 00:01:14.510
-Would that extra demand make each stash
-
-00:01:14.510 --> 00:01:17.364
-worth more hashes with the reward
-than without it?
-
-00:01:17.534 --> 00:01:19.806
-Say you’d pay up to three exahashes
-
-00:01:19.806 --> 00:01:20.652
-with the reward,
-
-00:01:20.652 --> 00:01:22.275
-but only one without it.
-
-00:01:22.525 --> 00:01:25.713
+00:00:47.959 --> 00:00:51.121
 The proposer sets one price
 for two markets.
 
-00:01:25.713 --> 00:01:27.362
+00:00:51.121 --> 00:00:52.749
 Two exahashes per stash.
 
-00:01:27.592 --> 00:01:29.082
-A bid in Pass means,
+00:00:52.909 --> 00:00:55.408
+In Pass, you buy if Alex gets paid.
 
-00:01:29.082 --> 00:01:31.109
-“I’ll buy if Alex gets paid.”
+00:00:55.408 --> 00:00:57.245
+In Fail, if Alex doesn’t.
 
-00:01:31.109 --> 00:01:32.612
-A bid in Fail means,
+00:00:57.425 --> 00:00:58.968
+Both offer four stash.
 
-00:01:32.612 --> 00:01:34.544
-“I’ll buy if Alex doesn’t.”
+00:00:58.968 --> 00:01:01.003
+Pass adds one to pay Alex.
 
-00:01:34.804 --> 00:01:38.078
-Here, both markets start
-with four stash for sale.
+00:01:01.163 --> 00:01:02.956
+The buyback bids in both.
 
-00:01:38.078 --> 00:01:40.281
-Pass adds one more to pay Alex.
-
-00:01:40.511 --> 00:01:42.736
-The buyback bids in both markets.
-
-00:01:42.736 --> 00:01:44.287
+00:01:02.956 --> 00:01:04.487
 Other buyers join in.
 
-00:01:44.457 --> 00:01:46.158
-Now there’s just one stash left
+00:01:04.657 --> 00:01:06.625
+You expect new demand to outweigh
 
-00:01:46.158 --> 00:01:47.089
-on each side.
+00:01:06.625 --> 00:01:07.702
+that extra stash.
 
-00:01:47.319 --> 00:01:50.443
-You think future buyers
-will more than make up
+00:01:07.862 --> 00:01:10.389
+You’d pay three exahashes with the reward,
 
-00:01:50.443 --> 00:01:51.888
-for that extra stash.
+00:01:10.389 --> 00:01:11.998
+but only one without it.
 
-00:01:51.888 --> 00:01:55.128
-So you’d pay two exahashes
-only if Alex gets paid.
+00:01:12.138 --> 00:01:14.302
+So at two, you bid only in Pass.
 
-00:01:55.128 --> 00:01:57.298
-You bid for one stash in Pass.
+00:01:14.462 --> 00:01:15.924
+Your bid fills Pass.
 
-00:01:57.468 --> 00:01:59.762
-That gives every stash in Pass a buyer.
+00:01:15.924 --> 00:01:17.394
+Fail stays one short.
 
-00:01:59.762 --> 00:02:01.286
-Fail is still one short.
-
-00:02:01.526 --> 00:02:03.527
+00:01:17.564 --> 00:01:19.561
 If that holds for a day,
 
-00:02:03.527 --> 00:02:04.428
+00:01:19.561 --> 00:01:20.411
 only Pass trades.
 
-00:02:04.428 --> 00:02:05.970
+00:01:20.411 --> 00:01:21.881
 You get one stash.
 
-00:02:05.970 --> 00:02:07.963
+00:01:21.881 --> 00:01:23.846
 Alex gets two exahashes.
 
-00:02:08.233 --> 00:02:10.605
+00:01:24.036 --> 00:01:26.327
 People decide what’s worth paying for.
 
-00:02:10.605 --> 00:02:12.817
+00:01:26.327 --> 00:01:28.514
 The chain just needs to know
 
-00:02:12.817 --> 00:02:14.495
-who gets paid, and how much.
+00:01:28.514 --> 00:01:30.065
+who gets paid and how much.
 
-00:02:14.765 --> 00:02:17.502
-The same process can back a new project,
+00:01:30.245 --> 00:01:31.268
+Back a project,
 
-00:02:17.502 --> 00:02:18.817
+00:01:31.268 --> 00:01:32.686
 reward past work,
 
-00:02:18.817 --> 00:02:21.765
+00:01:32.686 --> 00:01:35.427
 or settle withdrawals from a side system.

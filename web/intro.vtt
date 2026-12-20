@@ -1,109 +1,145 @@
 WEBVTT
 
-00:00:00.420 --> 00:00:02.685
-With Bitcoin, you decide who to pay.
+00:00:00.300 --> 00:00:01.974
+Hashstash is a blockchain
 
-00:00:02.795 --> 00:00:05.145 line:0
-Hashstash lets people decide together,
+00:00:01.974 --> 00:00:04.175
+where anyone can propose a payment
 
-00:00:05.145 --> 00:00:07.401 line:0
-without putting anyone in charge.
+00:00:04.175 --> 00:00:05.475
+or a rule change.
 
-00:00:07.631 --> 00:00:09.841
-Say Maya spots a fake wallet app
+00:00:05.645 --> 00:00:07.419
+You spend hashes, save in stash,
 
-00:00:09.841 --> 00:00:11.186
-and warns everyone.
+00:00:07.419 --> 00:00:10.172
+and decide together by trading the two.
 
-00:00:11.346 --> 00:00:13.207
-Someone proposes a reward.
+00:00:10.342 --> 00:00:13.068
+Miners use the same hardware as Bitcoin.
 
-00:00:13.207 --> 00:00:14.525
-Who pays for it?
+00:00:13.068 --> 00:00:16.481
+Block rewards equal
+the expected work in hashes.
 
-00:00:14.735 --> 00:00:16.708 line:0
-Hashstash has two currencies.
+00:00:16.591 --> 00:00:19.131
+That’s why we call
+the currency itself Hash.
 
-00:00:16.708 --> 00:00:19.019 line:0
-Miners earn hashes, the money you spend.
+00:00:19.341 --> 00:00:21.846
+Stash trades only in proposal markets.
 
-00:00:19.019 --> 00:00:20.849 line:0
-You can trade them for stash,
+00:00:21.846 --> 00:00:23.652
+New stash is issued there,
 
-00:00:20.849 --> 00:00:22.398 line:0
-the money you save.
+00:00:23.652 --> 00:00:25.089
+and holders can sell.
 
-00:00:22.628 --> 00:00:24.655
-To reward Maya, Hashstash could sell
+00:00:25.239 --> 00:00:27.083
+The network buys and burns stash
 
-00:00:24.655 --> 00:00:27.530
-one extra stash and pay her the hashes.
+00:00:27.083 --> 00:00:28.407
+with hashes it collects.
 
-00:00:27.720 --> 00:00:29.071
-Why would you buy it?
+00:00:28.567 --> 00:00:31.287
+The goal? Make each stash
+worth more hashes.
 
-00:00:29.281 --> 00:00:31.531
-Reward Maya, and others might help
+00:00:31.477 --> 00:00:34.608
+Say Alex’s video brought in
+a thousand users.
 
-00:00:31.531 --> 00:00:32.876
-catch the next scam.
+00:00:34.738 --> 00:00:37.596
+Someone proposes paying Alex
+two exahashes.
 
-00:00:32.876 --> 00:00:34.600
-A safer network could make
+00:00:37.756 --> 00:00:38.669
+Why pay now?
 
-00:00:34.600 --> 00:00:36.230
-more people want stash.
+00:00:38.669 --> 00:00:40.901
+Because the next creator is watching.
 
-00:00:36.440 --> 00:00:38.358
-Whoever proposes the reward
+00:00:41.071 --> 00:00:43.572
+Rewarding Alex could inspire more videos
 
-00:00:38.358 --> 00:00:39.621
-sets a price for stash.
+00:00:43.572 --> 00:00:45.396
+and attract new stash buyers.
 
-00:00:39.701 --> 00:00:41.196
-You'd buy at that price,
+00:00:45.526 --> 00:00:47.749
+Part of their fees goes to the buyback.
 
-00:00:41.196 --> 00:00:42.888
-but only if Maya gets paid.
+00:00:47.959 --> 00:00:51.121
+The proposer sets one price
+for two markets.
 
-00:00:42.888 --> 00:00:44.849
-How can you be sure she will?
+00:00:51.121 --> 00:00:52.749
+Two exahashes per stash.
 
-00:00:45.009 --> 00:00:47.078 line:0
-That's why there are two markets.
+00:00:52.909 --> 00:00:55.408
+In Pass, you buy if Alex gets paid.
 
-00:00:47.078 --> 00:00:48.724 line:0
-Buy or sell in this one,
+00:00:55.408 --> 00:00:57.245
+In Fail, if Alex doesn’t.
 
-00:00:48.724 --> 00:00:51.196 line:0
-and the trade only happens if she's paid.
+00:00:57.425 --> 00:00:58.968
+Both offer four stash.
 
-00:00:51.196 --> 00:00:53.331 line:0
-In this one, only if she isn't.
+00:00:58.968 --> 00:01:01.003
+Pass adds one to pay Alex.
 
-00:00:53.421 --> 00:00:54.924 line:0
-You bid on Maya's side,
+00:01:01.163 --> 00:01:02.956
+The buyback bids in both.
 
-00:00:54.924 --> 00:00:56.917 line:0
-taking the last stash on offer.
+00:01:02.956 --> 00:01:04.487
+Other buyers join in.
 
-00:00:56.917 --> 00:00:59.218 line:0
-The other side still has one left.
+00:01:04.657 --> 00:01:06.625
+You expect new demand to outweigh
 
-00:00:59.358 --> 00:01:01.656 line:0
-If only her side stays sold out,
+00:01:06.625 --> 00:01:07.702
+that extra stash.
 
-00:01:01.656 --> 00:01:02.720 line:0
-Hashstash completes
+00:01:07.862 --> 00:01:10.389
+You’d pay three exahashes with the reward,
 
-00:01:02.720 --> 00:01:04.744 line:0
-those trades automatically.
+00:01:10.389 --> 00:01:11.998
+but only one without it.
 
-00:01:04.854 --> 00:01:07.426
-You get stash. Maya gets the hashes.
+00:01:12.138 --> 00:01:14.302
+So at two, you bid only in Pass.
 
-00:01:07.616 --> 00:01:09.943 line:0
-The same trade helped make the decision,
+00:01:14.462 --> 00:01:15.924
+Your bid fills Pass.
 
-00:01:09.943 --> 00:01:11.558 line:0
-and paid for the reward.
+00:01:15.924 --> 00:01:17.394
+Fail stays one short.
+
+00:01:17.564 --> 00:01:19.561
+If that holds for a day,
+
+00:01:19.561 --> 00:01:20.411
+only Pass trades.
+
+00:01:20.411 --> 00:01:21.881
+You get one stash.
+
+00:01:21.881 --> 00:01:23.846
+Alex gets two exahashes.
+
+00:01:24.036 --> 00:01:26.327
+People decide what’s worth paying for.
+
+00:01:26.327 --> 00:01:28.514
+The chain just needs to know
+
+00:01:28.514 --> 00:01:30.065
+who gets paid and how much.
+
+00:01:30.245 --> 00:01:31.268
+Back a project,
+
+00:01:31.268 --> 00:01:32.686
+reward past work,
+
+00:01:32.686 --> 00:01:35.427
+or settle withdrawals from a side system.

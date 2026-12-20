@@ -242,6 +242,14 @@ dialog.sheet.intro {
 .intro .row { padding: 6px 8px 6px 18px; border-bottom: 1px solid var(--line); }
 .intro button { padding: 12px; background: transparent; border: 0; }
 .intro video { display: block; width: 100%; aspect-ratio: 16 / 9; }
+/* Keep captions and playback controls below the market rows on small screens. */
+@media (max-width: 640px) and (orientation: portrait) {
+  .intro video:not(:fullscreen) {
+    height: calc((100vw - 18px) * 9 / 16 + 64px);
+    object-position: center top;
+    background: var(--bg);
+  }
+}
 .intro p { padding: 18px; }
 .landing { gap: 32px; }
 .landing .grid.stats {

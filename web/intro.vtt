@@ -1,37 +1,46 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:03.160
-Cut the minimum fee in half?
+00:00:00.000 --> 00:00:04.000
+Hashstash is a blockchain where anyone can propose a payment.
 
-00:00:03.160 --> 00:00:06.250
-Would stash be worth more hashes?
+00:00:04.000 --> 00:00:08.250
+Bids in hashes show what one stash is worth to you.
 
-00:00:06.250 --> 00:00:09.180
-The price is 2 EH in either market.
+00:00:08.250 --> 00:00:12.100
+A stablecoin issuer could block your bid. Hashstash uses its own money.
 
-00:00:09.180 --> 00:00:12.370
-The buyback bids in both markets.
+00:00:12.100 --> 00:00:16.450
+Would you pay more hashes per stash with the payment or without it?
 
-00:00:12.370 --> 00:00:15.250
-Pass is at 80%. Fail is at 75%.
+00:00:16.450 --> 00:00:20.650
+Should a translator earn 2 exahashes for bringing in stash buyers?
 
-00:00:15.250 --> 00:00:17.040
-Buy only if the minimum fee falls.
+00:00:20.650 --> 00:00:24.800
+A reward could inspire more guides and attract more buyers.
 
-00:00:17.040 --> 00:00:19.550
-Bid for 1 stash in Pass at 2 EH.
+00:00:24.800 --> 00:00:28.650
+Anyone can trade. Pass pays the translator. Fail pays nothing.
 
-00:00:19.550 --> 00:00:22.450
-Only Pass reaches 100%.
+00:00:28.650 --> 00:00:32.200
+You would pay up to 3 EH per stash in Pass and 1 EH in Fail.
 
-00:00:22.450 --> 00:00:25.020
-Fail wins a tie.
+00:00:32.200 --> 00:00:35.550
+The proposer sets the same price of 2 EH in both markets.
 
-00:00:25.020 --> 00:00:28.540
-Pass holds the lead for a day.
+00:00:35.550 --> 00:00:38.450
+At that price you would buy only in Pass.
 
-00:00:28.540 --> 00:00:31.850
-The minimum fee falls from 5 to 2.5 TH per byte.
+00:00:38.450 --> 00:00:42.100
+Pass offers one extra stash to pay the translator. The buyback bids in both.
 
-00:00:31.850 --> 00:00:34.940
-Hashstash proposals can also pay people.
+00:00:42.100 --> 00:00:44.700
+You bid 2 EH for 1 stash in Pass.
+
+00:00:44.700 --> 00:00:48.400
+Only Pass sells out. Fail wins a tie.
+
+00:00:48.400 --> 00:00:52.050
+After a day, the chain pays the translator 2 EH. You get 1 stash.
+
+00:00:52.050 --> 00:00:56.770
+People judge the work. The chain pays the specified amounts to the recipients.

@@ -20,6 +20,7 @@ Run a node
       --stratum-host HOST       interface miners connect to (default 127.0.0.1;
                                 use 0.0.0.0 to accept ASICs from your network)
       --stratum-port N          (default 3333)
+      HASHSTASH_PUBLIC_STRATUM  optional environment variable, public IP:PORT to show on the Mine page
       --peer HOST:PORT          another node to connect to and stay connected to (repeatable)
       --seed DNS[:PORT]         discover peers via a trusted DNS name (repeatable)
       --p2p-host HOST           interface other nodes connect to (default 127.0.0.1;
@@ -455,6 +456,7 @@ function main(params) {
         apiPort: Number(opt('api-port', params.apiPort)),
         stratumHost: opt('stratum-host', '127.0.0.1'),
         stratumPort: Number(opt('stratum-port', params.stratumPort)),
+        publicStratum: process.env.HASHSTASH_PUBLIC_STRATUM,
         p2pHost: opt('p2p-host', '127.0.0.1'),
         p2pPort: Number(opt('p2p-port', params.p2pPort)),
         peers: opts('peer').map(String),
@@ -795,6 +797,7 @@ function main(params) {
         say(`changed     ${moved.map(([name, k]) => `${PARAMETER[name]} x${stepFactor(k)}`).join(', ')} (by proposals, from the starting values)`);
       }
       if (s.mining) say(`mining      ${s.mining.miners} miner(s), about ${human(BigInt(Math.round(s.mining.hashrate)))}H/s, Stratum port ${s.mining.stratumPort}`);
+      if (s.mining?.publicStratum) say(`advertised  stratum+tcp://${s.mining.publicStratum}`);
     },
 
     async block() {

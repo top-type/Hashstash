@@ -229,6 +229,8 @@ node src/cli.js balance
 
 The totals include the buyback. Anyone can submit the first proposal. To open trading at hour 24, a proposal needs to take the lead at hour 18 and hold it for six hours. Once trading starts, an outcome must lead for 24 hours to settle.
 
+**Plan continuous mining.** At the launch settings the first settlement needs about 30 hours of governance time from the moment a proposal takes the lead. A change in the leading outcome restarts the 24-hour window. The initial plan allows 72 hours at about 579 TH/s. Arrange continued coverage before that ends. Without new blocks the governance clock stops.
+
 A non-miner can receive hashes from a miner or another holder by sharing a public address. Wait for the transfer to confirm. At the initial difficulty, the minimum backing is about 0.03473 EH when rounded up. Check the current minimum in `status` and allow for the fee as well. The first block alone cannot cover both.
 
 The `propose` and `bid` commands below submit real transactions. Check the proposal number and terms before bidding.
@@ -240,7 +242,7 @@ node src/cli.js bid 1 pass --stash 10
 node src/cli.js bid 1 fail --stash 10
 ```
 
-At the example price the two bids share a 0.05 EH lock. Each bid costs 0.00129 EH in fees at launch. Neither bid can be withdrawn. Only the winning market settles.
+At the example price the two bids share a 0.05 EH lock. Each bid costs 0.00129 EH in fees at launch. Neither bid can be withdrawn. These sample bids alone leave both markets short in the six-hour example. Check the remaining amount on the live proposal. Only the winning market settles.
 
 To check the code without waiting for blocks:
 
@@ -358,7 +360,18 @@ Set persistent peer options in `/etc/default/hashstash`, for example `HASHSTASH_
 
 ### External monitoring and recovery
 
-[Public node check](.github/workflows/live-check.yml) runs on GitHub Actions every 15 minutes and on manual dispatch. Set the repository variable `HASHSTASH_PEER_URL` to `https://45.76.33.157/` to compare both nodes. Set `HASHSTASH_REQUIRE_BLOCKS=1` at launch to treat height zero as an alert. Enable workflow failure notifications for the operator's GitHub account. For an immediate check outside the servers, run `node scripts/watch-site.mjs` with the same environment variables.
+On each public server, the minute timer also runs [the public checks](scripts/watch-site.mjs) when configured in `/etc/default/hashstash` with these settings.
+
+```sh
+HASHSTASH_PEER_URL=https://45.76.33.157/
+HASHSTASH_CHECK_STRATUM=1
+```
+
+The check visits New Jersey and Amsterdam over HTTPS, compares chain IDs, checks peers and certificate expiry, and compares tip hashes and state roots at equal heights. It reports a gap of six blocks or more. It also checks the advertised mining address on both sites and subscribes to New Jersey's Stratum server without authorizing a worker or submitting shares. After seeing a mined block it records a marker in `/var/lib/hashstash-monitor` so a return to height zero raises an alert even after a restart.
+
+For independent Windows notifications, run `.\scripts\watch-desktop.ps1 -Install` from PowerShell in this checkout. The scheduled task checks both public sites and Stratum every minute while the computer is awake and you are signed in. It notifies you after three consecutive failures and once on recovery. Check the latest result in `%LOCALAPPDATA%\Hashstash\PublicWatch\desktop.json`. Use `-Check` for an immediate check or `-Uninstall` to remove the task. Keep this checkout in place while the task is installed.
+
+The [GitHub Actions check](.github/workflows/live-check.yml) is a backup. It's scheduled every 15 minutes and can also run manually. Use the same peer URL in the repository variable `HASHSTASH_PEER_URL`. Set `HASHSTASH_REQUIRE_BLOCKS=1` after block one because GitHub runners have no persistent marker. Enable workflow failure notifications for the operator's GitHub account.
 
 Keep a consistent off-host backup of `chain-id`, `blocks.dat` and, when present, `pending.dat`. Capture the corresponding `/status` JSON as `status.json`. Take the copy from a quiescent node or a filesystem snapshot and confirm the tip and queue did not change during capture. Run the following against the backup before relying on it.
 
@@ -368,16 +381,20 @@ node scripts/verify-recovery.js BACKUP_DIR BACKUP_DIR/status.json
 
 The check replays a temporary copy without ledger caches. It compares the chain ID, height, tip, state root and queue length, and fails if recovery trims records. Save its JSON report alongside the backup and use the report as the second argument on later checks to verify pending transaction IDs and order too.
 
-On any other Ubuntu server (x64), copy the folders `src`, `web` and `deploy` and the file `package.json` to `/opt/hashstash` and run `bash /opt/hashstash/deploy/install.sh` as root. `bash /opt/hashstash/deploy/https.sh <the server's address>` then gets the site its certificate, as `https` does above. Leave your wallet and any file of keys at home: everything in that folder can be read by every user of the server. The script stops if it finds `wallet.json` or a key file of this project's own tools there; any other it cannot know.
+On any other Ubuntu server (x64), copy the folders `src`, `web` and `deploy` and the files `scripts/watch-site.mjs` and `package.json` to `/opt/hashstash`, keeping the same paths. Run `bash /opt/hashstash/deploy/install.sh` as root. `bash /opt/hashstash/deploy/https.sh <the server's address>` then gets the site its certificate, as `https` does above. Leave wallets, credentials and local deployment settings off the server. Every user of the server can read that folder.
 
 ## Pointing an ASIC at it
+
+**The public mining endpoint is `stratum+tcp://144.202.10.107:3333` in New Jersey.** An ASIC calls this its pool URL. Hashstash uses solo payouts. The node sends each worker a block template tied to its payout address. Ordinary shares let the node estimate hashrate and adjust share difficulty. Only a block accepted on the active chain pays a reward, all to the address of the worker that found it.
+
+Amsterdam serves the site and relays blocks. Its Mine page points to New Jersey via `HASHSTASH_PUBLIC_STRATUM=144.202.10.107:3333` in `/etc/default/hashstash`. This changes the advertised endpoint only. It leaves the local listener and firewall alone. Restart the node after changing the setting.
 
 1. To mine through your own node, use `node src/cli.js node --data data/launch --peer HOST:8443 --stratum-host LAN_IP`. Replace HOST with a running peer and LAN_IP with your node's address on the miner's network. Omit `--peer HOST:8443` for a standalone node. A rented rig needs a public Stratum endpoint.
 2. In the miner's settings, where it asks for a pool, use:
    - URL: `stratum+tcp://<node address>:3333`
    - Worker / username: your address, optionally followed by `.rigname`
    - Password: anything
-3. A share that qualifies as a block pays the full expected work in hashes plus the miner's share of transaction fees to the mining address. This is solo mining. The miner can bid for stash on the same terms as any other buyer.
+3. Verify that the first block your worker finds credits the intended address with the full work reward in hashes plus the miner's share of transaction fees. Compare its hash and state root on both nodes. Miners can bid for stash on the same terms as any other buyer.
 
 The server supports version rolling (ASICBoost), variable share difficulty, `mining.suggest_difficulty`, and `d=<difficulty>` in the password. The share difficulty it sends is always a whole number of at least 1, and never harder than a block. A rented rig arrives through the rental market's proxy, which may pass on the rig's rolled version bits without asking for version rolling itself; those shares are accepted too.
 
@@ -391,19 +408,23 @@ The header's version field carries one more thing. Its low 13 bits state the blo
 
 Everything else about the job passed the same test on that rig unchanged: the height written the short way, coinbase outputs of zero, this chain's difficulty bits, no merkle branches, one-character job ids.
 
-For hashrate rented at MiningRigRentals, [deploy/rigs.mjs](deploy/rigs.mjs) finds rigs, saves the server in the rental account and rents.
+### Planning a rental
+
+Run `node deploy/rigs.mjs plan` offline to see the initial coverage, expected block interval and settlement timing. Add `--hours N --th RATE` to try a different plan. This command needs no account or keys. It never books or renews a rental.
+
+For MiningRigRentals, [deploy/rigs.mjs](deploy/rigs.mjs) uses the following account commands. Check the payout address against your offline wallet before saving it.
 
 ```
-node deploy/rigs.mjs list --min 50 --max 300 --hours 24            # rigs free right now, cheapest per hash first
-node deploy/rigs.mjs profile --host <server> --address <hash1...> --difficulty 524288   # save this chain's server, and the address it pays, in the rental account
-node deploy/rigs.mjs profile                                       # what is saved for the server: where a rental mines, and the address it pays
-node deploy/rigs.mjs rent --hours 96                               # rent the cheapest good rig of about 100 TH/s that is free right now
-node deploy/rigs.mjs watch                                         # rentals that are running, and what they deliver
+node deploy/rigs.mjs list    # defaults to 550–620 TH/s for 72 hours
+node deploy/rigs.mjs profile --host 144.202.10.107 --port 3333 --address <hash1...>
+node deploy/rigs.mjs profile  # review the saved destination and payout
+node deploy/rigs.mjs rent --hours 72 --host 144.202.10.107 --port 3333 --address <hash1...> --max-btc <budget>
+node deploy/rigs.mjs watch   # check delivery on active rentals
 ```
 
 There is one set of saved settings for a server, and `rent` uses it. `profile` run again with another address changes the address that set pays; it does not add a second set.
 
-`rent` spends bitcoin from the rental account's balance. It shows the rig, the length, the price and what will be left, and it pays only when it runs in a terminal and the word RENT is typed there; run any other way it shows the same and stops. A rig number after `rent` takes that rig instead of the cheapest.
+`rent` spends bitcoin only after you type `RENT` in an interactive terminal. It requires explicit hours, destination, payout and a BTC budget for that rental. It checks the sole pool in the saved profile, calculates a ceiling including rate rounding, and rechecks the terms before submitting. The [provider API](https://www.miningrigrentals.com/apidocv2) accepts a unit-rate limit. The tool enforces the total budget locally against the quote and checks the receipt. A rig number after `rent` selects that rig. Arrange a handoff before expiry if other miners have yet to join.
 
 The market judges a rig by its shares and wants one every 10 to 60 seconds. The server aims for one every 20 seconds by itself; `--difficulty` is where a rig starts, and about 4,650 times its TH/s is right (524288 for a rig of around 100 TH/s).
 
@@ -617,4 +638,4 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
 - See [What the hardware insists on](#what-the-hardware-insists-on) for tested miners, firmware and Stratum support.
 - The command line's wallet file holds its key in plain text. The site holds no key, and the cold wallet stores nothing.
 - Activity is limited to recent transactions the address signed and direct transfers it received. It excludes mining rewards, rent and settlement credits. Use the original block to inspect older transactions.
-- The site's certificate is for the server's address, not for a name, and such a certificate lasts six days. The server renews it automatically. The local monitor logs expiry warnings, and external notifications require a separate alert service.
+- The site's IP certificate lasts six days. The server renews it automatically. The [monitors](#external-monitoring-and-recovery) warn when less than a day remains.

@@ -15,6 +15,7 @@ set -euo pipefail
 APP=/opt/hashstash
 DATA=/var/lib/hashstash-launch
 MONITOR="$APP/deploy/monitor.mjs"
+test -f "$APP/scripts/watch-site.mjs" || { echo "missing scripts/watch-site.mjs" >&2; exit 1; }
 NODE=/usr/local/bin/node
 NODE_MAJOR=24
 
@@ -82,6 +83,11 @@ HASHSTASH_PEERS=""
 HASHSTASH_MAX_TIP_AGE=900
 HASHSTASH_MIN_HPS=1
 HASHSTASH_TLS_HOURS=24
+# To also check the project's public pair of nodes and the mining server:
+# HASHSTASH_PEER_URL=https://45.76.33.157/
+# HASHSTASH_CHECK_STRATUM=1
+# On a peer that points miners to the public mining server:
+# HASHSTASH_PUBLIC_STRATUM=144.202.10.107:3333
 EOF
 fi
 chown -R root:root "$APP"

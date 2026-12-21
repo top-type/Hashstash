@@ -1962,13 +1962,13 @@ function miningSettings(mining, hostname, address) {
   const local = ['', 'localhost', '0.0.0.0', '[::]', '[::1]'].includes(host)
     || host.endsWith('.localhost') || host.startsWith('127.') || host.startsWith('[::ffff:7f');
   const port = mining.stratumPort;
-  const suggestHost = !local && mining.localOnly === false;
+  const suggested = mining.publicStratum || (!local && mining.localOnly === false ? `${hostname}:${port}` : null);
   return [
-    label(suggestHost ? 'Suggested server' : 'Server'),
-    suggestHost && copyBox(`stratum+tcp://${hostname}:${port}`),
-    suggestHost && h('p', { class: 'hint' }, 'Check the Stratum host and port with the operator. A web proxy may use a different address.'),
-    mining.localOnly && message('info', 'This node accepts miners only on its own computer. Enable LAN access to connect a separate ASIC.'),
-    h('details', { open: !suggestHost },
+    label(mining.publicStratum ? 'Public Stratum server' : suggested ? 'Suggested server' : 'Server'),
+    suggested && copyBox(`stratum+tcp://${suggested}`),
+    suggested && !mining.publicStratum && h('p', { class: 'hint' }, 'Check the Stratum host and port with the operator. A web proxy may use a different address.'),
+    !suggested && mining.localOnly && message('info', 'This node accepts miners only on its own computer. Enable LAN access to connect a separate ASIC.'),
+    h('details', { open: !suggested },
       h('summary', null, 'Mining on your own node'),
       h('div', { class: 'stack tight' },
         h('p', { class: 'muted small' }, 'Use the node computer’s LAN IP in place of NODE_IP. Localhost on an ASIC points to the ASIC itself.'),
@@ -1994,6 +1994,7 @@ function mineView(root) {
     h('div', { class: 'hs-mine-info' },
       h('section', { class: 'card stack' },
         h('div', { class: 'hs-section-head' }, h('h2', null, 'Connect an ASIC'), h('span', { class: 'hs-bounds' }, 'Solo · Stratum v1')),
+        h('p', { class: 'muted small' }, 'If your ASIC finds a block, you get the full reward in hashes plus the miner’s share of fees. Other shares earn no payout.'),
         settings),
       h('section', { class: 'card stack' }, h('h2', null, 'Mining overview'), stats)));
   root.append(h('div', { class: 'stack' }, banner('Mine'), loading, content));
@@ -2010,7 +2011,7 @@ function mineView(root) {
       content.hidden = false;
       stream.update(blocks);
       if (changed) charts.update(networkHistory(blocks));
-      const nextConnection = `${s.mining?.stratumPort}:${s.mining?.localOnly}:${me()}`;
+      const nextConnection = `${s.mining?.stratumPort}:${s.mining?.localOnly}:${s.mining?.publicStratum}:${me()}`;
       if (nextConnection !== connection) {
         connection = nextConnection;
         fill(settings, miningSettings(s.mining, location.hostname, me()));
@@ -2023,8 +2024,9 @@ function mineView(root) {
         ['Target interval', `${full(s.nextBlock.blockTime)} s`],
         ['Block limit', `${full(s.nextBlock.maxBytes)} bytes`],
         ['Network average', speed === null ? '—' : `${rate(speed)} · ${plural(recent.length, 'block')}`],
-        ['Miners on this node', s.mining ? full(s.mining.miners) : '—'],
-        ['Node hashrate', s.mining ? rate(s.mining.hashrate) : '—'],
+        // This node cannot report worker statistics for another mining server.
+        !s.mining?.publicStratum && ['Miners on this node', s.mining ? full(s.mining.miners) : '—'],
+        !s.mining?.publicStratum && ['Node hashrate', s.mining ? rate(s.mining.hashrate) : '—'],
         ['Latest block', s.height > 0 ? [blockLink(s.height), ' · ', since(s.tipTime)] : 'Waiting'],
       ]));
     },

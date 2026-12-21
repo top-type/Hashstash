@@ -35,7 +35,7 @@ const SERVER_FILES = [
   'install.sh', 'https.sh', 'hashstash.service', 'nginx.conf', 'nginx-https.conf', 'nginx-site.conf',
   'monitor.mjs', 'hashstash-monitor.service', 'hashstash-monitor.timer',
 ].map((name) => `deploy/${name}`);
-const UPLOAD = ['src', 'web', ...SERVER_FILES, 'package.json', 'README.md'];
+const UPLOAD = ['src', 'web', 'scripts/watch-site.mjs', ...SERVER_FILES, 'package.json', 'README.md'];
 const CERTIFICATE = '/etc/letsencrypt/live/hashstash/fullchain.pem'; // on the server, once `https` has got the site one
 
 const [command, ...rest] = process.argv.slice(2);

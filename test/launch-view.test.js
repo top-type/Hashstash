@@ -96,6 +96,12 @@ test('the ASIC instructions use the actual Stratum port and never copy a loopbac
   assert.match(text(proxied), /only on its own computer.*Get an address/);
   const remote = settings(mining, 'site.test', 'payout address');
   assert.match(text(remote), /stratum\+tcp:\/\/site\.test:3355.*proxy.*payout address/);
+  for (const localOnly of [true, false]) {
+    const peer = settings({ ...mining, localOnly, publicStratum: '144.202.10.107:3333' }, '45.76.33.157', 'payout address');
+    assert.deepEqual(flatten(peer).filter((el) => el?.tag === 'copy').map(text),
+      ['stratum+tcp://144.202.10.107:3333', 'payout address', 'x']);
+    assert.doesNotMatch(text(peer), /45\.76\.33\.157|only on its own computer|proxy/);
+  }
   assert.match(text(settings(null, 'site.test', null)), /no mining server/);
 });
 

@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Rented hashrate from MiningRigRentals: find rigs, save the server's settings, rent, watch a rental.
 //
+//   node deploy/rigs.mjs plan [--hours 72] [--th 579]               offline launch and handoff estimates
 //   node deploy/rigs.mjs balance
-//   node deploy/rigs.mjs list [--min 50] [--max 500] [--hours 24]   rigs free right now, cheapest first (TH/s)
+//   node deploy/rigs.mjs list [--min 550] [--max 620] [--hours 72]  rigs free right now, cheapest first (TH/s)
 //   node deploy/rigs.mjs profile                                    what is saved for this chain's server, and the address it pays
 //   node deploy/rigs.mjs profile --host HOST --address hash1...     save this chain's server as a profile in the account;
 //                        [--port 3333] [--difficulty N] [--name NAME]   saved again, it changes the address that is paid
-//   node deploy/rigs.mjs rent [RIG] [--hours 96] [--min 95] [--max 125]
-//                                                                   rent a rig for this chain's server and pay for it
+//   node deploy/rigs.mjs rent [RIG] --hours N --host HOST --address hash1... --max-btc BTC
+//                        [--port 3333] [--profile ID] [--min 550] [--max 620]
 //   node deploy/rigs.mjs watch                                      rentals that are running, and what they deliver
 //
 // `rent` spends bitcoin from the account's balance, so it is for a person to run: it shows
@@ -21,9 +22,9 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { MARKETS, SEARCH, btc, matches, perPhDay, plan, quote, request, satoshis, terahashes, validatePool } from './rental.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const MARKETS = ['sha256', 'sha256ab']; // plain and ASICBoost rigs; this chain takes both
 const [command, ...rest] = process.argv.slice(2);
 const flag = (name, fallback) => {
   const i = rest.indexOf(`--${name}`);
@@ -68,18 +69,6 @@ function serverIp() {
   return JSON.parse(fs.readFileSync(file, 'utf8')).ip;
 }
 
-/** A hashrate as the site gives it ({ hash, type }) in TH/s. */
-function terahashes(h) {
-  const scale = { h: 1e-12, kh: 1e-9, mh: 1e-6, gh: 1e-3, th: 1, ph: 1e3, eh: 1e6 }[String(h.type ?? h.unit).toLowerCase()] ?? 1;
-  return Number(h.hash) * scale;
-}
-
-/** How many of each unit of hashrate make one PH/s. A rig's price is per day for one of the unit its owner chose, so two prices compare only through this. */
-const PER_PH = { hash: 1e15, h: 1e15, kh: 1e12, mh: 1e9, gh: 1e6, th: 1e3, ph: 1, eh: 1e-3 };
-
-/** The market shows a price to eight decimals: this many steps to a bitcoin. */
-const PRICE_STEPS = 1e8;
-
 /**
  * Every rig of `min` to `max` TH/s that is free right now and can be rented for `hours`,
  * cheapest per hash first. `list` shows these and `rent` takes the first good one, so the
@@ -95,9 +84,9 @@ async function freeRigs(min, max, hours) {
         const price = rig.price?.BTC;
         if (rig.status?.status !== 'available' || !price?.enabled || !(speed >= min && speed <= max)) continue;
         if (Number(rig.minhours) > hours || Number(rig.maxhours) < hours) continue;
-        const perPhDay = Number(price.price) * PER_PH[String(rig.price.type).toLowerCase()];
-        if (!(perPhDay > 0)) continue; // a price in a unit not known here cannot be compared
-        found.push({ id: rig.id, market, speed, perPhDay, cost: (perPhDay * speed * hours) / 1000 / 24, rpi: rig.rpi, region: rig.region, minhours: rig.minhours, maxhours: rig.maxhours, name: String(rig.name).slice(0, 40), last: terahashes(rig.hashrate.last_30min) });
+        const rate = perPhDay(rig.price);
+        if (!Number.isFinite(rate) || rate <= 0) continue;
+        found.push({ id: rig.id, market, speed, perPhDay: rate, cost: (rate * speed * hours) / 1000 / 24, rpi: rig.rpi, region: rig.region, minhours: rig.minhours, maxhours: rig.maxhours, name: String(rig.name).slice(0, 40), last: terahashes(rig.hashrate.last_30min) });
       }
       if ((page.records ?? []).length < 100) break;
     }
@@ -106,15 +95,19 @@ async function freeRigs(min, max, hours) {
 }
 
 const commands = {
+  plan() {
+    console.log(plan(rest));
+  },
+
   async balance() {
     const balance = await mrr('/account/balance');
     for (const [coin, b] of Object.entries(balance)) if (Number(b.confirmed) > 0 || Number(b.unconfirmed) > 0) console.log(`${coin}  ${b.confirmed}${Number(b.unconfirmed) > 0 ? ` (+${b.unconfirmed} unconfirmed)` : ''}`);
   },
 
   async list() {
-    const min = Number(flag('min', 50));
-    const max = Number(flag('max', 500));
-    const hours = Number(flag('hours', 24));
+    const min = Number(flag('min', SEARCH.min));
+    const max = Number(flag('max', SEARCH.max));
+    const hours = Number(flag('hours', SEARCH.hours));
     const found = await freeRigs(min, max, hours);
     console.log(`free rigs of ${min} to ${max} TH/s that can be rented for ${hours} hours, cheapest per hash first:\n`);
     console.log('rig      market    TH/s   BTC per PH/day   BTC for the rental   score   hours     region       name');
@@ -127,6 +120,8 @@ const commands = {
   async profile() {
     const host = flag('host');
     const address = flag('address');
+    const port = flag('port', '3333');
+    if (host || address) validatePool({ host, port, address });
     const pools = (await mrr('/account/pool')) ?? [];
     const profiles = (await mrr('/account/profile')) ?? [];
     const line = (p) => `${p.algo?.name}: profile ${p.id} "${p.name}" -> stratum+tcp://${p.pools[0].host}:${p.pools[0].port} as ${p.pools[0].user}`;
@@ -138,8 +133,6 @@ const commands = {
       console.log(saved.length ? saved.map(line).join('\n') : `no saved profile points at ${ip}`);
       return;
     }
-    if (!host || !address) throw new Error('usage: profile [--host HOST --address hash1... [--port 3333] [--difficulty N] [--name NAME]]');
-    const port = flag('port', '3333');
     const difficulty = flag('difficulty');
     const name = flag('name', `hashstash ${host}`);
     const user = `${address}.rental`;
@@ -167,81 +160,76 @@ const commands = {
       // Read back, because a rental pays whoever the profile names, whatever was sent here.
       const read = await mrr(`/account/profile/${profileId}`);
       const now = Array.isArray(read) ? read[0] : read;
-      if (now?.pools?.[0]?.user !== user) throw new Error(`profile ${profileId} names ${now?.pools?.[0]?.user ?? 'no pool'}, not ${user}. Set it on the site, under Pool Profiles, before renting.`);
+      if (!matches(now, market, { host, port, address }) || now.pools[0].user !== user) {
+        throw new Error(`check the sole pool, destination and payout in profile ${profileId} before renting`);
+      }
       saved.push(line(now));
     }
     console.log(saved.join('\n'));
   },
 
   async rent() {
-    const hours = Number(flag('hours', 96));
-    if (!(hours > 0)) throw new Error('--hours must be a number of hours');
-    const ip = serverIp();
+    const terms = request(rest);
+    const { hours, min, max, host, port, address, cap } = terms;
 
     // Which rig: the one named, or the cheapest per hash of the good ones that are free right now.
-    let rigId = /^\d+$/.test(rest[0] ?? '') ? rest[0] : null;
+    let rigId = terms.rig;
     if (!rigId) {
-      const min = Number(flag('min', 95));
-      const max = Number(flag('max', 125));
       const free = (await freeRigs(min, max, hours)).filter((r) => Number(r.rpi) >= 95);
       if (!free.length) throw new Error(`no rig of ${min} to ${max} TH/s with a score of 95 or more is free for ${hours} hours right now. Try again in a while, or widen --min and --max.`);
       rigId = free[0].id;
     }
 
-    const found = await mrr(`/rig/${rigId}`);
-    const rig = Array.isArray(found) ? found[0] : found;
-    if (!rig?.id) throw new Error(`rig ${rigId} was not found`);
-    const price = rig.price?.BTC;
-    if (rig.status?.status !== 'available') throw new Error(`rig ${rig.id} is not free right now (${rig.status?.status}). Run the command again without a rig number to take another.`);
-    if (!price?.enabled) throw new Error(`rig ${rig.id} cannot be paid for in BTC`);
-    if (hours < Number(rig.minhours) || hours > Number(rig.maxhours)) throw new Error(`rig ${rig.id} rents for ${rig.minhours} to ${rig.maxhours} hours, not ${hours}`);
-    const cost = Number(price.hour) * hours;
-    if (!(cost > 0)) throw new Error(`could not work out what rig ${rig.id} costs`);
-
-    // Where it will mine: the saved profile for this kind of rig that points at this chain's server.
-    const wanted = flag('profile');
-    const profiles = await mrr('/account/profile');
-    const profile = profiles.find((p) => (wanted ? String(p.id) === String(wanted) : p.algo?.name === rig.type && p.pools?.[0]?.host === ip));
-    if (!profile) throw new Error(`no saved profile for ${rig.type} rigs points at ${ip}. Make one first: node deploy/rigs.mjs profile --host ${ip} --address <hash1...>`);
-    const pool = profile.pools[0];
-
-    const balance = Number((await mrr('/account/balance')).BTC?.confirmed ?? 0);
-    const btc = (n) => n.toFixed(8);
-    console.log(`rig       ${rig.id} "${rig.name}" (${rig.type}, ${rig.region}, score ${rig.rpi})`);
-    console.log(`speed     ${terahashes(rig.hashrate.advertised).toFixed(0)} TH/s advertised, ${terahashes(rig.hashrate.last_30min).toFixed(0)} TH/s over its last 30 minutes`);
+    const details = async () => {
+      const found = await mrr(`/rig/${rigId}`);
+      const rig = Array.isArray(found) ? found[0] : found;
+      const { maximum, rate } = quote(rig, rigId, terms);
+      const speed = terahashes(rig.hashrate.advertised);
+      if (!terms.rig && !(speed >= min && speed <= max && Number(rig.rpi) >= 95)) throw new Error('rig no longer matches the search');
+      const profile = (await mrr('/account/profile')).find((p) => matches(p, rig.type, terms));
+      if (!profile) throw new Error(`expected a ${rig.type} profile with a single pool at ${host}:${port} paying ${address}`);
+      const body = { rig: Number(rig.id), length: hours, profile: Number(profile.id), currency: 'BTC', rate };
+      return { rig, profile, speed, maximum, body };
+    };
+    const { rig, profile, speed, maximum, body } = await details();
+    const balance = satoshis((await mrr('/account/balance')).BTC?.confirmed ?? 0);
+    console.log(`rig       ${rig.id} (${rig.type})`);
+    console.log(`speed     ${speed} TH/s advertised, ${terahashes(rig.hashrate.last_30min).toFixed(0)} TH/s over its last 30 minutes`);
     console.log(`length    ${hours} hours`);
-    console.log(`price     ${price.price} BTC per ${String(rig.price.type).toUpperCase()}/s per day`);
-    console.log(`cost      ${btc(cost)} BTC, from a balance of ${btc(balance)} BTC: ${btc(balance - cost)} BTC left`);
-    console.log(`mines at  stratum+tcp://${pool.host}:${pool.port} as ${pool.user}  (profile ${profile.id} "${profile.name}")`);
+    console.log(`rate      up to ${body.rate.price} BTC per ${String(body.rate.type).toUpperCase()}/s per day`);
+    console.log(`cost      up to ${btc(maximum)} BTC including rate rounding, budget ${btc(cap)} BTC`);
+    console.log(`mines at  stratum+tcp://${host}:${port} paying ${address} (profile ${profile.id})`);
     console.log(`page      https://www.miningrigrentals.com/rigs/${rig.id}`);
-    if (cost > balance) throw new Error('the balance does not cover that');
+    if (maximum > balance) throw new Error('the balance does not cover that');
+    console.log(`balance   ${btc(balance)} BTC, at least ${btc(balance - maximum)} BTC left`);
 
     if (!process.stdin.isTTY || !process.stdout.isTTY) {
       console.log('\nNothing rented. This pays only when you run it yourself in a terminal and type RENT.');
       return;
     }
     const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
-    const answer = await prompt.question(`\nType RENT to pay ${btc(cost)} BTC for this rental, anything else to leave it: `);
+    const answer = await prompt.question(`\nType RENT to pay up to ${btc(maximum)} BTC for this rental, anything else to leave it: `);
     prompt.close();
     if (answer.trim() !== 'RENT') {
       console.log('Nothing rented.');
       return;
     }
-    // The price shown is passed along as the most to pay, one step up: if the owner raised it a moment
-    // ago, the rental fails instead. The step is needed because the market holds a price less exactly
-    // than it shows it, and for about half of all prices a hair above: 0.00047400 is held as
-    // 0.000474000017, which "exceeds" a cap of 0.000474. On a rig of 100 TH/s for four days one step
-    // is less than a hundred-millionth of a bitcoin.
-    const most = (Math.round(Number(price.price) * PRICE_STEPS) + 1) / PRICE_STEPS;
+    // Profile IDs refer to editable account settings. Check them again after the prompt.
+    const latest = await details();
+    if (latest.speed !== speed || latest.maximum !== maximum || latest.rig.type !== rig.type ||
+        JSON.stringify(latest.body) !== JSON.stringify(body)) throw new Error('rental terms changed. Nothing rented.');
     let rental;
     try {
-      rental = await mrr('/rental', { method: 'PUT', body: { rig: Number(rig.id), length: hours, profile: Number(profile.id), currency: 'BTC', rate: { type: rig.price.type, price: most } } });
+      rental = await mrr('/rental', { method: 'PUT', body });
     } catch (e) {
       if (e.refused) throw new Error(`${e.message}\nNothing rented and nothing paid. Run the command again: it shows the rig and its price as they are now.`);
       throw new Error(`${e.message}\nNo clear answer came back, so the rental may have been made. Look before trying again: node deploy/rigs.mjs watch`);
     }
     console.log(`\nrented: rental ${rental.id}, ${rental.start} to ${rental.end}, paid ${rental.price?.paid ?? '?'} ${rental.price?.currency ?? 'BTC'}`);
     console.log(`rental page  https://www.miningrigrentals.com/rental/${rental.id}`);
+    if (rental.price?.currency !== 'BTC' || !rental.price.paid || satoshis(rental.price.paid, true) > maximum) {
+      throw new Error('Rental was placed. Unexpected receipt. Check the amount paid before any further action.');
+    }
     console.log('The rig connects within a minute or two. Follow it with: node deploy/rigs.mjs watch');
   },
 
@@ -257,8 +245,8 @@ const commands = {
   },
 };
 
-if (!commands[command]) {
-  console.log('usage: node deploy/rigs.mjs balance | list [--min TH] [--max TH] [--hours N] | profile [--host HOST --address ADDR] | rent [RIG] [--hours N] | watch');
+if (!Object.hasOwn(commands, command)) {
+  console.log('usage: node deploy/rigs.mjs plan [--hours N] [--th RATE] | balance | list [--min TH] [--max TH] [--hours N] | profile [--host HOST --address ADDR] | rent [RIG] --hours N --host HOST --address ADDR --max-btc BTC [--port 3333] | watch');
   process.exit(command ? 1 : 0);
 }
 try {

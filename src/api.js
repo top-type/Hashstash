@@ -126,9 +126,10 @@ function loopback(address) {
 
 export class ApiServer {
   /** `webDir` is the folder of the website to serve next to the API; null serves the API alone. */
-  constructor({ chain, stratum = null, p2p = null, host = '127.0.0.1', port = 0, webDir = WEB_DIR }) {
+  constructor({ chain, stratum = null, publicStratum, p2p = null, host = '127.0.0.1', port = 0, webDir = WEB_DIR }) {
     this.chain = chain;
     this.stratum = stratum;
+    this.publicStratum = publicStratum;
     this.p2p = p2p;
     this.host = host;
     this.port = port;
@@ -408,6 +409,7 @@ export class ApiServer {
         ? {
             stratumPort: this.stratum.port,
             localOnly: loopback(this.stratum.server.address()?.address),
+            publicStratum: this.publicStratum, // optional website suggestion, independent of the local listener and stats
             miners: miners.length,
             hashrate: miners.reduce((sum, m) => sum + m.hashrate, 0),
           }

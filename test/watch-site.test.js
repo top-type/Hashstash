@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { once } from 'node:events';
 import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { chainId } from '../deploy/monitor.mjs';
-import { watchSite } from '../scripts/watch-site.mjs';
+import { checkStratum, serviceCheck, watchSite } from '../scripts/watch-site.mjs';
 
 const now = 1800000000;
 const expires = now + 86401;
@@ -9,9 +16,17 @@ const genesis = { chainId: chainId(), height: 0, tip: chainId(), tipTime: now - 
 const live = { ...genesis, height: 2, tip: 'b'.repeat(64), tipTime: now - 5, mining: { hashrate: 1234 } };
 const peerUrl = 'https://8.8.8.8/';
 
-function check(status, { env = {}, peer = null, page = {}, api = {} } = {}) {
+test('desktop alerts retry, deduplicate and recover', { skip: process.platform !== 'win32' }, () => {
+  const script = fileURLToPath(new URL('../scripts/watch-desktop.ps1', import.meta.url));
+  const output = execFileSync('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', script, '-SelfTest',
+  ], { encoding: 'utf8', windowsHide: true });
+  assert.match(output, /Desktop alert self-test passed/);
+});
+
+function check(status, { env = {}, peer = null, page = {}, api = {}, subscribe = () => assert.fail('unexpected Stratum check') } = {}) {
   return watchSite({
-    now,
+    now, subscribe,
     env: peer ? { ...env, HASHSTASH_PEER_URL: peerUrl } : env,
     get: async (url) => {
       if (url.endsWith('/api/status')) {
@@ -48,6 +63,68 @@ test('a second site checks the same chain and state without needing its own mine
   await assert.rejects(check(live, { peer: { ...peer, tip: 'c'.repeat(64) } }), /nodes disagree/);
   await assert.rejects(check(live, { peer: { ...peer, stateRoot: 'd'.repeat(64) } }), /nodes disagree/);
   await assert.rejects(check(live, { peer: { ...peer, peers: 0 } }), /peers 0/);
+  await assert.rejects(check(live, { peer: { ...peer, height: 8 } }), /heights 2 and 8/);
+});
+
+test('a persistent check stops tolerating height zero when it sees this chain start', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-monitor-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { HASHSTASH_WATCH_DIR: dir, HASHSTASH_REQUIRE_BLOCKS: '' };
+  await check(genesis, { env });
+  await assert.rejects(check({ ...live, chainId: 'other' }, { env }), /wrong chain/);
+  await assert.rejects(check({ ...live, stateRoot: 'x' }, { env }), /invalid state root/);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  await check(live, { env });
+  assert.deepEqual(fs.readdirSync(dir), [chainId() + '.started']);
+  await assert.rejects(check(genesis, { env }), /expected a mined chain/);
+  await check(genesis); // stateless manual check
+});
+
+test('the timer runs local checks even when public checks fail, and is local-only by default', async () => {
+  const local = async () => ['no local peers'];
+  await assert.rejects(serviceCheck({}, local, () => assert.fail('no URL configured')), /^Error: no local peers$/);
+  const env = { HASHSTASH_PEER_URL: peerUrl, STATE_DIRECTORY: 'test-dir' };
+  await assert.rejects(serviceCheck(env, local, async (options) => {
+    assert.equal(options.env.HASHSTASH_WATCH_DIR, env.STATE_DIRECTORY);
+    throw new Error('remote offline');
+  }), /remote offline; no local peers/);
+});
+
+test('the public checks detect a peer advertising a closed mining port, and Stratum downtime', async () => {
+  const primary = { ...genesis, mining: { stratumPort: 3333, localOnly: false } };
+  const peer = { ...genesis, mining: { publicStratum: '144.202.10.107:3333' } };
+  const env = { HASHSTASH_CHECK_STRATUM: '1' };
+  const subscribe = async () => {};
+  await check(primary, { env, peer, subscribe });
+  await assert.rejects(check(primary, { env, peer: primary, subscribe }), /wrong public Stratum/);
+  await assert.rejects(check(primary, { env, peer, subscribe: async () => { throw new Error('offline'); } }), /Stratum offline/);
+  await assert.rejects(check(primary, { env: { HASHSTASH_CHECK_STRATUM: 'no' } }), /must be 0 or 1/);
+});
+
+test('the mining health check only subscribes, validates the reply and disconnects', async (t) => {
+  let reply = JSON.stringify({ id: 1, result: [[['mining.notify', 'test']], '00000001', 8] }) + '\n';
+  const requests = [];
+  const server = net.createServer((socket) => {
+    socket.setEncoding('utf8');
+    let buf = '';
+    socket.on('data', (data) => {
+      buf += data;
+      if (buf.includes('\n')) {
+        requests.push(JSON.parse(buf));
+        socket.end(reply);
+      }
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const endpoint = { host: '127.0.0.1', port: server.address().port };
+  await checkStratum(endpoint);
+  reply = '{"id":1,"result":true}\n';
+  await assert.rejects(checkStratum(endpoint), /invalid subscription/);
+  reply = '';
+  await assert.rejects(checkStratum(endpoint), /closed before/);
+  assert.deepEqual(requests.map(r => r.method), Array(3).fill('mining.subscribe'));
 });
 
 test('only distinct public HTTPS roots can be added to the external check', async () => {

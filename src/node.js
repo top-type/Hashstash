@@ -6,6 +6,7 @@ import path from 'node:path';
 import { getParams } from './params.js';
 import { Chain } from './chain.js';
 import { PeerNetwork } from './p2p.js';
+import { publicAddress } from './discovery.js';
 import { StratumServer } from './stratum.js';
 import { ApiServer } from './api.js';
 import { sha256, toHex } from './util.js';
@@ -93,6 +94,7 @@ export async function startNode({
   apiPort = params.apiPort,
   stratumHost = '127.0.0.1',
   stratumPort = params.stratumPort,
+  publicStratum,
   p2pHost = '127.0.0.1',
   p2pPort = params.p2pPort,
   peers = [],
@@ -100,6 +102,14 @@ export async function startNode({
   startDifficulty,
   log = () => {},
 } = {}) {
+  // A web peer can advertise a different mining server. The address is
+  // public, so accept only a numeric endpoint with no credentials or path.
+  if (publicStratum !== undefined) {
+    const match = typeof publicStratum === 'string' && /^(?:([\d.]+)|\[([\da-f:]+)\]):([1-9]\d{0,4})$/i.exec(publicStratum);
+    if (!match || !publicAddress(match[1] || match[2]) || Number(match[3]) > 65535) {
+      throw new Error('HASHSTASH_PUBLIC_STRATUM must be a public IP:PORT or [IPv6]:PORT');
+    }
+  }
   if (dataDir) {
     fs.mkdirSync(dataDir, { recursive: true });
     dataDir = fs.realpathSync.native(dataDir);
@@ -113,7 +123,7 @@ export async function startNode({
     chain = new Chain({ params, dataDir, log });
     p2p = new PeerNetwork({ chain, host: p2pHost, port: p2pPort, peers, seeds, log });
     stratum = new StratumServer({ chain, host: stratumHost, port: stratumPort, startDifficulty, log });
-    api = new ApiServer({ chain, stratum, p2p, host: apiHost, port: apiPort });
+    api = new ApiServer({ chain, stratum, publicStratum, p2p, host: apiHost, port: apiPort });
     await stratum.listen();
     await api.listen();
     await p2p.listen();

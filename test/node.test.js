@@ -139,6 +139,25 @@ async function withNode(params, body) {
   }
 }
 
+test('a peer can advertise a public mining endpoint without changing its local Stratum listener', async () => {
+  const options = { apiPort: 0, stratumPort: 0, p2pPort: 0 };
+  for (const publicStratum of ['144.202.10.107:3333', '[2606:4700:4700::1111]:10000']) {
+    const node = await startNode({ ...options, publicStratum });
+    try {
+      const { mining } = await (await fetch(`http://127.0.0.1:${node.api.port}/api/status`)).json();
+      assert.deepEqual(mining, { publicStratum, stratumPort: node.stratum.port, localOnly: true, miners: 0, hashrate: 0 });
+    } finally {
+      await node.close();
+    }
+  }
+  for (const publicStratum of [
+    '', '127.0.0.1:3333', '[::1]:3333', '10.0.0.1:3333', '0.0.0.0:3333', '144.202.10.107',
+    '144.202.10.107:0', '144.202.10.107:65536', 'user@144.202.10.107:3333', '144.202.10.107:3333/path',
+  ]) {
+    await assert.rejects(startNode({ ...options, publicStratum }), /HASHSTASH_PUBLIC_STRATUM/);
+  }
+});
+
 test('wallets, transfers and a full governance round through the CLI and API', async () => {
   await withNode(scaled({ ...BASE, targetSpacing: 4, stashPerSecond: 1n }), async (h) => {
     const { cli, fails, mine, get } = h;
@@ -158,6 +177,7 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.match(out, row('pending', `${STASH(28)} for the next proposal taken up`));
     const initial = await get('/status');
     assert.equal(initial.mining.localOnly, true);
+    assert.equal('publicStratum' in initial.mining, false);
     assert.match(out, row('chain', initial.chainId));
     assert.deepEqual([initial.nextBlock.stash, initial.stash.supply, initial.stashPerDay, initial.stashPerSecond, initial.pendingStash], ['0', '0', '86400', '1', '28']);
     assert.equal((await get('/block/12')).stash, '0');

@@ -2,7 +2,9 @@
 
 Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyone can propose a payment or a change to a network setting. People decide together by trading two tokens, **hashes** and **stash**.
 
-[Live overview and introduction](https://144.202.10.107/) · [Run a node](#run-it) · [Cold wallet](#the-cold-wallet) · [Mining](#pointing-an-asic-at-it) · [Governance](#the-governance-cycle) · [API](#http-api)
+[hashstash.org](https://hashstash.org/) · [X](https://x.com/HashstashOrg) · [Telegram](https://t.me/HashstashOrg)
+
+[Run a node](#run-it) · [Cold wallet](#the-cold-wallet) · [Mining](#pointing-an-asic-at-it) · [Governance](#the-governance-cycle) · [API](#http-api)
 
 **Why two tokens?** Would people pay more hashes for one stash if a proposal went ahead? Having a second token to spend lets people answer with real offers to trade. Anyone can verify those offers.
 
@@ -191,13 +193,13 @@ Governance can raise rent if dust accounts pile up or lower it if active account
 
 Use Node.js 22 or newer. There are no packages to install. The chain ID shown by `/status` is `d64d4d9fda510ff757b8382c042f1ef7aadaa5af496aeae3cc7cf1fceb4d9405`. The [genesis parameters](src/params.js) use the timestamp and hash of [Bitcoin block 980877](https://blockstream.info/block/00000000000000000001c522baaac4a592dbf562441f1f8e296c85ad956b6fd0), chosen after the block was mined. Use a separate data directory for each chain ID.
 
-Join both public peers, [New Jersey](https://144.202.10.107/) and [Amsterdam](https://45.76.33.157/). Each uses port 8443. Both are operated by this project. The default data directory is `data/launch`. Keep the same directory and peer settings when you restart.
+Join both public peers, [New Jersey](https://hashstash.org/) and [Amsterdam](https://45.76.33.157/). Each uses port 8443. Both are operated by this project. The default data directory is `data/launch`. Keep the same directory and peer settings when you restart.
 
 ```
-npm start -- --peer 144.202.10.107:8443 --peer 45.76.33.157:8443
+npm start -- --peer hashstash.org:8443 --peer 45.76.33.157:8443
 ```
 
-To check that two nodes agree, compare their chain IDs, then compare the tip hash and state root at the same height. [New Jersey status](https://144.202.10.107/api/status) · [Amsterdam status](https://45.76.33.157/api/status)
+To check that two nodes agree, compare their chain IDs, then compare the tip hash and state root at the same height. [New Jersey status](https://hashstash.org/api/status) · [Amsterdam status](https://45.76.33.157/api/status)
 
 To start a standalone node instead, run the commands below. Omit the wallet command if you already have an address or use an offline wallet.
 
@@ -300,7 +302,7 @@ A block's body is matched to its header by the merkle root of its transactions. 
 
 Each node serves [web](web) alongside its API at `http://127.0.0.1:8442/` by default. The site loads its assets from the node.
 
-- **Overview** shows circulating hashes, stash supply, pending issuance, the next buyback, current proposals and recent blocks. Select the introduction to play the [video](web/intro.mp4) with optional [captions](web/intro.vtt).
+- **Overview** shows circulating hashes, stash supply, pending issuance, the next buyback, current proposals and recent blocks. Select the introduction to play the [video](https://hashstash.org/intro.mp4) with optional [captions](https://hashstash.org/intro.vtt).
 - **Wallet** watches a public address. Check available and locked balances, edit the [public account memo](#account-memos), prepare a transfer or open the [cold wallet](#the-cold-wallet). **Stop watching** clears the saved address. Expand **Account details & advanced actions** to pay into the buyback or broadcast a signed transaction.
 - **Governance** lets you propose a change or back a candidate. When trading opens, compare the Pass and Fail orders, check how much your order would lock and submit a bid or offer. Under **Past decisions**, expand a proposal to inspect its settlement.
 - **Explorer** finds a block by height or hash, a transaction by ID or an account by address.
@@ -314,7 +316,7 @@ For a local preview, run `npm run preview` and open `http://127.0.0.1:18442/`. T
 
 ### The cold wallet
 
-The main wallet page only watches an address. It never asks for your passphrase. Each node serves a separate [cold wallet](https://144.202.10.107/cold.html) at `/cold.html`.
+The main wallet page only watches an address. It never asks for your passphrase. Each node serves a separate [cold wallet](https://hashstash.org/cold.html) at `/cold.html`.
 
 - **Open cold wallet** opens the standalone page in a separate tab. **Download cold wallet** saves the same [file](web/cold.html) for offline use. Both options are on the Wallet page and in the signing dialog. For cold storage, verify the file and open it on a device that stays offline before you enter any passphrase.
 - **Its SHA-256** is `68418fd46e428c07194f63696b579368f6528fbd6efff5f6f81ef1b290ef3728`. The same file is in this repository, and a saved copy is that file if it has this hash, wherever it was saved from: compare the two before a passphrase is typed into it. `sha256sum hashstash-cold-wallet.html` prints a file's hash on Linux, `shasum -a 256 hashstash-cold-wallet.html` on a Mac and `certutil -hashfile hashstash-cold-wallet.html SHA256` on Windows. The script that builds the file writes its hash here, and a test fails if the two differ.
@@ -367,7 +369,7 @@ HASHSTASH_PEER_URL=https://45.76.33.157/
 HASHSTASH_CHECK_STRATUM=1
 ```
 
-The check visits New Jersey and Amsterdam over HTTPS, compares chain IDs, checks peers and certificate expiry, and compares tip hashes and state roots at equal heights. It reports a gap of six blocks or more. It also checks the advertised mining address on both sites and subscribes to New Jersey's Stratum server without authorizing a worker or submitting shares. After seeing a mined block it records a marker in `/var/lib/hashstash-monitor` so a return to height zero raises an alert even after a restart.
+The check visits [hashstash.org](https://hashstash.org/) in New Jersey and the Amsterdam peer over HTTPS, compares chain IDs, checks peers and certificate expiry, and compares tip hashes and state roots at equal heights. It reports a gap of six blocks or more. It also checks the advertised mining address on both sites and subscribes to New Jersey's Stratum server without authorizing a worker or submitting shares. After seeing a mined block it records a marker in `/var/lib/hashstash-monitor` so a return to height zero raises an alert even after a restart.
 
 For independent Windows notifications, run `.\scripts\watch-desktop.ps1 -Install` from PowerShell in this checkout. The scheduled task checks both public sites and Stratum every minute while the computer is awake and you are signed in. It notifies you after three consecutive failures and once on recovery. Check the latest result in `%LOCALAPPDATA%\Hashstash\PublicWatch\desktop.json`. Use `-Check` for an immediate check or `-Uninstall` to remove the task. Keep this checkout in place while the task is installed.
 
@@ -385,7 +387,7 @@ On any other Ubuntu server (x64), copy the folders `src`, `web` and `deploy` and
 
 ## Pointing an ASIC at it
 
-**The public mining endpoint is `stratum+tcp://144.202.10.107:3333` in New Jersey.** An ASIC calls this its pool URL. Hashstash uses solo payouts. The node sends each worker a block template tied to its payout address. Ordinary shares let the node estimate hashrate and adjust share difficulty. Only a block accepted on the active chain pays a reward, all to the address of the worker that found it.
+**The public mining endpoint is `stratum+tcp://hashstash.org:3333` in New Jersey.** The same server is available at `144.202.10.107:3333`. An ASIC calls this its pool URL. Hashstash uses solo payouts. The node sends each worker a block template tied to its payout address. Ordinary shares let the node estimate hashrate and adjust share difficulty. Only a block accepted on the active chain pays a reward, all to the address of the worker that found it.
 
 Amsterdam serves the site and relays blocks. Its Mine page points to New Jersey via `HASHSTASH_PUBLIC_STRATUM=144.202.10.107:3333` in `/etc/default/hashstash`. This changes the advertised endpoint only. It leaves the local listener and firewall alone. Restart the node after changing the setting.
 
@@ -412,7 +414,7 @@ Everything else about the job passed the same test on that rig unchanged: the he
 
 Run `node deploy/rigs.mjs plan` offline to see the initial coverage, expected block interval and settlement timing. Add `--hours N --th RATE` to try a different plan. This command needs no account or keys. It never books or renews a rental.
 
-For MiningRigRentals, [deploy/rigs.mjs](deploy/rigs.mjs) uses the following account commands. Check the payout address against your offline wallet before saving it.
+For MiningRigRentals, [deploy/rigs.mjs](deploy/rigs.mjs) uses the following account commands. The examples use the server IP so that `profile` can find the saved destination by its exact address. Check the payout address against your offline wallet before saving it.
 
 ```
 node deploy/rigs.mjs list    # defaults to 550–620 TH/s for 72 hours
@@ -638,4 +640,4 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
 - See [What the hardware insists on](#what-the-hardware-insists-on) for tested miners, firmware and Stratum support.
 - The command line's wallet file holds its key in plain text. The site holds no key, and the cold wallet stores nothing.
 - Activity is limited to recent transactions the address signed and direct transfers it received. It excludes mining rewards, rent and settlement credits. Use the original block to inspect older transactions.
-- The site's IP certificate lasts six days. The server renews it automatically. The [monitors](#external-monitoring-and-recovery) warn when less than a day remains.
+- The domain and the node IPs have separate certificates. The IP certificates last six days. Certbot renews them all automatically. The [monitors](#external-monitoring-and-recovery) warn when less than a day remains.

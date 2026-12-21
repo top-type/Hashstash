@@ -1,5 +1,6 @@
 // Check the same public endpoints visitors use, from the operator's computer
 // or from each server. The systemd service also keeps its local node checks.
+import { lookup } from 'node:dns';
 import fs from 'node:fs';
 import https from 'node:https';
 import net from 'node:net';
@@ -9,23 +10,36 @@ import { chainId, checkIdentity, monitor, thresholds } from '../deploy/monitor.m
 import { publicAddress } from '../src/discovery.js';
 import { getParams } from '../src/params.js';
 
-const launch = 'https://144.202.10.107/';
-const stratum = { host: new URL(launch).hostname, port: getParams().stratumPort };
+const launch = 'https://hashstash.org/';
+const primaryIP = '144.202.10.107';
+const stratum = { host: primaryIP, port: getParams().stratumPort };
 
-function site(value) {
+function peerSite(value) {
   const url = new URL(value);
-  // Deployments serve HTTPS directly at the public IP. Never follow a redirect
-  // or use a configurable name that could resolve to the runner's own network.
+  // Only the fixed launch site uses DNS. An operator-supplied peer must
+  // still be a different public IP, with no credentials, path or redirect.
   if (url.protocol !== 'https:' || !publicAddress(url.hostname.replace(/^\[|\]$/g, '')) ||
       url.port || url.href !== url.origin + '/') {
     throw new Error('expected an HTTPS root URL with a public IP address');
   }
+  if (url.hostname === primaryIP) throw new Error('peer must be a different site');
   return url.href;
+}
+
+// Check the domain's DNS and certificate together. Only connect to the
+// expected public address, even if the resolver returns a different one.
+function lookupPrimary(hostname, options, done) {
+  lookup(hostname, 4, (err, address) => {
+    if (err) return done(err);
+    if (address !== primaryIP) return done(new Error(`${hostname} did not resolve to ${primaryIP}`));
+    done(null, address, 4);
+  });
 }
 
 function read(url) {
   return new Promise((resolve, reject) => {
-    https.get(url, { agent: false, signal: AbortSignal.timeout(12000) }, async (res) => {
+    const options = { agent: false, signal: AbortSignal.timeout(12000), autoSelectFamily: false, lookup: lookupPrimary };
+    https.get(url, options, async (res) => {
       try {
         if (res.statusCode !== 200) throw new Error(`HTTP ${res.statusCode}`);
         const expires = Date.parse(res.socket.getPeerCertificate().valid_to) / 1000;
@@ -82,12 +96,8 @@ export function checkStratum(endpoint = stratum) {
 }
 
 export async function watchSite({ env = process.env, get = read, subscribe = checkStratum, now = Math.floor(Date.now() / 1000) } = {}) {
-  const sites = [site(launch)];
-  if (env.HASHSTASH_PEER_URL) {
-    const peer = site(env.HASHSTASH_PEER_URL);
-    if (sites.includes(peer)) throw new Error('peer must be a different site');
-    sites.push(peer);
-  }
+  const sites = [launch];
+  if (env.HASHSTASH_PEER_URL) sites.push(peerSite(env.HASHSTASH_PEER_URL));
   for (const key of ['HASHSTASH_REQUIRE_BLOCKS', 'HASHSTASH_CHECK_STRATUM']) {
     if (!['0', '1'].includes(env[key] || '0')) throw new Error(`${key} must be 0 or 1`);
   }
@@ -116,7 +126,8 @@ export async function watchSite({ env = process.env, get = read, subscribe = che
     if (waiting && requireBlocks) alerts.push('expected a mined chain, found height 0');
     if (env.HASHSTASH_CHECK_STRATUM === '1') {
       const mining = status.mining;
-      const advertised = mining?.publicStratum ?? (mining?.localOnly === false && `${new URL(url).hostname}:${mining.stratumPort}`);
+      const host = url === launch ? primaryIP : new URL(url).hostname;
+      const advertised = mining?.publicStratum ?? (mining?.localOnly === false && `${host}:${mining.stratumPort}`);
       if (advertised !== `${stratum.host}:${stratum.port}`) alerts.push('wrong public Stratum endpoint');
     }
     if (alerts.length) throw new Error(alerts.join('; '));

@@ -1118,7 +1118,18 @@ footer .wrap {
   align-items: center;
 }
 
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 clamp(10px, 3vw, 20px);
+}
+
 footer a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 36px;
   color: var(--muted);
 }
 

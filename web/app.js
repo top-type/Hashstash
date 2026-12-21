@@ -561,7 +561,7 @@ function playIntro() {
   });
   player.addEventListener('error', () => {
     player.replaceWith(h('p', { role: 'alert' }, 'Video unavailable on this node. ',
-      h('a', { href: 'https://144.202.10.107/intro.mp4', target: '_blank', rel: 'noopener noreferrer' }, 'Watch on the public site')));
+      h('a', { href: 'https://hashstash.org/intro.mp4', target: '_blank', rel: 'noopener noreferrer' }, 'Watch on the public site')));
   });
   document.body.append(dialog);
   dialog.showModal();

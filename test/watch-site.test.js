@@ -37,6 +37,18 @@ function check(status, { env = {}, peer = null, page = {}, api = {}, subscribe =
   });
 }
 
+test('the public check visits the canonical site and its status endpoint', async () => {
+  const urls = [];
+  await watchSite({
+    env: {}, now,
+    get: async (url) => {
+      urls.push(url);
+      return { body: url.endsWith('/api/status') ? JSON.stringify(genesis) : '<script src="app.js"></script>', expires };
+    },
+  });
+  assert.deepEqual(urls.sort(), ['https://hashstash.org/', 'https://hashstash.org/api/status']);
+});
+
 test('the public check distinguishes waiting for block 1 from a return to genesis', async () => {
   assert.match((await check(genesis))[0], /waiting for first block/);
   await assert.rejects(check({ ...genesis, peers: 0 }), /peers 0/);
@@ -96,6 +108,7 @@ test('the public checks detect a peer advertising a closed mining port, and Stra
   const env = { HASHSTASH_CHECK_STRATUM: '1' };
   const subscribe = async () => {};
   await check(primary, { env, peer, subscribe });
+  await assert.rejects(check({ ...primary, mining: { localOnly: false, stratumPort: 3334 } }, { env, peer, subscribe }), /wrong public Stratum/);
   await assert.rejects(check(primary, { env, peer: primary, subscribe }), /wrong public Stratum/);
   await assert.rejects(check(primary, { env, peer, subscribe: async () => { throw new Error('offline'); } }), /Stratum offline/);
   await assert.rejects(check(primary, { env: { HASHSTASH_CHECK_STRATUM: 'no' } }), /must be 0 or 1/);

@@ -35,12 +35,20 @@ test('the node serves the site, and the API both at the top and under /api', asy
     assert.match(page.headers.get('content-type'), /^text\/html/);
     assert.match(page.headers.get('content-security-policy'), /default-src 'self'/);
     assert.equal(page.headers.get('cache-control'), 'no-cache');
-    assert.match(await page.text(), /<title>hashstash<\/title>/);
+    const html = await page.text();
+    assert.match(html, /<title>hashstash<\/title>/);
+    assert.ok(html.includes('rel="canonical" href="https://hashstash.org/"'));
+    const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+    for (const url of ['https://hashstash.org/', 'https://x.com/HashstashOrg', 'https://t.me/HashstashOrg']) {
+      assert.ok(html.includes(`href="${url}"`), url);
+      assert.ok(readme.includes(`](${url})`), url);
+    }
 
     const script = await get('/app.js');
     assert.match(script.headers.get('content-type'), /^text\/javascript/);
     assert.equal(script.headers.get('x-content-type-options'), 'nosniff');
     const dashboard = await script.text();
+    assert.ok(dashboard.includes('https://hashstash.org/intro.mp4'));
     assert.doesNotMatch(dashboard, /type: 'password'|keyFromPassphrase|signRequest\(|lib\/online\.js/);
     assert.equal((await get('/lib/online.js')).status, 404);
     assert.equal((await get('/lib/hashstash.js')).status, 200);

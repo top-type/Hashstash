@@ -446,10 +446,7 @@ test('a block that breaks the rules is refused for good, but a tampered copy doe
   assert.equal(a.entries.get(blockHash(real)).status, 'header');
   assert.equal(a.receive(real).status, 'tip');
   assert.equal(digest(a.state), digest(b.state));
-  void sha256d;
 });
-
-// --- added after the review of block and fork validation
 
 test('a tampered copy of a block does not turn a node against the real block', () => {
   // A merkle root does not tell a transaction from a node inside the tree. Two ids side

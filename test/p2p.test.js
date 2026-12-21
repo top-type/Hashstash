@@ -709,8 +709,6 @@ test('a header whose block never arrives does not silence a node or cost honest 
   });
 });
 
-// --- added after the review of the peer-to-peer code
-
 test('a peer that asks and does not read what it is sent is let go', async () => {
   await withNetworks(async (start) => {
     const a = newChain();

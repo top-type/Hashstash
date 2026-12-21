@@ -6,9 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { scaled } from '../test-support/scaled.js';
 import { eh, said } from '../test-support/amounts.js';
-import { Chain, BlockError } from '../src/chain.js';
+import { Chain, BlockError, BLOCK_VERSION } from '../src/chain.js';
 import { mineBlock, solve } from '../src/mining.js';
-import { BLOCK_VERSION } from '../src/chain.js';
 import { parseBlock, serializeBlock, listedBytes, BLOCK_OVERHEAD_BYTES, MIN_BLOCK_BYTES } from '../src/block.js';
 import { parseCoinbase } from '../src/coinbase.js';
 import { smtRootFromProof, accountLeaf, referenceRoot, totalsPath, decodeTotals } from '../src/statetree.js';
@@ -332,7 +331,7 @@ test('a block a minute: the network starts at 50 EH per day, and can fall to Bit
 });
 
 test('invalid blocks are rejected and change nothing', () => {
-  const { chain, mine, send, t } = setup();
+  const { chain, mine, t } = setup();
   mine('alice');
   mine('alice');
   const minerId = key('alice').id;
@@ -419,7 +418,6 @@ test('invalid blocks are rejected and change nothing', () => {
     chain.addBlock(serializeBlock(ok.header, ok.coinbase, [fine]));
     assert.equal(chain.state.account(id('bob')).hashes, 5n);
   }
-  void send;
 });
 
 test('the mempool feeds blocks, splits their fees between the miner and the buyback, and drops what stops being valid', () => {
@@ -1028,8 +1026,6 @@ test('rent through real blocks: the mempool, the block template and every miner\
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
-
-// --- added after the review of block and fork validation
 
 test('bytes in a transaction that read like a stored block do not get a cut-off block file refused', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-test-'));

@@ -580,7 +580,7 @@ function homeView(root) {
     stats,
     h('div', { class: 'overview-columns' },
       markets,
-      h('section', { class: 'stack overview-right' },
+      h('section', { class: 'stack' },
         h('div', { class: 'row spread' }, h('h2', null, 'Latest blocks'), link('Explorer', 'explorer')),
         blocks))));
   let tip;
@@ -679,7 +679,7 @@ const indexRange = (data) => data.fromHeight === null ? 'No blocks indexed yet.'
 function activityList(data) {
   const { address, items } = data;
   return [
-    items.length ? h('div', { class: 'activity-list' }, items.map((item) => {
+    items.length ? h('div', null, items.map((item) => {
       const { tx } = item;
       const incoming = tx.from !== address;
       const self = tx.to === address && !incoming;
@@ -952,7 +952,7 @@ function explorerView(root) {
 
 function blockView(root, which) {
   const nav = h('div', { class: 'row' });
-  const box = h('div', { class: 'stack hs-block-view' }, skeleton('Loading block', 3));
+  const box = h('div', { class: 'stack' }, skeleton('Loading block', 3));
   const count = h('span', { class: 'hs-bounds' });
   let displayed;
   root.append(box);
@@ -1260,7 +1260,7 @@ function myCommitments(p, account) {
     if (side === 'mint' && payment) trades.push(`The proposal pays you ${exa(payment)} EH.`);
     return trades.length ? trades.join(' ') : 'No trade for your address.';
   };
-  return h('section', { class: 'card stack tight gov-position' },
+  return h('section', { class: 'card stack tight' },
     h('div', { class: 'row spread' }, h('h2', null, 'Your commitments'), addressLink(account.address)),
     facts([
       locked && ['Locked now', [hashes(locked.hashes), ' and ', stash(locked.stash)]],
@@ -1408,7 +1408,7 @@ function orderForms(p, previewOnly = false) {
       previewOnly && !me() && h('div', { class: 'row spread' }, h('p', null, 'Open a wallet to see what you would lock and place an order.'), needWallet()),
       balances,
       h('p', { class: 'gov-policy' }, h('strong', null, 'Orders cannot be cancelled. '), 'Only one market can settle, so the same funds can cover both. The larger commitment stays locked until a decision. Fees apply even if your order never trades.'),
-      h('div', { class: 'grid two gov-orders' }, panels.map((panel) => panel.node)),
+      h('div', { class: 'grid two' }, panels.map((panel) => panel.node)),
       !previewOnly && h('p', { class: 'hint' }, 'Pending transactions affect your balance and lock. Each market preview adds one order to the confirmed totals.'),
     ),
     update(account, current = p) {

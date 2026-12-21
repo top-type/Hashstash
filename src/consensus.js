@@ -220,7 +220,7 @@ export class State {
     this.rentTotal = 0n; // cumulative hashes charged per rent unit
     this.payingUnits = 0n; // derived sum of bytes still able to pay, rebuilt on restore
     this.clock = 0; // seconds of time while blocks were coming: what the periods of governance are counted on
-    this.buyback = 0n; // its part of fees, and rent, waiting for the next proposal that is taken up
+    this.buyback = 0n; // fee shares, rent and direct payments for the next proposal
     this.outOfHashes = 0; // accounts kept for their stash whose hashes have run out: they owe their rent
     this.steps = NO_STEPS; // for each governed parameter, how often it was raised by half and how often halved
     this.candidates = new Map(); // proposals competing for consideration: number -> record

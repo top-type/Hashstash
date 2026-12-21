@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { toJson, toHex, fromHex, sha256d } from './util.js';
 import { difficulty, displayHash } from './pow.js';
 import { encodeAddress, decodeAddress } from './keys.js';
-import { standing, priceQuote, compareCandidates, rentPerBlock, stashPerDay, stashPerSecond, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
+import { standing, priceQuote, compareCandidates, stashPerDay, stashPerSecond, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
 import { parseBlock, MAX_BLOCK_BYTES } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { decodeTx } from './tx.js';
@@ -364,8 +364,8 @@ export class ApiServer {
       },
       // Every transaction fee is divided between the miner and the buyback by these two weights.
       feeSplit: feeSplit(state, params),
-      // The buyback's part of fees, and all rent, collected since the last proposal was taken up.
-      // It becomes part of the next one's fee: what that buys is burned, and so is the rest.
+      // Fee shares, rent and direct payments accumulate here. When a proposal opens,
+      // its backing joins this balance to bid in both markets.
       buyback: state.buyback,
       // How many times proposals have raised each governed parameter by half, and how many times halved it.
       steps: state.steps,

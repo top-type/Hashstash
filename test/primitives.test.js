@@ -328,7 +328,6 @@ test('a signature holds up to a point of small order: one rule, the same in ever
     }
   }
   assert.ok(apart >= 8, `only ${apart} of the 12 cases told the two readings of the equation apart`);
-  void holds;
 });
 
 test('a merkle branch rebuilds the same root as the full tree', () => {

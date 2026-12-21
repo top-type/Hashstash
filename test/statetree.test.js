@@ -259,8 +259,7 @@ test('proposals, backing, orders and the leading outcome are all part of the sta
 });
 
 test('the ledger totals read back exactly, so a proof can turn an account\'s level into a balance', () => {
-  const s = new State();
-  Object.assign(s, {
+  const expected = {
     height: 77,
     clock: 4500,
     minted: 10n ** 30n,
@@ -282,31 +281,10 @@ test('the ledger totals read back exactly, so a proof can turn an account\'s lev
       blocktime: { up: 4_000_000_000, halve: 1 },
       blocksize: { up: 0, halve: 65_536 },
     },
-  });
-  const bytes = encodeTotals(s);
-  assert.deepEqual(decodeTotals(bytes), {
-    height: 77,
-    clock: 4500,
-    minted: 10n ** 30n,
-    burned: 12345n,
-    stashSupply: 7n ** 20n,
-    pendingStash: 1n << 140n,
-    nextProposalId: 9,
-    lead: { id: 4, since: 70, at: 4120 },
-    rentTotal: (1n << 90n) + 5n,
-    buyback: 999n,
-    steps: {
-      rent: { up: 0, halve: 3 },
-      fee: { up: 2, halve: 0 },
-      backing: { up: 0, halve: 0 },
-      lead: { up: 1, halve: 2 },
-      window: { up: 7, halve: 0 },
-      miners: { up: 0, halve: 2 },
-      stash: { up: 3, halve: 4 },
-      blocktime: { up: 4_000_000_000, halve: 1 },
-      blocksize: { up: 0, halve: 65_536 },
-    },
-  });
+  };
+  const state = Object.assign(new State(), structuredClone(expected));
+  const bytes = encodeTotals(state);
+  assert.deepEqual(decodeTotals(bytes), expected);
   assert.equal(decodeTotals(encodeTotals(new State())).lead, null);
   assert.throws(() => decodeTotals(bytes.subarray(0, bytes.length - 1)), /cut short/);
   assert.throws(() => decodeTotals(Buffer.concat([bytes, Buffer.from([0])])), /trailing data/);

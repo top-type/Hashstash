@@ -3,14 +3,11 @@
 //
 //   node test-support/preview.js        then open http://127.0.0.1:18442/
 //
-// It mines with one CPU core to a fixed key, printed below, which the site's wallet can
-// open. Each block credits that key hashes. Stash goes on sale in proposals,
-// which open after leading for 3 block times. Try bidding in the fail market
-// to buy the scheduled stash without passing a proposal.
+// The preview mines to a fixed test address. Watch the printed address under Wallet
+// and sign requests in the cold wallet with the test passphrase "preview".
 //
-// The key is the one the passphrase "preview" stands for, so the cold wallet opens the
-// same address with that passphrase: watch the address on the site and sign its requests
-// there, which is how the site is used.
+// Proposals open after leading for 3 block times. Try bidding in the fail market
+// to buy scheduled stash without passing a proposal.
 import { startNode } from '../src/node.js';
 import { StratumMiner } from '../src/miner.js';
 import { keyFromSeed, seedFromPassphrase, encodeAddress } from '../src/keys.js';

@@ -576,7 +576,7 @@ function homeView(root) {
   root.append(h('div', { class: 'stack landing' },
     h('h1', { class: 'sr-only' }, 'Network overview'),
     h('button', { class: 'intro-link', type: 'button', 'aria-haspopup': 'dialog', onclick: playIntro },
-      icon('play'), 'What is Hashstash?', h('span', { class: 'mono muted' }, '2:50')),
+      icon('play'), 'What is Hashstash?', h('span', { class: 'mono muted' }, '2:55')),
     stats,
     h('div', { class: 'overview-columns' },
       markets,

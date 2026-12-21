@@ -56,148 +56,155 @@ The network burns the stash it buys.
 00:00:39.400 --> 00:00:41.780
 Anyone can propose a payment.
 
-00:00:41.780 --> 00:00:44.480
+00:00:41.900 --> 00:00:44.835
+Anyone can back a proposal with hashes.
+
+00:00:44.960 --> 00:00:48.860
+The proposal that holds the lead
+long enough goes to market.
+
+00:00:49.180 --> 00:00:51.880
 Would stash be worth more later
 with that payment,
 
-00:00:44.480 --> 00:00:45.720
+00:00:51.880 --> 00:00:53.120
 or without it?
 
-00:00:46.330 --> 00:00:50.350
+00:00:53.730 --> 00:00:57.750
 Say Alex made a video
 that brought new buyers to Hashstash.
 
-00:00:50.350 --> 00:00:54.280
+00:00:57.750 --> 00:01:01.680
 Someone proposes paying him
 10,000 exahashes.
 
-00:00:54.820 --> 00:00:57.060
+00:01:02.220 --> 00:01:04.460
 Paying Alex sets a precedent.
 
-00:00:57.060 --> 00:00:59.790
+00:01:04.460 --> 00:01:07.190
 It gives the next person
 a reason to try.
 
-00:01:00.170 --> 00:01:03.240
+00:01:07.570 --> 00:01:10.640
 The proposer locks in one price
 for both markets.
 
-00:01:03.240 --> 00:01:05.070
+00:01:10.640 --> 00:01:12.470
 Two exas per stash.
 
-00:01:05.410 --> 00:01:08.570
+00:01:12.810 --> 00:01:15.970
 In Pass, you trade only
 if Alex gets paid.
 
-00:01:08.570 --> 00:01:11.060
+00:01:15.970 --> 00:01:18.460
 In Fail, you trade only
 if he doesn’t.
 
-00:01:11.380 --> 00:01:16.190
+00:01:18.780 --> 00:01:23.590
 To pay Alex, the network offers
 an extra 5,000 stash in Pass.
 
-00:01:16.190 --> 00:01:19.840
+00:01:23.590 --> 00:01:27.240
 At two apiece,
 that raises the full 10,000.
 
-00:01:20.610 --> 00:01:22.800
+00:01:28.010 --> 00:01:30.200
 You can bid hashes in either market,
 
-00:01:22.800 --> 00:01:25.280
+00:01:30.200 --> 00:01:32.680
 or sell stash you already own.
 
-00:01:25.280 --> 00:01:28.750
+00:01:32.680 --> 00:01:36.150
 The network places the same
 buyback bid in both.
 
-00:01:29.200 --> 00:01:31.050
+00:01:36.600 --> 00:01:38.450
 The price is fixed at two.
 
-00:01:31.050 --> 00:01:34.640
+00:01:38.450 --> 00:01:42.040
 The test is, which market can sell
 all its stash at that price?
 
-00:01:35.090 --> 00:01:38.040
+00:01:42.490 --> 00:01:45.440
 Say you expect the reward
 to bring in more buyers.
 
-00:01:38.040 --> 00:01:41.180
+00:01:45.440 --> 00:01:48.580
 At two, you’d only buy
 if Alex gets paid.
 
-00:01:41.180 --> 00:01:42.890
+00:01:48.580 --> 00:01:50.290
 100 stash in Pass.
 
-00:01:42.890 --> 00:01:44.240
+00:01:50.290 --> 00:01:51.640
 Nothing in Fail.
 
-00:01:44.500 --> 00:01:47.320
+00:01:51.900 --> 00:01:54.720
 In Pass, buyers want 20,000 stash,
 
-00:01:47.320 --> 00:01:49.530
+00:01:54.720 --> 00:01:56.930
 but only 10,000 are for sale.
 
-00:01:49.530 --> 00:01:52.260
+00:01:56.930 --> 00:01:59.660
 At the same price,
 Fail comes up short.
 
-00:01:52.500 --> 00:01:55.485
+00:01:59.900 --> 00:02:02.885
 If neither market fills,
 no one trades.
 
-00:01:55.485 --> 00:01:57.265
+00:02:02.885 --> 00:02:04.665
 You get your funds back.
 
-00:01:57.553 --> 00:02:00.173
+00:02:04.953 --> 00:02:07.573
 If both markets fill, Fail wins.
 
-00:02:00.173 --> 00:02:03.193
+00:02:07.573 --> 00:02:10.593
 Here, only Pass stays filled
 for the decision period,
 
-00:02:03.193 --> 00:02:04.883
+00:02:10.593 --> 00:02:12.283
 so only Pass settles.
 
-00:02:05.243 --> 00:02:08.413
+00:02:12.643 --> 00:02:15.813
 Buyers split the stash
 in proportion to their bids.
 
-00:02:08.413 --> 00:02:10.333
+00:02:15.813 --> 00:02:17.733
 Demand is twice the supply,
 
-00:02:10.333 --> 00:02:13.173
+00:02:17.733 --> 00:02:20.573
 so everyone gets half,
 including the network.
 
-00:02:13.533 --> 00:02:16.013
+00:02:20.933 --> 00:02:23.413
 Your 50 stash cost you 100.
 
-00:02:16.013 --> 00:02:18.273
+00:02:23.413 --> 00:02:25.673
 You get the other 100 back.
 
-00:02:18.273 --> 00:02:21.053
+00:02:25.673 --> 00:02:28.453
 And Alex gets the full 10,000.
 
-00:02:21.353 --> 00:02:23.773
+00:02:28.753 --> 00:02:31.173
 That’s a retroactive reward.
 
-00:02:23.773 --> 00:02:26.213
+00:02:31.173 --> 00:02:33.613
 A little like Roko’s basilisk.
 
-00:02:26.633 --> 00:02:28.963
+00:02:34.033 --> 00:02:36.363
 Investments and side system payouts
 
-00:02:28.963 --> 00:02:30.663
+00:02:36.363 --> 00:02:38.063
 are two more examples.
 
-00:02:31.083 --> 00:02:34.583
+00:02:38.483 --> 00:02:41.983
 The chain never has to understand
 what it’s paying for.
 
-00:02:34.583 --> 00:02:36.573
+00:02:41.983 --> 00:02:43.973
 People judge the proposal.
 
-00:02:36.573 --> 00:02:40.263
+00:02:43.973 --> 00:02:47.663
 Every node can verify the trades
 and carry out the payment.

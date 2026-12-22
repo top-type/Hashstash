@@ -13,6 +13,11 @@
 //   GET  /proposal/<number>   one proposal with its backers and order books, and its memo whole
 //   GET  /proposal/<number>/transaction   original signed proposal needed to review an order offline
 //   GET  /proof/<address>     the account's balances (or absence) with a proof against the tip block
+//   GET  /headers             up to 2,000 raw headers, in order, ?from=1&limit=2000
+//   GET  /stateproof          selected state leaves against the same tip, e.g. ?keys=g,p,c1
+//   GET  /pending/<address>   signed outgoing transactions in queue order
+//   GET  /inclusion/<id>      signed transaction and path to a recent block header
+//   GET  /inclusions          receipts for up to 20 confirmed transactions, ?ids=<id>,...
 //   GET  /mempool             transactions waiting for a block
 //
 // A memo can be as long as a block has room for. /proposals, /mempool, /activity and
@@ -35,8 +40,9 @@ import { encodeAddress, decodeAddress } from './keys.js';
 import { standing, priceQuote, compareCandidates, candidateLimit, stashPerDay, stashPerSecond, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
 import { parseBlock } from './block.js';
 import { parseCoinbase } from './coinbase.js';
+import { transactionPaths } from './merkle.js';
 import { decodeTx } from './tx.js';
-import { accountSize } from './statetree.js';
+import { accountSize, keyPath, leafOf, smtProve } from './statetree.js';
 import { RecentTransactions } from './activity.js';
 
 // A transaction is posted as hex inside a little JSON: twice its bytes, and a bit. One can be as long as a block has room for.
@@ -49,9 +55,31 @@ const MAX_SCAN = 20_000; // most proposal numbers examined by one request
 const MAX_DETAIL = 1000; // most backers or orders listed for one proposal
 const MEMO_IN_LIST = 256; // bytes of a memo given where many proposals or transactions are listed at once
 const MAX_BLOCKS = 100; // most block summaries returned by one request
+const MAX_HEADERS = 2000; // as for one headers message over the peer network
+const MAX_LEAVES = 50; // page larger requests by leaf name
+const MAX_RECEIPTS = 20; // one activity page, also fits a conventional HTTP request line
 const MAX_KEPT = 16 * 1024 * 1024; // characters of ready-made answers kept
 const MAX_ACTIVITY = 100;
-const TAKES_ARGUMENT = new Set(['account', 'activity', 'tx', 'block', 'proposal', 'proof']); // the routes with something after their name
+const TAKES_ARGUMENT = new Set(['account', 'activity', 'tx', 'block', 'proposal', 'proof', 'pending', 'inclusion']);
+
+// Exactly the public spellings of leafName in statetree.js. All IDs use their
+// canonical form so two different names cannot address the same proof slot.
+function validLeaf(name) {
+  if (/^(?:g|p|[ao][0-9a-f]{40})$/.test(name)) return true;
+  const id = /^c([1-9]\d{0,9})$/.exec(name) ?? /^b([1-9]\d{0,9}):[0-9a-f]{40}$/.exec(name);
+  return id !== null && Number(id[1]) <= 0xffffffff;
+}
+
+function pathView({ siblings, terminal }) {
+  return {
+    siblings: siblings.map(toHex),
+    terminal: terminal ? { path: toHex(terminal.path), valueHash: toHex(terminal.valueHash) } : null,
+  };
+}
+
+function commitmentView({ block, header, coinbase, coinbaseBranch }) {
+  return { block, header: toHex(header), coinbase: toHex(coinbase), coinbaseBranch: coinbaseBranch.map(toHex) };
+}
 
 /** A number in a query: digits, or left out. Anything else is refused, not guessed at. */
 function numberIn(query, name) {
@@ -95,7 +123,8 @@ class Ready {
   }
 }
 
-const ROUTES = new Set(['status', 'account', 'activity', 'block', 'blocks', 'proposals', 'proposal', 'proof', 'mempool', 'miners', 'peers', 'tx']);
+const PUBLIC = new Set(['status', 'blocks', 'proposals', 'mempool', 'headers', 'stateproof', 'inclusions', ...TAKES_ARGUMENT]);
+const ROUTES = new Set([...PUBLIC, 'miners', 'peers']);
 const WEB_DIR = fileURLToPath(new URL('../web', import.meta.url));
 const WEB_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -111,9 +140,8 @@ const WEB_TYPES = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
 };
-// The site's pages run only their own scripts and talk only to this node. A page that
-// writes what people go on to sign should not be able to load anything else.
-const WEB_POLICY = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+// The wallet reads public data from other nodes but loads its code only from this site.
+const WEB_POLICY = "default-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -141,8 +169,11 @@ export class ApiServer {
     this.kept = new Map(); // block hash -> its answer, oldest first
     this.keptSize = 0;
     this.waiting = null; // the answer for the waiting transactions, and what it was made from
+    this.outgoing = new WeakMap(); // queue -> outgoing transactions by sender
+    this.paths = new WeakMap(); // cached only while the activity index keeps the block
     this.recent = new RecentTransactions(chain, (tx) => this.txView(tx, false));
-    this.orderTerms = null; // one signed proposal, identified by the transaction ID, even across forks
+    this.orderTerms = new Map(); // signed proposals by transaction ID, even across forks
+    this.termsSize = 0;
     this.server = http.createServer((req, res) => {
       this.handle(req, res).catch(() => res.destroy());
     });
@@ -188,6 +219,19 @@ export class ApiServer {
       const canonical = `/${(underApi ? ['api', ...parts] : parts).join('/')}`;
       // The bare API ("/api", which answers with the status) may end in a slash.
       if (spelled !== canonical && !(parts.length === 0 && spelled === `${canonical}/`)) throw new HttpError(404, 'not found');
+      // Public nodes also serve the standalone wallet (file: origin) and other
+      // sites. No credentials, no cross-origin access to /miners or /peers.
+      if (PUBLIC.has(parts[0] ?? 'status')) {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, {
+            'Access-Control-Allow-Methods': parts.length === 1 && parts[0] === 'tx' ? 'POST' : 'GET',
+            'Access-Control-Allow-Headers': 'Content-Type',
+            'Access-Control-Max-Age': '600',
+          });
+          return res.end();
+        }
+      }
       const answer = await this.route(req, parts, url.searchParams);
       text = answer instanceof Ready ? answer.text : toJson(answer, 2);
     } catch (e) {
@@ -237,8 +281,8 @@ export class ApiServer {
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
     };
-    // The cold wallet is one file with its script inside and carries its own, stricter policy.
-    if (page && path.basename(file) !== 'cold.html') headers['content-security-policy'] = WEB_POLICY;
+    // Each standalone wallet authenticates its own embedded script in a meta policy.
+    if (page && !['cold.html', 'light.html'].includes(path.basename(file))) headers['content-security-policy'] = WEB_POLICY;
     // A browser may probe the first few bytes, then seek straight to a later scene.
     // Serve one range at a time. For multipart or unknown ranges send the full file.
     headers['accept-ranges'] = 'bytes';
@@ -281,8 +325,24 @@ export class ApiServer {
         return this.recent.activity(address, limit);
       }
       case 'tx':
+      case 'inclusion': {
         if (!/^[0-9a-fA-F]{64}$/.test(second ?? '')) throw new HttpError(400, 'a transaction ID is 64 hexadecimal characters');
-        return this.recent.status(second.toLowerCase());
+        const id = second.toLowerCase();
+        return first === 'inclusion' ? this.inclusion(id) : this.recent.status(id);
+      }
+      case 'inclusions': {
+        const ids = (query.get('ids') ?? '').split(',');
+        if (query.getAll('ids').length !== 1 || ids.length > MAX_RECEIPTS || new Set(ids).size !== ids.length || !ids.every((id) => /^[0-9a-f]{64}$/.test(id))) {
+          throw new HttpError(400, `ids must contain 1 to ${MAX_RECEIPTS} distinct lowercase transaction IDs`);
+        }
+        return { receipts: this.receipts(ids) };
+      }
+      case 'pending':
+        return this.pending(this.accountId(second));
+      case 'headers':
+        return this.headers(query);
+      case 'stateproof':
+        return this.stateProof(query);
       case 'block':
         return this.block(second ?? 'latest');
       case 'blocks':
@@ -315,7 +375,7 @@ export class ApiServer {
   onlyHere(req) {
     const host = String(req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
     const forwarded = Object.keys(req.headers).some((name) => name === 'forwarded' || name === 'via' || name === 'x-real-ip' || name.startsWith('x-forwarded-'));
-    if (!loopback(this.server.address()?.address) || !loopback(req.socket.remoteAddress) || forwarded || !['localhost', '127.0.0.1', '[::1]'].includes(host)) {
+    if (!loopback(this.server.address()?.address) || !loopback(req.socket.remoteAddress) || forwarded || !['localhost', '127.0.0.1'].includes(host)) {
       throw new HttpError(404, 'not found');
     }
   }
@@ -326,6 +386,75 @@ export class ApiServer {
     const made = `${toHex(this.chain.tip.hash)} ${list.length} ${list[0]?.idHex} ${list.at(-1)?.idHex}`;
     if (this.waiting?.made !== made) this.waiting = { made, answer: new Ready(toJson(list.map((entry) => this.txView(entry.tx, false)), 2)) };
     return this.waiting.answer;
+  }
+
+  /** Only signed outgoing transactions count when a wallet checks its next nonce.
+   * Index each arrival once. A block or reorganisation replaces the queue entirely. */
+  pending(id) {
+    const queue = this.chain.mempool;
+    let index = this.outgoing.get(queue);
+    if (!index) {
+      index = { count: 0, bySender: new Map() };
+      this.outgoing.set(queue, index);
+    }
+    while (index.count < queue.length) {
+      const { tx, raw } = queue[index.count++];
+      let row = index.bySender.get(tx.sender);
+      if (!row) {
+        row = { raws: [] };
+        index.bySender.set(tx.sender, row);
+      }
+      row.raws.push(raw);
+      row.answer = null;
+    }
+    const row = index.bySender.get(id);
+    if (!row) return { transactions: [] };
+    return row.answer ??= new Ready(toJson({ transactions: row.raws.map(toHex) }));
+  }
+
+  inclusion(id) {
+    return this.receipts([id])[id];
+  }
+
+  /** Look up every receipt in the same activity window before reading any blocks.
+   * Group by block so even interleaved IDs need only one tree per block. */
+  receipts(ids) {
+    const remaining = new Set(ids);
+    const groups = new Map();
+    for (const source of this.recent.sources()) {
+      if (source.height === null) continue; // pending
+      for (const id of remaining) {
+        if (!source.byId.has(id)) continue;
+        if (!groups.has(source)) groups.set(source, []);
+        groups.get(source).push(id);
+        remaining.delete(id);
+      }
+      if (!remaining.size) break;
+    }
+    if (remaining.size) throw new HttpError(404, 'no receipt for that transaction in the recent blocks');
+    const out = {};
+    for (const [source, matches] of groups) {
+      const { height, blockHash } = source;
+      let cache = this.paths.get(source);
+      if (!cache) {
+        const block = parseBlock(this.chain.rawBlock(height));
+        const hashes = [sha256d(block.coinbase), ...block.txs.map((raw) => sha256d(raw))];
+        const indices = new Map(hashes.map((hash, i) => [toHex(hash), i]));
+        cache = { block, indices, path: transactionPaths(hashes) };
+        if (block.size <= MAX_KEPT) this.paths.set(source, cache);
+      }
+      for (const id of matches) {
+        const index = cache.indices.get(id);
+        if (!index) throw new Error('the transaction is missing from its block');
+        out[id] = {
+          blockHash, height, index,
+          header: toHex(cache.block.headerBytes),
+          txHex: toHex(cache.block.txs[index - 1]),
+          branch: cache.path(index).map(toHex),
+        };
+      }
+    }
+    return out;
   }
 
   address(id) {
@@ -514,6 +643,51 @@ export class ApiServer {
     return out;
   }
 
+  headers(query) {
+    const from = numberIn(query, 'from') ?? 1;
+    const limit = Math.min(Math.max(numberIn(query, 'limit') ?? MAX_HEADERS, 1), MAX_HEADERS);
+    const { chain } = this;
+    return {
+      chainId: displayHash(chain.chainId),
+      height: chain.tip.height,
+      tip: displayHash(chain.tip.hash),
+      from,
+      headers: toHex(chain.headerRange(from, limit)),
+    };
+  }
+
+  /** A page of proofs against one tip. Values use the exact bytes committed by
+   * consensus. Proposal IDs help discover candidates, each verified separately. */
+  stateProof(query) {
+    const names = (query.get('keys') ?? '').split(',');
+    if (query.getAll('keys').length !== 1 || names.length > MAX_LEAVES || new Set(names).size !== names.length || !names.every(validLeaf)) {
+      throw new HttpError(400, `keys must name 1 to ${MAX_LEAVES} distinct state leaves`);
+    }
+    const { chain } = this;
+    const { state, tip } = chain;
+    if (!tip.height) throw new HttpError(404, 'no proof yet: no block has been mined');
+    const stateRoot = toHex(state.root());
+    const leaves = {};
+    for (const name of names) {
+      const { key, value } = leafOf(state, name);
+      const proof = smtProve(state.tree, keyPath(key));
+      const leaf = { value: value === null ? null : toHex(value), ...pathView(proof) };
+      if (value && (name === 'p' || name[0] === 'c')) {
+        const p = name === 'p' ? state.active : state.candidates.get(Number(name.slice(1)));
+        leaf.proposalHex = this.signedProposal(p);
+      }
+      leaves[name] = leaf;
+    }
+    return {
+      blockHash: displayHash(tip.hash),
+      asOfBlock: tip.height,
+      stateRoot,
+      commitment: commitmentView(chain.tipCommitment()),
+      leaves,
+      ...(leaves.g ? { candidateIds: [...state.candidates.keys()] } : {}),
+    };
+  }
+
   /** Balances as of the tip, or the fact that the address has no account, with everything needed to verify it (see proof.js). */
   proof(address) {
     const id = this.accountId(address);
@@ -532,16 +706,10 @@ export class ApiServer {
         ...(p.record?.rentAt !== undefined ? { rentAt: p.record.rentAt, memo: p.record.memo } : {}),
       },
       stateRoot: toHex(p.stateRoot),
-      siblings: p.siblings.map(toHex), // sibling hash at each level, from the root down
-      terminal: p.terminal ? { path: toHex(p.terminal.path), valueHash: toHex(p.terminal.valueHash) } : null,
+      ...pathView(p),
       // The ledger totals (they hold the rent charged so far) and their own proof to the same root.
       totals: { value: toHex(p.totals.value), siblings: p.totals.siblings.map(toHex) },
-      commitment: {
-        block: p.commitment.block,
-        header: toHex(p.commitment.header),
-        coinbase: toHex(p.commitment.coinbase),
-        coinbaseBranch: p.commitment.coinbaseBranch.map(toHex),
-      },
+      commitment: commitmentView(p.commitment),
     };
   }
 
@@ -604,13 +772,25 @@ export class ApiServer {
   proposalTransaction(idText) {
     const p = this.chain.state.active;
     if (!p || String(p.id) !== idText) throw new HttpError(404, 'this proposal is not open for orders');
-    if (this.orderTerms?.key === p.key) return this.orderTerms.answer;
+    return { proposalHex: this.signedProposal(p) };
+  }
+
+  signedProposal(p) {
+    const cached = this.orderTerms.get(p.key);
+    if (cached) return cached;
     const block = parseBlock(this.chain.rawBlock(p.created));
     const raw = block.txs.find((bytes) => toHex(sha256d(bytes)) === p.key);
-    if (!raw) throw new Error('the open proposal is missing from its block');
-    const answer = new Ready(toJson({ proposalHex: toHex(raw) }));
-    this.orderTerms = answer.text.length <= MAX_KEPT ? { key: p.key, answer } : null;
-    return answer;
+    if (!raw) throw new Error('the proposal is missing from its block');
+    const hex = toHex(raw);
+    if (hex.length > MAX_KEPT) return hex;
+    this.orderTerms.set(p.key, hex);
+    this.termsSize += hex.length;
+    for (const [key, bytes] of this.orderTerms) {
+      if (this.termsSize <= MAX_KEPT) break;
+      this.orderTerms.delete(key);
+      this.termsSize -= bytes.length;
+    }
+    return hex;
   }
 
   proposal(idText) {

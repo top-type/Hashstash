@@ -1,12 +1,31 @@
-// The hashstash site. It reads the chain from this server's node (under api/) and signs
-// nothing: it holds no key. Its wallet watches an address, and whatever is sent from it is
-// written out as a request for the standalone wallet, which signs it separately.
+// One light client for the website and the downloadable dashboard. This page
+// verifies public data and prepares requests. Only the separate wallet signs.
+import { LightWallet, PUBLIC_NODES, nodeOrigins } from './lib/light.js';
+import { NETWORK } from './lib/wallet-state.js';
 import { encodeAddress, decodeAddress, txSize, parseAmount, exa, exaShort, human, toHex, fromHex } from './lib/hashstash.js';
 import { makeRequest, readRequest, describeRequest, readSigned, readAnswer, memoWords, cutCharacter, readHandoffFile, saveHandoffFile } from './lib/offline.js';
 import { reviewCost, orderLock } from './lib/review.js';
 import { networkHistory, blockStream, trendCharts } from './lib/metrics.js';
 
 const POLL_MS = 5000;
+const network = NETWORK;
+const standalone = document.documentElement.hasAttribute('data-light');
+// Self-hosted installations start with their own node. Never send a private
+// node's queries to the project servers unless the user selects them.
+const site = ['https://www.hashstash.org', 'https://144.202.10.107'].includes(location.origin) ? PUBLIC_NODES[0] : location.origin;
+const defaults = standalone ? PUBLIC_NODES : [location.origin, ...PUBLIC_NODES.filter((node) => node !== site && PUBLIC_NODES.includes(site))];
+const STORE_NODES = 'hashstash-nodes-' + network.chainId;
+let origins = defaults;
+try {
+  const saved = localStorage.getItem(STORE_NODES);
+  if (saved) origins = nodeOrigins(saved);
+} catch { /* Private browsing or invalid local preference. */ }
+const client = new LightWallet({ origins, params: network, progress(height, total) {
+  const text = 'Checking headers · ' + full(height) + (total ? ' / ' + full(total) : '');
+  document.getElementById('tip-text').textContent = text;
+  const line = document.getElementById('light-status');
+  if (line) line.textContent = text;
+} });
 const STORE_WATCH = 'hashstash-watch'; // the address this browser watches
 const STORE_OLD_KEY = 'hashstash-wallet'; // where this page once kept a key: nothing is kept there any more
 const SVG = 'http://www.w3.org/2000/svg';
@@ -66,21 +85,9 @@ function fill(el, ...children) {
   return el;
 }
 
-async function api(path, body) {
-  let response;
-  try {
-    response = await fetch(`api/${path}`, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
-  } catch {
-    throw new Error('Cannot reach the node');
-  }
-  let data;
-  try {
-    data = await response.json();
-  } catch {
-    throw new Error(`The node answered ${response.status}`);
-  }
-  if (!response.ok) throw Object.assign(new Error(data.error ?? `request failed (${response.status})`), { status: response.status });
-  return data;
+async function api(path) {
+  if (!app.snapshot) throw new Error('Waiting for a verified header chain');
+  return app.snapshot.api(path);
 }
 
 const sentence = (text) => {
@@ -335,11 +342,14 @@ const me = () => app.watch;
 // Both links serve the same standalone file. A new tab has no opener and
 // the dashboard receives neither a key nor a message from the signer.
 const COLD_CHECKSUM = 'https://github.com/top-type/Hashstash/blob/main/README.md#the-wallet';
+const signer = standalone ? URL.createObjectURL(new Blob([
+  Uint8Array.from(atob(document.getElementById('signer').content.textContent), (c) => c.charCodeAt(0)),
+], { type: 'text/html' })) : 'cold.html';
 function coldWalletLinks(compact = true) {
   const button = compact ? 'button small' : 'button';
   return h('div', { class: 'row cold-links' },
-    h('a', { class: button + ' hash', href: 'cold.html', download: 'hashstash-cold-wallet.html' }, icon('download'), 'Download for cold storage'),
-    h('a', { class: button, href: 'cold.html', target: '_blank', rel: 'noopener noreferrer' }, 'Open in browser', icon('send')));
+    h('a', { class: button + ' hash', href: signer, download: 'hashstash-cold-wallet.html' }, icon('download'), 'Download for cold storage'),
+    h('a', { class: button, href: standalone ? 'https://hashstash.org/cold.html' : signer, target: '_blank', rel: 'noopener noreferrer' }, 'Open in browser', icon('send')));
 }
 
 /**
@@ -477,8 +487,11 @@ async function send(fields) {
     if (mounted !== app.mounted || address !== me()) throw new Error('The page or address changed. Start a new request');
   };
   if (!address) throw new Error('Open a wallet first');
-  const current = () => Promise.all([api('status'), api(`account/${address}`)]);
-  const [status, account] = await current();
+  const current = async () => {
+    const snapshot = await client.sync();
+    return { snapshot, ...await snapshot.signing(address, fields) };
+  };
+  const { status, account, proposalHex } = await current();
   if (!account.exists) throw new Error('Receive hashes at this address before sending');
   const tx = { ...fields, nonce: account.nextNonce, born: account.born };
   const size = txSize(tx);
@@ -487,7 +500,6 @@ async function send(fields) {
     : 'This transaction is too large for a block. Try a shorter memo');
   const fee = fields.fee ?? BigInt(status.minimums.feePerByte) * BigInt(size);
   const order = tx.type === 'bid' || tx.type === 'offer';
-  const proposalHex = order ? (await api(`proposal/${tx.proposal}/transaction`)).proposalHex : undefined;
   const text = makeRequest({ ...tx, fee }, address, status.chainId, proposalHex);
   const request = readRequest(text);
   const cost = reviewCost(request, account, status, size);
@@ -496,19 +508,11 @@ async function send(fields) {
   stillHere();
   const submit = async (answer) => {
     const hex = readAnswer(answer, text);
-    const [latest, wallet] = await current();
+    const { snapshot, status: latest, account: wallet } = await current();
     const check = reviewCost(request, wallet, latest, size);
     if (check.total !== cost.total || check.lock.stash !== cost.lock.stash) throw new Error('Your locked funds changed. Review a new request');
-    if (tx.type === 'back') {
-      const p = await api(`proposal/${tx.proposal}`);
-      if (p.key !== tx.key || p.status !== 'competing') throw new Error('This proposal is no longer competing. Review the current proposals');
-    }
-    if (order) {
-      const [open] = await api('proposals?status=open');
-      if (open?.id !== tx.proposal || open.key !== tx.key) throw new Error('That market is no longer open. Review the current proposal before placing another order.');
-    }
     stillHere();
-    const { id } = await api('tx', { hex });
+    const { id } = await snapshot.broadcast(hex);
     return { id, fee };
   };
   return signElsewhere(text, order, submit);
@@ -547,6 +551,10 @@ const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash
 
 // The overview doesn't request any media until the visitor chooses to watch.
 function playIntro() {
+  if (standalone) {
+    window.open('https://hashstash.org/intro.mp4', '_blank', 'noopener,noreferrer');
+    return;
+  }
   const title = 'What is Hashstash?';
   const player = h('video', { controls: true, playsinline: true, src: 'intro.mp4', 'aria-label': title },
     h('track', { kind: 'captions', srclang: 'en', label: 'English', src: 'intro.vtt' }));
@@ -945,7 +953,7 @@ function explorerView(root) {
       showQueue(pool);
       queueAt = queueKey;
     }
-    const made = JSON.stringify([s.rent.perBlock, s.rent.perByte, s.minimums, s.governance.leadPeriod, s.governance.stabilityWindow, s.governance.maxCandidates, s.feeSplit, s.stashPerDay, s.nextBlock.blockTime, s.nextBlock.maxBytes, s.steps]);
+    const made = JSON.stringify([s.rent.perBlock, s.rent.perByte, s.minimums, s.governance.leadPeriod, s.governance.stabilityWindow, s.governance.maxCandidates, s.feeSplit, s.stashPerDay, s.nextBlock.blockTime, s.nextBlock.maxBytes, s.steps], (_, x) => typeof x === 'bigint' ? x.toString() : x);
     if (made !== numbersFor) {
       numbersFor = made;
       fill(numbers, parameters(s));
@@ -1855,6 +1863,42 @@ function accountMemoEditor() {
   return { panel, update };
 }
 
+function lightControls() {
+  const status = h('span', { id: 'light-status', class: 'muted small', role: 'status' }, 'Checking headers…');
+  const list = h('textarea', { rows: 3, class: 'mono', spellcheck: 'false', autocapitalize: 'off', value: origins.join('\n') });
+  const error = h('div', { role: 'alert' });
+  const save = (event) => {
+    event.preventDefault();
+    try {
+      const choices = nodeOrigins(list.value);
+      // A reload drops every outstanding request, proof and transaction review
+      // from the previous selection. The verified header cache remains useful.
+      if (choices.join('\n') === defaults.join('\n')) localStorage.removeItem(STORE_NODES);
+      else localStorage.setItem(STORE_NODES, choices.join('\n'));
+      location.reload();
+    } catch (e) { fill(error, message('error', sentence(e.message))); }
+  };
+  const panel = h('div', { class: 'stack tight light-controls' },
+    h('div', { class: 'row spread' }, status,
+      !standalone && h('a', { href: 'light.html', download: 'light.html', class: 'small' }, 'Download light wallet')),
+    h('details', { class: 'how' }, h('summary', null, 'Wallet nodes'),
+      h('form', { class: 'stack tight', onsubmit: save },
+        field('Nodes', list, 'One HTTPS address per line. Local nodes can use HTTP. Nodes you query can see your watched address.'),
+        h('div', { class: 'row' }, h('button', { class: 'small', type: 'submit' }, 'Save and reconnect'),
+          h('button', { class: 'small', type: 'button', onclick: () => { list.value = defaults.join('\n'); } }, 'Restore defaults')), error)));
+  return panel;
+}
+
+function paintLight() {
+  const line = document.getElementById('light-status');
+  if (!line) return;
+  const s = app.status;
+  line.textContent = app.online === false ? 'Light wallet · offline' : !s ? 'Checking headers…' :
+    [s.height ? 'Checked headers through block ' + full(s.height) : 'Waiting for the first block',
+      plural(s.sources.length, 'node') + ' at this tip'].join(' · ');
+  if (s) line.title = s.sources.join('\n');
+}
+
 function walletSetup(root) {
   const note = h('div', { role: 'alert' });
   const address = h('input', { class: 'mono', required: true, placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' });
@@ -1880,7 +1924,7 @@ function walletSetup(root) {
         h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('eye')), h('h2', null, 'Watch a public address')),
         h('p', { class: 'muted' }, 'Paste the public address generated by your wallet to view balances, prepare transactions and broadcast signed replies.'),
         field('Public address', address, 'This browser remembers the address until you stop watching.'),
-        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address', icon('right'))), note))));
+        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address', icon('right'))), note)), lightControls()));
   return { refresh() {} };
 }
 
@@ -1960,10 +2004,10 @@ function walletView(root, panel) {
           h('div', { class: 'stack tight' }, h('h2', null, 'Broadcast a signed transaction'),
             h('p', { class: 'muted small' }, 'For a transaction you already reviewed and signed. This form sends it directly without matching it to a request.'),
             actionForm({ label: 'Broadcast signed transaction', fields: field('Signed transaction', raw),
-              run: async () => sent(await api('tx', { hex: readSigned(raw.value) })) })))))));
+              run: async () => sent(await (await client.sync()).broadcast(readSigned(raw.value))) })))))));
   return {
     async refresh(alive) {
-      const [a, data] = await Promise.all([api(`account/${address}`), activity ? api(`activity/${address}?limit=${panel ? 100 : 5}`) : null]);
+      const [a, data] = await Promise.all([api(`account/${address}`), activity ? api(`activity/${address}?limit=${panel ? 100 : 5}`).catch(() => null) : null]);
       if (!alive()) return;
       if (transfer) fill(balances, h('div', { class: 'row spread send-balance' },
         h('span', { class: 'mono' }, 'From ', short(address)),
@@ -1971,7 +2015,7 @@ function walletView(root, panel) {
       else if (!panel) paintBalances(balances, detail, a);
       transfer?.update();
       accountMemo?.update(a);
-      if (activity) fill(recent, activityList(data));
+      if (activity) fill(recent, data ? activityList(data) : message('warn', 'Could not verify recent activity. Refresh to try again.'));
       fill(account, facts([['Watching', addressLink(address, true)], ['Confirmed hashes', `${exa(a.hashes)} EH`], ['Confirmed stash', `${exa(a.stash)} stash`], a.exists && ['Since', blockLink(a.born)], a.exists && ['Sent', plural(a.nonce, 'transaction')]]));
     },
   };
@@ -2098,6 +2142,8 @@ function route() {
     else link.removeAttribute('aria-current');
   }
   if (!root.textContent.trim() && !root.querySelector('.skeleton')) root.prepend(skeleton('Loading details', 3));
+  if (section === 'wallet' && me()) root.append(lightControls());
+  paintLight();
   window.scrollTo(0, 0);
   refreshView();
 }
@@ -2117,7 +2163,7 @@ function connectionMessage(error) {
   const text = error || nodeNotice(app.status);
   if (target.dataset.note === text) return;
   target.dataset.note = text;
-  const kind = error || app.status.sync?.behind ? 'warn' : 'info';
+  const kind = error || app.status?.sync?.behind ? 'warn' : 'info';
   fill(target, text ? message(kind, text, error && h('button', { type: 'button', class: 'small', onclick: () => tick(true) }, 'Retry')) : null);
 }
 
@@ -2145,7 +2191,7 @@ function paintTip() {
   const text = document.getElementById('tip-text');
   if (app.online === false) {
     dot.className = 'dot down';
-    text.textContent = 'node not answering';
+    text.textContent = 'sync unavailable';
     return;
   }
   const s = app.status;
@@ -2164,8 +2210,10 @@ async function tick(force = false) {
   const token = Symbol();
   ticking = token;
   try {
-    const s = await api('status');
+    const snapshot = await client.sync();
+    const s = snapshot.status;
     if (token !== ticking) return;
+    app.snapshot = snapshot;
     app.status = s;
     app.online = true;
     // Peer loss, reconnection and new headers can all happen between blocks.
@@ -2174,18 +2222,24 @@ async function tick(force = false) {
       last = now;
       refreshView();
     }
-  } catch {
+  } catch (error) {
     if (token !== ticking) return;
     app.online = false;
     last = '';
-    connectionMessage('Cannot reach the node. Displayed values may be out of date.');
+    connectionMessage(`Could not verify the chain. ${sentence(error.message)} Displayed values may be out of date.`);
   } finally {
     if (token === ticking) ticking = null;
   }
   paintTip();
+  paintLight();
 }
 
 loadWallet();
+if (standalone) {
+  if (!location.hash) history.replaceState(null, '', '#/wallet');
+  document.querySelector('footer a[download]').href = signer;
+  document.querySelector('footer a[href="api/status"]').href = origins[0] + '/api/status';
+}
 window.addEventListener('hashchange', route);
 route();
 tick(true);

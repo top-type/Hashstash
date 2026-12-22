@@ -1345,7 +1345,13 @@ export class Chain extends EventEmitter {
         break;
       }
     }
-    return this.headers.subarray(80 * (start + 1), 80 * Math.min(start + 1 + limit, this.index.length));
+    return this.headerRange(start + 1, limit);
+  }
+
+  /** From a height, inclusive. Never expose unused capacity or headers of a displaced branch. */
+  headerRange(from, limit) {
+    const start = Math.min(from, this.index.length);
+    return this.headers.subarray(80 * start, 80 * Math.min(start + limit, this.index.length));
   }
 
   /** Where on the active chain the block with this hash (64 characters of text) is; undefined when it is not on it. */
@@ -1812,6 +1818,29 @@ export class Chain extends EventEmitter {
     return next.root();
   }
 
+  /** Every proof for one tip shares the same path from the state root to its header.
+   * Keep only that path, not the block or its transactions. A reorg can replace the tip
+   * without changing its height, so match the actual block hash. */
+  tipCommitment() {
+    if (this.tip.height === 0) return null;
+    if (this.proofTip?.hex !== this.tip.hex) {
+      const block = parseBlock(this.rawBlock(this.tip.height));
+      this.proofTip = {
+        hex: this.tip.hex,
+        header: ownCopy(block.headerBytes),
+        coinbase: ownCopy(block.coinbase),
+        branch: coinbaseBranch(block.txs.map((raw) => sha256d(raw))),
+      };
+    }
+    const { header, coinbase, branch } = this.proofTip;
+    return {
+      block: this.tip.height,
+      header: Buffer.from(header),
+      coinbase: Buffer.from(coinbase),
+      coinbaseBranch: branch.map((hash) => Buffer.from(hash)),
+    };
+  }
+
   /**
    * Everything needed to check an account against the tip block: its record as of the
    * tip (or the fact that the address has no account) with the Merkle proof to the state
@@ -1824,7 +1853,6 @@ export class Chain extends EventEmitter {
     if (this.tip.height === 0) return null;
     const stateRoot = this.state.root();
     const proof = smtProve(this.state.tree, keyPath(accountKey(id)));
-    const block = parseBlock(this.rawBlock(this.tip.height));
     return {
       asOfBlock: this.tip.height,
       exists: this.state.accounts.has(id),
@@ -1834,12 +1862,7 @@ export class Chain extends EventEmitter {
       siblings: proof.siblings,
       terminal: proof.terminal,
       totals: { value: encodeTotals(this.state), siblings: smtProve(this.state.tree, totalsPath()).siblings },
-      commitment: {
-        block: this.tip.height,
-        header: block.headerBytes,
-        coinbase: block.coinbase,
-        coinbaseBranch: coinbaseBranch(block.txs.map((raw) => sha256d(raw))),
-      },
+      commitment: this.tipCommitment(),
     };
   }
 

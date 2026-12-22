@@ -40,3 +40,23 @@ export function rootFromBranch(coinbaseId, branch) {
   for (const sibling of branch) node = pair(node, sibling);
   return node;
 }
+
+/** Index the paths to every transaction in a block for the receipts API.
+ * As with merkleRoot, an odd last entry is its own sibling. */
+export function transactionPaths(txids) {
+  const levels = [];
+  for (let level = txids; level.length > 1;) {
+    levels.push(level);
+    const next = [];
+    for (let i = 0; i < level.length; i += 2) next.push(pair(level[i], level[i + 1] ?? level[i]));
+    level = next;
+  }
+  return (index) => {
+    const path = [];
+    for (const level of levels) {
+      path.push(level[index ^ 1] ?? level[index]);
+      index = Math.floor(index / 2);
+    }
+    return path;
+  };
+}

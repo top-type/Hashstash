@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { exaShort } from '../web/lib/hashstash.js';
+import { LightWallet } from '../web/lib/light.js';
+import { NETWORK } from '../web/lib/wallet-state.js';
 
 // Run the page's update loop and settings with a stand-in DOM and no server.
 const source = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
@@ -54,30 +56,43 @@ test('wallet overview shows projected balances and confirmed commitments without
 });
 
 test('peer and sync notices change between blocks and distinguish solo operation from an unreachable node', async () => {
-  let status = { tip: 'a', chainId: 'b', mempool: 0, height: 0, peers: 0, sync: { behind: false } };
+  let status = { tip: NETWORK.chainId, chainId: NETWORK.chainId, mempool: 0, height: 0, peers: 0, sync: { behind: false } };
+  const client = new LightWallet({
+    origins: ['test'], cache: false,
+    async transport(origin, path) {
+      assert.equal(path, 'status');
+      if (!status) throw new Error('offline');
+      return status;
+    },
+  });
   const elements = {};
   const document = { getElementById: (name) => elements[name] ??= { dataset: {} }, querySelector: () => null };
   const code = source.slice(source.indexOf('let refreshing ='), source.indexOf('\nloadWallet();'));
-  const tick = load(code + '\nreturn tick;', {
-    app: { view: { refresh() {} } }, h, document, message, full: String, since: String,
-    api: async () => { if (!status) throw new Error('offline'); return status; },
+  const paint = /^function paintLight\(\)[\s\S]*?^}/m.exec(source)[0];
+  const tick = load(paint + '\n' + code + '\nreturn tick;', {
+    app: { view: { refresh() {} } }, client, h, document, message, full: String, since: String,
+    plural: (n, name) => n + ' ' + name, sentence: String,
     fill(el, child) { el.children = [child]; },
   });
   await tick();
   assert.match(text(elements.connection), /No peers connected.*Solo mining/);
   assert.doesNotMatch(text(elements.connection), /Retry|Cannot reach/);
+  assert.match(elements['light-status'].textContent, /Waiting for the first block.*1 node/);
   status.peers = 2;
   await tick();
   assert.equal(text(elements.connection), '');
   status.sync = { behind: true, headers: 3 };
   await tick();
   assert.match(text(elements.connection), /syncing.*balances.*orders/);
+  assert.match(elements['tip-text'].textContent, /syncing.*0 \/ 3/);
   status.peers = 0;
   await tick();
   assert.match(text(elements.connection), /No peers connected.*Sync is incomplete/);
   status = null;
   await tick();
-  assert.match(text(elements.connection), /Cannot reach.*Retry/);
+  assert.match(text(elements.connection), /Could not verify.*Cannot reach.*Retry/);
+  assert.equal(elements['tip-text'].textContent, 'sync unavailable');
+  assert.match(elements['light-status'].textContent, /offline/);
 });
 
 test('the ASIC instructions use the actual Stratum port and never copy a loopback endpoint', () => {

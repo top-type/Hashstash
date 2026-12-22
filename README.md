@@ -45,7 +45,7 @@ In this example, buyers cover the entire sale at up to 1 EH per stash in Fail an
 - **Side systems** let Hashstash scale by handling activity off-chain. They can send fees to the buyback and request payouts through proposals. Future fees give traders a reason to support the payouts. Nodes can settle them without running the side system’s software.
 - **Every block commits to the ledger state** with a Merkle root, so a balance can be proven from a block without replaying the chain.
 - **Nodes form a network.** They pass blocks and transactions to each other, a new node catches up from the others, and all of them follow the branch with the most work.
-- **A node serves the site.** Watch a public address, prepare transactions, follow proposals and explore the chain. Each node also serves a separate, self-contained [wallet](web/cold.html). See [The site](#the-site).
+- **The wallet is a light client.** Use it [on the site](https://hashstash.org/#/wallet) or [save it as one HTML file](https://hashstash.org/light.html). It checks balances and live markets against block headers. A [separate signer](web/cold.html) holds the key. See [The wallet](#the-wallet).
 
 ## The governance cycle
 
@@ -316,7 +316,7 @@ Each node serves [web](web) alongside its API at `http://127.0.0.1:8442/` by def
 
 Explorer and Mine show hashrate and difficulty over the last 20, 50 or 90 blocks. Drag on a chart or use the arrow keys to inspect the same block on both charts. Each hashrate estimate uses up to ten preceding block intervals. A gap means no positive elapsed time was available.
 
-The site honors reduced motion settings. It serves two Latin variable fonts from [web/fonts](web/fonts), [Inter](web/fonts/inter-LICENSE.txt) from Fontsource 5.3.2 and [Space Grotesk](web/fonts/space-grotesk-LICENSE.txt) from Fontsource 5.3.1. Both ship under the SIL Open Font License. The standalone wallet uses system fonts.
+The site honors reduced motion settings. It serves two Latin variable fonts from [web/fonts](web/fonts), [Inter](web/fonts/inter-LICENSE.txt) from Fontsource 5.3.2 and [Space Grotesk](web/fonts/space-grotesk-LICENSE.txt) from Fontsource 5.3.1. Both ship under the SIL Open Font License. The downloadable light wallet includes the fonts and their licenses. The cold wallet uses system fonts.
 
 For a local preview, run `npm run preview` and open `http://127.0.0.1:18442/`. This starts a temporary chain in memory, with a CPU miner and a public test address. It uses different parameters from the launch network.
 
@@ -324,7 +324,13 @@ For a local preview, run `npm run preview` and open `http://127.0.0.1:18442/`. T
 
 ### The wallet
 
-The [Wallet page](https://hashstash.org/#/wallet) watches a public address, prepares transactions and broadcasts signed replies. Both buttons open or save the same [standalone wallet](web/cold.html). It generates addresses and signs transactions locally.
+The [Wallet page](https://hashstash.org/#/wallet) and [light.html](https://hashstash.org/light.html) run the same light client. Choose **Download light wallet** to save the dashboard. Open that file on an internet-connected computer to watch an address, trade, prepare transactions and broadcast signed replies. It works without a local node. A fresh download in another browser may need your public address again.
+
+**Light wallet SHA-256** is `13eb1b4024bcc72971c6b38091f1d7fcb62c3b6ed36c9d0d8142575fe5db5309`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+
+**Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
+
+**Signing** takes place separately. The [cold wallet](web/cold.html) generates addresses and signs locally. The saved light wallet includes a copy for download. Opening the signer in a browser tab uses the hosted copy.
 
 - **Download for cold storage** saves the wallet as a single file. Transfer it to a dedicated computer that never connects to a network. Verify the file, then open it and choose a new passphrase that you use only there. Only your public address and signed replies go back to the online computer.
 - **Open in browser** opens the wallet in a separate tab. You can receive and send real funds this way. Use only small amounts and a separate passphrase. Never enter your cold-storage passphrase here.
@@ -340,7 +346,7 @@ Disconnecting temporarily does not protect a passphrase from malware that record
 - **Watch your address.** Retype a new passphrase in the wallet and compare the full address before sending funds to it. Paste the public address into **Watch a public address** on the site.
 - **Signing.** Review the transaction, fee, any new locks and estimated balance on the site. Keep the signing dialog open. Paste the request into the wallet tab or use **Save request** and **Open request** to take `hashstash-request.txt` to the air-gapped computer. Check the details and fee again in the wallet before signing. The wallet displays the memo separately and signs only for its own address.
 - **Broadcasting.** Paste the signed reply into the dialog or transfer `hashstash-signed.txt` with **Save signed reply** and **Open signed reply**. Select **Broadcast**. Anyone holding that reply can broadcast it. The site checks the signed fields, sender, signature, chain, account and current minimum fee. Direct broadcast under advanced actions skips request matching.
-- **Market orders.** Update the node, site and saved wallet together. A bid or offer needs the original signed proposal. The wallet verifies its transaction ID and signature, then displays the terms, price in EH per stash and amount for a full fill. Buyer costs round up to a whole hash and seller proceeds round down. The fee is separate. Existing orders can reduce the additional collateral needed because the two markets share a lock. The standalone wallet cannot know whether a proposal is still open. If the proposal changes, review the new terms and generate a fresh request.
+- **Market orders.** A bid or offer needs the original signed proposal. The signer verifies its transaction ID and signature, then displays the terms, price in EH per stash and amount for a full fill. Buyer costs round up to a whole hash and seller proceeds round down. The fee is separate. Existing orders can reduce the additional collateral needed because the two markets share a lock. The light wallet checks that the proposal is open when you prepare the request and again before broadcasting the reply. The air-gapped signer cannot see the chain.
 
 What travels between the two ([web/lib/offline.js](web/lib/offline.js)):
 
@@ -488,7 +494,15 @@ The command line fetches the account, its Merkle proof, the ledger totals with t
 
 What that shows is that a block with that much work behind it commits to those balances. It does not show that the block is on the chain with the most work, because the node picks the block. So the command prints the block's hash and the work its header carries, which is what making the answer up would cost, for you to compare with a second source. The proof commits to the account memo and its balance checkpoint. The totals provide the current rent meter used to verify the spendable balance and any debt. At 100,000 accounts each of the two proofs is about 17 hashes long, a few more or fewer by where its leaf sits.
 
-The tests rebuild the tree from scratch after every block and require it to equal the incrementally updated one. There is no separate light-client program yet, only the proof and its verification.
+The tests rebuild the tree from scratch after every block and require it to equal the incrementally updated one.
+
+### What the light wallet verifies
+
+The browser checks headers from the built-in genesis, including parent links, timestamps, difficulty adjustment and proof of work. It chooses the chain with the most verified work it can see and rechecks cached headers on startup. At height zero the wallet knows the starting parameters and empty balances. There is no block proof until the first block arrives.
+
+At the selected tip the wallet checks the coinbase against the header and the ledger proofs against the root in that coinbase. This covers balances, rent, transaction numbers, fee parameters, live proposal terms, market totals and individual orders and backing. It checks recent confirmed transfers against their own blocks. An invalid proof is retried with another node at the same tip. There is no fallback to the balance reported by `/account`.
+
+Available amounts allow for the next rent charge and signed outgoing transactions seen in a node's queue. Incoming payments count once confirmed. A node may omit pending transactions, addresses or entries from a list. Proofs authenticate the entries shown, without establishing that an index is complete. Past decisions, mining statistics and explorer summaries come from nodes. Full nodes replay the ledger and check every rule, including whether governance authorized each change to the target block time. A light wallet relies on the strongest visible chain following those rules.
 
 ## Taking part in governance
 
@@ -589,7 +603,14 @@ GET  /blocks?limit=20&before=<height>   summaries of recent blocks, newest first
 GET  /miners              POST /tx   {"hex": "<signed transaction>"}
 GET  /peers               connected nodes
 GET  /proof/<address>     balances as of the tip (or proof that the address has no account), with the proof
+GET  /headers?from=1&limit=2000    consecutive 80-byte headers as one hex string
+GET  /stateproof?keys=g,p         named ledger leaves and a shared commitment for the current tip
+GET  /pending/<address>           signed outgoing transactions waiting at this node, in order
+GET  /inclusion/<id>              recent transaction bytes and Merkle branch to its block header
+GET  /inclusions?ids=<id>,<id>    up to 20 recent receipts, keyed by transaction ID
 ```
+
+For `/stateproof` request up to 50 distinct [leaf names](src/statetree.js) per page. Use `g` for totals, `p` for the active proposal, `c<number>` for a candidate, `a<id>` for an account, `o<id>` for its orders and `b<number>:<id>` for its backing. Here an account ID is 40 lowercase hex characters. The response proves inclusion or absence. When requesting an account include `g` for its rent meter. Live proposals include the signed transaction. Public reads and signed transaction submission allow cross-origin requests without credentials. Peer and worker details stay local.
 
 `/status` reports the competition limit in `governance.maxCandidates` and the occupied places in `governance.competing`. Read the competition in backing order with `/proposals?status=competing&limit=50&offset=0`. Increase `offset` by the number of entries returned for the next page. The order can change when a new block arrives.
 
@@ -640,6 +661,8 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
 | [src/mining.js](src/mining.js) | solving a block inside the program, for the tests and the demo |
 | [src/util.js](src/util.js), [src/bech32.js](src/bech32.js) | hashing, bytes and amounts; the Bech32 writing of addresses |
 | [web/app.js](web/app.js), [web/lib/metrics.js](web/lib/metrics.js) | the site, live block stream and charts |
+| [web/lib/light.js](web/lib/light.js), [headers.js](web/lib/headers.js), [stateproof.js](web/lib/stateproof.js) | node selection, header sync, proof verification and transaction relay |
+| [web/lib/transactions.js](web/lib/transactions.js), [wallet-state.js](web/lib/wallet-state.js), [scripts/build-light.js](scripts/build-light.js) | receipts, balance estimates, market views and the downloadable light wallet |
 | [web/lib/review.js](web/lib/review.js), [web/lib/offline.js](web/lib/offline.js) | transaction review, signing requests and signed replies |
 | [web/lib/hashstash.js](web/lib/hashstash.js) | shared address, amount, transaction and signature code |
 | [cold](cold), [scripts/build-cold.js](scripts/build-cold.js) | source and build script for the standalone [wallet](web/cold.html) |
@@ -660,6 +683,6 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
 - The index of blocks is kept in memory, about 400 bytes per block, and beside it the chain's headers end to end, 80 bytes each, in one piece of memory that is doubled whenever it is full: about 300 MB together for a year of one-minute blocks. What a block credited and charged is not in it, nor is the header of a stored block on another branch, and each is one short read from disk when it is asked for (measured: about 0.01 milliseconds). A start reads every stored block to build the index, without running them: that is most of the 0.4 seconds above, and it grows with the chain.
 - The work one block can ask of a node has no ceiling. Every account that runs out of rent in a block, every backer refunded when a proposal is taken up and every order settled when one closes is handled in that block. Measured: about 3 seconds for 100,000 accounts running out at once.
 - See [What the hardware insists on](#what-the-hardware-insists-on) for tested miners, firmware and Stratum support.
-- The command line's wallet file holds its key in plain text. The dashboard stores only the watched address. The standalone wallet does not save your key or passphrase.
+- The command line's wallet file holds its key in plain text. The light wallet saves the watched address, node preferences and a cache of public headers. The cold wallet does not save your key or passphrase.
 - Activity is limited to recent transactions the address signed and direct transfers it received. It excludes mining rewards, rent and settlement credits. Use the original block to inspect older transactions.
 - The domain and the node IPs have separate certificates. The IP certificates last six days. Certbot renews them all automatically. The [monitors](#external-monitoring-and-recovery) warn when less than a day remains.

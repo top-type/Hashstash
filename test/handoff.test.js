@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import { encodeAddress, keyFromSeed, txSize, signTx, txId } from '../web/lib/hashstash.js';
 import { makeRequest, readRequest, signRequest, readHandoffFile, readAnswer, readSigned } from '../web/lib/offline.js';
 import { reviewCost } from '../web/lib/review.js';
+import { LightWallet } from '../web/lib/light.js';
+import { NETWORK } from '../web/lib/wallet-state.js';
 
 const key = keyFromSeed('04'.repeat(57));
 const from = encodeAddress(key.id);
@@ -93,21 +95,36 @@ test('the online dialog checks the imported reply, requires Broadcast and rechec
 });
 
 const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-test('wallet links put the download first and open the same signer without an opener', () => {
-  const code = /^function coldWalletLinks\([\s\S]*?^}/m.exec(page)[0];
-  const links = new Function('h', 'icon', code + '\nreturn coldWalletLinks;')(
-    (tag, props, ...children) => ({ tag, ...props, children }), String);
-  for (const compact of [true, false]) {
-    const [download, open] = links(compact).children;
-    assert.ok(download.children.includes('Download for cold storage'));
-    assert.ok(open.children.includes('Open in browser'));
-    assert.match(download.class, /\bhash\b/);
-    assert.doesNotMatch(open.class, /\bhash\b/);
-    assert.equal(open.href, 'cold.html');
-    assert.equal(open.target, '_blank');
-    assert.match(open.rel, /noopener/);
-    assert.equal(download.href, open.href);
-    assert.equal(download.download, 'hashstash-cold-wallet.html');
+test('wallet links put the download first and open the same signer without an opener', async (t) => {
+  const code = /^const signer = [\s\S]*?^}/m.exec(page)[0];
+  const render = new Function('h', 'icon', 'standalone', 'document', code + '\nreturn coldWalletLinks;');
+  const cold = fs.readFileSync(new URL('../web/cold.html', import.meta.url));
+  const h = (tag, props, ...children) => ({ tag, ...props, children });
+  for (const standalone of [false, true]) {
+    const links = render(h, String, standalone, {
+      getElementById(name) {
+        assert.equal(name, 'signer');
+        return { content: { textContent: cold.toString('base64') } };
+      },
+    });
+    const href = links().children[0].href;
+    if (standalone) {
+      t.after(() => URL.revokeObjectURL(href));
+      assert.match(href, /^blob:/);
+      assert.deepEqual(Buffer.from(await (await fetch(href)).arrayBuffer()), cold);
+    } else assert.equal(href, 'cold.html');
+    for (const compact of [true, false]) {
+      const [download, open] = links(compact).children;
+      assert.ok(download.children.includes('Download for cold storage'));
+      assert.ok(open.children.includes('Open in browser'));
+      assert.match(download.class, /\bhash\b/);
+      assert.doesNotMatch(open.class, /\bhash\b/);
+      assert.equal(open.href, standalone ? 'https://hashstash.org/cold.html' : 'cold.html');
+      assert.equal(open.target, '_blank');
+      assert.match(open.rel, /noopener/);
+      assert.equal(download.href, href);
+      assert.equal(download.download, 'hashstash-cold-wallet.html');
+    }
   }
 });
 
@@ -124,19 +141,32 @@ function signingFlow(change = () => {}) {
   };
   const posts = [];
   let reviewed;
-  const api = async (path, body) => {
-    if (body) {
+  // Exercise the real snapshot's proposal checks and outbound signature check.
+  // Substitute only the verified account and market data, including changes
+  // that occur while the request is off the computer.
+  const light = new LightWallet({
+    origins: ['test'], params: { ...NETWORK, chainId: chain }, cache: false,
+    async transport(origin, path, body) {
+      if (path === 'status') return { height: 0, tip: chain, chainId: chain };
+      assert.equal(path, 'tx');
       posts.push([path, body]);
-      return { id: 'accepted' };
-    }
-    if (path === 'status') return state.status;
-    if (path === 'account/' + from) return state.account;
-    if (path === 'proposal/1/transaction') return { proposalHex };
-    if (path === 'proposals?status=open') return [state.market];
-    assert.fail(path);
+      return { id: txId(body.hex) };
+    },
+  });
+  const client = {
+    async sync() {
+      const snapshot = await light.sync();
+      snapshot.status = state.status;
+      snapshot.active = state.market && { ...state.market, proposalHex };
+      snapshot.account = async (address) => {
+        assert.equal(address, from);
+        return state.account;
+      };
+      return snapshot;
+    },
   };
   const env = {
-    app: state, api, me: () => state.watch, txSize, makeRequest, readRequest, readAnswer, reviewCost,
+    app: state, client, me: () => state.watch, txSize, makeRequest, readRequest, readAnswer, reviewCost,
     confirmReview(request, cost) {
       reviewed = request;
       assert.equal(cost.lock.hashes, 8n);
@@ -156,8 +186,9 @@ function signingFlow(change = () => {}) {
 test('offline signing rechecks the market and submits just the reviewed bytes once', async () => {
   const { send, posts } = signingFlow();
   const { id, fee } = await send(order);
-  assert.equal(id, 'accepted');
-  assert.deepEqual(posts, [['tx', { hex: signTx({ ...order, fee, nonce: 1, born: 1 }, key, chain) }]]);
+  const hex = signTx({ ...order, fee, nonce: 1, born: 1 }, key, chain);
+  assert.equal(id, txId(hex));
+  assert.deepEqual(posts, [['tx', { hex }]]);
   for (const [change, error] of [
     [(s) => s.mounted++, /page or address/],
     [(s) => s.watch = null, /page or address/],
@@ -166,6 +197,7 @@ test('offline signing rechecks the market and submits just the reviewed bytes on
     [(s) => s.status.minimums.feePerByte = '5', /fee increased/],
     [(s) => s.market.key = 'another proposal', /no longer open/],
     [(s) => s.market = null, /no longer open/],
+    [(s) => s.account.pending.locked.push({ proposal: 1, bids: { nonmint: 8n }, hashes: 16n }), /locked funds changed/],
   ]) {
     const stale = signingFlow(change);
     await assert.rejects(stale.send(order), error);

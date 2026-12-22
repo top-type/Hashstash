@@ -139,6 +139,10 @@ nav a.here::after {
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .dot.live { background: var(--stash-light); }
 .dot.down { background: var(--error); }
+.light-controls { margin-top: 1.25rem; }
+.light-controls summary { font-size: .875rem; color: var(--muted); }
+.light-controls form { max-width: 36rem; margin-top: .75rem; }
+.light-controls textarea { width: 100%; }
 
 main { padding: 30px 0 72px; min-height: 76vh; }
 

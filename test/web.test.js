@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as web from '../web/lib/hashstash.js';
+import { LightWallet } from '../web/lib/light.js';
 import { reviewCost } from '../web/lib/review.js';
 import { keyFromPassphrase, makeRequest, readRequest, describeRequest, signRequest, readAnswer } from '../web/lib/offline.js';
 import { ED448_VECTORS } from '../test-support/ed448-vectors.js';
@@ -891,7 +892,10 @@ test('the site obtains the whole signed proposal and the node accepts the result
     const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
     const sendCode = /^async function send\([\s\S]*?^}/m.exec(page)[0];
     let reviewed, request, hex;
-    const submit = async (path, body) => {
+    const calls = [];
+    const submit = async (origin, path, body) => {
+      assert.equal(origin + '/api/', base);
+      calls.push(path);
       if (!body) return api(path);
       assert.equal(path, 'tx');
       hex = body.hex;
@@ -900,8 +904,12 @@ test('the site obtains the whole signed proposal and the node accepts the result
       assert.equal(res.status, 200);
       return res.json();
     };
-    const send = new Function('app', 'api', 'me', 'txSize', 'makeRequest', 'readRequest', 'readAnswer', 'reviewCost', 'confirmReview', 'signElsewhere', `${sendCode}\nreturn send;`)(
-      { mounted: 1 }, submit, () => address, web.txSize, makeRequest, readRequest, readAnswer, reviewCost,
+    const client = new LightWallet({
+      origins: [new URL(base).origin], params: { ...params, chainId: displayHash(node.chain.chainId) },
+      cache: false, transport: submit,
+    });
+    const send = new Function('app', 'client', 'me', 'txSize', 'makeRequest', 'readRequest', 'readAnswer', 'reviewCost', 'confirmReview', 'signElsewhere', `${sendCode}\nreturn send;`)(
+      { mounted: 1 }, client, () => address, web.txSize, makeRequest, readRequest, readAnswer, reviewCost,
       (request, cost) => { reviewed = cost; },
       async (text, order, broadcast) => {
         assert.equal(order, true);
@@ -912,6 +920,12 @@ test('the site obtains the whole signed proposal and the node accepts the result
       },
     );
     await send(fields);
+    assert.ok(calls.some((path) => path.startsWith('headers?')));
+    assert.ok(calls.some((path) => path.startsWith('stateproof?')));
+    assert.equal(calls.filter((path) => path === 'pending/' + address).length, 2);
+    assert.ok(!calls.some((path) => path.startsWith('account/') || path.startsWith('proposal/')));
+    assert.equal(calls.filter((path) => path === 'tx').length, 1);
+    assert.equal(request, makeRequest({ ...fields, nonce: 3, born: 1, fee: 0n }, address, chainId, original));
     const review = describeRequest(readRequest(request)).does.join(' ');
     assert.ok(review.includes(p.price + ' EH per stash'));
     assert.ok(review.includes('0.000000000000000012 EH'));
@@ -924,7 +938,8 @@ test('the site obtains the whole signed proposal and the node accepts the result
     const later = await api('status');
     assert.ok(later.governance.clock > opened.governance.clock);
     assert.equal(BigInt(later.pendingStash) + scheduled, BigInt(later.governance.clock) * params.stashPerDay / 86_400n);
-    await assert.rejects(send({ ...fields, key: '00'.repeat(32) }), /proposal key/);
+    await assert.rejects(send({ ...fields, key: '00'.repeat(32) }), /no longer open/);
+    assert.equal(calls.filter((path) => path === 'tx').length, 1);
   } finally {
     await node.close();
   }

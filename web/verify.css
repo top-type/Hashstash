@@ -1,0 +1,7 @@
+.wrap { max-width: 750px; overflow-wrap: anywhere; }
+details { border-top: 1px solid var(--line); padding-top: 10px; }
+summary { color: var(--stash-light); cursor: pointer; }
+pre { background: var(--bg); border-radius: var(--radius); padding: 14px; white-space: pre-wrap; font-size: 14px; }
+dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 22px; margin: 6px 0; }
+dt { color: var(--muted); }
+dd { margin: 0; }

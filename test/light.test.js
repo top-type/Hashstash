@@ -227,7 +227,7 @@ test('the saved wallet keeps network views and leaves mining setup, the video an
   assert.deepEqual(links(wallet).filter((href) => !href.startsWith('#/')), []);
   assert.ok(!wallet.includes('rel="canonical"'));
   // Check the shipped code too. A hidden tab alone would leave the old route reachable.
-  for (const feature of ['/^mine$/', 'stratum+tcp://', 'intro.mp4', 'github.com/top-type/Hashstash']) {
+  for (const feature of ['/^mine$/', 'stratum+tcp://', 'intro.mp4', 'verify.html']) {
     assert.ok(app.includes(feature), 'missing from site: ' + feature);
     assert.ok(!script.includes(feature), 'unexpected in saved wallet: ' + feature);
   }

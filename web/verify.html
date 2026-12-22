@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Verify downloads · Hashstash</title>
+  <meta name="theme-color" content="#090b0f">
+  <link rel="icon" href="logo-64.png?v=2" type="image/png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="verify.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="./" aria-label="Hashstash home"><span>hash<span class="s">stash</span></span></a>
+      <a class="tip" href="./#/wallet">Back to wallet</a>
+    </div>
+  </header>
+  <main class="wrap stack">
+    <div class="stack tight">
+      <h1>Verify downloads</h1>
+      <p>Check the signature first. Then check the file you saved. For cold storage, do both on the offline computer before opening the wallet.</p>
+    </div>
+    <section class="card stack tight">
+      <h2>1. Get the three verification files</h2>
+      <p>Save these v0.2.3 files alongside your wallet. Keep their names and contents unchanged.</p>
+      <div class="row">
+        <a href="https://hashstash.org/releases/v0.2.3/hashstash-release.pub" download>Public key ↓</a>
+        <a href="https://hashstash.org/releases/v0.2.3/SHA256SUMS" download>Checksums ↓</a>
+        <a href="https://hashstash.org/releases/v0.2.3/SHA256SUMS.sig" download>Signature ↓</a>
+      </div>
+      <p class="muted">For other versions, get the matching files from the <a href="https://github.com/top-type/Hashstash/releases">release page</a>.</p>
+    </section>
+    <section class="card stack tight">
+      <h2>2. Confirm who signed the checksums</h2>
+      <p>Compare the <a href="https://hashstash.org/releases/v0.2.3/fingerprint.txt">release key fingerprint</a> with a copy you trust, such as a previously saved fingerprint or the announcement on <a href="https://t.me/HashstashOrg">Telegram</a> or <a href="https://x.com/HashstashOrg">X</a>. A replacement key could arrive with a tampered download.</p>
+      <p>Run these OpenSSH commands in a fresh folder containing the downloads.</p>
+      <details>
+        <summary>Windows · PowerShell</summary>
+        <pre><code>$key = (Get-Content -LiteralPath .\hashstash-release.pub -TotalCount 1) -split '\s+'
+if ($key[0] -ne 'ssh-ed25519' -or $key[1] -cnotmatch '^[A-Za-z0-9+/]{68}$') { throw 'Invalid key' }
+Set-Content -Encoding ascii -LiteralPath .\allowed_signers -Value "hashstash ssh-ed25519 $($key[1])"
+&amp; "$env:SystemRoot\System32\cmd.exe" /d /c "%SystemRoot%\System32\OpenSSH\ssh-keygen.exe -Y verify -f allowed_signers -I hashstash -n hashstash-release -s SHA256SUMS.sig &lt; SHA256SUMS"</code></pre>
+      </details>
+      <details>
+        <summary>Linux or macOS · Terminal</summary>
+        <pre><code>awk 'NR==1 &amp;&amp; $1=="ssh-ed25519" {print "hashstash",$1,$2}' hashstash-release.pub &gt; allowed_signers
+ssh-keygen -Y verify -f allowed_signers -I hashstash -n hashstash-release -s SHA256SUMS.sig &lt; SHA256SUMS</code></pre>
+      </details>
+      <p>Continue only if OpenSSH reports a <strong>Good "hashstash-release" signature</strong> for <code>hashstash</code> and its full <code>SHA256:</code> fingerprint matches your trusted copy.</p>
+    </section>
+    <section class="card stack tight">
+      <h2>3. Match the wallet to its signed checksum</h2>
+      <p>Open <code>SHA256SUMS</code> as text. Check that the source archive name contains the version you wanted. Run the command below with your saved filename.</p>
+      <dl>
+        <dt>Windows</dt><dd><code>(Get-FileHash -Algorithm SHA256 light.html).Hash</code></dd>
+        <dt>Linux</dt><dd><code>sha256sum light.html</code></dd>
+        <dt>macOS</dt><dd><code>shasum -a 256 light.html</code></dd>
+      </dl>
+      <p>Compare all 64 characters, ignoring letter case. For <code>hashstash-cold-wallet.html</code>, use the <code>cold.html</code> entry. If anything differs, stop before opening the file.</p>
+    </section>
+  </main>
+</body>
+</html>

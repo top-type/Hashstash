@@ -356,10 +356,10 @@ function walletLinks(view) {
 function walletHint() {
   /* site-only */
   if (!standalone) return h('p', { class: 'hint' },
-    'For cold storage, ', h('a', { href: 'https://github.com/top-type/Hashstash/blob/main/README.md#the-wallet', target: '_blank', rel: 'noopener noreferrer' }, 'verify the download'),
+    'For cold storage, ', h('a', { href: 'verify.html', target: '_blank', rel: 'noopener noreferrer' }, 'verify the download'),
     ' and open it on a dedicated computer that never goes online. Signing online is riskier. Use a separate passphrase and keep amounts small.');
   /* end site-only */
-  return h('p', { class: 'hint' }, 'Transfer the cold wallet to a dedicated computer that never goes online. Verify the file before opening it. Only bring your public address and signed replies back here.');
+  return h('p', { class: 'hint' }, 'Transfer the cold wallet to a dedicated computer that never goes online. Check the file against the signed checksums before opening it. Only bring your public address and signed replies back here.');
 }
 
 /**

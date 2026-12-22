@@ -263,7 +263,7 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
   </p>
   <details>
     <summary>How to use the wallet and verify a download</summary>
-    <p>For cold storage, download the wallet and transfer it to your air-gapped computer. Before entering your passphrase, check this file’s SHA-256 against the README at <code>github.com/top-type/Hashstash</code>. For a tagged release, use that release’s <code>SHA256SUMS</code> instead.</p>
+    <p>For cold storage, use a dedicated air-gapped computer. Before entering your passphrase, verify the signature on <code>SHA256SUMS</code> with an independently confirmed Hashstash release key. Check this file’s SHA-256 against the entry for <code>cold.html</code>. See <code>hashstash.org/verify.html</code> on a separate device.</p>
     <ul>
       <li>Choose a long, unpredictable passphrase and keep a backup offline. The key is SHAKE256 of the passphrase, exactly as typed.</li>
       <li>Retype a new passphrase and compare the full address before sending anything to it.</li>

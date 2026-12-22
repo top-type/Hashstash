@@ -678,7 +678,7 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   assert.match(element('review').children.at(-1).textContent, /another address/);
 });
 
-test('the README states the SHA-256 of web/cold.html, byte for byte as it is kept, and the cold wallet says where to find it', () => {
+test('the README matches the cold wallet and the signer directs users to verify signed checksums', () => {
   const kept = fs.readFileSync(fileURLToPath(new URL('../web/cold.html', import.meta.url)));
   const readme = fs.readFileSync(fileURLToPath(new URL('../README.md', import.meta.url)), 'utf8');
   const stated = STATED_HASH.exec(readme);
@@ -686,5 +686,5 @@ test('the README states the SHA-256 of web/cold.html, byte for byte as it is kep
   assert.equal(stated[2], createHash('sha256').update(kept).digest('hex'), 'README.md states another SHA-256 than web/cold.html has: run node scripts/build-cold.js');
   // A checkout that changed the file's line endings would change its hash.
   assert.equal(kept.includes(13), false);
-  assert.match(kept.toString('utf8'), /Before entering your passphrase, check this file’s SHA-256 against the README at <code>github\.com\/top-type\/Hashstash<\/code>/);
+  assert.match(kept.toString('utf8'), /verify the signature on <code>SHA256SUMS<\/code>.*independently confirmed.*hashstash\.org\/verify\.html/);
 });

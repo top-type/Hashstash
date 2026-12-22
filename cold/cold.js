@@ -137,11 +137,13 @@ $('save-signed').addEventListener('click', () => {
   }
 });
 
-// Say so when the computer is online: a cold wallet is meant to be used offline.
+// The browser can report connectivity but cannot verify an air gap.
 function connection() {
   const online = navigator.onLine;
-  $('offline').textContent = online ? 'Browser reports online. Disconnect before entering your passphrase.' : 'Browser reports offline. Confirm this computer is disconnected.';
-  $('offline').classList.toggle('bad', online);
+  if (online === true) $('offline').textContent = 'Browser reports online. Do not enter your passphrase here.';
+  else if (online === false) $('offline').textContent = 'Browser reports offline. This does not confirm an air gap.';
+  else $('offline').textContent = 'Connection unknown. The browser cannot verify an air gap.';
+  $('offline').classList.toggle('bad', online === true);
 }
 window.addEventListener('online', connection);
 window.addEventListener('offline', connection);

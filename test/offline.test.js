@@ -530,17 +530,21 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   const timers = [];
   const urls = { createObjectURL: (blob) => blob, revokeObjectURL() {} };
   const run = new Function('document', 'window', 'navigator', 'setTimeout', 'clearTimeout', 'URL', script);
-  const network = { onLine: false };
+  const network = {};
   const handlers = {};
   run(document, { addEventListener(name, fn) { handlers[name] = fn; } }, network, (fn) => timers.push(fn), () => {}, urls);
   assert.match(built, /id="offline" role="status" aria-atomic="true">Connection unknown/);
-  assert.match(element('offline').textContent, /Browser reports offline/);
+  const guidance = /<p id="air-gap">([\s\S]*?)<\/p>/.exec(built)[1];
+  assert.match(guidance, /dedicated computer that never connects to any network/);
+  assert.match(guidance, /send it later if you reconnect/);
+  assert.match(built, /id="phrase"[^>]*aria-describedby="air-gap offline phrase-note"/);
+  assert.match(element('offline').textContent, /Connection unknown/);
   network.onLine = true;
   handlers.online();
-  assert.match(element('offline').textContent, /Browser reports online\. Disconnect before entering your passphrase/);
+  assert.match(element('offline').textContent, /Browser reports online\. Do not enter your passphrase here/);
   network.onLine = false;
   handlers.offline();
-  assert.match(element('offline').textContent, /Browser reports offline/);
+  assert.match(element('offline').textContent, /Browser reports offline\. This does not confirm an air gap/);
 
   const phrase = 'frozen solid';
   const reference = keyFromSeed(seedFromPassphrase(phrase));
@@ -557,9 +561,16 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   assert.equal(element('sign').disabled, false);
   assert.equal(element('review').children[0].textContent, `Send 123456789012.34567890123456789 EH to ${encodeAddress('hash', other('bob'))}`);
   assert.equal(element('review').children.some((node) => node.className === 'memo'), false);
+  // A connectivity change updates the warning without changing what can be signed.
+  network.onLine = true;
+  handlers.online();
+  assert.equal(element('phrase').disabled, false);
+  assert.equal(element('sign').disabled, false);
   element('sign').listeners.click();
   assert.equal(focused, 'signed');
   assert.equal(element('signed').textContent, `hashstash:signed:${toHex(signTx(fields, reference, CHAIN_RAW))}`);
+  network.onLine = false;
+  handlers.offline();
 
   // No old address or signed reply remains usable during the delay after a keystroke.
   element('phrase').value = phrase + ' ';

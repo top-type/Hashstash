@@ -50,11 +50,18 @@ h1 {
 }
 
 main { padding: 26px 0 48px; }
+#air-gap strong {
+  display: block;
+  color: var(--hash);
+  font-size: 17px;
+  margin-bottom: 4px;
+}
 #offline {
+  margin-top: 10px;
   display: flex;
   align-items: baseline;
   gap: 10px;
-  color: #90c4ff;
+  color: var(--muted);
   font-size: 14px;
   font-weight: 550;
 }

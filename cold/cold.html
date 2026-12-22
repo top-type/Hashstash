@@ -19,22 +19,28 @@
   </div>
 </header>
 <main class="wrap">
-  <p id="offline" role="status" aria-atomic="true">Connection unknown. Disconnect before entering your passphrase.</p>
+  <p id="air-gap">
+    <strong>Designed for air-gapped use.</strong>
+    Enter your passphrase only on a dedicated computer that never connects to any network.
+    Malware can record it offline and send it later if you reconnect.
+  </p>
+  <p id="offline" role="status" aria-atomic="true">Connection unknown. The browser cannot verify an air gap.</p>
   <details>
     <summary>File verification and offline safety</summary>
-    <p>Before entering your passphrase, check this file’s SHA-256 against the README at <code>github.com/top-type/Hashstash</code>. The original file is <code>web/cold.html</code>.</p>
+    <p>Before entering your passphrase, check this file’s SHA-256 against the README at <code>github.com/top-type/Hashstash</code>. For a tagged release, use that release’s <code>SHA256SUMS</code> instead.</p>
     <ul>
-      <li>Use a computer that stays offline. Software on a device that reconnects could send your passphrase later.</li>
+      <li>Use the online computer to watch your public address, prepare requests and broadcast signed replies.</li>
+      <li>On the air-gapped computer, open the verified file to generate your address and sign transactions. Check the details and fee before signing.</li>
       <li>Choose a long, unpredictable passphrase and keep a backup offline. The key is SHAKE256 of the passphrase, exactly as typed.</li>
       <li>Retype a new passphrase and compare the full address before sending anything to it.</li>
-      <li>Bring this file and the signing request to the offline computer by USB. Only your public address and signed replies go back.</li>
+      <li>Only your public address and signed replies go back to the online computer. Keep your passphrase offline.</li>
     </ul>
   </details>
 
   <section aria-labelledby="phrase-label">
     <h2 id="phrase-label">Passphrase</h2>
     <div class="row">
-      <input id="phrase" aria-labelledby="phrase-label" aria-describedby="phrase-note" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter your passphrase">
+      <input id="phrase" aria-labelledby="phrase-label" aria-describedby="air-gap offline phrase-note" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter your passphrase">
       <button id="show" aria-controls="phrase" type="button">Show</button>
     </div>
     <p class="note" id="phrase-note">Every character counts, including spaces. Keep a backup offline.</p>

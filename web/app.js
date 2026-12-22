@@ -333,11 +333,12 @@ function setWallet({ watch = null } = {}) {
 const me = () => app.watch;
 // Both links serve the same standalone file. A new tab has no opener and
 // the dashboard receives neither a key nor a message from the signer.
-const COLD_ON_GITHUB = 'https://github.com/top-type/Hashstash/blob/main/web/cold.html';
-function coldWalletLinks(primary = false) {
+const COLD_CHECKSUM = 'https://github.com/top-type/Hashstash/blob/main/README.md#the-cold-wallet';
+function coldWalletLinks(compact = true) {
+  const button = compact ? 'button small' : 'button';
   return h('div', { class: 'row cold-links' },
-    h('a', { class: primary ? 'button hash' : 'button small', href: 'cold.html', target: '_blank', rel: 'noopener noreferrer' }, 'Open cold wallet', icon('send')),
-    h('a', { class: primary ? 'button' : 'button small', href: 'cold.html', download: 'hashstash-cold-wallet.html' }, icon('download'), 'Download cold wallet'));
+    h('a', { class: button + ' hash', href: 'cold.html', download: 'hashstash-cold-wallet.html' }, icon('download'), 'Download cold wallet'),
+    h('a', { class: button, href: 'cold.html', target: '_blank', rel: 'noopener noreferrer' }, 'Open cold wallet', icon('send')));
 }
 
 /**
@@ -406,8 +407,8 @@ function signElsewhere(request, order, submit) {
         'div',
         { class: 'stack' },
         h('h2', { id: 'sign-title', tabindex: '-1', autofocus: true }, 'Sign it offline'),
+        h('p', { class: 'muted small' }, 'Keep this window open. Take the request to your air-gapped computer. Review and sign it there, then bring back only the signed reply.'),
         coldWalletLinks(),
-        h('p', { class: 'muted small' }, 'Keep this window open. Move the request to the offline wallet, review it and sign. Bring back only the signed reply.'),
         order && h('p', { class: 'muted small' }, 'Use the updated cold wallet. Check the price, full order amount and fee offline before signing.'),
         h('div', { class: 'stack tight' }, label('1 · Request'), copyBox(request, true, save)),
         h('div', { class: 'stack tight' }, h('div', { class: 'row spread' }, label('2 · Signed transaction'), open), file, answer),
@@ -1849,10 +1850,11 @@ function walletSetup(root) {
     h('div', { class: 'grid two setup' },
       h('section', { class: 'card hash stack' },
         h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('offline')), h('h2', null, 'Cold wallet')),
-        h('p', { class: 'muted' }, 'Verify the ', h('a', { href: COLD_ON_GITHUB, target: '_blank', rel: 'noopener noreferrer' }, 'file on GitHub'), '. Only enter your passphrase on an offline device.'),
-        coldWalletLinks(true)),
+        h('p', { class: 'muted' }, 'Download the wallet and verify its ', h('a', { href: COLD_CHECKSUM, target: '_blank', rel: 'noopener noreferrer' }, 'SHA-256 on GitHub'), '. Generate your address and sign on a dedicated computer that never connects to a network. Enter your passphrase only there.'),
+        coldWalletLinks(false)),
       h('form', { class: 'card stash stack', onsubmit: watch },
         h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('eye')), h('h2', null, 'Watch an existing address')),
+        h('p', { class: 'muted' }, 'Use this site to watch balances, prepare transactions and broadcast signed replies.'),
         field('Public address', address, 'This browser remembers the address until you stop watching.'),
         h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address', icon('right'))), note))));
   return { refresh() {} };
@@ -1921,7 +1923,7 @@ function walletView(root, panel) {
     (!panel || panel === 'send') && balances,
     !panel && [walletActions(panel), detail, accountMemo.panel],
     transfer && h('section', { class: 'card stack tight' }, h('h2', null, 'Transfer'),
-      h('p', { class: 'muted small' }, 'Review first, then sign on your offline device.'), transfer.form),
+      h('p', { class: 'muted small' }, 'Review here, then sign on your air-gapped computer.'), transfer.form),
     activity && h('section', { class: 'card stack' },
       h('div', { class: 'row spread' }, h('h2', null, panel ? 'Transactions' : 'Recent activity'),
         !panel && h('a', { class: 'button small', href: '#/wallet/activity' }, 'View activity')), recent),

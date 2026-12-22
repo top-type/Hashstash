@@ -91,12 +91,14 @@ test('the online dialog checks the imported reply, requires Broadcast and rechec
 });
 
 const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-test('wallet links open and download the same standalone signer without an opener', () => {
+test('wallet links put the download first and open the same signer without an opener', () => {
   const code = /^function coldWalletLinks\([\s\S]*?^}/m.exec(page)[0];
   const links = new Function('h', 'icon', code + '\nreturn coldWalletLinks;')(
     (tag, props, ...children) => ({ tag, ...props, children }), String);
-  for (const primary of [true, false]) {
-    const [open, download] = links(primary).children;
+  for (const compact of [true, false]) {
+    const [download, open] = links(compact).children;
+    assert.match(download.class, /\bhash\b/);
+    assert.doesNotMatch(open.class, /\bhash\b/);
     assert.equal(open.href, 'cold.html');
     assert.equal(open.target, '_blank');
     assert.match(open.rel, /noopener/);

@@ -83,10 +83,12 @@ HASHSTASH_PEERS=""
 HASHSTASH_MAX_TIP_AGE=900
 HASHSTASH_MIN_HPS=1
 HASHSTASH_TLS_HOURS=24
-# To also check the project's public pair of nodes and the mining server:
+# To also check the project's public pair of nodes and both mining servers:
 # HASHSTASH_PEER_URL=https://45.76.33.157/
 # HASHSTASH_CHECK_STRATUM=1
-# On a peer that points miners to the public mining server:
+# On the two launch servers, set HASHSTASH_MIN_HPS above to 0. The pair
+# check watches the combined rate so either server can be idle.
+# Only on a separate relay that directs miners elsewhere:
 # HASHSTASH_PUBLIC_STRATUM=144.202.10.107:3333
 EOF
 fi

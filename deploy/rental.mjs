@@ -16,8 +16,8 @@ function options(args, names, allowRig = false) {
   return { ...values, rig: positionals[0] };
 }
 
-function validId(id) {
-  return /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id));
+export function validId(id) {
+  return (typeof id === 'string' || typeof id === 'number') && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id));
 }
 
 function duration(hours) {
@@ -44,39 +44,94 @@ export function plan(args) {
   ].join('\n');
 }
 
-export function validatePool({ host, port, address }) {
-  if (!publicAddress(host)) {
-    try {
-      if (host?.includes(':')) throw new Error();
-      parseSeeds([host], PARAMS.stratumPort);
-    } catch {
-      throw new Error('--host must be a public IP or DNS name without a port');
-    }
+function hostKey(host, flag) {
+  const ip = publicAddress(host);
+  if (ip) return ip;
+  try {
+    if (host?.includes(':')) throw new Error();
+    return parseSeeds([host], PARAMS.stratumPort)[0].host;
+  } catch {
+    throw new Error(`${flag} must be a public IP or DNS name without a port`);
+  }
+}
+
+export function validatePool({ host, backupHost, port, address }) {
+  const primary = hostKey(host, '--host');
+  if (backupHost !== undefined && hostKey(backupHost, '--backup-host') === primary) {
+    throw new Error('--backup-host must differ from --host');
   }
   if (!validId(port) || Number(port) > 65535) throw new Error('--port must be 1 through 65535');
   if (!address) throw new Error('supply the payout --address');
   decodeAddress(PARAMS.hrp, address);
 }
 
+const poolFlags = ['host', 'backup-host', 'address', 'port'];
+
+function destination({ 'backup-host': backupHost, port = String(PARAMS.stratumPort), ...rest }) {
+  const terms = { ...rest, backupHost, port };
+  validatePool(terms);
+  return terms;
+}
+
+export function profileRequest(args) {
+  return destination(options(args, [...poolFlags, 'difficulty', 'name']));
+}
+
 export function request(args) {
-  const o = options(args, ['hours', 'host', 'address', 'port', 'max-btc', 'min', 'max', 'profile'], true);
+  const o = destination(options(args, [...poolFlags, 'hours', 'max-btc', 'min', 'max', 'profile'], true));
   const hours = duration(o.hours);
-  const port = o.port ?? String(PARAMS.stratumPort);
-  validatePool({ ...o, port });
   if (o.profile !== undefined && !validId(o.profile)) throw new Error('invalid --profile ID');
   const min = Number(o.min ?? SEARCH.min);
   const max = Number(o.max ?? SEARCH.max);
   if (!(min > 0 && max >= min && Number.isFinite(max))) throw new Error('invalid --min or --max in TH/s');
   const cap = o['max-btc'];
   if (!/^\d+(?:\.\d{1,8})?$/.test(cap) || Number(cap) <= 0) throw new Error('supply a positive --max-btc with up to eight decimal places');
-  return { ...o, port, hours, min, max, cap: satoshis(cap) };
+  return { ...o, hours, min, max, cap: satoshis(cap) };
+}
+
+export function poolHosts({ host, backupHost }) {
+  return backupHost === undefined ? [host] : [host, backupHost];
+}
+
+function poolAt(pool, market, host, port, priority) {
+  return pool?.host === host && validId(pool.port) && String(pool.port) === port && pool.type === market &&
+    (pool.priority === undefined || pool.priority === priority || pool.priority === String(priority));
 }
 
 export function matches(profile, market, terms) {
-  return validId(profile?.id) && (!terms.profile || String(profile.id) === terms.profile) &&
-    profile.algo?.name === market && profile.pools?.length === 1 &&
-    profile.pools[0]?.host === terms.host && String(profile.pools[0].port) === terms.port &&
-    profile.pools[0].user?.split('.')[0] === terms.address;
+  const hosts = poolHosts(terms);
+  return MARKETS.includes(market) && validId(profile?.id) && (!terms.profile || String(profile.id) === terms.profile) &&
+    profile.algo?.name === market && Array.isArray(profile.pools) && profile.pools.length === hosts.length &&
+    hosts.every((host, i) => {
+      const pool = profile.pools[i];
+      // Legacy single-pool profiles may only specify the market on the profile.
+      const expectedType = hosts.length === 1 && pool?.type === undefined ? undefined : market;
+      return poolAt(pool, expectedType, host, terms.port, i) &&
+        (!i || pool.id === undefined || String(pool.id) !== String(profile.pools[0].id)) &&
+        typeof pool.user === 'string' && pool.user.split('.')[0] === terms.address;
+    });
+}
+
+// Only update pools already attached to this exact profile. Check both markets
+// before writing either, including the transition from one pool to two.
+export function profileEdits(profiles, terms) {
+  const hosts = poolHosts(terms);
+  return MARKETS.map((market) => {
+    const candidates = profiles.filter((p) => p.algo?.name === market &&
+      p.pools?.[0]?.host === terms.host && String(p.pools[0].port) === terms.port);
+    const [profile] = candidates;
+    if (!profile) return { market };
+    if (candidates.length !== 1 || !validId(profile.id) || !Array.isArray(profile.pools) ||
+        profile.pools.length > hosts.length) throw new Error(`check the saved ${market} profile and backup settings`);
+    for (const [i, pool] of profile.pools.entries()) {
+      if (!validId(pool?.id) || !poolAt(pool, market, hosts[i], terms.port, i) ||
+          typeof pool.user !== 'string' || profiles.some((p) =>
+            p.pools?.some((other, j) => (p !== profile || j !== i) && String(other.id) === String(pool.id)))) {
+        throw new Error(`unexpected or shared pool in ${market} profile ${profile.id}`);
+      }
+    }
+    return { market, profile };
+  });
 }
 
 // Work in exact decimal fractions. API amounts can have more than eight places.

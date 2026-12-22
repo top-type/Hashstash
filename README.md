@@ -336,9 +336,9 @@ To send a payment, prepare it in the light wallet and take the unsigned request 
 
 **Verify downloads before opening them.** Starting with v0.2.3, look for `SHA256SUMS`, `SHA256SUMS.sig` and `hashstash-release.pub` on the [release page](https://github.com/top-type/Hashstash/releases). Check the key fingerprint independently of GitHub, verify the signature, then compare your file with its signed entry. Follow the [verification guide](https://hashstash.org/verify.html) or the [manual steps](RELEASING.md#verify-a-download). The signed manifest covers both wallets and the named source archive for the node. It does not authenticate a live browser tab.
 
-The hashes below describe this checkout. Use the signed manifest for your specific release. The saved light wallet shows its version in the footer.
+The hashes below describe this checkout. Use the signed manifest for your specific release. A development build can differ from the signed download even when the footer shows the same version.
 
-**Light wallet SHA-256** is `c9589ae47f3012abf64b37b4cd32ce934c8239dec8f87779121617008668b9ad`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+**Light wallet SHA-256** is `8648138700f16fff11c9011bab0a6aa4cc176f8662d09ed3b380666d3d41ded8`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
 
 **Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
 
@@ -511,7 +511,11 @@ The tests rebuild the tree from scratch after every block and require it to equa
 
 The browser checks headers from the built-in genesis, including parent links, timestamps, difficulty adjustment and proof of work. It rechecks cached headers on startup. Like a full node, it follows extensions immediately and switches to a competing branch only when the lead exceeds half the work of the lighter last block. If no connected node serves the selected tip, the wallet waits for a matching node or a stronger branch. At height zero the wallet knows the starting parameters and empty balances. There is no block proof until the first block arrives.
 
+The wallet asks the selected nodes for their tips in parallel. Once one responds and serves any required tip header, the wallet gives the others 200 ms to catch up. A late answer with a different tip gets another chance on the next sync. If a read stalls, another selected node at the same tip can receive the query, including the watched address.
+
 At the selected tip the wallet checks the coinbase against the header and the ledger proofs against the root in that coinbase. This covers balances, rent, transaction numbers, fee parameters, live proposal terms, market totals and individual orders and backing. It checks recent confirmed transfers against their own blocks. An invalid proof is retried with another node at the same tip. There is no fallback to the balance reported by `/account`.
+
+If a block arrives during a read, the wallet can refresh the headers and repeat the whole page or transaction check once. It never combines proofs from different blocks or automatically resubmits a transaction because of a refresh.
 
 Available amounts allow for the next rent charge and signed outgoing transactions seen in a node's queue. Incoming payments count once confirmed. A node may omit pending transactions, addresses or entries from a list. Proofs authenticate the entries shown, without establishing that an index is complete. Past decisions, mining statistics and explorer summaries come from nodes. Full nodes replay the ledger and check every rule, including whether governance authorized each change to the target block time. A light wallet relies on the strongest visible chain following those rules.
 

@@ -14,6 +14,7 @@ import { signTx } from '../src/tx.js';
 import { toHex } from '../src/util.js';
 import { scaled } from '../test-support/scaled.js';
 import { LightWallet, nodeOrigins } from '../web/lib/light.js';
+import { TipChanged } from '../web/lib/stateproof.js';
 import { NETWORK, emptyTotals, walletStatus } from '../web/lib/wallet-state.js';
 import { feePerByte, blockBytes, rentPerBlock, minimumBacking, feeSplit, stashPerDay, candidateLimit, leadPeriod, windowSeconds } from '../src/consensus.js';
 
@@ -51,6 +52,212 @@ test('the pinned network agrees with the public node, including genesis before a
   assert.equal(s.status.nextBlock.maxTxBytes, node.nextBlock.maxTxBytes);
   assert.equal((await s.account(address)).exists, false);
   assert.deepEqual(await s.api('proposals?status=open'), []);
+});
+
+test('a block between status and a proof restarts the read, with a fresh cache and one POST', async (t) => {
+  const { api, chain, wallet, step, signed } = await fixture(t);
+  step();
+  const transport = wallet.transport;
+  const calls = [];
+  let advance = 'stateproof?keys=g,p';
+  wallet.transport = async (origin, path, body) => {
+    calls.push(path);
+    if (advance && path.includes(advance)) {
+      advance = null;
+      step();
+    }
+    return transport(origin, path, body);
+  };
+  const [first, shared] = await Promise.all([wallet.sync(), wallet.sync()]);
+  assert.equal(first, shared);
+  assert.equal(first.status.height, 2);
+  assert.equal(first.status.stateRoot, toHex(chain.stateRoot));
+  assert.equal(calls.filter((p) => p === 'status').length, 2);
+
+  const fields = { type: 'transfer', to: toHex(bob.id), amount: 11n };
+  const hex = signed(fields);
+  advance = 'stateproof?keys=g,a';
+  const { snapshot, status, account } = await wallet.signing(address, fields);
+  assert.equal(status.height, 3);
+  assert.equal(status.stateRoot, toHex(chain.stateRoot));
+  assert.equal(account.hashes, api.account(address).hashes);
+  assert.notEqual(snapshot.proofs, first.proofs);
+  assert.equal(first.status.height, 2);
+  assert.throws(() => first.requireCurrent(), TipChanged);
+  assert.equal(calls.filter((p) => p === 'tx').length, 0);
+  await snapshot.broadcast(hex);
+  assert.equal(calls.filter((p) => p === 'tx').length, 1);
+});
+
+test('the page retries all reads together when a watched account races a change of governance', { timeout: 6000 }, async (t) => {
+  const { wallet, step, chain, signed, api } = await fixture(t);
+  step();
+  const snapshot = await wallet.sync();
+  const app = { snapshot, status: snapshot.status, mounted: 1, online: true };
+  const finished = Promise.withResolvers();
+  const heights = [];
+  const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  const env = {
+    app, client: wallet, TipChanged, sentence: String, paintTip() {}, paintLight() {},
+    document: { querySelector() {} },
+    connectionMessage(error) { if (error) finished.reject(new Error(error)); },
+  };
+  const code = [
+    'let refreshing = 0, last = "", ticking = null;',
+    /^async function api\([\s\S]*?^}/m, /^function optionalAccount\([\s\S]*?^}/m,
+    /^async function refreshView\([\s\S]*?^}/m, /^async function tick\([\s\S]*?^}/m,
+    'return { api, optionalAccount, refreshView };',
+  ].map((part) => typeof part === 'string' ? part : part.exec(source)[0]).join('\n');
+  const page = new Function(...Object.keys(env), code)(...Object.values(env));
+  app.view = {
+    async refresh(alive) {
+      heights.push(app.status.height);
+      const [candidates, account] = await Promise.all([
+        page.api('proposals?status=competing&limit=5'),
+        page.api('account/' + address).catch(page.optionalAccount),
+      ]);
+      if (alive()) finished.resolve({ candidates, account });
+    },
+  };
+  chain.addTx(Buffer.from(signed({ type: 'propose', raise: 7n, mint: 3n, burn: 7n,
+    payments: [], backing: 4n, memo: 'aa', steps: [] }), 'hex'));
+  step();
+  await page.refreshView();
+  const { candidates, account } = await finished.promise;
+  assert.deepEqual(heights, [1, 2]);
+  assert.equal(candidates[0].id, 1);
+  assert.equal(account.hashes, api.account(address).hashes);
+  assert.deepEqual(account.backing, [{ proposal: 1, hashes: 4n }]);
+  assert.equal(app.status.tip, api.status().tip);
+});
+
+test('tip retries are bounded and a bad proof for the selected block fails immediately', async (t) => {
+  const { wallet, step } = await fixture(t);
+  step();
+  const transport = wallet.transport;
+  let drift = true;
+  let proofs = 0;
+  wallet.transport = async (origin, path) => {
+    if (!path.startsWith('stateproof')) return transport(origin, path);
+    proofs++;
+    if (drift) step();
+    const proof = await transport(origin, path);
+    if (!drift) proof.commitment.header = '00'.repeat(80);
+    return proof;
+  };
+  await assert.rejects(wallet.sync(), TipChanged);
+  assert.equal(proofs, 2);
+  assert.equal(wallet.current, undefined);
+  drift = false;
+  await assert.rejects(wallet.sync(), /Invalid state proof.*header/);
+  assert.equal(proofs, 3);
+  assert.equal(wallet.current, undefined);
+  wallet.transport = transport;
+  assert.equal((await wallet.sync()).status.height, 3);
+});
+
+test('a silent node cannot hold up sync, signing, or a later refresh', { timeout: 6000 }, async (t) => {
+  const { wallet, options, step, signed } = await fixture(t);
+  step();
+  let silent = true;
+  const requests = [];
+  const light = new LightWallet({ ...options, origins: ['silent', 'ready'], transport(origin, path, body, signal) {
+    requests.push([origin, path]);
+    if (silent && origin === 'silent') return new Promise(() => {});
+    return wallet.transport(options.origins[0], path, body, signal);
+  } });
+  const view = await light.sync();
+  assert.deepEqual(view.status.sources, ['ready']);
+  const fields = { type: 'transfer', to: toHex(bob.id), amount: 11n };
+  const { snapshot } = await light.signing(address, fields);
+  await snapshot.broadcast(signed(fields));
+  assert.deepEqual(requests.filter(([origin]) => origin === 'silent').map(([, path]) => path), ['status', 'status']);
+  assert.deepEqual(requests.filter(([, path]) => path === 'tx'), [['ready', 'tx']]);
+  step();
+  assert.equal((await light.sync()).status.height, 2);
+  silent = false;
+  assert.deepEqual((await light.sync()).status.sources, ['silent', 'ready']);
+});
+
+test('a stall after status falls back to a peer at the same header and cancels pending reads', { timeout: 6000 }, async (t) => {
+  const { wallet, options, step, api } = await fixture(t);
+  step();
+  const stopped = [];
+  const light = new LightWallet({ ...options, origins: ['stalled', 'ready'], transport(origin, path, body, signal) {
+    if (origin === 'stalled' && !path.startsWith('headers') && path !== 'status') {
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => { stopped.push(path.split(/[?/]/)[0]); reject(signal.reason); });
+      });
+    }
+    return wallet.transport(options.origins[0], path, body, signal);
+  } });
+  const view = await light.sync();
+  assert.equal((await view.account(address)).hashes, api.account(address).hashes);
+  assert.deepEqual(stopped, ['stateproof', 'stateproof', 'pending']);
+});
+
+test('a node that announces a different tip and stalls on headers cannot block a live peer', { timeout: 6000 }, async (t) => {
+  const { wallet, options, api, step } = await fixture(t);
+  step();
+  const older = api.status();
+  step();
+  const current = api.status();
+  const light = new LightWallet({ ...options, origins: ['stalled', 'ready'], transport(origin, path) {
+    if (origin === 'ready') return wallet.transport(options.origins[0], path);
+    if (path === 'status') return older;
+    assert.ok(path.startsWith('headers?'));
+    return new Promise(() => {});
+  } });
+  const view = await light.sync();
+  assert.equal(view.status.tip, current.tip);
+  assert.deepEqual(view.status.sources, ['ready']);
+});
+
+test('a late node with a different tip gets considered on the next round without mutating a view', { timeout: 6000 }, async (t) => {
+  const { wallet, options, api, step } = await fixture(t);
+  const old = api.status();
+  step();
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  let calls = 0;
+  const light = new LightWallet({ ...options, origins: ['fast', 'slow'], transport(origin, path) {
+    if (origin === 'fast') return old;
+    if (path === 'status') return ++calls === 1 ? first.promise : second.promise;
+    if (path.startsWith('headers?')) return api.headers(new URLSearchParams(path.split('?')[1]));
+    return wallet.transport(options.origins[0], path);
+  } });
+  const original = await light.sync();
+  assert.equal(original.status.height, 0);
+  first.resolve(api.status());
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(light.chain.tip.height, 0);
+  const update = light.sync();
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  second.resolve(api.status());
+  const current = await update;
+  assert.equal(original.status.height, 0);
+  assert.equal(current.status.height, 1);
+  assert.deepEqual(current.status.sources, ['slow']);
+});
+
+test('a later valid proof beats a fast corrupt one even with a third node silent', { timeout: 6000 }, async (t) => {
+  const { wallet, options, api, step } = await fixture(t);
+  step();
+  const slow = Promise.withResolvers();
+  const light = new LightWallet({ ...options, origins: ['silent', 'bad', 'slow'], async transport(origin, path) {
+    if (origin === 'silent') return new Promise(() => {});
+    if (origin === 'slow' && path === 'status') return slow.promise;
+    const reply = await wallet.transport(options.origins[0], path);
+    if (origin === 'bad' && path.startsWith('stateproof')) {
+      reply.commitment.header = '00'.repeat(80);
+      slow.resolve(api.status());
+    }
+    return reply;
+  } });
+  const view = await light.sync();
+  assert.equal(view.status.tip, api.status().tip);
+  assert.equal(view.status.stateRoot, toHex(api.chain.stateRoot));
+  assert.ok(view.status.sources.includes('slow'));
 });
 
 test('the client derives stepped rates with the same rounding as the full node', () => {

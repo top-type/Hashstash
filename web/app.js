@@ -1,6 +1,7 @@
 // One light client for the website and the downloadable dashboard. This page
 // verifies public data and prepares requests. Only the separate wallet signs.
 import { LightWallet, PUBLIC_NODES, nodeOrigins } from './lib/light.js';
+import { TipChanged } from './lib/stateproof.js';
 import { NETWORK } from './lib/wallet-state.js';
 import { encodeAddress, decodeAddress, txSize, parseAmount, exa, exaShort, human, toHex, fromHex } from './lib/hashstash.js';
 import { makeRequest, readRequest, describeRequest, readSigned, readAnswer, memoWords, cutCharacter, readHandoffFile, saveHandoffFile } from './lib/offline.js';
@@ -88,6 +89,11 @@ function fill(el, ...children) {
 async function api(path) {
   if (!app.snapshot) throw new Error('Waiting for a verified header chain');
   return app.snapshot.api(path);
+}
+
+function optionalAccount(error) {
+  if (error instanceof TipChanged) throw error;
+  return null;
 }
 
 const sentence = (text) => {
@@ -497,10 +503,7 @@ async function send(fields) {
     if (mounted !== app.mounted || address !== me()) throw new Error('The page or address changed. Start a new request');
   };
   if (!address) throw new Error('Open a wallet first');
-  const current = async () => {
-    const snapshot = await client.sync();
-    return { snapshot, ...await snapshot.signing(address, fields) };
-  };
+  const current = () => client.signing(address, fields);
   const { status, account, proposalHex } = await current();
   if (!account.exists) throw new Error('Receive hashes at this address before sending');
   const tx = { ...fields, nonce: account.nextNonce, born: account.born };
@@ -1123,6 +1126,7 @@ function accountView(root, address) {
       try {
         a = await api(`account/${address}`);
       } catch (e) {
+        if (e instanceof TipChanged) throw e;
         if (alive()) fill(box, banner('Account'), message('error', sentence(e.message)));
         return;
       }
@@ -1672,7 +1676,7 @@ function governanceView(root) {
       const [open, competing, first, closed, account] = await Promise.all([
         api('proposals?status=open'), api(`proposals?status=competing&limit=${pageSize}&offset=${offset}`),
         offset ? api('proposals?status=competing&limit=1') : null, api('proposals?status=closed&limit=20'),
-        address ? api(`account/${address}`).catch(() => null) : null,
+        address ? api(`account/${address}`).catch(optionalAccount) : null,
       ]);
       if (!alive() || current !== generation || address !== me()) return;
       const p = open[0];
@@ -1736,10 +1740,11 @@ function proposalView(root, id) {
       try {
         p = await api(`proposal/${id}`);
       } catch (e) {
+        if (e instanceof TipChanged) throw e;
         if (alive()) fill(box, banner('Proposal'), message('error', sentence(e.message)));
         return;
       }
-      const account = me() && p.status === 'open' ? await api(`account/${me()}`).catch(() => null) : null;
+      const account = me() && p.status === 'open' ? await api(`account/${me()}`).catch(optionalAccount) : null;
       if (!alive()) return;
       const parts = [banner(`Proposal ${p.id}`, statusPill(p))];
       if (p.status === 'open') parts.push(...openProposal(p, app.status, account, null, previous));
@@ -2201,7 +2206,7 @@ function connectionMessage(error) {
   fill(target, text ? message(kind, text, error && h('button', { type: 'button', class: 'small', onclick: () => tick(true) }, 'Retry')) : null);
 }
 
-async function refreshView() {
+async function refreshView(retry = true) {
   if (!app.view || !app.status) return;
   const token = ++refreshing;
   const mounted = app.mounted;
@@ -2214,6 +2219,9 @@ async function refreshView() {
     }
   } catch (e) {
     if (alive()) {
+      // Retry the whole page, including status and all parallel reads.
+      // Never substitute an account from a new tip into the old page.
+      if (retry && e instanceof TipChanged) return tick(true, false);
       last = '';
       connectionMessage(`Could not update this page. ${sentence(e.message)} Displayed values may be out of date.`);
     }
@@ -2239,7 +2247,7 @@ function paintTip() {
 
 let last = '';
 let ticking = null;
-async function tick(force = false) {
+async function tick(force = false, retry = true) {
   if (ticking && !force) return;
   const token = Symbol();
   ticking = token;
@@ -2254,7 +2262,7 @@ async function tick(force = false) {
     const now = `${s.tip}:${s.mempool}:${s.peers === 0}:${!!s.sync?.behind}`;
     if (force === true || now !== last || app.view?.poll) {
       last = now;
-      refreshView();
+      refreshView(retry);
     }
   } catch (error) {
     if (token !== ticking) return;

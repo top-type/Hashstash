@@ -4,7 +4,7 @@
 import { HeaderChain } from './headers.js';
 import { NETWORK, emptyTotals, walletStatus, proposalView } from './wallet-state.js';
 import { decodeAddress, encodeAddress, txId } from './hashstash.js';
-import { verifyLeaves } from './stateproof.js';
+import { verifyLeaves, TipChanged } from './stateproof.js';
 import { project, receipt, signedTransaction } from './transactions.js';
 
 export const PUBLIC_NODES = ['https://hashstash.org', 'https://45.76.33.157'];
@@ -24,9 +24,12 @@ export function nodeOrigins(text) {
   return [...origins];
 }
 
-async function request(origin, path, body) {
+async function request(origin, path, body, signal) {
   const method = body ? 'POST' : 'GET';
   const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => controller.abort(), path === 'status' ? 4000 : 12000);
   try {
     const r = await fetch(origin + '/api/' + path, {
@@ -38,16 +41,55 @@ async function request(origin, path, body) {
     return data;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
   }
 }
 
+const PEER_GRACE_MS = 200;
+
+// Prefer one server for reads, especially those that disclose an address.
+// If it stalls, let the next matching server try. Only a verified result
+// can win. Writes never use this helper.
 async function fromPeers(peers, read) {
+  if (peers.length === 1) return read(peers[0]);
+  if (!peers.length) throw new Error('No node has the verified tip');
+  const controller = new AbortController();
+  const { signal } = controller;
+  let next = 0;
+  let pending = 0;
+  let timer;
   let failure;
-  for (const peer of peers) {
-    try { return await read(peer); }
-    catch (e) { failure ??= e; }
+  try {
+    return await new Promise((resolve, reject) => {
+      async function start() {
+        const peer = peers[next++];
+        pending++;
+        if (next < peers.length) timer = setTimeout(start, PEER_GRACE_MS);
+        try {
+          resolve(await read({ origin: peer.origin, request: (path) => peer.request(path, undefined, signal) }));
+        } catch (error) {
+          if (signal.aborted) return;
+          if (!failure || error instanceof TipChanged) failure = error;
+          pending--;
+          clearTimeout(timer);
+          if (next < peers.length) start();
+          else if (!pending) reject(failure);
+        }
+      }
+      start();
+    });
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
   }
-  throw failure ?? new Error('No node has the verified tip');
+}
+
+async function retryTip(read) {
+  try { return await read(); }
+  catch (error) {
+    if (!(error instanceof TipChanged)) throw error;
+    return read();
+  }
 }
 
 // A response cannot swap the account or proposal between pages. All proofs in
@@ -73,7 +115,7 @@ class View {
     }
     for (let i = 0; i < missing.length; i += 50) {
       const page = missing.slice(i, i + 50);
-      const result = await fromPeers(this.peers, async (peer) => {
+      const { result, proof } = await fromPeers(this.peers, async (peer) => {
         const proof = await peer.request('stateproof?keys=' + page.join(','));
         const verified = verifyLeaves(proof, this.tip, page);
         if (page.includes('g') && !this.proofs.has('g')) {
@@ -83,11 +125,14 @@ class View {
               new Set(ids).size !== ids.length || (totals.lead ? !ids.includes(totals.lead.id) : ids.length !== 0)) {
             throw new Error('Invalid proposal index');
           }
-          this.proofs.set('index', ids);
-          this.proofs.set('root', proof.stateRoot);
         }
-        return verified;
+        return { result: verified, proof };
       });
+      // Only the winning response can populate this view's cache.
+      if (page.includes('g') && !this.proofs.has('g')) {
+        this.proofs.set('index', proof.candidateIds);
+        this.proofs.set('root', proof.stateRoot);
+      }
       for (const [name, value] of result) {
         values.set(name, value);
         // Bound the cache to this tip. Do not retain watched addresses or
@@ -170,7 +215,7 @@ class View {
 
   requireCurrent() {
     if (this.tip.height !== this.chain.tip.height || this.chain.hashAt(this.tip.height) !== this.tip.hash) {
-      throw new Error('A new block arrived. Review the transaction again');
+      throw new TipChanged('A new block arrived. Review the transaction again');
     }
   }
 
@@ -195,7 +240,7 @@ class View {
     const leader = this.status.governance.leader.proposal;
     if (new Set(ids).size !== ids.length || ids.some((id) => !this.ids.includes(id)) ||
         (!offset && ids[0] !== leader) || ids.length !== Math.min(limit, Math.max(0, this.ids.length - offset))) {
-      throw new Error('The competition changed. Refresh to see current proposals');
+      throw new TipChanged('The competition changed. Refresh to see current proposals');
     }
     const values = await this.leaves(ids.map((id) => 'c' + id));
     return ids.map((id) => proposalView(values.get('c' + id), this.status.governance));
@@ -206,7 +251,7 @@ class View {
     const live = active ? this.active : await this.candidate(id);
     const info = await this.read('proposal/' + id);
     if (!live) {
-      if (['open', 'competing'].includes(info.status)) throw new Error('Proposal status disagrees with the ledger');
+      if (['open', 'competing'].includes(info.status)) throw new TipChanged('Proposal status disagrees with the ledger');
       return info; // Historical data, never used for orders.
     }
     const p = proposalView(live, this.status.governance);
@@ -315,23 +360,72 @@ export class LightWallet {
     this.params = params;
     this.transport = transport;
     this.chain = new HeaderChain({ params, cache, progress });
+    this.lateTips = new Map();
   }
 
   async sync() {
     if (this.syncing) return this.syncing;
-    this.syncing = this.update();
+    this.syncing = retryTip(() => this.update());
     try { return await this.syncing; }
     finally { this.syncing = null; }
   }
 
+  // Both preparation and the final preflight must use a complete, fresh
+  // account and proposal view. Never repeat the actual POST here.
+  signing(address, tx) {
+    return retryTip(async () => {
+      const snapshot = await this.sync();
+      return { snapshot, ...await snapshot.signing(address, tx) };
+    });
+  }
+
   async update() {
-    const replies = await Promise.allSettled(this.origins.map(async (origin) => {
-      const ask = (path, body) => this.transport(origin, path, body);
+    const replies = [];
+    let reported = false;
+    let headerError;
+    let collected = false;
+    // A slower peer may know a competing branch. Give it a fresh chance
+    // next round, without ever changing an already issued snapshot.
+    const waitFor = this.origins.map((origin) => this.lateTips.has(origin) &&
+      this.lateTips.get(origin) !== this.current?.tip.hash);
+    this.lateTips.clear();
+    const polls = this.origins.map(async (origin, index) => {
+      const ask = (path, body, signal) => this.transport(origin, path, body, signal);
       const info = await ask('status');
-      return { origin, request: ask, info, chainId: info.chainId, height: info.height, tip: info.tip };
-    }));
-    const peers = replies.filter((r) => r.status === 'fulfilled').map((r) => r.value);
-    if (!peers.length) throw new Error('Cannot reach any wallet node');
+      reported = true;
+      const peer = { origin, request: ask, info, chainId: info.chainId, height: info.height, tip: info.tip };
+      if (!this.chain.eligible(peer)) throw new Error('No node reported this network.');
+      if (this.origins.length > 1) {
+        try { await this.chain.prepare(peer); }
+        catch (err) { headerError ??= err; throw err; }
+      }
+      replies[index] = peer;
+      if (collected) this.lateTips.set(origin, peer.tip);
+    });
+    const all = Promise.allSettled(polls);
+    try { await Promise.any(polls); }
+    catch { throw headerError ?? new Error(reported ? 'No node reported this network.' : 'Cannot reach any wallet node'); }
+    let timer;
+    const grace = new Promise((resolve) => { timer = setTimeout(resolve, PEER_GRACE_MS); });
+    await Promise.allSettled([Promise.race([all, grace]), ...polls.filter((_, i) => waitFor[i])]);
+    clearTimeout(timer);
+    collected = true;
+    for (;;) {
+      const peers = replies.filter(Boolean);
+      try { return await this.load(peers); }
+      catch (error) {
+        // A failed fast response must not exclude a later, valid one. Each
+        // pass needs at least one new peer. Never wait for every straggler.
+        if (error instanceof TipChanged) throw error;
+        const remaining = polls.filter((_, i) => !peers.includes(replies[i]));
+        if (!remaining.length) throw error;
+        try { await Promise.any(remaining); }
+        catch { throw error; }
+      }
+    }
+  }
+
+  async load(peers) {
     const tip = await this.chain.sync(peers);
     const proofs = this.current?.tip.hash === tip.hash ? this.current.proofs : new Map();
     const view = await new View(this.chain, tip, this.params, proofs).load();

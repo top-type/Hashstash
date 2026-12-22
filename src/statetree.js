@@ -22,6 +22,7 @@
 //
 // Nodes are never modified. An update builds new nodes along one path and points at the
 // old ones everywhere else, so every earlier version of the tree stays valid for free.
+import { createHash } from 'node:crypto';
 import { sha256, fromHex } from './util.js';
 import { STEP_PARAMS, STEP_DIRECTIONS } from './tx.js';
 
@@ -163,7 +164,10 @@ function u64(n) {
 const tag = (letter) => Buffer.from(letter);
 
 function paymentsHash(payments) {
-  return sha256(Buffer.concat(payments.map((p) => Buffer.concat([fromHex(p.to, 20), big(p.amount)]))));
+  // Preserve the address/amount sequence without buffering a second copy of a long list.
+  const hash = createHash('sha256');
+  for (const p of payments) hash.update(fromHex(p.to, 20)).update(big(p.amount));
+  return hash.digest();
 }
 
 /** An instruction's parameter steps: a count, then (parameter, direction) pairs. */

@@ -20,6 +20,7 @@ const PARAMETERS = {
   stash: 'scheduled stash per day',
   blocktime: 'block time',
   blocksize: 'block size',
+  candidates: 'competing proposal limit',
 };
 /** What each of them means, for the question mark beside it. */
 const MEANINGS = {
@@ -29,9 +30,10 @@ const MEANINGS = {
   lead: 'How long a proposal has to stay the best-backed one before it is taken up: so many block times. The time is counted only while blocks are coming.',
   window: "How long one outcome has to keep leading a proposal's two markets before it is final: so many block times. The time is counted only while blocks are coming.",
   miners: 'How every transaction fee is shared: this much to the miner of the block, against this much to the buyback.',
-  stash: 'Stash accrues for the next sale as the governance clock advances. One day is 86,400 seconds on that clock. Rate changes affect only future accrual. Only a market that settles can mint it.',
+  stash: 'Stash accrues for the next sale as the governance clock advances. One day is 86,400 seconds on that clock. A daily rate rounded down to zero pauses new accrual. Rate changes leave pending stash intact. Only a market that settles can mint it.',
   blocktime: 'The seconds between blocks that the difficulty aims for.',
   blocksize: 'The most bytes a block may hold.',
+  candidates: 'How many proposals can compete at once. At capacity, a new proposal needs more backing than the weakest one to take its place.',
 };
 const priceText = (p) => `${p.priceApproximate ? '≈' : ''}${p.price}`;
 const perStash = (p) => `${priceText(p)} EH per stash`;
@@ -44,7 +46,7 @@ const app = { status: null, online: null, view: null, mounted: 0, watch: null };
 
 /** Builds an element. Text always goes in as text, never as markup. */
 function h(tag, props, ...children) {
-  const el = document.createElement(tag);
+  const el = tag === null ? document.createDocumentFragment() : document.createElement(tag);
   for (const [name, value] of Object.entries(props ?? {})) {
     if (value === undefined || value === null || value === false) continue;
     if (name === 'class') el.className = value;
@@ -60,7 +62,7 @@ function h(tag, props, ...children) {
 }
 
 function fill(el, ...children) {
-  el.replaceChildren(...h('div', null, ...children).childNodes);
+  el.replaceChildren(h(null, null, children));
   return el;
 }
 
@@ -160,7 +162,7 @@ function coin(value, kind, text = exaShort(value)) {
  */
 function lineUp(texts) {
   const parts = texts.map((text) => /^([\d,]+)(?:\.(\d+))?([A-Za-z]*)$/.exec(text));
-  const places = Math.max(0, ...parts.map((m) => (m?.[2] ?? '').length));
+  const places = parts.reduce((n, m) => Math.max(n, (m?.[2] ?? '').length), 0);
   return texts.map((text, i) => (parts[i] && places ? `${parts[i][1]}.${(parts[i][2] ?? '').padEnd(places, '0')}${parts[i][3]}` : text));
 }
 
@@ -231,7 +233,7 @@ function help(text) {
 }
 
 /**
- * The nine numbers a proposal can change, as they stand now. A proposal halves one or raises
+ * The numbers a proposal can change, as they stand now. A proposal halves one or raises
  * it by half; where proposals have moved one, its cell says by how much.
  */
 function parameters(s) {
@@ -246,9 +248,8 @@ function parameters(s) {
     stash: [stash(s.stashPerDay), 'per day on the governance clock'],
     blocktime: [`${full(s.nextBlock.blockTime)} s`, 'between blocks'],
     blocksize: [`${full(s.nextBlock.maxBytes)} bytes`, 'a block at most'],
+    candidates: [full(s.governance.maxCandidates), 'proposals competing at once'],
   };
-  // One panel of nine cells, three to a row: what accounts pay, how a proposal is timed and
-  // fees are shared, and what a block is.
   return h(
     'div',
     { class: 'params' },
@@ -481,7 +482,9 @@ async function send(fields) {
   if (!account.exists) throw new Error('Receive hashes at this address before sending');
   const tx = { ...fields, nonce: account.nextNonce, born: account.born };
   const size = txSize(tx);
-  if (size > status.nextBlock.maxTxBytes) throw new Error('This transaction is too large for a block. Try a shorter memo');
+  if (size > status.nextBlock.maxTxBytes) throw new Error(tx.type === 'propose'
+    ? 'This proposal is too large for a block. Use fewer payments or a shorter memo'
+    : 'This transaction is too large for a block. Try a shorter memo');
   const fee = fields.fee ?? BigInt(status.minimums.feePerByte) * BigInt(size);
   const order = tx.type === 'bid' || tx.type === 'offer';
   const proposalHex = order ? (await api(`proposal/${tx.proposal}/transaction`)).proposalHex : undefined;
@@ -942,7 +945,7 @@ function explorerView(root) {
       showQueue(pool);
       queueAt = queueKey;
     }
-    const made = JSON.stringify([s.rent.perBlock, s.rent.perByte, s.minimums, s.governance.leadPeriod, s.governance.stabilityWindow, s.feeSplit, s.stashPerDay, s.nextBlock.blockTime, s.nextBlock.maxBytes, s.steps]);
+    const made = JSON.stringify([s.rent.perBlock, s.rent.perByte, s.minimums, s.governance.leadPeriod, s.governance.stabilityWindow, s.governance.maxCandidates, s.feeSplit, s.stashPerDay, s.nextBlock.blockTime, s.nextBlock.maxBytes, s.steps]);
     if (made !== numbersFor) {
       numbersFor = made;
       fill(numbers, parameters(s));
@@ -1131,6 +1134,7 @@ const statusPill = (p) => h('span', { class: `pill ${p.status === 'minted' ? 'mi
 
 function instructionText(p) {
   const parts = [];
+  if (p.instruction.paymentCount) parts.push(h('div', null, plural(p.instruction.paymentCount, 'payment'), ' · ', proposalLink(p.id)));
   for (const pay of p.instruction.pay) parts.push(h('div', null, 'pay ', hashes(pay.amount), ' to ', addressLink(pay.to)));
   if (BigInt(p.instruction.burn) > 0n) parts.push(h('div', null, 'burn ', hashes(p.instruction.burn)));
   for (const step of p.instruction.steps) parts.push(h('div', null, stepText(step)));
@@ -1618,6 +1622,17 @@ function governanceView(root) {
     orders.scrollIntoView({ block: 'start' });
   };
   const competition = h('div', { class: 'stack tight gov-list' });
+  const pageSize = 50;
+  let offset = 0;
+  const turn = (delta) => {
+    offset += delta;
+    prior.disabled = next.disabled = true;
+    refreshView();
+  };
+  const prior = h('button', { type: 'button', class: 'small', onclick: () => turn(-pageSize) }, 'Previous');
+  const next = h('button', { type: 'button', class: 'small', onclick: () => turn(pageSize) }, 'Next');
+  const range = h('span', { class: 'muted', role: 'status' });
+  const pager = h('div', { class: 'row spread', role: 'navigation', 'aria-label': 'Competing proposals', hidden: true }, prior, range, next);
   const decided = h('section', { class: 'stack tight', hidden: true });
   const propose = h('div', { class: 'stack tight gov-list' });
   let proposalForm;
@@ -1628,20 +1643,28 @@ function governanceView(root) {
   let generation = 0;
   let previous;
   let lastClosed;
-  root.append(h('div', { class: 'stack gov-page' }, banner('Governance'), top, orders, schedule, competition, propose, decided));
+  root.append(h('div', { class: 'stack gov-page' }, banner('Governance'), top, orders, schedule, pager, competition, propose, decided));
   return {
     async refresh(alive) {
       const current = ++generation;
       const s = app.status;
       const address = me();
-      const [open, competing, closed, account] = await Promise.all([
-        api('proposals?status=open'), api('proposals?status=competing&limit=50'), api('proposals?status=closed&limit=20'),
+      const g = s.governance;
+      if (offset >= g.competing || offset < 0) offset = 0;
+      const [open, competing, first, closed, account] = await Promise.all([
+        api('proposals?status=open'), api(`proposals?status=competing&limit=${pageSize}&offset=${offset}`),
+        offset ? api('proposals?status=competing&limit=1') : null, api('proposals?status=closed&limit=20'),
         address ? api(`account/${address}`).catch(() => null) : null,
       ]);
       if (!alive() || current !== generation || address !== me()) return;
-      const g = s.governance;
       const p = open[0];
-      const leader = competing.find((x) => x.leading);
+      const leader = (first ?? competing).find((x) => x.leading);
+      pager.hidden = !!p || g.competing <= pageSize;
+      if (!pager.hidden) {
+        prior.disabled = offset === 0;
+        next.disabled = offset + pageSize >= g.competing;
+        range.textContent = `${full(offset + 1)}–${full(offset + competing.length)} of ${full(g.competing)}`;
+      }
       fill(top, p ? openProposal(p, s, account, jump, previous) : competitionStatus(g, leader, previous));
       fill(schedule, stashSchedule(s));
       previous = p ?? leader;

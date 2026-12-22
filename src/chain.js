@@ -32,7 +32,7 @@ import { parseBlock, blockLength, genesis, listedBytes, longestListed, MAX_BLOCK
 import { parseCoinbase } from './coinbase.js';
 import { merkleRoot, coinbaseBranch } from './merkle.js';
 import { smtUpdate, smtProve, hashOf, keyPath, accountKey, accountValue, totalsPath, encodeTotals } from './statetree.js';
-import { decodeTx } from './tx.js';
+import { decodeTx, MIN_TX_BYTES } from './tx.js';
 import { State, processBlock, startBlock, finishBlock, rewardEffect, applyTx, feePerByte, minimumBacking, rentPerBlock, blockTime, blockBytes, audit, TxError } from './consensus.js';
 import { LEDGER_EVERY, ledgerHeights, listLedgers, writeLedger, readLedger, openOutcomes } from './ledgerfile.js';
 
@@ -45,19 +45,18 @@ export class BlockError extends Error {
   }
 }
 
-const MAX_MEMPOOL = 5000;
-// Bytes of transactions kept waiting, all together. A transaction may be as long as a block,
-// so their number alone would not hold down what the node keeps in memory. Where a block
-// has room for more than this, it is one block's worth instead (see waitingRoom): what
-// fits in a block can always wait for one.
-const MAX_MEMPOOL_BYTES = 16 * 1024 * 1024;
+// Local queue budgets for small blocks. Both grow to hold a full template, even
+// when every transaction is minimal (see waitingCount).
+const BASE_MEMPOOL = 5000;
+const BASE_MEMPOOL_BYTES = 16 * 1024 * 1024;
 const MEDIAN_SPAN = 11;
 const FULL_HISTORY = 500; // closed proposals kept with their full order books and backers
 const MAX_HISTORY = 100_000; // closed proposals remembered at all; older ones are forgotten
 // Ledger states of recently checked blocks kept in memory. A block that builds on one of
 // them can be checked at once; anything older needs a replay (see receive).
 const KEEP_STATES = 16;
-const MAX_HELD_BYTES = MAX_BLOCK_BYTES; // block bodies kept while the block before them is still missing: room for one of the largest size
+// Only for out-of-order bodies. Larger ones are requested again after their parent.
+const MAX_HELD_BYTES = 32 * 1024 * 1024;
 // Headers kept that have no block and are not on the way to the header with the most work
 // (see prune). Each takes some 650 bytes.
 const MAX_LOOSE_HEADERS = 50_000;
@@ -66,6 +65,9 @@ export const BLOCK_VERSION = 0x20000000;
 // On disk every block is one record: "BHB1" | length (4 bytes) | checksum (4 bytes) | block.
 const RECORD_MAGIC = Buffer.from('BHB1');
 const RECORD_HEAD = 12;
+// Before reading anything larger, recover the actual size limit from its parent.
+// Ordinary indexing can skip this replay and keep the ledger checkpoint fast path.
+const RECORD_PRECHECK = 32 * 1024 * 1024;
 
 // Unconfirmed transactions are only a cache. Keep their original signed bytes, in
 // arrival order. Each length is followed by exactly one transaction.
@@ -79,7 +81,7 @@ function pendingRecord({ raw }) {
 function readFully(fd, buf, position) {
   let done = 0;
   while (done < buf.length) {
-    const n = fs.readSync(fd, buf, done, buf.length - done, position + done);
+    const n = fs.readSync(fd, buf, done, Math.min(buf.length - done, 1 << 20), position + done);
     if (n === 0) throw new Error('unexpected end of file');
     done += n;
   }
@@ -87,12 +89,16 @@ function readFully(fd, buf, position) {
 
 function writeFully(fd, buf, position) {
   let done = 0;
-  while (done < buf.length) done += fs.writeSync(fd, buf, done, buf.length - done, position + done);
+  while (done < buf.length) done += fs.writeSync(fd, buf, done, Math.min(buf.length - done, 1 << 20), position + done);
 }
 
-/** What is kept of a closed proposal that is no longer among the newest: all but its per-account detail and its memo. */
+/** Keep totals in old history. Payment lists of arbitrary size remain in the original blocks. */
 function cutDown(record) {
   const less = { ...record, backing: new Map(), memo: null, trimmed: true };
+  if (record.payments.length) {
+    less.paymentCount = record.payments.length;
+    less.payments = [];
+  }
   if (record.result) {
     less.bids = { mint: new Map(), nonmint: new Map() };
     less.offers = { mint: new Map(), nonmint: new Map() };
@@ -561,6 +567,26 @@ export class Chain extends EventEmitter {
     }
   }
 
+  /** Size in force after a checked parent, possibly on an older, larger branch. */
+  blockLimitAfter(parent) {
+    if (parent.status !== 'valid') throw new Error('block size needs a checked parent');
+    return blockBytes(this.stateOf(parent) ?? this.replay(parent), this.params);
+  }
+
+  /** A length on disk cannot on its own justify a large allocation. */
+  recordFits(fd, offset, length) {
+    if (length <= RECORD_PRECHECK) return true;
+    const header = Buffer.alloc(80);
+    readFully(fd, header, offset);
+    try {
+      const entry = this.checkedHeader(header, false);
+      return length <= this.blockLimitAfter(entry.prev);
+    } catch (e) {
+      if (e instanceof BlockError) return false;
+      throw e;
+    }
+  }
+
   /** Reads the record at `pos`. Returns the raw block, or a string saying what is wrong. */
   readRecord(fd, pos, size) {
     if (size - pos < RECORD_HEAD) return 'incomplete record';
@@ -568,8 +594,8 @@ export class Chain extends EventEmitter {
     readFully(fd, head, pos);
     if (!head.subarray(0, 4).equals(RECORD_MAGIC)) return 'not a block record';
     const length = head.readUInt32LE(4);
-    if (length > MAX_BLOCK_BYTES) return 'impossible record length';
     if (pos + RECORD_HEAD + length > size) return 'incomplete record';
+    if (!this.recordFits(fd, pos + RECORD_HEAD, length)) return 'impossible record length';
     const raw = Buffer.alloc(length);
     readFully(fd, raw, pos + RECORD_HEAD);
     if (!sha256d(raw).subarray(0, 4).equals(head.subarray(8, 12))) return 'checksum mismatch';
@@ -580,16 +606,27 @@ export class Chain extends EventEmitter {
   unfinishedTail(fd, pos, size, problem) {
     if (size - pos > RECORD_HEAD + MAX_BLOCK_BYTES) return false;
     if (problem !== 'incomplete record' && problem !== 'not a block record') return false;
+    if (size - pos > RECORD_HEAD + RECORD_PRECHECK) {
+      // A torn large record still has a full header. For other ambiguous tails
+      // leave the file intact instead of loading arbitrary amounts of padding.
+      if (problem !== 'incomplete record') return false;
+      const head = Buffer.alloc(RECORD_HEAD);
+      readFully(fd, head, pos);
+      if (!this.recordFits(fd, pos + RECORD_HEAD, head.readUInt32LE(4))) return false;
+    }
     const tail = Buffer.alloc(size - pos);
     readFully(fd, tail, pos);
     if (pos > 0 && tail.every((byte) => byte === 0)) return true;
     if (!tail.subarray(0, RECORD_MAGIC.length).equals(RECORD_MAGIC.subarray(0, tail.length))) return false;
-    if (tail.length >= 8 && tail.readUInt32LE(4) > MAX_BLOCK_BYTES) return false;
+    if (tail.length >= 8 && tail.readUInt32LE(4) > RECORD_PRECHECK && tail.length < RECORD_HEAD + 80) return false;
     if (tail.length < RECORD_HEAD) return true;
     const length = tail.readUInt32LE(4);
     const body = tail.subarray(RECORD_HEAD);
     try {
-      if (body.length >= 80) this.checkedHeader(body.subarray(0, 80), false);
+      if (body.length >= 80) {
+        const entry = this.checkedHeader(body.subarray(0, 80), false);
+        if (length > this.blockLimitAfter(entry.prev)) return false;
+      }
       // A complete body with a record length extending past EOF is corruption.
       // Every length already present must agree with the declared record size.
       return blockLength(body, length) === null;
@@ -606,7 +643,9 @@ export class Chain extends EventEmitter {
       readFully(fd, view, base);
       for (let at = view.indexOf(RECORD_MAGIC); at >= 0; at = view.indexOf(RECORD_MAGIC, at + 1)) {
         const raw = this.readRecord(fd, base + at, size);
-        if (typeof raw !== 'string' && this.looksLikeBlock(raw)) return true;
+        // A large record beyond a damaged parent may have no reconstructible
+        // size limit. Avoid discarding it on the assumption it is only padding.
+        if (raw === 'impossible record length' || (typeof raw !== 'string' && this.looksLikeBlock(raw))) return true;
       }
     }
     return false;
@@ -666,7 +705,8 @@ export class Chain extends EventEmitter {
     head.writeUInt32LE(raw.length, 4);
     sha256d(raw).copy(head, 8, 0, 4);
     try {
-      writeFully(this.fd, Buffer.concat([head, raw]), this.fileEnd);
+      writeFully(this.fd, head, this.fileEnd);
+      writeFully(this.fd, raw, this.fileEnd + RECORD_HEAD);
       fs.fsyncSync(this.fd);
     } catch (e) {
       try {
@@ -1235,19 +1275,7 @@ export class Chain extends EventEmitter {
     const previousCount = this.mempool.length;
     const included = new Set();
     for (const step of steps) for (const tx of step.txs) included.add(toHex(tx.id));
-    if (dropped.length > 0) {
-      // Transactions of the dropped blocks wait for a block again, ahead of what was already waiting.
-      const back = [];
-      for (const entry of dropped) {
-        for (const rawTx of parseBlock(this.rawOf(entry)).txs) {
-          const tx = decodeTx(rawTx);
-          back.push({ raw: tx.raw, tx, idHex: toHex(tx.id) });
-        }
-      }
-      const returning = new Set(back.map((m) => m.idHex));
-      this.mempool = [...back, ...this.mempool.filter((m) => !returning.has(m.idHex))];
-    }
-    this.refreshMempool(included);
+    this.refreshMempool(included, dropped);
     // On a straight extension the queue can only shrink. A reorg can replace entries
     // without changing its length.
     if (this.pendingFile && (this.pendingDirty || this.mempool.length !== previousCount || dropped.length)) {
@@ -1469,8 +1497,14 @@ export class Chain extends EventEmitter {
   }
 
   /** A proposal by number: competing, under consideration, or already history. */
-  proposal(id) {
-    return this.state.proposal(id) ?? this.closed.get(id) ?? null;
+  proposal(id, { summary = false } = {}) {
+    const p = this.state.proposal(id) ?? this.closed.get(id) ?? null;
+    if (summary || !p?.paymentCount) return p;
+    // Only an individual detail request needs the original payees. Never
+    // repopulate the bounded history cache with the reconstructed list.
+    const raw = parseBlock(this.rawBlock(p.created)).txs.find((tx) => toHex(sha256d(tx)) === p.key);
+    if (!raw) throw new Error('the archived proposal is missing from its block');
+    return { ...p, payments: decodeTx(raw).payments };
   }
 
   /** Minimums that apply to transactions in the next block: the fee for each byte of one, and the backing of a new proposal. */
@@ -1521,28 +1555,36 @@ export class Chain extends EventEmitter {
     const file = this.pendingFile;
     const stat = fs.statSync(file, { throwIfNoEntry: false });
     if (!stat) return;
-    const limit = Math.max(MAX_BLOCK_BYTES, MAX_MEMPOOL_BYTES) + 4 * MAX_MEMPOOL;
     if (!stat.isFile()) throw new Error(`invalid pending transaction file: ${file}`);
-    const data = Buffer.allocUnsafe(Math.min(limit, stat.size));
-    const fd = fs.openSync(file, 'r');
-    try {
-      readFully(fd, data, 0);
-    } finally {
-      fs.closeSync(fd);
-    }
+    const count = this.waitingCount();
+    const longest = this.longestTx();
+    const limit = Math.min(stat.size, this.waitingRoom() + 4 * count);
+    const head = Buffer.alloc(4);
     let pos = 0;
     let skipped = 0;
-    for (let n = 0; n < MAX_MEMPOOL && pos + 4 <= data.length; n++) {
-      const length = data.readUInt32LE(pos);
-      const end = pos + 4 + length;
-      if (!length || end > data.length) break;
-      try {
-        this.#queueTx(data.subarray(pos + 4, end), true);
-      } catch (e) {
-        if (!(e instanceof TxError)) throw e;
-        skipped++;
+    const fd = fs.openSync(file, 'r');
+    try {
+      // Check each length against the restored ledger before allocating space.
+      for (let n = 0; n < count && pos + 4 <= limit; n++) {
+        readFully(fd, head, pos);
+        const length = head.readUInt32LE();
+        const end = pos + 4 + length;
+        if (!length || end > limit) break;
+        if (length < MIN_TX_BYTES || length > longest) skipped++;
+        else {
+          const raw = Buffer.allocUnsafe(length);
+          readFully(fd, raw, pos + 4);
+          try {
+            this.#queueTx(raw, true);
+          } catch (e) {
+            if (!(e instanceof TxError)) throw e;
+            skipped++;
+          }
+        }
+        pos = end;
       }
-      pos = end;
+    } finally {
+      fs.closeSync(fd);
     }
     if (skipped || pos !== stat.size) {
       this.log(`discarding ${skipped} stale or invalid pending transaction(s) and ${stat.size - pos} trailing byte(s)`);
@@ -1556,8 +1598,20 @@ export class Chain extends EventEmitter {
     const file = this.pendingFile;
     try {
       if (this.mempool.length) {
-        const bytes = Buffer.concat(this.mempool.map(pendingRecord));
-        fs.writeFileSync(file + '.tmp', bytes, { mode: 0o600, flush: true });
+        const fd = fs.openSync(file + '.tmp', 'w', 0o600);
+        try {
+          const head = Buffer.alloc(4);
+          let pos = 0;
+          for (const { raw } of this.mempool) {
+            head.writeUInt32LE(raw.length);
+            writeFully(fd, head, pos);
+            writeFully(fd, raw, pos + 4);
+            pos += 4 + raw.length;
+          }
+          fs.fsyncSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
         fs.renameSync(file + '.tmp', file);
       } else {
         fs.rmSync(file, { force: true });
@@ -1585,35 +1639,55 @@ export class Chain extends EventEmitter {
 
   /** Bytes of transactions the node keeps waiting, all together: never less than the longest one a block has room for. */
   waitingRoom() {
-    return Math.max(MAX_MEMPOOL_BYTES, this.longestTx());
+    return Math.max(BASE_MEMPOOL_BYTES, this.longestTx());
+  }
+
+  /** Always allow one full mining template, even at the smallest transaction size. */
+  waitingCount() {
+    return Math.max(BASE_MEMPOOL, Math.floor((this.blockBytes() - BLOCK_OVERHEAD_BYTES) / listedBytes(MIN_TX_BYTES)));
+  }
+
+  /** On a reorg, try returning transactions first, without buffering a whole branch. */
+  *waitingAfter(dropped) {
+    for (const entry of dropped) {
+      for (const rawTx of parseBlock(this.rawOf(entry)).txs) {
+        const tx = decodeTx(rawTx);
+        yield { raw: tx.raw, tx, idHex: toHex(tx.id) };
+      }
+    }
+    yield* this.mempool;
   }
 
   /** Drops transactions that were just included or are no longer valid. */
-  refreshMempool(included) {
+  refreshMempool(included, dropped = []) {
     const scratch = this.nextState();
     const ctx = this.txContext();
     const kept = [];
     const longest = this.longestTx();
     const room = this.waitingRoom();
+    const count = this.waitingCount();
+    const ids = new Set();
     let bytes = 0;
-    for (const entry of this.mempool) {
-      if (included.has(entry.idHex)) continue;
+    for (const entry of this.waitingAfter(dropped)) {
+      if (included.has(entry.idHex) || ids.has(entry.idHex)) continue;
       // The block size can be governed down. What no block has room for any more would wait
       // for ever. It goes before the room is counted, so that it takes none from those behind it.
       if (entry.raw.length > longest) continue;
       // A switch of branches puts the dropped blocks' transactions back at the front, and
       // that can make more than the node keeps. The newest of what was waiting gives way.
-      if (kept.length >= MAX_MEMPOOL || bytes + entry.raw.length > room) break;
+      if (bytes + entry.raw.length > room) break;
       try {
         applyTx(scratch, entry.tx, ctx);
         kept.push(entry);
+        ids.add(entry.idHex);
         bytes += entry.raw.length;
+        if (kept.length === count) break;
       } catch (e) {
         if (!(e instanceof TxError)) throw e;
       }
     }
     this.mempool = kept;
-    this.mempoolIds = new Set(kept.map((entry) => entry.idHex));
+    this.mempoolIds = ids;
     this.mempoolBytes = bytes;
     this.pending = scratch;
   }
@@ -1640,7 +1714,7 @@ export class Chain extends EventEmitter {
     // has cost this node next to nothing.
     const idHex = toHex(tx.id);
     if (this.mempoolIds.has(idHex)) throw new TxError('transaction is already waiting');
-    if (this.mempool.length >= MAX_MEMPOOL) throw new TxError('the node has too many waiting transactions');
+    if (this.mempool.length >= this.waitingCount()) throw new TxError('the node has too many waiting transactions');
     // One that no block has room for would wait for ever.
     const longest = this.longestTx();
     if (tx.size > longest) throw new TxError(`the transaction is ${tx.size} bytes, and a block has room for one of ${longest} at most`);

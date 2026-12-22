@@ -28,6 +28,26 @@ async function withSite(run, { params = PARAMS, ...options } = {}) {
   }
 }
 
+test('a large competition cannot hide older closed proposals or change their ID order', () => {
+  const chain = new Chain({ params: PARAMS });
+  try {
+    const api = new ApiServer({ chain });
+    chain.state.nextProposalId = 22_000;
+    for (const id of [2, 3, 1]) {
+      chain.closed.set(id, {
+        id, status: 'dropped', proposer: toHex(miner.id), raise: 300n, mint: 1n,
+        payments: [], paymentCount: 300, trimmed: true, steps: [], burn: 0n, backed: 1n,
+      });
+    }
+    const page = (before) => api.proposals(new URLSearchParams({ status: 'closed', limit: '2', before }));
+    assert.deepEqual(page('22000').map((p) => p.id), [3, 2]);
+    assert.deepEqual(page('2').map((p) => p.id), [1]);
+    assert.equal(page('22000')[0].instruction.paymentCount, 300);
+  } finally {
+    chain.close();
+  }
+});
+
 test('the node serves the site, and the API both at the top and under /api', async () => {
   await withSite(async (get) => {
     const page = await get('/');
@@ -213,7 +233,7 @@ test('a posted transaction too long for a block is refused with the length that 
       const megabytes = Buffer.from(`{"hex":"${'ab'.repeat(1_500_000)}"}`);
       assert.deepEqual(await post(megabytes), tooLong);
       assert.deepEqual(await inPieces(megabytes), tooLong); // no length stated: the node counts as it reads
-      // A length that not even the largest block there can ever be has room for is answered at once.
+      // A length far beyond the current block budget is answered before reading the body.
       const atOnce = await stating(70_000_000);
       assert.match(atOnce, /^HTTP\/1\.1 413 /);
       assert.match(atOnce, /a block has room for a transaction of 99595 bytes at most/);

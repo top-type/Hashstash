@@ -65,9 +65,9 @@
 // The instruction. It pays the raised hashes to addresses and/or burns them. It can also
 // carry steps, "halve X" or "raise X by half", for the rent rate, the minimum fee, the
 // minimum backing, the lead period, the stability window, the miners' part of
-// transaction fees, the rate of scheduled stash issuance, the block time and the block
-// size. Steps apply when the proposal's mint locks in. The bounds for each number
-// are described under Governed parameters below.
+// transaction fees, the rate of scheduled stash issuance, the block time, the block
+// size and the number of places in the competition. Steps apply when the proposal's
+// mint locks in. See Governed parameters below for the bounds on each number.
 //
 // Choices made here where the description above is silent:
 //   * A block charges rent first, before its transactions. Every account that exists
@@ -474,7 +474,7 @@ export function priceString(p) {
 // ---------------------------------------------------------------------------
 // Governed parameters
 //
-// Nine numbers can be moved by proposals. A step either halves a number or raises it by
+// Ten numbers can be moved by proposals. A step either halves a number or raises it by
 // half:
 //
 //   stash      stash offered per governance day       = stashPerDay
@@ -486,6 +486,7 @@ export function priceString(p) {
 //   miners     the miners' part of every transaction fee, against the buyback's part
 //   blocktime  seconds between blocks that the difficulty aims for
 //   blocksize  the most bytes a block may have
+//   candidates the number of proposals that can compete at once
 //
 // The network parameters give each number's starting value. The state holds, for each,
 // how many times it has been raised by half and how many times it has been halved, and
@@ -496,36 +497,38 @@ export function priceString(p) {
 // means no rounding is carried from one step to the next.
 //
 // Rent and minimum backing scale with the block reward. The fee per byte and
-// scheduled stash per day start from fixed amounts. Zero disables an amount.
-// Stash keeps its original bounds of 1 to 2^128 - 1 atomic units per second.
+// scheduled stash per day start from fixed amounts. An initial zero disables an
+// amount. A positive starting schedule can round down to zero per day. Its
+// step counters are retained so later raises still use the exact fraction.
 //
 // The fee split is a ratio, miners : buyback, starting at the network's feeSplit (1 : 1, half
 // each). Raising `miners` by half makes it 3 : 2, three fifths to miners; halving it
 // makes it 1 : 2, one third. No step cuts a side off.
 //
 // The block time is never less than a second, and never more than a header can state
-// (MAX_BLOCK_TIME in pow.js). The block size never falls below what an empty block and
-// one transaction of the largest size need, so that a proposal can always get in, and
-// never rises above the largest block nodes pass around (MAX_BLOCK_BYTES in block.js).
+// (MAX_BLOCK_TIME in pow.js). A block always has room for a proposal that can
+// increase the block size. The wire format sets the upper bound.
 
 const RATE_BASE = { rent: 'rentDivisor', backing: 'minBackingDivisor' };
 const FIXED_BASE = { fee: 'minFee', stash: 'stashPerDay' };
-const minimumAmount = (name) => name === 'stash' ? SECONDS_PER_DAY : 1n;
+const minimumAmount = (name) => name === 'stash' ? 0n : 1n;
+const maximumAmount = (name) => name === 'stash' ? MAX_U128 * SECONDS_PER_DAY : MAX_U128;
 const AMOUNTS = [...Object.keys(FIXED_BASE), ...Object.keys(RATE_BASE)];
-const MAX_PERIOD = 2 ** 32 - 1; // a ceiling no chain will reach; it keeps periods exact integers
+const MAX_U32 = 2 ** 32 - 1;
 /** The most one block adds to the clock of governance, in block times. */
 export const MAX_GAP_BLOCK_TIMES = 10;
 // The whole numbers: where each starts, and the range it stays in.
 const WHOLE = {
-  lead: { base: 'leadPeriod', least: 1, most: MAX_PERIOD },
-  window: { base: 'stabilityWindow', least: 1, most: MAX_PERIOD },
+  lead: { base: 'leadPeriod', least: 1, most: MAX_U32 },
+  window: { base: 'stabilityWindow', least: 1, most: MAX_U32 },
   blocktime: { base: 'targetSpacing', least: 1, most: MAX_BLOCK_TIME },
   blocksize: { base: 'maxBlockBytes', least: MIN_BLOCK_BYTES, most: MAX_BLOCK_BYTES },
+  candidates: { base: 'maxCandidates', least: 1, most: MAX_U32 },
 };
 // Amounts are below 2^128. Once one side of the fee split outweighs the other by that
 // much, a further step would not change how any fee is divided.
 const MAX_SPLIT_BITS = 128n;
-const MAX_STEPS = 2 ** 32 - 1; // each count is stored in four bytes
+const MAX_STEPS = MAX_U32; // each count is stored in four bytes
 
 /** 3 to the power n, worked out when asked for. (A table of every power grew with the step counts, without end.) */
 const pow3 = (n) => 3n ** BigInt(n);
@@ -540,13 +543,12 @@ function startOf(params, name, reward, steps) {
   return (reward * pow3(up)) / (BigInt(params[RATE_BASE[name]]) << BigInt(up + halve));
 }
 
-/** One of the four amounts for a block with this reward. 0 when it is switched off. */
+/** Current whole units, including zero if a stash schedule rounds down that far. */
 function amountOf(state, params, name, reward) {
   if (startsOff(params, name)) return 0n;
   const amount = startOf(params, name, reward, state.steps[name]);
-  const min = minimumAmount(name);
-  const max = MAX_U128 * min;
-  return amount < min ? min : amount > max ? max : amount;
+  const max = maximumAmount(name);
+  return amount > max ? max : bigMax(minimumAmount(name), amount);
 }
 
 /** Atomic units scheduled for 86,400 seconds on the governance clock. */
@@ -624,6 +626,11 @@ export function blockBytes(state, params) {
   return wholeOf(state, params, 'blocksize');
 }
 
+/** Number of places in the next or current proposal competition. */
+export function candidateLimit(state, params) {
+  return wholeOf(state, params, 'candidates');
+}
+
 /**
  * Applies the steps of a proposal whose mint just locked in. Returns each step with
  * whether it took effect. `reward` is the reward of the block it locks in at.
@@ -638,7 +645,7 @@ function applySteps(state, steps, reward, params) {
     else if (AMOUNTS.includes(param)) {
       if (startsOff(params, param)) applied = false;
       // Raised, an amount has to stay a number the chain can state. Nothing else is in its way.
-      else if (direction === 'up') applied = startOf(params, param, reward, after) <= MAX_U128 * minimumAmount(param);
+      else if (direction === 'up') applied = startOf(params, param, reward, after) <= maximumAmount(param);
       else applied = amountOf(state, params, param, reward) > minimumAmount(param);
     } else if (param === 'miners') {
       // A side that starts with nothing stays at nothing, so there is no ratio to move.
@@ -738,13 +745,12 @@ function checkPropose(state, tx, account, ctx) {
   // only with more backing than the least-backed one there, and that one leaves with its
   // backing returned, like any proposal that loses the competition. Backing decides who
   // is taken up; it also decides who competes, so nobody holds the places by being first.
-  const giveWay = state.candidates.size >= ctx.params.maxCandidates ? leastBacked(state) : null;
+  const giveWay = state.candidates.size >= candidateLimit(state, ctx.params) ? leastBacked(state) : null;
   if (giveWay && tx.backing <= giveWay.backed) {
     throw new TxError(`the competition is full: a new proposal needs more backing than the least-backed one there, which has ${exa(giveWay.backed)} EH`);
   }
   if (tx.raise <= 0n) throw new TxError('raise must be positive');
   if (tx.mint <= 0n) throw new TxError('mint must be positive');
-  if (tx.payments.length > ctx.params.maxPayments) throw new TxError('too many payments in the instruction');
   let total = tx.burn;
   for (const payment of tx.payments) {
     if (payment.amount <= 0n) throw new TxError('each payment must be positive');

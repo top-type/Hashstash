@@ -9,6 +9,7 @@
 //   GET  /blocks              summaries of recent blocks, newest first  ?limit=20  ?before=<height>
 //   GET  /proposals           proposals, newest first
 //                             ?status=competing|open|closed|all (default all)  ?limit=50  ?before=<number>
+//                             competing only: ?offset=0 in backing order
 //   GET  /proposal/<number>   one proposal with its backers and order books, and its memo whole
 //   GET  /proposal/<number>/transaction   original signed proposal needed to review an order offline
 //   GET  /proof/<address>     the account's balances (or absence) with a proof against the tip block
@@ -23,6 +24,7 @@
 // Every route also answers under /api (GET /api/status and so on). Any other path is a
 // file of the website in the web folder, which is how the node serves its own site.
 import http from 'node:http';
+import { constants as bufferLimits } from 'node:buffer';
 import { isIPv4 } from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,8 +32,8 @@ import { fileURLToPath } from 'node:url';
 import { toJson, toHex, fromHex, sha256d } from './util.js';
 import { difficulty, displayHash } from './pow.js';
 import { encodeAddress, decodeAddress } from './keys.js';
-import { standing, priceQuote, compareCandidates, stashPerDay, stashPerSecond, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
-import { parseBlock, MAX_BLOCK_BYTES } from './block.js';
+import { standing, priceQuote, compareCandidates, candidateLimit, stashPerDay, stashPerSecond, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
+import { parseBlock } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { decodeTx } from './tx.js';
 import { accountSize } from './statetree.js';
@@ -39,7 +41,9 @@ import { RecentTransactions } from './activity.js';
 
 // A transaction is posted as hex inside a little JSON: twice its bytes, and a bit. One can be as long as a block has room for.
 const bodyLimit = (chain) => 2 * chain.blockBytes() + 1024;
-const BODY_CEILING = 2 * MAX_BLOCK_BYTES + 1024; // the same for the largest block there can ever be
+// Drain small oversize requests without keeping them, so the sender sees the
+// size error. Never wait for an arbitrary block length or exceed JSON capacity.
+const DRAIN_BYTES = 4 * 1024 * 1024;
 const MAX_LIST = 200; // most proposals returned by one request
 const MAX_SCAN = 20_000; // most proposal numbers examined by one request
 const MAX_DETAIL = 1000; // most backers or orders listed for one proposal
@@ -396,6 +400,7 @@ export class ApiServer {
         longestGap: MAX_GAP_BLOCK_TIMES * chain.blockTime(),
         underConsideration: state.active ? state.active.id : null,
         competing: state.candidates.size,
+        maxCandidates: candidateLimit(state, params),
         // The leader is taken up once it has led for the lead period and nothing else is
         // under consideration. ledFor: the seconds it has led, on that clock.
         leader: leader ? { proposal: leader.id, backing: leader.backed, since: state.lead.since, ledFor: state.clock - state.lead.at } : null,
@@ -572,18 +577,25 @@ export class ApiServer {
     if (filter === 'open') return state.active ? [this.proposalView(state.active, false)] : [];
     if (filter === 'competing') {
       // Best backed first: the order that decides which one is taken up.
+      const offset = numberIn(query, 'offset') ?? 0;
       return [...state.candidates.values()]
         .sort((a, b) => compareCandidates(a, b, state.lead?.id))
-        .slice(0, limit)
+        .slice(offset, offset + limit)
         .map((c) => this.proposalView(c, false));
     }
     const newest = state.nextProposalId - 1;
     const out = [];
     let id = before !== null ? Math.min(before - 1, newest) : newest;
     for (let scanned = 0; id >= 1 && out.length < limit && scanned < MAX_SCAN; id--, scanned++) {
-      const p = this.chain.proposal(id);
+      const p = this.chain.proposal(id, { summary: true });
       if (!p || (filter === 'closed' && (p.status === 'open' || p.status === 'competing'))) continue;
       out.push(this.proposalView(p, false));
+    }
+    // A competition can now occupy the entire scan window. The retained
+    // history is bounded, and its insertion order is settlement order, not ID.
+    if (filter === 'closed' && id >= 1 && out.length < limit) {
+      const older = [...this.chain.closed.keys()].filter((n) => n <= id).sort((a, b) => b - a);
+      for (const n of older.slice(0, limit - out.length)) out.push(this.proposalView(this.chain.closed.get(n), false));
     }
     return out;
   }
@@ -625,6 +637,7 @@ export class ApiServer {
       mint: p.mint,
       instruction: {
         pay: p.payments.map((x) => ({ to: this.address(x.to), amount: x.amount })),
+        ...(!detailed && p.paymentCount ? { paymentCount: p.paymentCount } : {}),
         burn: p.burn,
         steps: p.steps, // parameters it halves or raises by half if its mint locks in
       },
@@ -701,19 +714,20 @@ export class ApiServer {
 
   async postTx(req) {
     const most = bodyLimit(this.chain);
-    // A body longer than any transaction a block has room for is refused with the length
-    // that fits. None of it is kept, but it is read past: a sender still busy sending would
-    // not hear an answer given before the end. What no block could ever hold is not read at all.
+    const drainLimit = Math.min(bufferLimits.MAX_STRING_LENGTH, most + DRAIN_BYTES);
     const declared = Number(req.headers['content-length'] ?? 0);
     const tooLong = () => new HttpError(413, `request too large: a block has room for a transaction of ${this.chain.longestTx()} bytes at most`);
-    if (declared > BODY_CEILING) throw tooLong();
+    const rejectOversize = () => most > bufferLimits.MAX_STRING_LENGTH
+      ? new HttpError(413, 'transaction request exceeds the JSON string limit on this node')
+      : tooLong();
+    if (declared > drainLimit) throw rejectOversize();
     let over = declared > most;
     const chunks = [];
     let size = 0;
     try {
       for await (const chunk of req) {
         size += chunk.length;
-        if (size > BODY_CEILING) throw tooLong();
+        if (size > drainLimit) throw rejectOversize();
         if (size > most) over = true;
         if (over) chunks.length = 0;
         else chunks.push(chunk);

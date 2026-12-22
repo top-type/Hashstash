@@ -75,6 +75,7 @@ const TRANSACTIONS = {
       { param: 'window', direction: 'up' },
       { param: 'blocktime', direction: 'halve' },
       { param: 'blocksize', direction: 'up' },
+      { param: 'candidates', direction: 'halve' },
       { param: 'stash', direction: 'halve' },
     ],
   },
@@ -555,6 +556,17 @@ function sameTransaction(fields, seed, what) {
   return signed;
 }
 
+test('browser payment counts match CompactSize at both boundaries, without spreading a large payment list', () => {
+  for (const count of [252, 253, 255, 256, 65535, 65536]) {
+    const fields = {
+      type: 'propose', raise: BigInt(count), burn: 0n, backing: 1n, mint: 1n,
+      payments: Array(count).fill({ to: ALICE, amount: 1n }),
+    };
+    assert.equal(web.txSize(fields), txSize(fields));
+    assert.equal(web.txSize(fields), 271 + count * 36 + (count < 253 ? 0 : count <= 65535 ? 2 : 4));
+  }
+});
+
 test('every kind of transaction comes out byte for byte as the node signs it', () => {
   assert.equal(displayHash(chainIdOfNode), CHAIN_ID);
   const seed = crypto.randomBytes(57);
@@ -607,7 +619,7 @@ test('random transactions of every kind come out the same too', () => {
       burn: amount(),
       backing: amount(),
       payments: Array.from({ length: crypto.randomInt(33) }, () => ({ to: id(), amount: amount() })),
-      steps: Array.from({ length: crypto.randomInt(7) }, () => ({ param: pick(['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize']), direction: pick(['halve', 'up']) })),
+      steps: Array.from({ length: crypto.randomInt(7) }, () => ({ param: pick(['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize', 'candidates']), direction: pick(['halve', 'up']) })),
     }),
     back: () => ({ proposal: proposal(), key: key(), amount: amount() }),
     bid: () => ({ proposal: proposal(), key: key(), auction: pick(['mint', 'nonmint']), stash: amount() }),
@@ -648,7 +660,6 @@ test("what the node's code refuses to sign, the library refuses in the same word
     'an account id of 19 bytes': { ...header, ...TRANSACTIONS.transfer, to: ALICE.slice(2) },
     'an account id as bytes': { ...header, ...TRANSACTIONS.transfer, to: plain(fromHex(ALICE)) },
     'stash in a transfer': { ...header, ...TRANSACTIONS.transfer, asset: 'stash' },
-    'a proposal with 256 payments': { ...header, ...TRANSACTIONS['propose that only burns, steps left out'], payments: Array.from({ length: 256 }, () => ({ to: ALICE, amount: 1n })) },
     'a proposal with 256 steps': { ...header, ...TRANSACTIONS['propose that only burns, steps left out'], steps: Array.from({ length: 256 }, () => ({ param: 'rent', direction: 'up' })) },
     'a proposal without payments': { ...header, ...TRANSACTIONS['propose that only burns, steps left out'], payments: undefined },
     'a step for a parameter that does not exist': { ...header, ...TRANSACTIONS['propose that only burns, steps left out'], steps: [{ param: 'reward', direction: 'up' }] },

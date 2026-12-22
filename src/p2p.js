@@ -61,13 +61,17 @@ const SEED_DEADLINE_MS = 6000;
 /** Message types, by name. */
 export const MESSAGE = { HELLO, GETHEADERS, HEADERS, GETBLOCKS, BLOCK, TX, PING, PONG, TIP };
 
-/** One message as it goes over the wire. */
-export function frame(type, payload) {
+function prefix(type, payload) {
   const head = Buffer.alloc(HEAD);
   MAGIC.copy(head, 0);
   head[4] = type;
   head.writeUInt32LE(payload.length, 5);
-  return Buffer.concat([head, payload]);
+  return head;
+}
+
+/** One message as it goes over the wire. */
+export function frame(type, payload) {
+  return Buffer.concat([prefix(type, payload), payload]);
 }
 
 function encodeHashes(hashes) {
@@ -129,7 +133,7 @@ export class PeerNetwork extends EventEmitter {
     this.nextDiscovery = 0;
     this.connections = new Set();
     this.places = new Places(maxInbound);
-    this.inflight = new Map(); // block hash -> { peer, at } for each request still pending
+    this.inflight = new Map(); // block hash -> { peer, at, bytes } for each request still pending
     this.deferred = new Set(); // block hashes that came when there was no room to keep them: asked for again in their turn
     this.nextId = 1;
     this.server = null;
@@ -288,6 +292,8 @@ export class PeerNetwork extends EventEmitter {
       txSeen: new WeakSet(),
       txIndex: 0,
       sendingTx: false,
+      largeReply: null, // one large write may exceed the usual reply budget until it drains
+      downloading: null, // current partial frame, only for a block requested here
       chunks: [], // what has arrived of a message that is not complete yet
       buffered: 0, // bytes in chunks
       need: HEAD, // bytes that have to be there before anything can be read
@@ -378,11 +384,27 @@ export class PeerNetwork extends EventEmitter {
   /** `sent`, if given, is called once all of the message has been handed on for the peer to read. */
   send(peer, type, payload, sent = undefined) {
     if (peer.closed) return;
-    peer.socket.write(frame(type, payload), sent);
-    // What a peer has not read yet waits in this node's memory. A peer that goes on
-    // asking and reads nothing is let go before that adds up.
-    const most = this.maxQueued ?? MAX_REPLY_BYTES + 2 * this.chain.blockBytes();
-    if (peer.socket.writableLength > most) this.drop(peer, 'does not read what it is sent');
+    // A historical block can be much larger than today's limit. Allow the
+    // largest outstanding write, never their sum. A TIP or PONG queued while
+    // it drains still has the same allowance. Explicit operator limits win.
+    const bytes = HEAD + payload.length;
+    const reply = Math.max(MAX_REPLY_BYTES, peer.largeReply?.bytes ?? 0, type === BLOCK ? bytes : 0);
+    const most = this.maxQueued ?? reply + 2 * this.chain.blockBytes();
+    if (peer.socket.writableLength + bytes > most) return this.drop(peer, 'does not read what it is sent');
+    let done = sent;
+    if (type === BLOCK && bytes > MAX_REPLY_BYTES) {
+      const token = { bytes };
+      peer.largeReply = token;
+      done = (error) => {
+        if (peer.largeReply === token) peer.largeReply = null;
+        sent?.(error);
+      };
+    }
+    // Do not copy a large body into a second block-sized buffer per peer.
+    if (payload.length > TX_BATCH_BYTES && (type === BLOCK || type === TX)) {
+      peer.socket.write(prefix(type, payload));
+      peer.socket.write(payload, done);
+    } else peer.socket.write(frame(type, payload), done);
   }
 
   /** The largest payload a message of this type may have from this peer; undefined for an unknown type. */
@@ -395,11 +417,15 @@ export class PeerNetwork extends EventEmitter {
         return 2 + 32 * MAX_HASHES;
       case HEADERS:
         return 2 + 80 * MAX_HEADERS;
-      case BLOCK:
-        // A new block is no bigger than the block size in force. An older one can be
-        // (the size may have been larger when it was made), and those only come when
-        // asked for.
-        return this.asked(peer) ? MAX_BLOCK_BYTES : this.chain.blockBytes();
+      case BLOCK: {
+        // Only a request on this peer can extend the current size limit. As
+        // soon as the header arrives, read() restricts that to its own request.
+        let limit = this.chain.blockBytes();
+        for (const request of this.inflight.values()) {
+          if (request.peer === peer.id) limit = Math.max(limit, request.bytes);
+        }
+        return limit;
+      }
       case TIP:
         return 80;
       case TX:
@@ -413,10 +439,15 @@ export class PeerNetwork extends EventEmitter {
     }
   }
 
-  /** Whether this node is waiting for a block it asked this peer for. */
-  asked(peer) {
-    for (const request of this.inflight.values()) if (request.peer === peer.id) return true;
-    return false;
+  // Only actual progress on a requested body counts towards the short
+  // request timeout. Never move partialSince: a frame still has a hard deadline.
+  progress(peer) {
+    const part = peer.downloading;
+    if (!part || peer.buffered < part.next || this.inflight.get(part.hash) !== part.request) return;
+    part.next = peer.buffered + TX_BATCH_BYTES;
+    peer.answeredAt = peer.lastHeard;
+    // A header answer cannot overtake the body on the same TCP stream.
+    if (peer.askedHeaders) peer.askedHeaders = peer.lastHeard;
   }
 
   read(peer, data) {
@@ -426,7 +457,8 @@ export class PeerNetwork extends EventEmitter {
     peer.buffered += data.length;
     // Until all of a message is here its pieces are only collected. Joining them on
     // every arrival would copy a large block over and over as it comes in.
-    if (peer.buffered < peer.need) return undefined;
+    if (peer.buffered < peer.need) return this.progress(peer);
+    peer.downloading = null;
     const buf = peer.chunks.length === 1 ? peer.chunks[0] : Buffer.concat(peer.chunks);
     let at = 0;
     peer.need = HEAD;
@@ -438,6 +470,18 @@ export class PeerNetwork extends EventEmitter {
       if (!peer.ready && type !== HELLO) return this.drop(peer, 'spoke before saying hello');
       const cap = this.cap(type, peer);
       if (cap === undefined || length > cap) return this.drop(peer, 'sent an unknown or oversized message');
+      if (type === BLOCK && (length > this.chain.blockBytes() || length > TX_BATCH_BYTES)) {
+        if (buf.length - at < HEAD + 80) {
+          peer.need = HEAD + 80;
+          break;
+        }
+        const hash = toHex(hashHeader(buf.subarray(at + HEAD, at + HEAD + 80)));
+        const asked = this.inflight.get(hash);
+        if (asked?.peer === peer.id) {
+          if (length > asked.bytes) return this.drop(peer, 'sent an oversized block');
+          if (buf.length - at < HEAD + length) peer.downloading = { hash, request: asked, next: HEAD + TX_BATCH_BYTES };
+        } else if (length > this.chain.blockBytes()) return this.drop(peer, 'sent an oversized block');
+      }
       if (buf.length - at < HEAD + length) {
         peer.need = HEAD + length;
         break;
@@ -454,6 +498,7 @@ export class PeerNetwork extends EventEmitter {
     peer.chunks = rest.length > 0 ? [rest] : [];
     peer.buffered = rest.length;
     if (at > 0) peer.partialSince = rest.length > 0 ? Date.now() : 0;
+    this.progress(peer);
     return undefined;
   }
 
@@ -684,12 +729,13 @@ export class PeerNetwork extends EventEmitter {
     if (hashes === null) return this.drop(peer, 'sent a malformed request');
     let sent = 0;
     for (const hash of hashes) {
-      const raw = this.chain.blockByHash(toHex(hash));
-      if (raw === null) continue;
-      if (sent > 0 && sent + raw.length > MAX_REPLY_BYTES) break; // it will ask again for the rest
-      this.send(peer, BLOCK, raw);
-      sent += raw.length;
       const entry = this.chain.entries.get(toHex(hash));
+      if (!entry || entry.status !== 'valid' || entry === this.chain.genesis) continue;
+      // Check before reading a possibly large historical body from disk.
+      if (sent > 0 && sent + entry.length > MAX_REPLY_BYTES) break;
+      this.send(peer, BLOCK, this.chain.rawOf(entry));
+      if (peer.closed) break;
+      sent += entry.length;
       if (entry.work > peer.work) {
         peer.work = entry.work; // once this arrives, it has that much
         peer.height = entry.height;
@@ -766,9 +812,7 @@ export class PeerNetwork extends EventEmitter {
     if (!this.running) return;
     const ready = this.ready();
     const target = this.chain.selectDownload(ready.map((p) => p.offered).filter(Boolean));
-    // No more blocks at a time than fit in one answer, so that what is asked for is what comes back.
-    const room = Math.max(1, Math.floor(MAX_REPLY_BYTES / this.chain.blockBytes()));
-    const missing = this.chain.missingBodies(Math.min(this.window, room));
+    const missing = this.chain.missingBodies(this.window);
     // A request for a block that is no longer wanted (it came another way, or the header
     // chain with the most work is another one now) is not remembered.
     const wanted = new Set(missing.map((entry) => entry.hex));
@@ -797,14 +841,36 @@ export class PeerNetwork extends EventEmitter {
     }
     const source = ready.find((p) => p.offered === target.hex);
     if (!source) return;
+    // A fork may have larger blocks than our current branch. The first
+    // missing body follows a checked parent. Replay only for an actual
+    // download on the best header chain, never for arbitrary inbound data.
+    const parent = missing[0].prev;
+    if (parent.status !== 'valid') return; // held bodies are being released
+    let bytes = this.chain.blockLimitAfter(parent);
+    let height = parent.height + 1;
+    let budget = MAX_REPLY_BYTES;
     const hashes = [];
     for (const entry of missing) {
+      // At most one size step can land per intervening block. Start above
+      // the rounded-down size to cover a fractional remainder. Stop before
+      // a speculative limit would overrun a reply. One large body can go
+      // alone when its actual parent is checked.
+      while (height < entry.height && bytes <= budget) {
+        bytes = Math.min(MAX_BLOCK_BYTES, Math.floor((bytes + 1) * 1.5));
+        height++;
+      }
+      if (bytes > budget && entry !== missing[0]) break;
+      budget -= bytes;
       if (this.deferred.has(entry.hex)) {
         if (entry.prev.status !== 'valid') continue; // wait until the previous block has been checked
         this.deferred.delete(entry.hex);
       }
-      if (this.inflight.has(entry.hex)) continue;
-      this.inflight.set(entry.hex, { peer: source.id, at: now });
+      const pending = this.inflight.get(entry.hex);
+      if (pending) {
+        pending.bytes = bytes;
+        continue;
+      }
+      this.inflight.set(entry.hex, { peer: source.id, at: now, bytes });
       hashes.push(entry.hash);
     }
     if (hashes.length) this.send(source, GETBLOCKS, encodeHashes(hashes));

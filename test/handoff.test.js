@@ -20,7 +20,9 @@ test('handoff files reject the wrong kind, unreadable files and oversized files 
   await assert.rejects(readHandoffFile({ size: 1, text: async () => { throw new Error('removed'); } }, 'request'), /Could not read/);
   let reads = 0;
   for (const kind of ['request', 'signed']) {
-    await assert.rejects(readHandoffFile({ size: 256 * 1024 * 1024, text: () => { reads++; } }, kind), /too large/);
+    await assert.rejects(readHandoffFile({ size: 2 ** 29, text: () => { reads++; } }, kind), /too large for the browser wallet/);
+    const wrongKind = { size: 70 * 1024 * 1024, slice: () => new Blob(['unrelated file']), text: () => { reads++; } };
+    await assert.rejects(readHandoffFile(wrongKind, kind), /Choose the/);
   }
   assert.equal(reads, 0);
 });

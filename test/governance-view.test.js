@@ -14,6 +14,8 @@ const marketCode = [
   /^const marketName = .*$/m.exec(source)[0],
   source.slice(source.indexOf('const RENT_SALE ='), source.indexOf('function rentInFull(')),
   source.slice(source.indexOf('const STATUS_TEXT ='), source.indexOf('function governanceView(')),
+  /^function governanceView\([\s\S]*?^}/m.exec(source)[0],
+  /^function parameters\([\s\S]*?^}/m.exec(source)[0],
   /^function proposalView\([\s\S]*?^}/m.exec(source)[0],
   /^function memoHex\([\s\S]*?^}/m.exec(source)[0],
 ].join('\n');
@@ -37,17 +39,19 @@ function view(detail, request = async () => detail) {
     tag, ...props, children, value: tag === 'select' ? 'mint' : '',
     addEventListener(name, handler) { this[name] = handler; },
     setAttribute(name, value) { this[name] = value; },
+    querySelectorAll() { return []; },
   });
   const status = { minimums: { feePerByte: '1' }, governance: { windowSeconds: 180 } };
   const env = {
-    app: { status }, exa, exaShort, txSize, parseAmount, orderLock, api: request, banner() {}, PARAMETERS: { stash: 'stash' },
+    app: { status }, exa, exaShort, txSize, parseAmount, orderLock, api: request, banner() {}, PARAMETERS: { stash: 'stash', candidates: 'competing proposal limit' },
+    refreshView() {}, hideTip() {}, MEANINGS: {}, coin: exa, plural: String,
     h, fill(el, ...children) { el.children = children; },
     hashes: exa, stash: exa, amount: exa, addressLink: String, proposalLink: String, perStash: (p) => p.price,
     facts: (pairs) => pairs, ago: String, sentence: String, help() {}, priceText: (p) => p.price, glyph() {},
     blockLink: String, full: String, me: () => null, needWallet() {}, label: String, icon() {}, skeleton() {}, stat: (name, value) => [name, value], when: (t) => new Date(t * 1000).toISOString(),
     actionForm: ({ fields, label }) => [fields, label], field: (_, input) => input, amountInput: () => h('input'),
   };
-  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { homeView, orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView, proposalEstimate };')(...Object.values(env));
+  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { homeView, orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView, proposalEstimate, governanceView, parameters };')(...Object.values(env));
   return { ...controls, status };
 }
 
@@ -136,7 +140,7 @@ test('the schedule shows the exact daily rate and keeps accrued stash intact aft
   const { stashSchedule } = view();
   const rate = 1_000n * unit;
   const pendingStash = String(3n * rate);
-  for (const current of [rate, rate / 2n]) {
+  for (const current of [rate, rate / 2n, 1n, 0n]) {
     const next = text(stashSchedule({ pendingStash, stashPerDay: String(current), stashPerSecond: String(current / 86400n) }));
     assert.match(next, /Scheduled stash 3000 pending/);
     assert.ok(next.includes(exa(current) + ' / day'));
@@ -148,11 +152,45 @@ test('the governance empty state shows the current windows', () => {
   assert.match(text(page), /No active proposals.*Backing · 6 h.*Decision · 1 d/);
 });
 
+test('the parameter panel uses the live proposal capacity, and paging keeps the leader visible', async () => {
+  const entries = Array.from({ length: 51 }, (_, i) => ({
+    ...proposal, id: i + 1, key: String(i), ledFor: 2, backing: '50', leading: i === 0,
+  }));
+  const { governanceView, parameters, status } = view(null, async (path) => {
+    const q = new URLSearchParams(path.split('?')[1]);
+    if (q.get('status') !== 'competing') return [];
+    const offset = Number(q.get('offset'));
+    return entries.slice(offset, offset + Number(q.get('limit')));
+  });
+  Object.assign(status.governance, { competing: 51, maxCandidates: 75, leadSeconds: 60 });
+  Object.assign(status, { pendingStash: '0', stashPerDay: '0', rent: { perBlock: '1' }, feeSplit: { miners: 1, buyback: 1 },
+    nextBlock: { blockTime: 60, maxBytes: 16384 }, steps: new Proxy({}, { get: () => ({ up: 0, halve: 0 }) }) });
+  status.minimums.backing = '5';
+  assert.match(text(parameters(status)), /competing proposal limit 75 proposals competing at once/);
+  const root = { children: [], append(child) { this.children.push(child); } };
+  const screen = governanceView(root);
+  await screen.refresh(() => true);
+  const pager = flatten(root).find((el) => el?.role === 'navigation');
+  const [previous, range, next] = pager.children;
+  assert.equal(previous.disabled, true);
+  assert.equal(range.textContent, '1–50 of 51');
+  next.onclick();
+  await screen.refresh(() => true);
+  assert.equal(range.textContent, '51–51 of 51');
+  assert.equal(next.disabled, true);
+  assert.match(text(root), /1 leads with/);
+  assert.match(text(root), /51/);
+  status.governance.competing = entries.length = 1;
+  await screen.refresh(() => true);
+  assert.equal(pager.hidden, true);
+  assert.match(text(root), /1 leads with/);
+});
+
 test('proposal estimate uses exact live backing and fees for the selected payments, steps and memo', () => {
   const { proposalEstimate } = view();
   const recipient = { value: '' };
   const form = {
-    backing: { value: '' }, memo: { value: '' }, 'step-stash': { value: '' },
+    backing: { value: '' }, memo: { value: '' }, 'step-stash': { value: '' }, 'step-candidates': { value: '' },
     querySelectorAll: (name) => [name === '[name=payTo]' ? recipient : { value: '' }],
   };
   const minimums = { backing: '34722261719285059', feePerByte: '5000000000000' };
@@ -169,6 +207,8 @@ test('proposal estimate uses exact live backing and fees for the selected paymen
   minimums.feePerByte = '10000000000000';
   minimums.backing = String(unit);
   assert.match(quote(), /Fee 0\.0031 EH · Minimum total 1\.0031 EH.*Increase your backing/);
+  form['step-candidates'].value = 'halve';
+  assert.match(quote(), /Fee 0\.00312 EH/);
 });
 
 test('an order preview updates as the market and pending collateral change without clearing the form', () => {

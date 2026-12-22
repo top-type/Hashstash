@@ -95,13 +95,16 @@ async function transact(name, fields) {
   const fee = chain.minimums().feePerByte * BigInt(size);
   const raw = signTx({ ...named, fee }, person.key, chain.chainId);
   const url = `http://127.0.0.1:${api.port}/tx`;
-  const response = await fetch(url, { method: 'POST', body: JSON.stringify({ hex: toHex(raw) }) });
+  // Fixture block construction can outlast an idle loopback socket on a
+  // busy machine. Use a fresh connection for each submission and receipt.
+  const headers = { connection: 'close' };
+  const response = await fetch(url, { headers, method: 'POST', body: JSON.stringify({ hex: toHex(raw) }) });
   const body = await response.json();
   if (!response.ok) throw new Error(`${name}'s transaction was refused: ${body.error}`);
   const id = toHex(sha256d(raw));
   if (body.id !== id) throw new Error('demo check failed: unexpected transaction ID');
   mine();
-  const lookup = await fetch(`${url}/${id}`);
+  const lookup = await fetch(`${url}/${id}`, { headers });
   const receipt = await lookup.json();
   if (!lookup.ok || receipt.id !== id || receipt.status !== 'confirmed' || receipt.height !== chain.tip.height ||
       receipt.blockHash !== chain.blockSummary(chain.tip.height).hash) {

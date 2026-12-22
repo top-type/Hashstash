@@ -773,11 +773,10 @@ details.memo > pre {
   border-radius: 12px;
 }
 
-/* The nine numbers a proposal can change: one panel of nine cells, three to a row, with
-   hairlines between them. Each cell is a name, what it stands at, and what it applies to. */
+/* Governed parameters, with hairlines between the cells. */
 .params {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 1px;
   background: var(--line);
   border: 1px solid var(--line);
@@ -796,12 +795,20 @@ details.memo > pre {
   container-type: inline-size;
 }
 
-/* What it stands at is one line, set as large as the cell lets a long amount be. */
+/* Very large values still need to fit when the number of digits increases. */
 .param .now {
   font: 600 19px/1.25 var(--display);
   font-size: clamp(13px, 7.2cqw, 19px);
   letter-spacing: 0.02em;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.param .now .coin.long {
+  font-size: clamp(12px, 6.5cqw, 17px);
+  letter-spacing: -0.02em;
+  max-width: 100%;
+  flex-wrap: wrap;
+  white-space: normal;
 }
 
 /* The name and its question mark side by side, also where the name takes two lines. */
@@ -816,9 +823,11 @@ details.memo > pre {
   font-size: 13px;
 }
 
-/* Nine cells are three rows of three or one column of nine: in twos the last would stand
-   alone and the line between the columns would stop short. So a narrower window gets smaller
-   cells, and below the width where three no longer fit, one column. */
+@media (max-width: 1150px) {
+  .params {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
 @media (max-width: 900px) {
   .param {
     padding: 14px 14px 13px;

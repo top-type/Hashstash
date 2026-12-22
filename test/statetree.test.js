@@ -178,6 +178,7 @@ test('the state root depends on every balance, nonce and total, and not on the o
     changed((s) => (s.steps = { ...s.steps, stash: { up: 0, halve: 1 } })),
     changed((s) => (s.steps = { ...s.steps, blocktime: { up: 1, halve: 0 } })),
     changed((s) => (s.steps = { ...s.steps, blocksize: { up: 0, halve: 1 } })),
+    changed((s) => (s.steps = { ...s.steps, candidates: { up: 1, halve: 0 } })),
     changed((s) => {
       // The same account, created in a later block.
       const record = s.accounts.get(ids[0]);
@@ -280,6 +281,7 @@ test('the ledger totals read back exactly, so a proof can turn an account\'s lev
       stash: { up: 3, halve: 4 },
       blocktime: { up: 4_000_000_000, halve: 1 },
       blocksize: { up: 0, halve: 65_536 },
+      candidates: { up: 2, halve: 1 },
     },
   };
   const state = Object.assign(new State(), structuredClone(expected));

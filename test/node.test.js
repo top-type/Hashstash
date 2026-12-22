@@ -565,6 +565,9 @@ test('the command line refuses what it cannot make sense of, and checks for itse
     await cli('alice', 'propose', '--raise', eh(20), '--price', '1', '--burn', eh(20), '--backing', eh(10));
     await cli('bob', 'propose', '--raise', eh(30), '--price', '1', '--burn', eh(30), '--backing', eh(5));
     mine(); // proposals 1 and 2, both competing
+    assert.deepEqual((await get('/proposals?status=competing&limit=1')).map((p) => p.id), [1]);
+    assert.deepEqual((await get('/proposals?status=competing&offset=1&limit=1')).map((p) => p.id), [2]);
+    assert.deepEqual(await get('/proposals?status=competing&offset=2'), []);
     liar = await lyingNode(h.api(), { '/proposal/1': () => get('/proposal/2') });
     try {
       assert.match(await h.failsAt(liar.url, 'alice', 'back', '1', '--hashes', eh(5)), /answered about another one[\s\S]*Nothing was signed/);
@@ -619,7 +622,7 @@ test('the command line refuses what it cannot make sense of, and checks for itse
     // Numbers in a query are numbers or the request is refused; a route that takes
     // nothing after its name has nothing after its name.
     for (const good of ['/blocks', '/blocks?limit=2', '/blocks?limit=2&before=3', '/proposals?status=all&limit=1&before=2']) assert.equal(await ask(good), 200, good);
-    for (const bad of ['/blocks?limit=abc', '/blocks?limit=-1', '/blocks?limit=1e3', '/blocks?before=0x10', '/proposals?status=all&before=1e308', '/proposals?limit=', '/proposals?status=open&before=abc', '/proposals?status=competing&before=-1']) assert.equal(await ask(bad), 400, bad);
+    for (const bad of ['/blocks?limit=abc', '/blocks?limit=-1', '/blocks?limit=1e3', '/blocks?before=0x10', '/proposals?status=all&before=1e308', '/proposals?limit=', '/proposals?status=open&before=abc', '/proposals?status=competing&before=-1', '/proposals?status=competing&offset=-1']) assert.equal(await ask(bad), 400, bad);
     for (const extra of ['/status/extra', '/blocks/1', '/mempool/x', '/api/peers/1']) assert.equal(await ask(extra), 404, extra);
     // A block is written out once and kept, and it is the same answer every time.
     const blockText = async () => (await fetch(`${h.api()}/block/3`)).text();
@@ -811,12 +814,12 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
     // A proposal that also raises the stability window and the miners' part of fees by half, and halves the rent
     // and the scheduled stash per day.
     const terms = ['propose', '--raise', eh(100), '--price', '1', '--burn', eh(100), '--backing', eh(20)];
-    assert.match(await fails('alice', ...terms, '--up', 'speed'), /--up takes one of: rent, fee, backing, lead, window, miners, stash, blocktime, blocksize/);
+    assert.match(await fails('alice', ...terms, '--up', 'speed'), /--up takes one of: rent, fee, backing, lead, window, miners, stash, blocktime, blocksize, candidates/);
     assert.match(await fails('alice', ...terms, '--up', 'rent', '--halve', 'rent'), /can change "rent" only once/);
-    out = await cli('alice', ...terms, '--halve', 'rent', '--up', 'window', '--up', 'miners', '--halve', 'stash', ...FEE);
-    assert.match(out, /if it passes it will also: raise the stability window by half, raise the miners' part of fees by half, halve the rent, halve the scheduled stash per day/);
+    out = await cli('alice', ...terms, '--halve', 'rent', '--up', 'window', '--up', 'miners', '--halve', 'stash', '--halve', 'candidates', ...FEE);
+    assert.match(out, /if it passes it will also: raise the stability window by half, raise the miners' part of fees by half, halve the rent, halve the scheduled stash per day, halve the competing proposal limit/);
     mine(); // 17: it competes and leads
-    assert.match(await cli('alice', 'proposals'), said(`instruction: burn ${EH(100)}; raise the stability window by half; raise the miners' part of fees by half; halve the rent; halve the scheduled stash per day`));
+    assert.match(await cli('alice', 'proposals'), said(`instruction: burn ${EH(100)}; raise the stability window by half; raise the miners' part of fees by half; halve the rent; halve the scheduled stash per day; halve the competing proposal limit`));
     const buybackBefore = BigInt((await get('/status')).buyback);
     assert.ok(buybackBefore > 0n);
     mine(); // 18: taken up, and the buyback with it
@@ -843,6 +846,7 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
       { param: 'miners', direction: 'up', applied: true },
       { param: 'rent', direction: 'halve', applied: true },
       { param: 'stash', direction: 'halve', applied: true },
+      { param: 'candidates', direction: 'halve', applied: true },
     ]);
     // Every hash of the buyback either bought stash, which was burned, or was burned itself. Nothing was left for the next one.
     assert.ok(BigInt(done.result.buybackSpent) > 0n && BigInt(done.result.stashBurned) > 0n);
@@ -850,8 +854,9 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
     const status = await get('/status');
     assert.equal(status.rent.perBlock, '2');
     assert.equal(status.governance.stabilityWindow, 3);
+    assert.equal(status.governance.maxCandidates, 5);
     const none = { up: 0, halve: 0 };
-    assert.deepEqual(status.steps, { rent: { up: 0, halve: 1 }, fee: none, backing: none, lead: none, window: { up: 1, halve: 0 }, miners: { up: 1, halve: 0 }, stash: { up: 0, halve: 1 }, blocktime: none, blocksize: none });
+    assert.deepEqual(status.steps, { rent: { up: 0, halve: 1 }, fee: none, backing: none, lead: none, window: { up: 1, halve: 0 }, miners: { up: 1, halve: 0 }, stash: { up: 0, halve: 1 }, blocktime: none, blocksize: none, candidates: { up: 0, halve: 1 } });
     assert.equal(status.nextBlock.blockTime, 6);
     assert.equal(status.nextBlock.maxBytes, 100000);
     // Three blocks of six seconds accrued at two per second before the cut.
@@ -867,7 +872,7 @@ test('rent, the buyback and a parameter step through the CLI and API', async () 
     assert.match(out, /lead period 6 seconds, stability window 18 seconds \(1 and 3 block times\)\n\s+both are counted while blocks come: a stop of any length counts as 1 minute/);
     assert.match(out, /blocks\s+one every 6 seconds is the aim; each may have up to 100000 \(100k\) bytes/);
     assert.match(out, /fee split\s+miners 3 : 2 buyback \(60% \/ 40% of every transaction fee\)/);
-    assert.match(out, /changed\s+rent x0\.5, stability window x1\.5, miners' part of fees x1\.5, scheduled stash per day x0\.5 \(by proposals/);
+    assert.match(out, /changed\s+rent x0\.5, stability window x1\.5, miners' part of fees x1\.5, scheduled stash per day x0\.5, competing proposal limit x0\.5 \(by proposals/);
     out = await cli('alice', 'proposal', '1');
     assert.match(out, /raise the stability window by half: done/);
     assert.match(out, /raise the miners' part of fees by half: done/);

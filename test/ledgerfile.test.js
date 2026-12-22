@@ -46,7 +46,7 @@ function send(chain, name, fields) {
  * heights people do things, so that the ledger holds every kind of thing it can hold:
  *   13-17    proposal 1 is entered with a memo, beats a rival, and gets orders in both markets
  *   20       an account the rent deletes two blocks later
- *   57       proposal 1's mint locks in, and halves the rent
+ *   57       proposal 1's mint locks in, halves the rent and expands the competition
  *   58       Owen keeps his new stash but runs short of rent
  *   100-104  proposal 3 beats a rival and is taken up, with stash of the account that owes
  *            put on sale and orders from others
@@ -57,7 +57,11 @@ function step(chain) {
   const h = chain.tip.height + 1;
   const keyOf = (n) => chain.proposal(n).key;
   const active = chain.state.active;
-  if (h === 13) send(chain, 'alice', { type: 'propose', raise: 300n, mint: 300n, burn: 300n, payments: [], steps: [{ param: 'rent', direction: 'halve' }], backing: 20n, memo: 'ab'.repeat(32) });
+  if (h === 13) send(chain, 'alice', {
+    type: 'propose', raise: 300n, mint: 300n, burn: 300n, payments: [],
+    steps: [{ param: 'rent', direction: 'halve' }, { param: 'candidates', direction: 'up' }],
+    backing: 20n, memo: 'ab'.repeat(32),
+  });
   if (h === 14) {
     send(chain, 'bob', { type: 'propose', raise: 60n, mint: 30n, burn: 20n, payments: [{ to: id('erin'), amount: 40n }], steps: [], backing: 10n });
     send(chain, 'carol', { type: 'back', proposal: 1, key: keyOf(1), amount: 30n });
@@ -147,8 +151,8 @@ const copyOf = (dir, body) =>
 
 test('a data directory from the previous genesis is rejected without changing its contents', () => {
   inFolder((dir) => {
-    const genesisMessage = 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980718, 00000000000000000001956d0e214d11a0b495c356fb8718e0c5baf0eaa8485a. Scheduled stash v3';
-    const prior = new Chain({ params: scaled({ ...PARAMS, genesisMessage, genesisTime: 1797632281 }), dataDir: dir, clock: FAR });
+    const genesisMessage = 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980877, 00000000000000000001c522baaac4a592dbf562441f1f8e296c85ad956b6fd0. Account memos and byte rent v4';
+    const prior = new Chain({ params: scaled({ ...PARAMS, genesisMessage }), dataDir: dir, clock: FAR });
     mine(prior, 'alice');
     prior.close();
 
@@ -285,6 +289,7 @@ test('a ledger written as text reads back as the same ledger, whatever it holds'
     seen.open ||= state.active !== null && state.active.bids.nonmint.size > 0 && state.active.offers.mint.size > 0;
     seen.forced ||= state.active !== null && state.active.locks.has(id('owen'));
     if (height === 15) assert.equal(back.candidates.get(1).memo, 'ab'.repeat(32));
+    if (height === 60) assert.deepEqual(back.steps.candidates, { up: 1, halve: 0 });
   }
   assert.deepEqual(seen, { owing: true, halved: true, competing: true, leading: true, open: true, forced: true });
 

@@ -83,6 +83,7 @@ Governance: the competition, open while no proposal is under consideration
                                   stash      scheduled stash per day of chain time
                                   blocktime  seconds between blocks
                                   blocksize  the most bytes a block may have
+                                  candidates proposals that can compete at once
       --backing N               what you back it with. If it is taken under
                                 consideration, its backing joins the buyback for good.
   back ID --hashes N            put more hashes behind a competing proposal
@@ -276,6 +277,7 @@ const PARAMETER = {
   stash: 'scheduled stash per day',
   blocktime: 'block time',
   blocksize: 'block size',
+  candidates: 'competing proposal limit',
 };
 // The two markets by the names people read and type, and how a proposal ended in the same
 // words. The node, its API and the transactions keep the mechanism's own names: mint and
@@ -744,6 +746,13 @@ function main(params) {
       else {
         say(`competing for consideration (the leader is taken up after leading for ${span(g.leadSeconds)}):`);
         for (const p of competing) printProposal(p);
+        // Ask for the remaining pages only up to the count from the first status.
+        for (let offset = competing.length; offset < g.competing; ) {
+          const page = await api(`/proposals?status=competing&limit=200&offset=${offset}`);
+          if (!page.length) break;
+          for (const p of page) printProposal(p);
+          offset += page.length;
+        }
       }
       if (opt('all')) {
         const past = await api('/proposals?status=closed&limit=50');
@@ -775,7 +784,7 @@ function main(params) {
       say(`stash       ${fmt(s.stash.supply)} stash in existence`);
       say(`schedule    ${fmt(s.stashPerDay)} stash per day of chain time`);
       say(`pending     ${fmt(s.pendingStash)} stash for the next proposal taken up`);
-      say(`governance  ${g.underConsideration === null ? 'nothing under consideration' : `proposal ${g.underConsideration} under consideration`}, ${g.competing} competing`);
+      say(`governance  ${g.underConsideration === null ? 'nothing under consideration' : `proposal ${g.underConsideration} under consideration`}, ${g.competing} competing (limit ${g.maxCandidates})`);
       if (g.leader) say(`            proposal ${g.leader.proposal} leads with ${fmt(g.leader.backing)} EH since block ${g.leader.since}, for ${span(g.leader.ledFor)}`);
       say(`            lead period ${span(g.leadSeconds)}, stability window ${span(g.windowSeconds)} (${g.leadPeriod} and ${g.stabilityWindow} block times)`);
       say(`            both are counted while blocks come: a stop of any length counts as ${span(g.longestGap)}`);
@@ -835,6 +844,7 @@ function main(params) {
 
   function printProposal(p) {
     const pays = p.instruction.pay.map((x) => `pay ${fmt(x.amount)} EH to ${x.to}`);
+    if (p.instruction.paymentCount) pays.push(`${p.instruction.paymentCount} payments (see proposal ${p.id})`);
     if (BigInt(p.instruction.burn) > 0n) pays.push(`burn ${fmt(p.instruction.burn)} EH`);
     for (const step of p.instruction.steps) pays.push(stepText(step));
     const label = { competing: 'competing', dropped: 'dropped (backing returned)', open: 'under consideration', unfilled: 'closed, neither market filled', ...OUTCOME }[p.status] ?? p.status;

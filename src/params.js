@@ -1,9 +1,9 @@
 // The network's parameters. There is one network, and these are its numbers.
 //
-// Nine of them are only starting values, because a proposal can halve them or raise them by
+// Ten of them are only starting values, because a proposal can halve them or raise them by
 // half once the chain runs (see "Governed parameters" in consensus.js): stashPerDay,
 // rentDivisor, minFee, minBackingDivisor, leadPeriod, stabilityWindow, feeSplit,
-// targetSpacing and maxBlockBytes.
+// targetSpacing, maxBlockBytes and maxCandidates.
 import { MAX_U128 } from './util.js';
 import { bitsToTarget, BLOCK_TIME_MASK, MAX_BLOCK_TIME } from './pow.js';
 import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
@@ -15,7 +15,7 @@ export const PARAMS = Object.freeze({
   // Bitcoin block 980877 supplies the launch timestamp and the public anchor.
   // No network request or operator clock is used to derive the chain ID.
   genesisTime: 1797742532, // 2026-12-20 04:55:32 UTC
-  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980877, 00000000000000000001c522baaac4a592dbf562441f1f8e296c85ad956b6fd0. Account memos and byte rent v4',
+  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980877, 00000000000000000001c522baaac4a592dbf562441f1f8e296c85ad956b6fd0. Governed capacity v5',
 
   // Mining
   easiestBits: 0x1d00ffff, // Bitcoin difficulty 1: the easiest a block can ever be
@@ -52,10 +52,8 @@ export const PARAMS = Object.freeze({
   // Governance
   leadPeriod: 360, // block times the best-backed proposal must hold the lead to be taken up (~6 hours)
   stabilityWindow: 1440, // block times a leading outcome must hold before it locks in (~24 hours)
-  maxPayments: 32, // most payment lines a proposal's instruction may carry
-  // Proposals that can compete for consideration at the same time. When it is full, a new
-  // one gets in with more backing than the least-backed one there, which leaves. A few
-  // places are enough for that: only the best-backed one is ever taken up.
+  // Initial places in the competition. A proposal with more backing can displace
+  // the weakest candidate when all places are taken.
   maxCandidates: 10,
 
   // Where a node listens
@@ -80,12 +78,14 @@ export function getParams(overrides = {}) {
     throw new Error(`maxBlockBytes must be a whole number from ${MIN_BLOCK_BYTES} to ${MAX_BLOCK_BYTES}`);
   }
   if (!Number.isInteger(params.stabilityWindow) || params.stabilityWindow < 1) throw new Error('stabilityWindow must be a whole number of at least 1');
-  if (!Number.isInteger(params.maxCandidates) || params.maxCandidates < 1) throw new Error('maxCandidates must be a whole number of at least 1');
+  if (!Number.isInteger(params.maxCandidates) || params.maxCandidates < 1 || params.maxCandidates > 0xffffffff) {
+    throw new Error('maxCandidates must be a whole number from 1 through 4294967295');
+  }
   if (!Number.isInteger(params.leadPeriod) || params.leadPeriod < 0) throw new Error('leadPeriod must be a whole number and cannot be negative');
   if ('stashDivisor' in overrides || 'stashPerSecond' in overrides) throw new Error('use stashPerDay to set scheduled issuance');
   const daily = params.stashPerDay;
-  if (typeof daily !== 'bigint' || (daily !== 0n && (daily < SECONDS_PER_DAY || daily > MAX_U128 * SECONDS_PER_DAY))) {
-    throw new Error('stashPerDay must be a BigInt equivalent to 1 through 2^128 - 1 atomic units per second, or 0n for off');
+  if (typeof daily !== 'bigint' || daily < 0n || daily > MAX_U128 * SECONDS_PER_DAY) {
+    throw new Error('stashPerDay must be a BigInt from 0 through 86400 × (2^128 - 1) atomic units per day');
   }
   if (params.byteRentHeight !== null && (!Number.isSafeInteger(params.byteRentHeight) || params.byteRentHeight < 1)) {
     throw new Error('byteRentHeight must be a positive block height or null');

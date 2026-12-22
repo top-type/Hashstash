@@ -212,6 +212,24 @@ test('the signer checks the proposal named in an order and calculates the price 
   }
 });
 
+test('a many-recipient proposal can be reviewed, signed, and verified as the terms of an order', () => {
+  const wallet = keyFromPassphrase('a proposer');
+  const from = webAddress(wallet.id);
+  const count = 300;
+  const payments = Array.from({ length: count }, (_, i) => ({ to: i.toString(16).padStart(40, '0'), amount: 1n }));
+  const fields = { ...PROPOSAL, raise: BigInt(count), burn: 0n, payments, steps: [{ param: 'candidates', direction: 'up' }] };
+  const request = makeRequest(fields, from, CHAIN);
+  const { does } = describeRequest(readRequest(request));
+  assert.equal(does.filter((line) => line.startsWith('If it passes, pay ')).length, count);
+  assert.ok(does.includes('If it passes, raise the competing proposal limit by half'));
+  const signed = readAnswer(signRequest(request, wallet), request);
+  assert.equal(signed, toHex(signTx(fields, proposer, CHAIN_RAW)));
+  const bid = { ...SAMPLES[6], key: proposalId(signed) };
+  const order = makeRequest(bid, from, CHAIN, signed);
+  assert.deepEqual(readRequest(order).terms, { raise: fields.raise, mint: fields.mint });
+  assert.equal(readAnswer(signRequest(order, wallet), order), toHex(signTx(bid, proposer, CHAIN_RAW)));
+});
+
 test('an order needs its original signed proposal, even on direct input to the offline signer', () => {
   const cold = keyFromPassphrase('trader');
   const from = webAddress(cold.id);
@@ -239,6 +257,12 @@ test('an order needs its original signed proposal, even on direct input to the o
   refuse(trimmed, /cut short/, proposalId(trimmed));
   const extra = PROPOSAL_HEX + '00';
   refuse(extra, /invalid proposal memo length/, proposalId(extra));
+  // The base proposal has no payments, steps or memo. Replace its payment count.
+  const countAt = 2 * (1 + 57 + 8 + 8 + 16 + 4 * 16);
+  for (const value of ['fd0000', 'fe00000000', 'ff0000000000000000', 'feffffffff']) {
+    const hex = PROPOSAL_HEX.slice(0, countAt) + value + PROPOSAL_HEX.slice(countAt + 2);
+    refuse(hex, /payment count|cut short/, proposalId(hex));
+  }
   const wrong = (fields, pattern) => {
     const hex = toHex(signTx(fields, proposer, CHAIN_RAW));
     refuse(hex, pattern, proposalId(hex));
@@ -453,8 +477,7 @@ test('the signer refuses a request for another address, and anything that is not
   assert.equal(readRequest(encode({ ...backing, tx: { ...backing.tx, proposal: 2 ** 32 - 1 } })).tx.proposal, 2 ** 32 - 1);
   const payments = (count) => Array.from({ length: count }, () => ({ to: theirs, amount: '1' }));
   const proposal = (count) => ({ chain: CHAIN, from: theirs, tx: { type: 'propose', nonce: 0, born: 1, fee: '5', raise: String(count), mint: '1', burn: '0', backing: '1', payments: payments(count), steps: [] } });
-  assert.equal(readRequest(encode(proposal(32))).tx.payments.length, 32);
-  assert.throws(() => readRequest(encode(proposal(33))), /longer than the chain takes/);
+  for (const count of [32, 33, 252, 253, 256]) assert.equal(readRequest(encode(proposal(count))).tx.payments.length, count);
 });
 
 test('an address has one spelling to the signer, however a request wrote it', () => {

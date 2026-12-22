@@ -31,7 +31,7 @@ import { accountId, signMessage, verifyMessage, PUBLIC_KEY_BYTES, SIGNATURE_BYTE
 
 export const AUCTIONS = ['mint', 'nonmint'];
 /** Parameters a proposal may halve or raise by half. */
-export const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize'];
+export const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize', 'candidates'];
 export const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
 /**
  * The shortest transaction clears an account memo. One byte of type, 57 of public key,
@@ -61,8 +61,8 @@ function encodeUnsigned(tx) {
     w.bytes(fromHex(tx.to, 20)).u128(tx.amount);
   } else if (tx.type === 'propose') {
     const steps = tx.steps ?? [];
-    if (tx.payments.length > 255 || steps.length > 255) throw new Error('instruction too long');
-    w.u128(tx.raise).u128(tx.mint).u128(tx.burn).u128(tx.backing).u8(tx.payments.length);
+    if (steps.length > 255) throw new Error('instruction too long');
+    w.u128(tx.raise).u128(tx.mint).u128(tx.burn).u128(tx.backing).varint(tx.payments.length);
     for (const p of tx.payments) w.bytes(fromHex(p.to, 20)).u128(p.amount);
     w.u8(steps.length);
     for (const s of steps) {
@@ -112,7 +112,11 @@ export function decodeTx(raw) {
     tx.mint = r.u128();
     tx.burn = r.u128();
     tx.backing = r.u128();
-    const payments = r.u8();
+    const payments = r.varint();
+    // Each payment is 20 address bytes and 16 amount bytes. Leave room for
+    // the step count, memo length and signature before reading any entries.
+    const room = raw.length - r.pos - 2 - SIGNATURE_BYTES;
+    if (payments > Math.floor(room / 36)) throw new Error('payment count exceeds remaining transaction bytes');
     tx.payments = [];
     for (let i = 0; i < payments; i++) tx.payments.push({ to: toHex(r.bytes(20)), amount: r.u128() });
     const steps = r.u8();

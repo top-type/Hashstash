@@ -32,6 +32,7 @@ import {
   MAX_GAP_BLOCK_TIMES,
   blockTime,
   blockBytes,
+  candidateLimit,
   feeSplit,
   minersPart,
   TxError,
@@ -145,7 +146,7 @@ function seedStash(w, balances) {
 
 /** Isolate the older order-book scenarios from scheduled issuance. */
 function governed(overrides) {
-  const w = world({ stashPerSecond: 0n, ...overrides });
+  const w = world({ stashPerDay: 0n, ...overrides });
   w.block([], 'alice');
   w.block([], 'bob');
   w.block([], 'carol');
@@ -265,10 +266,15 @@ test('a governance day schedules exactly 1,000 stash even with uneven intervals 
   audit(state);
 });
 
-test('the daily issuance preserves the per-second bounds, with zero for off', () => {
-  for (const stashPerDay of [1, -1n, 86_399n, MAX_U128 * 86_400n + 1n]) {
+test('the daily issuance accepts one atomic unit per day, with an initial zero for off', () => {
+  for (const stashPerDay of [1, -1n, MAX_U128 * 86_400n + 1n]) {
     assert.throws(() => getParams({ stashPerDay }), /stashPerDay/);
   }
+  const slow = world({ stashPerDay: 1n, targetSpacing: 3600 });
+  slow.blocks(23);
+  assert.equal(slow.state.pendingStash, 0n);
+  slow.block();
+  assert.equal(slow.state.pendingStash, 1n);
   assert.throws(() => getParams({ stashPerSecond: 1n }), /stashPerDay/);
   const off = world({ stashPerSecond: 0n });
   off.block([], 'alice');
@@ -481,13 +487,64 @@ test('a rate cut leaves all issuance accrued during a long-running auction intac
   assert.equal(w.proposal(2).baseMint, accrued + 3600n * 4n);
 });
 
-test('the governed issuance rate stays within the unsigned 128-bit range and cannot halve below one', () => {
+test('the daily schedule can reach zero and grow again through passed steps without rounding drift', () => {
+  const w = governed({ stashPerDay: 2n, targetSpacing: 3600, stabilityWindow: 1 });
+  const step = (direction) => mintWith(w, 'alice', [{ param: 'stash', direction }]).result.steps[0].applied;
+  assert.equal(step('halve'), true);
+  assert.equal(stashPerDay(w.state, w.params), 1n);
+  w.blocks(24);
+  assert.equal(w.state.pendingStash, 1n);
+  assert.equal(step('halve'), true);
+  assert.equal(stashPerDay(w.state, w.params), 0n);
+  w.blocks(24);
+  assert.equal(w.state.pendingStash, 0n);
+  assert.equal(step('halve'), false);
+  assert.deepEqual(w.state.steps.stash, { up: 0, halve: 2 });
+  assert.equal(step('up'), true); // 3/4 still rounds down to zero
+  assert.equal(stashPerDay(w.state, w.params), 0n);
+  const restored = ledgerFromText(ledgerText(w.state));
+  assert.deepEqual(restored.steps.stash, { up: 1, halve: 2 });
+  assert.equal(stashPerDay(restored, w.params), 0n);
+  assert.equal(step('up'), true); // 9/8 rounds down to one unit per day
+  assert.equal(stashPerDay(w.state, w.params), 1n);
+  w.blocks(24);
+  assert.equal(w.state.pendingStash, 1n);
+
+  const off = governed({ stashPerDay: 0n, stabilityWindow: 1 });
+  assert.equal(mintWith(off, 'alice', [{ param: 'stash', direction: 'up' }]).result.steps[0].applied, false);
+  assert.deepEqual(off.state.steps.stash, { up: 0, halve: 0 });
+});
+
+test('after issuance reaches zero and the last stash burns, an empty Fail market still wins', () => {
+  const w = world({ stashPerDay: 1n, stabilityWindow: 1 });
+  w.block([], 'alice');
+  w.block([], 'carol');
+  seedStash(w, { alice: 1n });
+  mintWith(w, 'alice', [{ param: 'stash', direction: 'halve' }]);
+  assert.equal(stashPerDay(w.state, w.params), 0n);
+  assert.equal(w.state.stashSupply, 501n);
+  // Buy back all 501 units at two hashes each.
+  w.block([propose(w, { backing: 1002n })]);
+  w.block([offer(w, 'alice', 'nonmint', 1n, 2), offer(w, 'carol', 'nonmint', 500n, 2)]);
+  assert.equal(w.proposal(2).result.stashBurned, 501n);
+  assert.equal(w.state.stashSupply, 0n);
+  w.block([propose(w, { steps: [{ param: 'stash', direction: 'up' }] })]);
+  assert.equal(w.state.active.baseMint, 0n);
+  w.block([bid(w, 'carol', 'mint', 500n, 3)]);
+  assert.equal(w.proposal(3).status, 'rejected');
+  assert.deepEqual(w.state.steps.stash, { up: 0, halve: 1 });
+  assert.equal(w.state.pendingStash, 0n);
+  assert.equal(stashPerDay(w.state, w.params), 0n);
+});
+
+test('the governed issuance rate steps below one unit per second and retains its upper bound', () => {
   const least = governed({ stashPerSecond: 1n, stabilityWindow: 1 });
   const halve = [{ param: 'stash', direction: 'halve' }];
-  assert.equal(mintWith(least, 'bob', halve).result.steps[0].applied, false);
-  assert.equal(stashPerSecond(least.state, least.params), 1n);
+  assert.equal(mintWith(least, 'bob', halve).result.steps[0].applied, true);
+  assert.equal(stashPerSecond(least.state, least.params), 0n);
+  assert.equal(stashPerDay(least.state, least.params), 43_200n);
   const withSteps = (stash) => ({ ...least.state, steps: { ...least.state.steps, stash } });
-  assert.equal(stashPerSecond(withSteps({ up: 0, halve: 3 }), least.params), 1n);
+  assert.equal(stashPerDay(withSteps({ up: 0, halve: 3 }), least.params), 10_800n);
   assert.equal(stashPerSecond(withSteps({ up: 2, halve: 0 }), least.params), 2n);
   assert.equal(stashPerSecond(withSteps({ up: 400, halve: 0 }), least.params), 2n ** 128n - 1n);
 
@@ -662,6 +719,34 @@ test('a new proposal needs a minimum backing, and backing is checked for what it
   w.rejects('carol', { type: 'back', proposal: 9, key: w.key(9), amount: 5n }, /not competing/);
   w.rejects('carol', { type: 'back', proposal: 1, key: w.key(2), amount: 5n }, /not the proposal this transaction was signed for/);
   w.rejects('carol', { type: 'back', proposal: 1, key: w.key(1), amount: 3n * REWARD }, /not enough hashes/);
+});
+
+test('a passing proposal changes how many competitors can enter the next competition', () => {
+  const step = (w, direction) => mintWith(w, 'alice', [{ param: 'candidates', direction }]).result.steps[0].applied;
+  const w = governed({ leadPeriod: 2, stabilityWindow: 1 });
+  assert.equal(candidateLimit(w.state, w.params), 10);
+  assert.equal(step(w, 'up'), true);
+  assert.equal(candidateLimit(w.state, w.params), 15);
+  w.block(Array.from({ length: 15 }, () => propose(w)));
+  assert.equal(w.state.candidates.size, 15);
+  const restored = ledgerFromText(ledgerText(w.state));
+  assert.equal(candidateLimit(restored, w.params), 15);
+  assert.deepEqual(restored.root(), w.state.root());
+  w.rejects('bob', { type: 'propose', raise: 1n, mint: 1n, burn: 1n, payments: [], backing: 1n }, /competition is full/);
+  w.block([propose(w, { backing: 2n })]);
+  assert.equal(w.state.candidates.size, 15);
+  assert.equal(w.proposal(16).status, 'dropped');
+
+  const small = governed({ maxCandidates: 3, stabilityWindow: 1 });
+  assert.equal(step(small, 'halve'), true);
+  assert.equal(candidateLimit(small.state, small.params), 1);
+  assert.equal(step(small, 'halve'), false);
+  assert.equal(step(small, 'up'), true); // (3 × 3) / 4 rounds down to two
+  assert.equal(candidateLimit(small.state, small.params), 2);
+  const big = governed({ maxCandidates: 0xffffffff, stabilityWindow: 1 });
+  assert.equal(step(big, 'up'), false);
+  assert.equal(candidateLimit(big.state, big.params), 0xffffffff);
+  for (const maxCandidates of [0, 1.5, 0x100000000]) assert.throws(() => getParams({ maxCandidates }), /maxCandidates/);
 });
 
 test('when the competition is full, a new proposal gets in by bringing more backing than the least-backed one, which leaves', () => {
@@ -1945,7 +2030,7 @@ test('a proposal whose mint locks in can halve the governed parameters or raise 
     lead: leadPeriod(w.state, w.params),
     window: stabilityWindow(w.state, w.params),
   });
-  const untouched = { miners: { up: 0, halve: 0 }, stash: { up: 0, halve: 0 }, blocktime: { up: 0, halve: 0 }, blocksize: { up: 0, halve: 0 } };
+  const untouched = { miners: { up: 0, halve: 0 }, stash: { up: 0, halve: 0 }, blocktime: { up: 0, halve: 0 }, blocksize: { up: 0, halve: 0 }, candidates: { up: 0, halve: 0 } };
   const start = { rent: 65n, fee: 32n, backing: 655n, lead: 2, window: 2 };
   assert.deepEqual(values(), start);
 
@@ -2031,15 +2116,14 @@ test('the block time and the block size are governed too, each inside its range'
   assert.equal(mintWith(slow, 'alice', [{ param: 'blocktime', direction: 'up' }]).result.steps[0].applied, false);
   assert.equal(blockTime(slow.state, slow.params), MAX_BLOCK_TIME - 1);
 
-  // Never too small for an empty block and one transaction of the largest size, never
-  // bigger than the largest block nodes pass around.
+  // Always room for a proposal to raise capacity, within the block format.
   const small = governed({ maxBlockBytes: MIN_BLOCK_BYTES * 2 - 1, minBackingDivisor: 100, leadPeriod: 1, stabilityWindow: 1 });
   assert.equal(mintWith(small, 'alice', [{ param: 'blocksize', direction: 'halve' }]).result.steps[0].applied, false);
   assert.equal(blockBytes(small.state, small.params), MIN_BLOCK_BYTES * 2 - 1);
   const big = governed({ maxBlockBytes: MAX_BLOCK_BYTES, minBackingDivisor: 100, leadPeriod: 1, stabilityWindow: 1 });
   assert.equal(mintWith(big, 'alice', [{ param: 'blocksize', direction: 'up' }]).result.steps[0].applied, false);
   assert.equal(mintWith(big, 'bob', [{ param: 'blocksize', direction: 'halve' }]).result.steps[0].applied, true);
-  assert.equal(blockBytes(big.state, big.params), MAX_BLOCK_BYTES / 2);
+  assert.equal(blockBytes(big.state, big.params), Math.floor(MAX_BLOCK_BYTES / 2));
   assert.throws(() => scaled({ targetSpacing: 0 }), /targetSpacing/);
   assert.throws(() => scaled({ targetSpacing: MAX_BLOCK_TIME + 1 }), /targetSpacing/);
   assert.throws(() => scaled({ maxBlockBytes: MIN_BLOCK_BYTES - 1 }), /maxBlockBytes/);
@@ -2081,7 +2165,7 @@ test('no parameter leaves its range, and a step that cannot apply leaves the res
     ['lead', 'up', true],
   ]);
   const none = { up: 0, halve: 0 };
-  assert.deepEqual(w.state.steps, { rent: none, fee: none, backing: { up: 1, halve: 0 }, lead: { up: 1, halve: 0 }, window: none, miners: none, stash: none, blocktime: none, blocksize: none });
+  assert.deepEqual(w.state.steps, { rent: none, fee: none, backing: { up: 1, halve: 0 }, lead: { up: 1, halve: 0 }, window: none, miners: none, stash: none, blocktime: none, blocksize: none, candidates: none });
   assert.equal(leadPeriod(w.state, w.params), 1);
   // The count is kept, so a second raise shows: two and a quarter blocks is two.
   assert.equal(leadPeriod({ ...w.state, steps: { ...w.state.steps, lead: { up: 2, halve: 0 } } }, w.params), 2);
@@ -2286,6 +2370,50 @@ test('the minimum fee is so many hashes for each byte of a transaction, an amoun
   assert.equal(feePerByte(stepped({ up: 1, halve: 0 }), REWARD, w.params), 4n); // four and a half, rounded down
   assert.equal(feePerByte(stepped({ up: 0, halve: 1 }), REWARD, w.params), 1n); // one and a half, rounded down
   assert.equal(feePerByte(stepped({ up: 0, halve: 5 }), REWARD, w.params), 1n); // never less than a hash a byte
+});
+
+test('payment counts use canonical CompactSize and must fit in the remaining signed bytes', () => {
+  const w = governed();
+  const to = w.id('dave');
+  const offset = 1 + 57 + 8 + 8 + 16 + 4 * 16; // common fields and proposal amounts
+  for (const [count, prefix] of [[32, '20'], [33, '21'], [252, 'fc'], [253, 'fdfd00'], [255, 'fdff00'], [256, 'fd0001']]) {
+    const payments = Array.from({ length: count }, () => ({ to, amount: 1n }));
+    const tx = propose(w, { payments, burn: 1_000n - BigInt(count) });
+    assert.equal(tx.raw.subarray(offset, offset + prefix.length / 2).toString('hex'), prefix);
+    assert.equal(tx.size, 270 + prefix.length / 2 + count * 36);
+    assert.deepEqual(tx.payments, payments);
+  }
+  const raw = propose(w).raw;
+  const replaceCount = (hex) => Buffer.concat([raw.subarray(0, offset), Buffer.from(hex, 'hex'), raw.subarray(offset + 1)]);
+  for (const bad of ['fd0100', 'fe01000000', 'ff0100000000000000']) {
+    assert.throws(() => decodeTx(replaceCount(bad)), /non-canonical varint/);
+  }
+  for (const bad of ['02', 'feffffffff', 'ffffffffffffff1f00']) {
+    assert.throws(() => decodeTx(replaceCount(bad)), /payment count/);
+  }
+  assert.throws(() => decodeTx(raw.subarray(0, -1)), /payment count/);
+});
+
+test('a single instruction can pay more than 255 accounts, committing to every line through settlement', () => {
+  const w = governed({ stabilityWindow: 1, maxBlockBytes: getParams().maxBlockBytes });
+  const payments = Array.from({ length: 436 }, (_, n) => ({ to: n.toString(16).padStart(40, '0'), amount: 1n }));
+  const steps = [{ param: 'candidates', direction: 'up' }];
+  const tx = propose(w, { payments, steps, burn: 564n });
+  assert.deepEqual(tx.steps, steps);
+  assert.deepEqual(tx.payments, payments);
+  w.block([tx]);
+  const restored = ledgerFromText(ledgerText(w.state));
+  assert.deepEqual(restored.root(), w.state.root());
+  assert.deepEqual(restored.active.payments, payments);
+  // Moving only the last payment must alter the commitment.
+  restored.active.payments.at(-1).to = w.id('dave');
+  restored.changed.add('p');
+  assert.notDeepEqual(restored.root(), w.state.root());
+  w.block([offer(w, 'alice', 'nonmint', 1n), bid(w, 'carol', 'mint', 500n)]);
+  w.block();
+  assert.equal(w.proposal().result.paidByInstruction, 436n);
+  assert.equal(candidateLimit(w.state, w.params), 15);
+  for (const { to, amount } of payments) assert.equal(w.state.account(to).hashes, amount);
 });
 
 test('a proposal can carry a memo, which stays with it and changes nothing it does', () => {
@@ -2590,7 +2718,8 @@ function randomised(overrides, { withSteps = false, extras = [], stepParams = ['
         // Backing ranges from too small to buy one stash up to several times the raise.
         fields = { type: 'propose', raise, mint: amount(roll < 0.09 ? 20 : 3000), burn, payments, backing: amount(roll < 0.03 ? 3 : 4000) };
         if (withSteps) {
-          fields.steps = stepParams.filter(() => rand() < 0.3).map((param) => ({ param, direction: rand() < 0.5 ? 'up' : 'halve' }));
+          // The issuance scenario needs a random rate change on every passing proposal.
+          fields.steps = stepParams.filter((param) => rand() < 0.3 || param === 'stash').map((param) => ({ param, direction: rand() < 0.5 ? 'up' : 'halve' }));
         }
       } else if (roll < 0.22) {
         // With extras around, half the transfers are small change: enough for a few blocks of rent at most.
@@ -2628,7 +2757,7 @@ function randomised(overrides, { withSteps = false, extras = [], stepParams = ['
     scheduled += (BigInt(w.state.clock - before) * daily + remainder) / 86_400n;
     stats.deleted += out.rent.deleted;
     assert.equal(out.stash, 0n);
-    stats.rates.add(stashPerSecond(w.state, w.params));
+    stats.rates.add(stashPerDay(w.state, w.params));
     stats.keptForStash = Math.max(stats.keptForStash, w.state.outOfHashes);
     for (const p of out.resolved) {
       stats.outcomes[p.status] += 1;
@@ -2684,7 +2813,7 @@ test('randomised governance bootstraps stash in the markets and changes the sche
   assert.ok(stats.deleted > 10, seen);
   assert.ok(stats.buybackSpent > 0n, seen);
   assert.ok(stats.baseMinted > 0n, seen);
-  assert.ok(stats.rates.has(1n) && stats.rates.size > 1, seen);
+  assert.ok(stats.rates.has(86_400n) && stats.rates.size > 1, seen);
   for (const rate of stats.rates) assert.ok(rate >= 1n, seen);
 });
 

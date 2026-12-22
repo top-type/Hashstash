@@ -30,6 +30,11 @@ function needBytes(value) {
 }
 
 function concat(...parts) {
+  return joinBytes(parts);
+}
+
+// A proposal can contain more payment fields than a JS call can take arguments.
+function joinBytes(parts) {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + needBytes(part).length, 0));
   let at = 0;
   for (const part of parts) {
@@ -43,9 +48,17 @@ const HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(
 
 export function toHex(bytes) {
   needBytes(bytes);
-  let text = '';
-  for (let i = 0; i < bytes.length; i++) text += HEX[bytes[i]];
-  return text;
+  // Avoid retaining one string fragment per byte of a large transaction.
+  if (bytes.length < 1024) {
+    let text = '';
+    for (let i = 0; i < bytes.length; i++) text += HEX[bytes[i]];
+    return text;
+  }
+  const chunks = [];
+  for (let at = 0; at < bytes.length; at += 8192) {
+    chunks.push(Array.from(bytes.subarray(at, at + 8192), (byte) => HEX[byte]).join(''));
+  }
+  return chunks.join('');
 }
 
 export function fromHex(text, bytes) {
@@ -482,7 +495,7 @@ export function decodeAddress(text, hrp = 'hash') {
 // --- Transactions: the byte layout of src/tx.js.
 
 const AUCTIONS = ['mint', 'nonmint'];
-const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize'];
+const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize', 'candidates'];
 const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
 const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, buyback: 6, setmemo: 7 };
 const SIGNING_DOMAIN = Uint8Array.from('hashstash-tx:', (c) => c.charCodeAt(0));
@@ -528,7 +541,7 @@ class Writer {
     return this.varint(b.length).bytes(b);
   }
   done() {
-    return concat(...this.parts);
+    return joinBytes(this.parts);
   }
 }
 
@@ -549,8 +562,8 @@ function encodeUnsigned(tx) {
     w.bytes(fromHex(tx.to, 20)).u128(tx.amount);
   } else if (tx.type === 'propose') {
     const steps = tx.steps ?? [];
-    if (tx.payments.length > 255 || steps.length > 255) throw new Error('instruction too long');
-    w.u128(tx.raise).u128(tx.mint).u128(tx.burn).u128(tx.backing).u8(tx.payments.length);
+    if (steps.length > 255) throw new Error('instruction too long');
+    w.u128(tx.raise).u128(tx.mint).u128(tx.burn).u128(tx.backing).varint(tx.payments.length);
     for (const p of tx.payments) w.bytes(fromHex(p.to, 20)).u128(p.amount);
     w.u8(steps.length);
     for (const s of steps) {
@@ -624,8 +637,7 @@ export function senderOf(fields, signedHex, chainId) {
  */
 export function proposalTerms(signedHex, key, chainId) {
   if (typeof signedHex !== 'string' || !signedHex) throw new Error('this order needs the signed proposal. Get a new request from the site');
-  // A proposal must fit in a block, even at the largest size (MAX_BLOCK_BYTES in src/block.js).
-  if (signedHex.length > 2 * 32 * 1024 * 1024 || signedHex.length % 2 || !/^[0-9a-f]+$/.test(signedHex)) throw new Error('invalid signed proposal hex');
+  if (signedHex.length % 2 || !/^[0-9a-f]+$/.test(signedHex)) throw new Error('invalid signed proposal hex');
   const signed = fromHex(signedHex);
   if (toHex(sha256d(signed)) !== key) throw new Error('the signed proposal does not match the proposal key in this order');
   if (signed[0] !== TYPE_CODES.propose) throw new Error('the transaction named by this order is not a proposal');
@@ -639,6 +651,16 @@ export function proposalTerms(signedHex, key, chainId) {
   };
   const amount = () => leToBigInt(take(16));
   const byte = () => take(1)[0];
+  // Canonical CompactSize. The entire block has a four-byte length on the wire,
+  // so an eight-byte count either is noncanonical or cannot fit.
+  const compactSize = (field) => {
+    const code = byte();
+    if (code < 0xfd) return code;
+    if (code === 0xff) throw new Error(`invalid proposal ${field}`);
+    const n = Number(leToBigInt(take(code === 0xfd ? 2 : 4)));
+    if (n < (code === 0xfd ? 0xfd : 0x10000)) throw new Error(`invalid proposal ${field}`);
+    return n;
+  };
   const publicKey = take(PUBLIC_KEY_BYTES);
   const nonce = leToBigInt(take(8));
   const born = leToBigInt(take(8));
@@ -651,8 +673,9 @@ export function proposalTerms(signedHex, key, chainId) {
   if (!raise || !mint || !backing) throw new Error('the proposal needs a positive raise, mint and backing');
 
   // Check the whole layout from src/tx.js, including the instruction and memo boundary.
-  const payments = byte();
-  if (payments > 32) throw new Error('too many proposal payments');
+  const payments = compactSize('payment count');
+  // Each payment takes 36 bytes. The step count and memo length still have to fit.
+  if (payments * 36 + 2 > unsigned.length - at) throw new Error('the signed proposal is cut short at its payment list');
   for (let i = 0; i < payments; i++) {
     take(20); // recipient
     const payment = amount();
@@ -668,10 +691,8 @@ export function proposalTerms(signedHex, key, chainId) {
     if (param >= STEP_PARAMS.length || direction >= STEP_DIRECTIONS.length || seen.has(param)) throw new Error('invalid proposal step');
     seen.add(param);
   }
-  // CompactSize has no eight-byte lengths within the block size limit.
-  const code = byte();
-  const n = code < 0xfd ? code : Number(leToBigInt(take(code === 0xfd ? 2 : 4)));
-  if (code === 0xff || (code === 0xfe && n <= 0xffff) || (code === 0xfd && n < 0xfd) || at + n !== unsigned.length) throw new Error('invalid proposal memo length');
+  const n = compactSize('memo length');
+  if (n !== unsigned.length - at) throw new Error('invalid proposal memo length');
   if (!verify(publicKey, signingMessage(chainId, unsigned), signed.subarray(unsigned.length))) throw new Error('the proposal signature is invalid for this chain');
   return { raise, mint };
 }

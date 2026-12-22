@@ -509,6 +509,47 @@ function rawPeer(port, chain) {
   return peer;
 }
 
+test('requested blocks are bounded by the branch and its checked parent, even on a deep fork', async () => {
+  const params = scaled({ ...OVERRIDES, leadPeriod: 0, rentDivisor: 0, maxBlockBytes: 8192 });
+  const local = newChain(params);
+  const source = newChain(params);
+  for (let i = 0; i < 4; i++) source.receive(mine(local, 'alice'));
+  const shared = local.tip;
+  send(local, 'alice', { type: 'propose', raise: 10n, mint: 1n, burn: 10n, payments: [], steps: [{ param: 'blocksize', direction: 'halve' }], backing: 20n });
+  mine(local, 'alice');
+  const p = local.state.active;
+  send(local, 'alice', { type: 'bid', proposal: p.id, key: p.key, auction: 'mint', stash: p.baseMint + p.mint });
+  for (let i = 0; i < 24; i++) mine(local, 'alice');
+  assert.equal(local.blockBytes(), 4096);
+  assert.equal(local.stateOf(shared), null); // the parent must be recovered from history
+  send(source, 'alice', { type: 'transfer', to: id('bob'), amount: 1n, memo: '12'.repeat(6500) });
+  const historical = mine(source, 'bob');
+  assert.ok(historical.length > local.blockBytes() && historical.length <= 8192);
+  for (let i = 0; i < 32; i++) mine(source, 'bob');
+  await withNetworks(async (start) => {
+    const net = await start(local, { requestMs: 5000 });
+    const first = rawPeer(net.port, local);
+    first.hello({ height: source.tip.height, work: source.tip.work.toString(16) });
+    await until(() => first.frames.some((frame) => frame.type === MESSAGE.GETHEADERS), 'locator');
+    const batch = source.headersAfter([shared.hash], 100);
+    first.send(MESSAGE.HEADERS, Buffer.concat([Buffer.from([batch.length / 80, 0]), batch]));
+    await until(() => net.inflight.size > 0, 'requests for historical blocks');
+    assert.equal(net.inflight.get(blockHash(historical)).bytes, 8192);
+    assert.ok(net.cap(MESSAGE.BLOCK, net.ready()[0]) < 8 * 1024 * 1024);
+    // Even with other, larger requests, the historical header only gets
+    // space for the size allowed by its own parent.
+    const head = frame(MESSAGE.BLOCK, historical.subarray(0, 80));
+    head.writeUInt32LE(8193, 5);
+    first.socket.write(head.subarray(0, 9));
+    first.socket.write(head.subarray(9));
+    await until(() => first.closed, 'refusal after the header alone');
+    await start(source, { peers: [at(net)] });
+    await until(() => sameTip(local, source), 'old large block and fork replay');
+    assert.equal(local.blockBytes(), 8192);
+    assert.equal(digest(local.state), digest(source.state));
+  });
+});
+
 test('a peer that sends something invalid is disconnected, and nothing it sent changes the chain', async () => {
   await withNetworks(async (start) => {
     const a = newChain();
@@ -580,7 +621,7 @@ test('a peer that sends something invalid is disconnected, and nothing it sent c
     const huge = Buffer.alloc(9);
     Buffer.from('BHP1').copy(huge);
     huge[4] = MESSAGE.BLOCK;
-    huge.writeUInt32LE(MAX_BLOCK_BYTES + 1, 5); // bigger than any block can be
+    huge.writeUInt32LE(MAX_BLOCK_BYTES, 5); // the wire maximum is far beyond the current budget
     peer.socket.write(huge);
     await until(() => peer.closed, 'an oversized message to be refused');
     // A block nobody asked for is a new block, and no new block is bigger than the block size in force.
@@ -706,6 +747,68 @@ test('a header whose block never arrives does not silence a node or cost honest 
     assert.ok(sameTip(a, b, c, d));
     assert.equal(digest(a.state), digest(c.state));
     assert.equal(digest(b.state), digest(c.state));
+  });
+});
+
+test('one large historical write keeps its allowance through smaller messages and gives it back on drain', () => {
+  const chain = newChain();
+  const network = new PeerNetwork({ chain });
+  const big = Buffer.alloc(9 * 1024 * 1024);
+  const callbacks = [];
+  const socket = {
+    writableLength: 0,
+    write(data, done) {
+      this.writableLength += data.length;
+      if (done) callbacks.push(done);
+    },
+    destroy() {},
+  };
+  const peer = { socket, place: null };
+  network.send(peer, MESSAGE.BLOCK, big);
+  network.send(peer, MESSAGE.TIP, Buffer.alloc(80));
+  network.send(peer, MESSAGE.PONG, Buffer.alloc(8));
+  assert.ok(!peer.closed);
+  assert.ok(socket.writableLength > big.length);
+  socket.writableLength -= big.length + 9;
+  callbacks.shift()();
+  assert.equal(peer.largeReply, null);
+  network.send(peer, MESSAGE.BLOCK, big);
+  const queued = socket.writableLength;
+  network.send(peer, MESSAGE.BLOCK, big);
+  assert.equal(peer.closed, true);
+  assert.equal(socket.writableLength, queued);
+});
+
+test('progress on a requested body extends the request timeout but keeps the partial frame deadline', async () => {
+  await withNetworks(async (start) => {
+    const local = newChain();
+    const source = newChain();
+    const network = await start(local, { tickMs: 60_000, requestMs: 5_000 });
+    const client = rawPeer(network.port, local);
+    client.hello();
+    const header = mine(source, 'bob').subarray(0, 80);
+    client.send(MESSAGE.TIP, header);
+    await until(() => network.inflight.has(source.tip.hex), 'a request for the known header');
+    const peer = network.ready()[0];
+    const request = network.inflight.get(source.tip.hex);
+    const partial = frame(MESSAGE.BLOCK, Buffer.concat([header, Buffer.alloc(90_000)]));
+    client.socket.write(partial.subarray(0, 89));
+    await until(() => peer.buffered === 89, 'the start of a requested frame');
+    const first = peer.partialSince;
+    request.at = Date.now() - 10_000;
+    client.socket.write(partial.subarray(89, 70_000));
+    await until(() => peer.buffered === 70_000, 'substantial progress on that frame');
+    network.fetch();
+    assert.ok(!peer.closed);
+    assert.ok(peer.answeredAt > request.at);
+    assert.equal(peer.partialSince, first);
+    const progress = peer.answeredAt;
+    client.socket.write(partial.subarray(70_000, 70_001));
+    await until(() => peer.buffered === 70_001, 'one more byte');
+    assert.equal(peer.answeredAt, progress, 'a trickle is not progress');
+    peer.partialSince = Date.now() - network.deadMs - 1;
+    network.tick();
+    assert.equal(peer.reason, 'did not finish a message');
   });
 });
 

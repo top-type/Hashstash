@@ -3,24 +3,23 @@
 import { Writer, Reader, sha256d } from './util.js';
 import { parseHeader, serializeHeader, hashHeader } from './pow.js';
 import { parseCoinbase } from './coinbase.js';
-import { MIN_TX_BYTES } from './tx.js';
+import { MIN_TX_BYTES, txSize } from './tx.js';
 
 /**
- * The largest block there can ever be, whatever governance does to the block size: nodes
- * refuse anything bigger before looking at it, on the wire and on disk.
+ * Both a peer frame and a blocks.dat record use an unsigned four-byte length.
+ * This is a format boundary. Use the governed size when admitting a block.
  */
-export const MAX_BLOCK_BYTES = 32 * 1024 * 1024;
+export const MAX_BLOCK_BYTES = 0xffffffff;
 /** Room a header and a coinbase are allowed for when a block is filled. */
 export const BLOCK_OVERHEAD_BYTES = 400;
-/**
- * The smallest the block size can be governed down to. A proposal has to be able to get
- * in at any size, to raise it again: the largest one there can be without a memo, with 32
- * payments and a step on every number, is 1,441 bytes.
- */
-export const MIN_BLOCK_BYTES = 4499;
-
 /** Bytes a transaction of this length takes in a block: itself, and the count of its bytes before it. */
 export const listedBytes = (length) => length + (length < 0xfd ? 1 : length <= 0xffff ? 3 : 5);
+// Even at the floor the standard block builder must be able to include a
+// proposal to raise the size again. Amounts have fixed-width encodings.
+export const MIN_BLOCK_BYTES = BLOCK_OVERHEAD_BYTES + listedBytes(txSize({
+  type: 'propose', raise: 1n, mint: 1n, burn: 1n, backing: 1n,
+  payments: [], steps: [{ param: 'blocksize', direction: 'up' }],
+}));
 /** The longest transaction that fits in this much room of a block, the count of its bytes included. 0 if none does. */
 export const longestListed = (room) => (room - 5 > 0xffff ? room - 5 : room - 3 >= 0xfd ? Math.min(room - 3, 0xffff) : Math.max(Math.min(room - 1, 0xfc), 0));
 

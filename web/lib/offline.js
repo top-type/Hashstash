@@ -19,9 +19,9 @@ const ORDER = 'hashstash:order:';
 const isOrder = (type) => type === 'bid' || type === 'offer';
 const SIGNED = 'hashstash:signed:';
 const AUCTIONS = ['mint', 'nonmint'];
-const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize'];
+const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize', 'candidates'];
 const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
-const PARAMETER = { rent: 'rent', fee: 'minimum fee', backing: 'minimum backing', lead: 'lead period', window: 'stability window', miners: "miners' part of fees", stash: 'scheduled stash per governance day', blocktime: 'block time', blocksize: 'block size' };
+const PARAMETER = { rent: 'rent', fee: 'minimum fee', backing: 'minimum backing', lead: 'lead period', window: 'stability window', miners: "miners' part of fees", stash: 'scheduled stash per governance day', blocktime: 'block time', blocksize: 'block size', candidates: 'competing proposal limit' };
 
 /** The key a passphrase stands for: SHAKE256 of its text exactly as typed, as UTF-8, the 57 bytes a key seed takes. */
 export function keyFromPassphrase(passphrase) {
@@ -29,15 +29,28 @@ export function keyFromPassphrase(passphrase) {
   return keyFromSeed(shake256(new TextEncoder().encode(passphrase), SEED_BYTES));
 }
 
+// A handoff is one ASCII string in the browser. 64-bit V8's maximum string
+// length is a client constraint, independent of the governed block size.
+const MAX_TEXT = 2 ** 29 - 24;
+const TOO_LARGE = 'This transaction is too large for the browser wallet. Try a smaller transaction or use a wallet that can handle larger files.';
 function toBase64Url(text) {
-  let binary = '';
-  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  if (4 * Math.ceil(text.length / 3) + ORDER.length > MAX_TEXT) throw new Error(TOO_LARGE);
+  const bytes = new TextEncoder().encode(text);
+  if (4 * Math.ceil(bytes.length / 3) + ORDER.length > MAX_TEXT) throw new Error(TOO_LARGE);
+  // Encode complete triples in bounded groups, with padding only in the last group.
+  const chunks = [];
+  const chunkSize = 3 * 4096;
+  for (let at = 0; at < bytes.length; at += chunkSize) {
+    chunks.push(btoa(String.fromCharCode(...bytes.subarray(at, at + chunkSize))).replace(/\+/g, '-').replace(/\//g, '_'));
+  }
+  return chunks.join('').replace(/=+$/, '');
 }
 
 function fromBase64Url(text) {
   const binary = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
-  return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
 /**
@@ -73,7 +86,6 @@ export function makeRequest(tx, from, chain, proposalHex) {
 // What a transaction can hold. A request for more could be shown and signed, and then no node would take it.
 const MAX_AMOUNT = (1n << 128n) - 1n;
 const MAX_PROPOSAL = 2 ** 32 - 1; // a transaction names a proposal in four bytes
-const MAX_PAYMENTS = 32; // payment lines the chain takes in one instruction (maxPayments in src/params.js)
 
 function amountOf(value, name) {
   if (typeof value !== 'string' || !/^(0|[1-9]\d{0,38})$/.test(value)) throw new Error(`the request's ${name} is not a whole number`);
@@ -131,7 +143,7 @@ export function readRequest(text) {
   if (t.type === 'transfer') Object.assign(tx, { to: addressOf(t.to, 'recipient'), amount: amountOf(t.amount, 'amount') });
   else if (t.type === 'buyback') Object.assign(tx, { amount: amountOf(t.amount, 'amount') });
   else if (t.type === 'propose') {
-    if (!Array.isArray(t.payments) || !Array.isArray(t.steps) || t.payments.length > MAX_PAYMENTS || t.steps.length > 255) throw new Error("the request's instruction is damaged, or longer than the chain takes");
+    if (!Array.isArray(t.payments) || !Array.isArray(t.steps) || t.steps.length > 255) throw new Error("the request's instruction is damaged, or longer than the chain takes");
     Object.assign(tx, {
       raise: amountOf(t.raise, 'raise'),
       mint: amountOf(t.mint, 'stash to mint'),
@@ -314,14 +326,9 @@ export function readSigned(text) {
   return hex;
 }
 
-// Files contain exactly the text that can be copied between the two pages. Check the
-// size before loading a file. At the largest block size a reply is 32 MiB in hex, and
-// an order can include both a memo and a proposal of that size, wrapped in base64url.
-const BLOCK_BYTES = 32 * 1024 * 1024;
-function checkFileSize(size, kind) {
-  const limit = kind === 'signed' ? 2 * BLOCK_BYTES + 64 : Math.ceil((4 * BLOCK_BYTES + 8192) * 4 / 3);
+function checkFileSize(size) {
   if (!Number.isSafeInteger(size) || size <= 0) throw new Error('The selected file is empty.');
-  if (size > limit) throw new Error(`The file is too large for a Hashstash ${kind === 'signed' ? 'signed reply' : 'request'}.`);
+  if (size > MAX_TEXT) throw new Error(TOO_LARGE);
 }
 
 function checkFileKind(text, kind) {
@@ -332,20 +339,24 @@ function checkFileKind(text, kind) {
 
 /** Check the envelope here. Both pages then use the same checks as for pasted text. */
 export async function readHandoffFile(file, kind) {
-  checkFileSize(file.size, kind);
-  let text;
-  try {
-    text = (await file.text()).trim();
-  } catch {
-    throw new Error('Could not read the file. Choose it again or paste the text.');
+  checkFileSize(file.size);
+  async function read(part) {
+    try {
+      return (await part.text()).trim();
+    } catch {
+      throw new Error('Could not read the file. Choose it again or paste the text.');
+    }
   }
+  // Reject unrelated files before reading their entire contents into memory.
+  if (file.size > 1024) checkFileKind(await read(file.slice(0, 1024)), kind);
+  const text = await read(file);
   checkFileKind(text, kind);
   return text;
 }
 
 /** Only the request or the signed reply belongs in a download. */
 export function saveHandoffFile(text, kind) {
-  checkFileSize(text.length, kind);
+  checkFileSize(text.length);
   checkFileKind(text, kind);
   try {
     const link = document.createElement('a');

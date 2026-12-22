@@ -327,18 +327,18 @@ For a local preview, run `npm run preview` and open `http://127.0.0.1:18442/`. T
 
 **Watch online. Sign offline.** We designed the [web wallet](https://hashstash.org/#/wallet) to use a separate signer so your private key can stay offline. Other wallets can prepare and sign transactions in the same app. If you already have an address, go straight to step 2.
 
-1. **Create your address.** Select **Download cold wallet**. Transfer the file to a dedicated offline computer, verify its checksum and open it. Enter a long, unpredictable passphrase. Your `hash1…` address appears automatically. Back up the passphrase offline, then retype it and check that the full address matches.
+1. **Create your address.** Select **Download cold wallet**. Transfer the file to a dedicated offline computer, [verify the signed checksum](RELEASING.md#verify-a-download) and open it. Enter a long, unpredictable passphrase. Your `hash1…` address appears automatically. Back up the passphrase offline, then retype it and check that the full address matches.
 2. **Watch your address.** Bring only the public address back to the light wallet. Paste it into **Public address** and select **Watch address**. You can now share the address to receive hashes, check your balance and prepare transactions. The account appears on the blockchain when it first receives funds. No registration is needed.
 
 To send a payment, prepare it in the light wallet and take the unsigned request to the cold wallet. Check the recipient, amount and fee on the offline screen before signing. Bring the signed reply back to the light wallet to broadcast it. Even if someone takes over the online computer, the public address and signed reply alone cannot authorize a different payment.
 
 **Save app locally** downloads [light.html](https://hashstash.org/light.html). Open the file in a browser on a connected computer. It includes the wallet, network overview, governance and explorer. It contacts only your selected nodes for data and broadcasts. The intro video, mining setup and external links stay on the website. The file contains no personal keys, watched addresses or settings.
 
-The [v0.2.2 release](https://github.com/top-type/Hashstash/releases/tag/v0.2.2) includes `light.html`, `cold.html` and `SHA256SUMS`. To check both release downloads, keep the original filenames and run `sha256sum -c SHA256SUMS` in their directory. On Windows, compare the output of `Get-FileHash -Algorithm SHA256 .\light.html,.\cold.html` with `SHA256SUMS`. The saved light wallet shows its version in the footer.
+**Verify downloads before opening them.** Starting with v0.2.3, look for `SHA256SUMS`, `SHA256SUMS.sig` and `hashstash-release.pub` on the [release page](https://github.com/top-type/Hashstash/releases). Check the key fingerprint independently of GitHub, verify the signature, then compare your file with its signed entry. Follow the [verification guide](https://hashstash.org/verify.html) or the [manual steps](RELEASING.md#verify-a-download). The signed manifest covers both wallets and the named source archive for the node. It does not authenticate a live browser tab.
 
-For the current **Save app locally** download, use the checksum below. The website includes updated setup instructions, so its light wallet differs from the v0.2.2 release file.
+The hashes below describe this checkout. Use the signed manifest for your specific release. The saved light wallet shows its version in the footer.
 
-**Light wallet SHA-256** is `8bfc36af1af917d58f031fb88784a90f1c448cc50b15435ba189e000ee7da4e7`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+**Light wallet SHA-256** is `c9589ae47f3012abf64b37b4cd32ce934c8239dec8f87779121617008668b9ad`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
 
 **Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
 
@@ -349,8 +349,8 @@ For the current **Save app locally** download, use the checksum below. The websi
 
 Disconnecting temporarily does not protect a passphrase from malware that records it and sends it later. The website tab keeps the online warning even if your connection drops. A downloaded copy shows the browser’s connection status, which cannot verify an air gap.
 
-- **Which checksum to use.** For the current site download, use the checksum below. For a file from a [tagged release](https://github.com/top-type/Hashstash/releases), use the `SHA256SUMS` attached to that release.
-- **Its SHA-256** is `15421edfe74060a2b70e05b63f9662bee7f88f5f1503aa18f41ce6e704f54348`. On the air-gapped computer, run the command for your system and compare all 64 characters. If they differ, stop before entering your passphrase.
+- **Which checksum to use.** Compare `hashstash-cold-wallet.html` with the signed entry for `cold.html`.
+- **Its SHA-256** is `1753637d15d1c45ffd9009a8f7c584b31a000a43ff82f367f31047f3cc08d53a`. On the air-gapped computer, run the command for your system and compare all 64 characters. If they differ, stop before entering your passphrase.
   - Linux — `sha256sum hashstash-cold-wallet.html`
   - macOS — `shasum -a 256 hashstash-cold-wallet.html`
   - Windows — `certutil -hashfile hashstash-cold-wallet.html SHA256`

@@ -1,0 +1,68 @@
+// Run this trusted copy with a release key fingerprint obtained independently.
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const sha256 = (bytes) => createHash('sha256').update(bytes);
+
+export function verifySignature(bytes, signature, publicKey, fingerprint, namespace) {
+  if (namespace !== 'hashstash-release' && namespace !== 'git') throw new Error('unexpected signature namespace');
+  const key = /^ssh-ed25519[ \t]+([A-Za-z0-9+/]{68})(?:[ \t][^\r\n\0]*)?(?:\r?\n)?$/.exec(publicKey.toString());
+  if (!key) throw new Error('expected one plain ssh-ed25519 public key');
+  const digest = sha256(Buffer.from(key[1], 'base64')).digest('base64').replace(/=$/, '');
+  if (fingerprint !== 'SHA256:' + digest) throw new Error('release key fingerprint mismatch');
+
+  // OpenSSH can ignore trailing text. Require exactly one armored signature.
+  const armor = /^-----BEGIN SSH SIGNATURE-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n)+-----END SSH SIGNATURE-----\r?\n$/;
+  if (!armor.test(signature.toString())) {
+    throw new Error('expected one OpenSSH signature');
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-verify-'));
+  try {
+    // Never copy a supplied comment or options into the allowed signers file.
+    fs.writeFileSync(path.join(dir, 'allowed_signers'), 'hashstash ssh-ed25519 ' + key[1] + '\n');
+    fs.writeFileSync(path.join(dir, 'signature'), signature);
+    const result = spawnSync('ssh-keygen', [
+      '-Y', 'verify', '-f', 'allowed_signers', '-I', 'hashstash', '-n', namespace, '-s', 'signature',
+    ], { cwd: dir, input: bytes, windowsHide: true });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error('invalid ' + namespace + ' signature');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export function verifyRelease(directory, version, fingerprint) {
+  function read(name) {
+    const file = path.join(directory, name);
+    if (!fs.lstatSync(file).isFile()) throw new Error('expected a regular file: ' + name);
+    return fs.readFileSync(file);
+  }
+  const sums = read('SHA256SUMS');
+  verifySignature(sums, read('SHA256SUMS.sig'), read('hashstash-release.pub'), fingerprint, 'hashstash-release');
+  const manifest = /^([0-9a-f]{64})  cold\.html\n([0-9a-f]{64})  light\.html\n([0-9a-f]{64})  (Hashstash-(v\d+\.\d+\.\d+)-([0-9a-f]{40})\.tar)\n$/;
+  const match = manifest.exec(sums.toString());
+  if (!match) throw new Error('unexpected SHA256SUMS format or filenames');
+  const [, cold, light, tar, archive, tag, commit] = match;
+  if (version !== tag) throw new Error('unexpected release version ' + tag);
+  for (const [name, digest] of [['cold.html', cold], ['light.html', light], [archive, tar]]) {
+    if (sha256(read(name)).digest('hex') !== digest) throw new Error('SHA-256 mismatch for ' + name);
+  }
+  return { version, commit };
+}
+
+// Earlier Node 22 versions do not expose import.meta.main.
+const entry = process.argv[1];
+if (import.meta.main ?? (entry && fs.existsSync(entry) && fileURLToPath(import.meta.url) === fs.realpathSync(entry))) {
+  try {
+    if (process.argv.length !== 5) throw new Error('usage: node scripts/verify-release.mjs DIR vX.Y.Z SHA256:FINGERPRINT');
+    const { version, commit } = verifyRelease(...process.argv.slice(2));
+    console.log('Verified Hashstash ' + version + ' (' + commit + '): cold.html, light.html and source archive');
+  } catch (err) {
+    console.error(err.message);
+    process.exitCode = 1;
+  }
+}

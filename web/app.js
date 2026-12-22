@@ -107,8 +107,6 @@ const paths = {
   activity: 'M2 12h5l3-8 4 16 3-8h5',
   copy: 'M8 10a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9Zm7-6V3H5a2 2 0 0 0-2 2v10h1',
   check: 'm4 12 5 5L20 6',
-  eye: 'M2 12Q12-4 22 12 12 28 2 12ZM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z',
-  offline: 'M4 10h16v11H4ZM7 10V7a5 5 0 0 1 10 0v3m-5 5v2',
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
   right: 'M3 12h17m-7-7 7 7-7 7',
   play: 'M7 4v16l13-8Z',
@@ -332,15 +330,22 @@ const me = () => app.watch;
 const signer = standalone ? URL.createObjectURL(new Blob([
   Uint8Array.from(atob(document.getElementById('signer').content.textContent), (c) => c.charCodeAt(0)),
 ], { type: 'text/html' })) : 'cold.html';
+/* site-only */
+function saveAppLink(watching = false) {
+  return h('a', { class: watching ? 'button small stash' : 'button small', href: 'light.html', download: 'light.html',
+    title: 'Save the light wallet without your address or settings. It still connects to nodes for live data.' },
+    icon('download'), 'Save app locally');
+}
+/* end site-only */
+
 function walletLinks(view) {
   const button = view === 'setup' ? 'button' : 'button small';
   const cold = h('a', { class: button + ' hash', href: signer, download: 'hashstash-cold-wallet.html' }, icon('download'), 'Download cold wallet');
   /* site-only */
   if (!standalone) {
-    const both = view !== 'sign';
-    return h('div', { class: both ? 'row cold-links wallet-downloads' : 'row cold-links' },
-      both && h('a', { class: button + ' stash', href: 'light.html', download: 'light.html',
-        title: 'Download the light wallet app without your address or settings' }, icon('download'), 'Save app locally'),
+    const watching = view === 'watch';
+    return h('div', { class: watching ? 'row cold-links wallet-downloads' : 'row cold-links' },
+      watching && saveAppLink(true),
       cold,
       h('a', { class: button, href: signer, target: '_blank', rel: 'noopener noreferrer' }, 'Open signer in browser', icon('send')));
   }
@@ -351,10 +356,10 @@ function walletLinks(view) {
 function walletHint() {
   /* site-only */
   if (!standalone) return h('p', { class: 'hint' },
-    'Signing online is riskier. Use a separate passphrase and keep amounts small. For larger amounts, use a dedicated air-gapped computer. ',
-    h('a', { href: 'https://github.com/top-type/Hashstash/blob/main/README.md#the-wallet', target: '_blank', rel: 'noopener noreferrer' }, 'Verify downloads on GitHub'), '.');
+    'For cold storage, ', h('a', { href: 'https://github.com/top-type/Hashstash/blob/main/README.md#the-wallet', target: '_blank', rel: 'noopener noreferrer' }, 'verify the download'),
+    ' and open it on a dedicated computer that never goes online. Signing online is riskier. Use a separate passphrase and keep amounts small.');
   /* end site-only */
-  return h('p', { class: 'hint' }, 'Transfer the included cold wallet to a dedicated air-gapped computer. Only bring your public address and signed replies back here.');
+  return h('p', { class: 'hint' }, 'Transfer the cold wallet to a dedicated computer that never goes online. Verify the file before opening it. Only bring your public address and signed replies back here.');
 }
 
 /**
@@ -1922,18 +1927,23 @@ function walletSetup(root) {
       h('h2', null, 'Watch online. Sign offline.'),
       h('p', { class: 'muted' }, 'Hashstash separates the wallet that talks to the network from the wallet that controls your money. This lets you use the network without ever exposing your private key to an internet-connected device.')),
     h('div', { class: 'grid two setup' },
-      h('form', { class: 'card stash stack', onsubmit: watch },
-        h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('eye')), h('h2', null, 'Watch a public address')),
-        h('p', { class: 'muted' }, 'Paste your public address to check balances and prepare transactions.', !standalone && ' No download needed.'),
-        field('Public address', address, 'This browser remembers the address until you stop watching.'),
-        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address', icon('right'))), note),
       h('section', { class: 'card hash stack' },
-        h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('offline')), h('h2', null, standalone ? 'Cold wallet' : 'Wallet downloads')),
-        h('p', { class: 'muted' },
-          !standalone && 'Save the light wallet to open it from a file. It still connects to nodes for live data. ',
-          'Use the cold wallet to create an address and sign transactions.'),
+        h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, '1'), h('h2', null, 'Create your address')),
+        h('p', { class: 'muted' }, 'Enter a long, unpredictable passphrase in the cold wallet to see your address. Back up the passphrase offline, then retype it and compare the full address.'),
         walletLinks('setup'),
-        walletHint())), lightControls()));
+        walletHint()),
+      h('form', { class: 'card stash stack', onsubmit: watch },
+        h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, '2'), h('h2', null, 'Watch your address')),
+        h('p', { class: 'muted' }, 'Paste the public address from step 1 or one you already have to check your balance and activity. Your account appears on the blockchain when it first receives funds.'),
+        field('Public address', address, 'This browser remembers the address until you stop watching.'),
+        h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address', icon('right'))), note)),
+    h('div', { class: 'row spread setup-footer' },
+      h('p', { class: 'muted' }, 'To send funds or trade, prepare the transaction here and return to the cold wallet to sign.'),
+      /* site-only */
+      !standalone && saveAppLink(),
+      /* end site-only */
+    ),
+    lightControls()));
   return { refresh() {} };
 }
 

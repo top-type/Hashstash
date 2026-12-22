@@ -944,6 +944,7 @@ dialog.sheet::backdrop {
 .setup .action-symbol {
   width: 44px;
   height: 44px;
+  font: 650 22px/1 var(--display);
   color: var(--edge);
   background: color-mix(in srgb, var(--edge) 13%, transparent);
 }
@@ -954,9 +955,8 @@ dialog.sheet::backdrop {
 .cold-links { gap: 10px; }
 .cold-links .button { padding-inline: 14px; font-size: 14px; }
 .cold-links .button.small { padding-inline: 10px; font-size: 13px; }
-.setup .wallet-downloads .button { flex: 1 1 186px; padding-inline: 8px; }
-.setup .wallet-downloads .button:not([download]) { flex-basis: 100%; }
-[data-light] .setup .cold-links .button { width: 100%; }
+.setup .cold-links .button { flex: 1 1 196px; padding-inline: 8px; }
+.setup-footer p { font-size: 14px; }
 .balance {
   position: relative;
   isolation: isolate;

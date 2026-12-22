@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { buildLight } from '../scripts/build-light.js';
 import { encodeAddress, keyFromSeed, txSize, signTx, txId } from '../web/lib/hashstash.js';
 import { makeRequest, readRequest, signRequest, readHandoffFile, readAnswer, readSigned } from '../web/lib/offline.js';
 import { reviewCost } from '../web/lib/review.js';
@@ -98,28 +99,75 @@ test('the online dialog checks the imported reply, requires Broadcast and rechec
 });
 
 const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-test('the saved wallet exports only its embedded signer and the site can also open a separate signer tab', async (t) => {
-  const code = /^const signer = [\s\S]*?^}/m.exec(page)[0];
-  const render = new Function('h', 'icon', 'standalone', 'document', code + '\nreturn walletLinks;');
-  const cold = fs.readFileSync(new URL('../web/cold.html', import.meta.url));
-  const h = (tag, props, ...children) => ({ tag, ...props, children: children.flat().filter(Boolean) });
-  for (const standalone of [false, true]) {
-    const links = render(h, String, standalone, {
+function walletViews(t, standalone) {
+  // Exercise the saved app after the build has removed the site-only controls.
+  const source = standalone ? buildLight() : page;
+  const code = [
+    /^const signer = [\s\S]*?^function walletHint\([\s\S]*?^}/m.exec(source)[0],
+    /^function walletSetup\([\s\S]*?^}/m.exec(source)[0],
+    'return { signer, walletLinks, walletSetup };',
+  ].join('\n');
+  if (standalone) assert.doesNotMatch(code, /Save app locally|Open signer in browser/);
+  const env = {
+    h: (tag, props, ...children) => ({ tag, ...props, children: children.flat().filter(Boolean) }),
+    icon: String, banner: String, field: (_, input) => input, lightControls() {}, standalone,
+    document: {
       getElementById(name) {
         assert.equal(name, 'signer');
-        return { content: { textContent: cold.toString('base64') } };
+        return { content: { textContent: source.match(/<template id="signer">([^<]+)<\/template>/)[1] } };
       },
-    });
+    },
+  };
+  const views = new Function(...Object.keys(env), code)(...Object.values(env));
+  if (standalone) t.after(() => URL.revokeObjectURL(views.signer));
+  return views;
+}
+
+test('wallet setup orders the two address steps before the optional site download', (t) => {
+  const flatten = (node) => node.children ? [node, ...node.children.flatMap(flatten)] : [node];
+  const byClass = (nodes, name) => nodes.find((el) => el.class?.split(' ').includes(name));
+  for (const standalone of [false, true]) {
+    const { walletSetup, walletLinks } = walletViews(t, standalone);
+    const root = { children: [], append(child) { this.children.push(child); } };
+    walletSetup(root);
+    const nodes = flatten(root);
+    const setup = byClass(nodes, 'setup');
+    const steps = setup.children.map(flatten);
+    assert.deepEqual(steps.map((step) => byClass(step, 'action-symbol').children[0]), ['1', '2']);
+    assert.deepEqual(steps.map((step) => step.find((el) => el.tag === 'h2').children[0]),
+      ['Create your address', 'Watch your address']);
+    const [create, watch] = steps;
+    assert.deepEqual(byClass(create, 'cold-links'), walletLinks('setup'));
+    const form = watch.find((el) => el.tag === 'form');
+    assert.equal(typeof form.onsubmit, 'function');
+    assert.ok(watch.some((el) => el.tag === 'input' && el.required));
+    assert.ok(watch.some((el) => el.type === 'submit'));
+
+    const saves = nodes.filter((el) => el.download === 'light.html');
+    assert.equal(saves.length, standalone ? 0 : 1);
+    if (standalone) continue;
+    const [save] = saves;
+    assert.ok(!flatten(setup).includes(save));
+    assert.ok(nodes.indexOf(save) > nodes.indexOf(form));
+    assert.equal(save.tag, 'a');
+    assert.equal(save.href, 'light.html');
+    assert.ok(save.children.includes('Save app locally'));
+  }
+});
+
+test('the saved wallet exports only its embedded signer and the site can also open a separate signer tab', async (t) => {
+  const cold = fs.readFileSync(new URL('../web/cold.html', import.meta.url));
+  for (const standalone of [false, true]) {
+    const { walletLinks: links } = walletViews(t, standalone);
     const href = links('sign').children[0].href;
     if (standalone) {
-      t.after(() => URL.revokeObjectURL(href));
       assert.match(href, /^blob:/);
       assert.deepEqual(Buffer.from(await (await fetch(href)).arrayBuffer()), cold);
     } else assert.equal(href, 'cold.html');
     for (const view of ['setup', 'watch', 'sign']) {
       const group = links(view);
       assert.match(group.class, /\bcold-links\b/);
-      const showLight = !standalone && view !== 'sign';
+      const showLight = !standalone && view === 'watch';
       assert.equal(group.children.length, standalone ? 1 : showLight ? 3 : 2);
       if (showLight) {
         const light = group.children[0];

@@ -325,7 +325,10 @@ For a local preview, run `npm run preview` and open `http://127.0.0.1:18442/`. T
 
 ### The wallet
 
-**Watch online. Sign offline.** The [Wallet page](https://hashstash.org/#/wallet) is the light wallet. You can check balances and prepare payments or market orders with just your public address. No download or local node is required. Signing happens in a separate wallet so your private key can stay on a computer that never connects to the internet.
+**Watch online. Sign offline.** The [Wallet page](https://hashstash.org/#/wallet) is the light wallet. It needs only your public address, so your private key can stay on a separate computer that never connects to the internet. If you already have an address, go straight to step 2.
+
+1. **Create your address.** Select **Download cold wallet**. Transfer the file to a dedicated offline computer, verify its checksum and open it. Enter a long, unpredictable passphrase. Your `hash1…` address appears automatically. Back up the passphrase offline, then retype it and check that the full address matches.
+2. **Watch your address.** Bring only the public address back to the light wallet. Paste it into **Public address** and select **Watch address**. You can now share the address to receive hashes, check your balance and prepare transactions. The account appears on the blockchain when it first receives funds. No registration is needed.
 
 To send a payment, prepare it in the light wallet and take the unsigned request to the cold wallet. Check the recipient, amount and fee on the offline screen before signing. Bring the signed reply back to the light wallet to broadcast it. Even if someone takes over the online computer, the public address and signed reply alone cannot authorize a different payment.
 
@@ -335,7 +338,7 @@ The [v0.2.2 release](https://github.com/top-type/Hashstash/releases/tag/v0.2.2) 
 
 For the current **Save app locally** download, use the checksum below. The website includes updated setup instructions, so its light wallet differs from the v0.2.2 release file.
 
-**Light wallet SHA-256** is `ef4cd6921e5dc2e27c3534967407fdaaa4cbe090e2d49574bc77751a0a0d839f`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+**Light wallet SHA-256** is `a3b27d3df1963a5209442a641848684327d9380105b17830394bfe97bcf6c2c1`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
 
 **Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
 
@@ -352,7 +355,6 @@ Disconnecting temporarily does not protect a passphrase from malware that record
   - macOS — `shasum -a 256 hashstash-cold-wallet.html`
   - Windows — `certutil -hashfile hashstash-cold-wallet.html SHA256`
 - **The wallet is a passphrase.** Choose a long, unpredictable passphrase and keep a backup offline. Anyone who guesses it has the key. The wallet derives the Ed448 key from the first 57 bytes of SHAKE256 of the exact UTF-8 text. Every character counts, including spaces and capitalization. The wallet itself does not save your passphrase.
-- **Watch your address.** Retype a new passphrase in the wallet and compare the full address before sending funds to it. Paste the public address into **Watch a public address** on the site.
 - **Signing.** Review the transaction, fee, any new locks and estimated balance on the site. Keep the signing dialog open. Paste the request into the wallet tab or use **Save request** and **Open request** to take `hashstash-request.txt` to the air-gapped computer. Check the details and fee again in the wallet before signing. The wallet displays the memo separately and signs only for its own address.
 - **Broadcasting.** Paste the signed reply into the dialog or transfer `hashstash-signed.txt` with **Save signed reply** and **Open signed reply**. Select **Broadcast**. Anyone holding that reply can broadcast it. The site checks the signed fields, sender, signature, chain, account and current minimum fee. Direct broadcast under advanced actions skips request matching.
 - **Market orders.** A bid or offer needs the original signed proposal. The signer verifies its transaction ID and signature, then displays the terms, price in EH per stash and amount for a full fill. Buyer costs round up to a whole hash and seller proceeds round down. The fee is separate. Existing orders can reduce the additional collateral needed because the two markets share a lock. The light wallet checks that the proposal is open when you prepare the request and again before broadcasting the reply. The air-gapped signer cannot see the chain.

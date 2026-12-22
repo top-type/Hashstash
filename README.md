@@ -197,7 +197,7 @@ Governance can raise rent if dust accounts pile up or lower it if active account
 
 Use Node.js 22 or newer. There are no packages to install. The chain ID shown by `/status` is `78399ee3d304e5aaa3d006613de154945c98ea635d696b4e5bbc505e934507a7`. The [genesis parameters](src/params.js) use the timestamp and hash of [Bitcoin block 980877](https://blockstream.info/block/00000000000000000001c522baaac4a592dbf562441f1f8e296c85ad956b6fd0), chosen after the block was mined. Use a separate data directory for each chain ID.
 
-**Compatibility.** Version 0.2.0 changes how proposals encode their payment count and how ledger totals commit to governance. Use nodes and a wallet built for this chain. The previous v0.1.1 release uses another chain ID. Public addresses are unchanged. Generate fresh signing requests on the current chain.
+**Compatibility.** Version 0.2.1 adds the light wallet and its proof APIs. Nodes running v0.2.0 can upgrade in place with the same chain ID and data directory. Upgrade any node you want to use with the light wallet to v0.2.1 or later. Version 0.1.1 uses a different chain ID. Public addresses are unchanged. Generate fresh signing requests on the current chain.
 
 Join both public peers, [New Jersey](https://hashstash.org/) and [Amsterdam](https://45.76.33.157/). Each uses port 8443. Both are operated by this project. The default data directory is `data/launch`. Keep the same directory and peer settings when you restart.
 
@@ -326,16 +326,18 @@ For a local preview, run `npm run preview` and open `http://127.0.0.1:18442/`. T
 
 The [Wallet page](https://hashstash.org/#/wallet) is the light wallet. You can watch an address, trade, prepare transactions and broadcast signed replies directly in your browser. No download or local node is required.
 
-**Save app locally** downloads the same app as a single [light.html](https://hashstash.org/light.html) file. Open it in your browser to use the wallet without loading the site each time. It still connects to nodes for live data. The file contains no keys, watched addresses or personal settings.
+**Save app locally** downloads [light.html](https://hashstash.org/light.html). Open the file in a browser on a connected computer. It includes the wallet, network overview, governance and explorer. It contacts only your selected nodes for data and broadcasts. The intro video, mining setup and external links stay on the website. The file contains no personal keys, watched addresses or settings.
 
-**Light wallet SHA-256** is `238dfa49422b3ef3fcc00953fcc2cc5791c6abeb91e5ad1ba82096f3b0539c03`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+The [v0.2.1 release](https://github.com/top-type/Hashstash/releases/tag/v0.2.1) includes `light.html`, `cold.html` and `SHA256SUMS`. To check both release downloads, keep the original filenames and run `sha256sum -c SHA256SUMS` in their directory. On Windows, compare the output of `Get-FileHash -Algorithm SHA256 .\light.html,.\cold.html` with `SHA256SUMS`. The saved light wallet shows its version in the footer.
+
+**Light wallet SHA-256** is `2efb85bd0c62c3dce6bb89ca1616fddb2a82ce34c723a31ffd4d7625ae344086`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
 
 **Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
 
-**Signing** takes place separately. The [cold wallet](web/cold.html) generates addresses and signs locally. The saved light wallet includes a copy for download. Opening the signer in a browser tab uses the hosted copy.
+**Signing** takes place separately. The [cold wallet](web/cold.html) generates addresses and signs locally. The saved light wallet exports its embedded copy without contacting a server. This is the same file as the release’s `cold.html`, saved as `hashstash-cold-wallet.html`.
 
 - **Download cold wallet** saves the signer as a single file. Transfer it to a dedicated computer that never connects to a network. Verify the file, then open it and choose a new passphrase that you use only there. Only your public address and signed replies go back to the online computer.
-- **Open signer in browser** opens the signer in a separate tab. You can receive and send real funds this way. Use only small amounts and a separate passphrase. Never enter your cold-storage passphrase here.
+- **Open signer in browser** is available only on the website. It opens the hosted signer in a separate tab. You can receive and send real funds this way. Use only small amounts and a separate passphrase. Never enter your cold-storage passphrase here.
 
 Disconnecting temporarily does not protect a passphrase from malware that records it and sends it later. The website tab keeps the online warning even if your connection drops. A downloaded copy shows the browser’s connection status, which cannot verify an air gap.
 

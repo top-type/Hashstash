@@ -55,7 +55,7 @@ test('wallet overview shows projected balances and confirmed commitments without
   assert.doesNotMatch(check(owing), /Locked & backing/);
 });
 
-test('peer and sync notices change between blocks and distinguish solo operation from an unreachable node', async () => {
+test('peer and sync notices distinguish an isolated node from an unreachable node', async () => {
   let status = { tip: NETWORK.chainId, chainId: NETWORK.chainId, mempool: 0, height: 0, peers: 0, sync: { behind: false } };
   const client = new LightWallet({
     origins: ['test'], cache: false,
@@ -75,7 +75,7 @@ test('peer and sync notices change between blocks and distinguish solo operation
     fill(el, child) { el.children = [child]; },
   });
   await tick();
-  assert.match(text(elements.connection), /No peers connected.*Solo mining/);
+  assert.match(text(elements.connection), /No peers connected.*out of date/);
   assert.doesNotMatch(text(elements.connection), /Retry|Cannot reach/);
   assert.match(elements['light-status'].textContent, /Waiting for the first block.*1 node/);
   status.peers = 2;

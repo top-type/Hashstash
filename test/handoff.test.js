@@ -98,7 +98,7 @@ test('the online dialog checks the imported reply, requires Broadcast and rechec
 });
 
 const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-test('hosted wallet buttons offer both downloads while standalone and signing views show only signer links', async (t) => {
+test('the saved wallet exports only its embedded signer and the site can also open a separate signer tab', async (t) => {
   const code = /^const signer = [\s\S]*?^}/m.exec(page)[0];
   const render = new Function('h', 'icon', 'standalone', 'document', code + '\nreturn walletLinks;');
   const cold = fs.readFileSync(new URL('../web/cold.html', import.meta.url));
@@ -120,7 +120,7 @@ test('hosted wallet buttons offer both downloads while standalone and signing vi
       const group = links(view);
       assert.match(group.class, /\bcold-links\b/);
       const showLight = !standalone && view !== 'sign';
-      assert.equal(group.children.length, showLight ? 3 : 2);
+      assert.equal(group.children.length, standalone ? 1 : showLight ? 3 : 2);
       if (showLight) {
         const light = group.children[0];
         assert.equal(light.tag, 'a');
@@ -130,16 +130,17 @@ test('hosted wallet buttons offer both downloads while standalone and signing vi
         assert.equal(light.href, 'light.html');
         assert.equal(light.download, 'light.html');
       }
-      const [download, open] = group.children.slice(-2);
+      const [download, open] = group.children.slice(showLight ? 1 : 0);
       assert.ok(download.children.includes('Download cold wallet'));
-      assert.ok(open.children.includes('Open signer in browser'));
       assert.match(download.class, /\bhash\b/);
-      assert.doesNotMatch(open.class, /\bhash\b/);
-      assert.equal(open.href, standalone ? 'https://hashstash.org/cold.html' : 'cold.html');
-      assert.equal(open.target, '_blank');
-      assert.match(open.rel, /noopener/);
       assert.equal(download.href, href);
       assert.equal(download.download, 'hashstash-cold-wallet.html');
+      if (standalone) continue;
+      assert.ok(open.children.includes('Open signer in browser'));
+      assert.doesNotMatch(open.class, /\bhash\b/);
+      assert.equal(open.href, 'cold.html');
+      assert.equal(open.target, '_blank');
+      assert.match(open.rel, /noopener/);
     }
   }
 });

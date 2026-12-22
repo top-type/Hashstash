@@ -155,6 +155,29 @@ test('wallet nodes accept HTTPS or loopback without credentials, query parameter
   }
 });
 
+test('the saved wallet keeps network views and leaves mining setup, the video and external links on the site', () => {
+  const site = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  const wallet = buildLight();
+  const script = wallet.match(/<script>([\s\S]+)<\/script>/)[1];
+  const links = (markup) => Array.from(markup.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g), (m) => m[1]);
+  const nav = (markup) => links(markup.match(/<nav\b[^>]*>[\s\S]*?<\/nav>/)[0]).sort();
+  const views = ['#/', '#/explorer', '#/governance', '#/wallet'];
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.ok(wallet.includes('Light wallet v' + version));
+  assert.deepEqual(nav(site), [...views, '#/mine'].sort());
+  assert.deepEqual(nav(wallet), views);
+  assert.deepEqual(links(wallet).filter((href) => !href.startsWith('#/')), []);
+  assert.ok(!wallet.includes('rel="canonical"'));
+  // Check the shipped code too. A hidden tab alone would leave the old route reachable.
+  for (const feature of ['/^mine$/', 'stratum+tcp://', 'intro.mp4', 'github.com/top-type/Hashstash']) {
+    assert.ok(app.includes(feature), 'missing from site: ' + feature);
+    assert.ok(!script.includes(feature), 'unexpected in saved wallet: ' + feature);
+  }
+  assert.ok(!script.includes('https://hashstash.org/cold.html'));
+  assert.ok(!script.includes('window.open('));
+});
+
 test('the standalone wallet is reproducible and carries the exact signer and executable script checksum', () => {
   const file = (name) => readFileSync(new URL('../' + name, import.meta.url), 'utf8');
   const html = file('web/light.html');

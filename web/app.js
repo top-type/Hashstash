@@ -302,17 +302,6 @@ function copyBox(text, tall = false, ...others) {
   return h('div', { class: `copybox${tall ? ' tall' : ''}` }, shown, button);
 }
 
-/** Network hashrate over the listed blocks (newest first): the work in them over the time they took. */
-function hashrateOf(blocks) {
-  const mined = blocks.filter((b) => b.height > 0);
-  if (mined.length < 2) return null;
-  const seconds = mined[0].time - mined.at(-1).time;
-  if (seconds <= 0) return null;
-  let work = 0n;
-  for (const b of mined.slice(0, -1)) work += BigInt(b.expectedHashes);
-  return Number(work) / seconds;
-}
-
 // ---------------------------------------------------------------------------
 // The wallet: an address that is watched. The site holds no key.
 
@@ -339,20 +328,33 @@ function setWallet({ watch = null } = {}) {
 }
 
 const me = () => app.watch;
-// The signer opens without an opener. The dashboard receives neither
-// a key nor a message from it.
-const WALLET_CHECKSUMS = 'https://github.com/top-type/Hashstash/blob/main/README.md#the-wallet';
+// The saved wallet always exports the signer bundled with this build.
 const signer = standalone ? URL.createObjectURL(new Blob([
   Uint8Array.from(atob(document.getElementById('signer').content.textContent), (c) => c.charCodeAt(0)),
 ], { type: 'text/html' })) : 'cold.html';
 function walletLinks(view) {
   const button = view === 'setup' ? 'button' : 'button small';
-  const both = view !== 'sign' && !standalone;
-  return h('div', { class: both ? 'row cold-links wallet-downloads' : 'row cold-links' },
-    both && h('a', { class: button + ' stash', href: 'light.html', download: 'light.html',
-      title: 'Download the light wallet app without your address or settings' }, icon('download'), 'Save app locally'),
-    h('a', { class: button + ' hash', href: signer, download: 'hashstash-cold-wallet.html' }, icon('download'), 'Download cold wallet'),
-    h('a', { class: button, href: standalone ? 'https://hashstash.org/cold.html' : signer, target: '_blank', rel: 'noopener noreferrer' }, 'Open signer in browser', icon('send')));
+  const cold = h('a', { class: button + ' hash', href: signer, download: 'hashstash-cold-wallet.html' }, icon('download'), 'Download cold wallet');
+  /* site-only */
+  if (!standalone) {
+    const both = view !== 'sign';
+    return h('div', { class: both ? 'row cold-links wallet-downloads' : 'row cold-links' },
+      both && h('a', { class: button + ' stash', href: 'light.html', download: 'light.html',
+        title: 'Download the light wallet app without your address or settings' }, icon('download'), 'Save app locally'),
+      cold,
+      h('a', { class: button, href: signer, target: '_blank', rel: 'noopener noreferrer' }, 'Open signer in browser', icon('send')));
+  }
+  /* end site-only */
+  return h('div', { class: 'row cold-links' }, cold);
+}
+
+function walletHint() {
+  /* site-only */
+  if (!standalone) return h('p', { class: 'hint' },
+    'Signing online exposes your funds to greater risk. For larger amounts, use a dedicated air-gapped computer. ',
+    h('a', { href: 'https://github.com/top-type/Hashstash/blob/main/README.md#the-wallet', target: '_blank', rel: 'noopener noreferrer' }, 'Verify downloads on GitHub'), '.');
+  /* end site-only */
+  return h('p', { class: 'hint' }, 'Transfer the included cold wallet to a dedicated air-gapped computer. Only bring your public address and signed replies back here.');
 }
 
 /**
@@ -552,12 +554,9 @@ const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash
 // ---------------------------------------------------------------------------
 // Home
 
+/* site-only */
 // The overview doesn't request any media until the visitor chooses to watch.
 function playIntro() {
-  if (standalone) {
-    window.open('https://hashstash.org/intro.mp4', '_blank', 'noopener,noreferrer');
-    return;
-  }
   const title = 'What is Hashstash?';
   const player = h('video', { controls: true, playsinline: true, src: 'intro.mp4', 'aria-label': title },
     h('track', { kind: 'captions', srclang: 'en', label: 'English', src: 'intro.vtt' }));
@@ -582,6 +581,7 @@ function playIntro() {
   dialog.showModal();
   player.play().catch(() => {}); // The browser may require a tap on the native controls.
 }
+/* end site-only */
 
 function homeView(root) {
   const stats = h('div', { class: 'grid stats', id: 'buyback' }, skeleton('Loading network totals', 4));
@@ -590,8 +590,10 @@ function homeView(root) {
   const link = (text, route) => h('a', { class: 'inline-link', href: '#/' + route }, text, icon('right'));
   root.append(h('div', { class: 'stack landing' },
     h('h1', { class: 'sr-only' }, 'Network overview'),
+    /* site-only */
     h('button', { class: 'intro-link', type: 'button', 'aria-haspopup': 'dialog', onclick: playIntro },
       icon('play'), 'What is Hashstash?', h('span', { class: 'mono muted' }, '2:59')),
+    /* end site-only */
     stats,
     h('div', { class: 'overview-columns' },
       markets,
@@ -1927,10 +1929,10 @@ function walletSetup(root) {
       h('section', { class: 'card hash stack' },
         h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('offline')), h('h2', null, standalone ? 'Cold wallet' : 'Wallet downloads')),
         h('p', { class: 'muted' },
-          !standalone && 'A local copy runs the same app from a file and still needs internet access. ',
+          !standalone && 'Save the light wallet to open it from a file. It still connects to nodes for live data. ',
           'Use the cold wallet to create an address and sign transactions.'),
         walletLinks('setup'),
-        h('p', { class: 'hint' }, 'Signing online exposes your funds to greater risk. For larger amounts, use a dedicated air-gapped computer. ', h('a', { href: WALLET_CHECKSUMS, target: '_blank', rel: 'noopener noreferrer' }, 'Verify downloads on GitHub'), '.'))), lightControls()));
+        walletHint())), lightControls()));
   return { refresh() {} };
 }
 
@@ -1992,7 +1994,7 @@ function walletView(root, panel) {
     banner(title, panel ? back : h('div', { class: 'row' }, h('span', { class: 'pill' }, 'Watch only'), walletLinks('watch'))),
     panel && walletActions(panel),
     panel === 'receive' && h('section', { class: 'card stack' }, h('h2', null, 'Your public address'), copyBox(address),
-      h('p', { class: 'muted' }, 'Check the full address before sharing it to receive hashes or mining rewards. Stash changes hands only in proposal markets.')),
+      h('p', { class: 'muted' }, 'Check the full address before sharing it to receive hashes. Stash changes hands only in proposal markets.')),
     !panel && copyBox(address, false, stop),
     (!panel || panel === 'send') && balances,
     !panel && [walletActions(panel), detail, accountMemo.panel],
@@ -2028,7 +2030,19 @@ function walletView(root, panel) {
 }
 
 // ---------------------------------------------------------------------------
+/* site-only */
 // Mine
+
+/** Network hashrate over the listed blocks (newest first). */
+function hashrateOf(blocks) {
+  const mined = blocks.filter((b) => b.height > 0);
+  if (mined.length < 2) return null;
+  const seconds = mined[0].time - mined.at(-1).time;
+  if (seconds <= 0) return null;
+  let work = 0n;
+  for (const b of mined.slice(0, -1)) work += BigInt(b.expectedHashes);
+  return Number(work) / seconds;
+}
 
 function miningSettings(mining, hostname, address) {
   if (!mining) return message('warn', 'This node has no mining server.');
@@ -2109,6 +2123,7 @@ function mineView(root) {
   };
 }
 
+/* end site-only */
 // ---------------------------------------------------------------------------
 // Pages and the clock
 
@@ -2121,7 +2136,9 @@ const ROUTES = [
   [/^explorer$/, explorerView, 'explorer'],
   [/^block\/([0-9a-f]{64}|\d{1,15}|latest)$/, blockView, 'explorer'],
   [/^account\/([a-z0-9]{8,90})$/, accountView, 'explorer'],
+  /* site-only */
   [/^mine$/, mineView, 'mine'],
+  /* end site-only */
 ];
 
 function route() {
@@ -2161,7 +2178,7 @@ function nodeNotice(status) {
       ? 'No peers connected. Sync is incomplete. Balances and markets may be out of date.'
       : 'This node is syncing. Wait for it to catch up before relying on balances or placing orders.';
   }
-  return status.peers === 0 ? 'No peers connected · Solo mining only' : '';
+  return status.peers === 0 ? 'No peers connected. This node may be out of date.' : '';
 }
 
 function connectionMessage(error) {
@@ -2241,12 +2258,7 @@ async function tick(force = false) {
 }
 
 loadWallet();
-if (standalone) {
-  if (!location.hash) history.replaceState(null, '', '#/wallet');
-  document.querySelector('footer a[href="light.html"]').remove();
-  document.querySelector('footer a[href="cold.html"]').href = signer;
-  document.querySelector('footer a[href="api/status"]').href = origins[0] + '/api/status';
-}
+if (standalone && !location.hash) history.replaceState(null, '', '#/wallet');
 window.addEventListener('hashchange', route);
 route();
 tick(true);

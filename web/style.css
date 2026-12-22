@@ -214,6 +214,7 @@ main { padding: 30px 0 72px; min-height: 76vh; }
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* site-only */
 .intro-link {
   gap: 14px;
   padding: 0 0 24px;
@@ -255,6 +256,7 @@ dialog.sheet.intro {
   }
 }
 .intro p { padding: 18px; }
+/* end site-only */
 .landing { gap: 32px; }
 .landing .grid.stats {
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -953,6 +955,7 @@ dialog.sheet::backdrop {
 .cold-links .button.small { padding-inline: 10px; font-size: 13px; }
 .setup .wallet-downloads .button { flex: 1 1 186px; padding-inline: 8px; }
 .setup .wallet-downloads .button:not([download]) { flex-basis: 100%; }
+[data-light] .setup .cold-links .button { width: 100%; }
 .balance {
   position: relative;
   isolation: isolate;

@@ -538,7 +538,7 @@ export class ApiServer {
       mempool: chain.mempool.length,
       peers: this.p2p ? this.p2p.peers().length : 0,
       // A fully checked branch may have more work without clearing the switching margin.
-      sync: { blocks: chain.tip.height, headers: chain.bestHeader.height, behind: chain.bestHeader.status === 'header' && chain.bestHeader.work > chain.tip.work },
+      sync: { blocks: chain.tip.height, headers: chain.syncTip.height, behind: chain.syncTip.status !== 'valid' && chain.syncTip.work > chain.tip.work },
       mining: this.stratum
         ? {
             stratumPort: this.stratum.port,

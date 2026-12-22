@@ -17,6 +17,13 @@ const SIZE = 80;
 const blockWork = (target) => (1n << 256n) / (target + 1n);
 const display = (hash) => toHex(hash.slice().reverse());
 
+// Match Chain.displaces in src/chain.js. A direct extension always clears
+// this margin because its lead includes at least its entire last block.
+function displaces(candidate, current) {
+  const lighter = candidate.blockWork < current.blockWork ? candidate.blockWork : current.blockWork;
+  return candidate.work - current.work > lighter / 2n;
+}
+
 // Compact targets and integer ASERT use exactly the rounding in src/pow.js.
 // Decode only locally calculated bits. A remote header must match them exactly.
 function targetOf(bits) {
@@ -224,8 +231,8 @@ export class HeaderChain {
     return { pages, end };
   }
 
-  /** Each peer supplies {chainId, height, tip, request(path)}. Prefer the
-   * greatest verified work. Never downgrade just because a peer is behind. */
+  /** Each peer supplies {chainId, height, tip, request(path)}. Keep the
+   * first verified branch until a competing branch clears the node's margin. */
   async sync(peers) {
     this.ready ??= this.restore();
     await this.ready;
@@ -240,7 +247,7 @@ export class HeaderChain {
       if ((peer.height === end.height && peer.tip === display(end.digest)) || peer.tip === this.hashAt(peer.height)) continue;
       try {
         const candidate = await this.branch(peer);
-        if (candidate.end.work > end.work) ({ pages: best, end } = candidate);
+        if (displaces(candidate.end, end)) ({ pages: best, end } = candidate);
       } catch (error) {
         failed.add(peer);
         failure = error;
@@ -248,7 +255,7 @@ export class HeaderChain {
     }
     const hash = display(end.digest);
     const matching = eligible.filter((p) => p.tip === hash && p.height === end.height && !failed.has(p));
-    if (!matching.length) throw failure ?? new Error('No node has the strongest verified chain.');
+    if (!matching.length) throw failure ?? new Error('No node has the selected chain tip.');
     if (best !== this.pages) {
       let from = 0;
       while (from < best.length && best[from] === this.pages[from]) from++;

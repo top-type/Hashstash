@@ -97,6 +97,67 @@ function parseAddress(text) {
   return { host: String(text).slice(0, cut), port, name: String(text) };
 }
 
+// A deep fork can run out of loose-header space before it catches up.
+// Check its work without indexing it, saving one digest per page. Only
+// after it overtakes the tip do we request those pages again, one at a
+// time, checking each against the scan before fetching its blocks.
+class ForkScan {
+  constructor(chain, fork) {
+    this.chain = chain;
+    this.fork = fork;
+    this.cursor = fork;
+    this.width = Math.max(1, Math.min(MAX_HEADERS, Math.floor(chain.maxLoose / 2)));
+    this.marks = [];
+    this.digest = crypto.createHash('sha256');
+    this.count = 0;
+    this.end = null;
+    this.page = null;
+  }
+
+  // Bound even the list of digests. On a fork over eight million blocks
+  // deep, resume from the last page checked in full and scan the rest.
+  mark() {
+    if (this.marks.length < 4096) this.marks.push({ count: this.count, digest: this.digest.digest() });
+    this.digest = crypto.createHash('sha256');
+    this.count = 0;
+  }
+
+  read(payload) {
+    for (let at = 2; at < payload.length; at += 80) {
+      const bytes = payload.subarray(at, at + 80);
+      if (!this.end) {
+        this.cursor = this.chain.scanHeader(this.cursor, bytes);
+        this.digest.update(bytes);
+        if (++this.count === this.width) this.mark();
+        if (this.cursor.work <= this.chain.tip.work) continue;
+        if (this.count) this.mark();
+        this.end = this.cursor;
+        this.cursor = this.fork;
+        this.buffer = Buffer.allocUnsafe(80 * this.width);
+        return;
+      }
+
+      bytes.copy(this.buffer, 80 * this.count);
+      this.digest.update(bytes);
+      if (++this.count !== this.marks[0].count) {
+        if (at + 80 === payload.length) this.cursor = { hash: hashHeader(bytes) };
+        continue;
+      }
+      if (!this.digest.digest().equals(this.marks.shift().digest)) throw new BlockError('changed-fork', 'header page differs from the verified scan');
+      // Defer eviction for at most one page. fetch() immediately selects
+      // the best available download and runs any outstanding pruning.
+      for (let i = 0; i < this.count; i++) {
+        this.page = this.chain.addHeader(this.buffer.subarray(80 * i, 80 * i + 80), { deferPrune: true });
+        if (this.page.status === 'invalid') throw new BlockError('invalid', 'invalid block on scanned fork');
+      }
+      this.cursor = this.page;
+      this.digest = crypto.createHash('sha256');
+      this.count = 0;
+      return;
+    }
+  }
+}
+
 export class PeerNetwork extends EventEmitter {
   /**
    * chain   the Chain this node keeps
@@ -302,6 +363,8 @@ export class PeerNetwork extends EventEmitter {
       askedHeaders: 0, // when headers were last asked for and not yet answered
       askedFrom: null, // the header they were asked from
       lastHeader: null, // the last header it sent in an answer
+      scan: null, // two-pass download only for a fork that outgrew the header cache
+      scanRetried: false, // allow one restart if the peer changed branches during the scan
       offered: null, // end of the branch it can serve, identified by a checked header
       retraced: -1, // height its last answer ended at, if that answer held nothing new (see onHeaders)
       more: false, // it has more headers to give than it has sent so far
@@ -600,6 +663,21 @@ export class PeerNetwork extends EventEmitter {
 
   askHeaders(peer) {
     if (peer.askedHeaders !== 0 || peer.closed) return;
+    if (peer.scan) {
+      const scan = peer.scan;
+      if (scan.page?.status === 'header' && scan.end.work > this.chain.tip.work) return;
+      if (scan.page?.status === 'valid') {
+        peer.lastHeader = scan.page;
+        peer.scanRetried = false;
+      }
+      if (scan.end && (!scan.marks.length || scan.end.work <= this.chain.tip.work || (scan.page && scan.page.status !== 'valid'))) {
+        peer.scan = null;
+      } else {
+        peer.askedHeaders = Date.now();
+        this.send(peer, GETHEADERS, encodeHashes([scan.cursor.hash]));
+        return;
+      }
+    }
     peer.askedHeaders = Date.now();
     // Start from the checked tip, not another source's unfinished branch.
     // Subsequent batches continue from the end of this peer's own answer.
@@ -653,6 +731,35 @@ export class PeerNetwork extends EventEmitter {
     const from = peer.askedFrom;
     peer.askedHeaders = 0;
     peer.askedFrom = null;
+    if (peer.scan) {
+      if (!count) {
+        peer.scan = null;
+        peer.more = false;
+        peer.work = this.chain.tip.work;
+        return this.fetch();
+      }
+      try {
+        peer.scan.read(payload);
+      } catch (e) {
+        if (!(e instanceof BlockError)) throw e;
+        // A peer can switch branches between requests, including in the
+        // middle of a page. Retry from a normal locator once. No partial
+        // page can authorize a block request.
+        if (!peer.scanRetried && (e.code === 'orphan' || e.code === 'changed-fork')) {
+          peer.scan = null;
+          peer.scanRetried = true;
+          peer.lastHeader = null;
+          peer.retraced = -1;
+          return this.askHeaders(peer);
+        }
+        if (e.code !== 'time-too-new') return this.drop(peer, `failed header scan: ${e.message}`);
+        peer.scan = null;
+        peer.work = this.chain.tip.work;
+        return this.fetch();
+      }
+      peer.more = true;
+      return this.fetch();
+    }
     let last = null;
     let learned = false;
     for (let i = 0; i < count; i++) {
@@ -667,7 +774,12 @@ export class PeerNetwork extends EventEmitter {
         if (e.code === 'time-too-new') break;
         // An answer starts from a block this node named, so every header in it has a place here. One without is no answer.
         if (e.code === 'orphan') return this.drop(peer, 'answered with headers that do not follow from what it was asked');
-        if (e.code === 'low-work') return this.drop(peer, 'sends headers of a branch with too little work behind it');
+        if (e.code === 'low-work') {
+          peer.scan = new ForkScan(this.chain, e.fork);
+          peer.lastHeader = e.fork;
+          peer.more = true;
+          return this.fetch();
+        }
         return this.drop(peer, `sent an invalid header: ${e.message}`);
       }
       if (entry.status === 'invalid') return this.drop(peer, 'follows a chain that breaks the rules');
@@ -695,7 +807,7 @@ export class PeerNetwork extends EventEmitter {
       // knew, and it is not asked the same thing over and over.
       peer.more = false;
       peer.retraced = -1;
-      if (peer.work > this.chain.bestHeader.work) peer.work = this.chain.bestHeader.work;
+      if (peer.work > this.chain.downloadTip.work) peer.work = this.chain.downloadTip.work;
     }
     return this.fetch();
   }
@@ -811,7 +923,8 @@ export class PeerNetwork extends EventEmitter {
   fetch() {
     if (!this.running) return;
     const ready = this.ready();
-    const target = this.chain.selectDownload(ready.map((p) => p.offered).filter(Boolean));
+    const scans = ready.map((p) => p.scan).filter((scan) => scan?.end);
+    const target = this.chain.selectDownload(ready.map((p) => p.offered).filter(Boolean), scans);
     const missing = this.chain.missingBodies(this.window);
     // A request for a block that is no longer wanted (it came another way, or the header
     // chain with the most work is another one now) is not remembered.
@@ -839,7 +952,7 @@ export class PeerNetwork extends EventEmitter {
       const peer = byId.get(asked.peer);
       if (peer && !waiting(asked)) return this.drop(peer, 'did not send a block it was asked for');
     }
-    const source = ready.find((p) => p.offered === target.hex);
+    const source = ready.find((p) => p.offered === target.hex || p.scan?.page === target);
     if (!source) return;
     // A fork may have larger blocks than our current branch. The first
     // missing body follows a checked parent. Replay only for an actual
@@ -897,7 +1010,7 @@ export class PeerNetwork extends EventEmitter {
         this.drop(peer, 'did not answer a request for headers');
         continue;
       }
-      if (peer.work > this.chain.bestHeader.work) this.askHeaders(peer);
+      if (peer.work > this.chain.downloadTip.work) this.askHeaders(peer);
     }
     this.fetch(); // also asks someone else for what a slow peer did not send
   }

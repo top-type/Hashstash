@@ -293,6 +293,8 @@ export class Chain extends EventEmitter {
     this.headers = ownCopy(g.headerBytes); // room for the genesis block's to begin with, and for twice as many whenever it is full
     this.tip = this.genesis; // the last block of the active chain
     this.bestHeader = this.genesis; // strongest header to pursue, restricted to live sources during sync
+    this.scanned = null; // matching page whose later headers have already been checked
+    this.scanTip = null; // includes scans waiting for the next matching page
     this.state = new State(); // the ledger after the tip
     this.states = new Map([[this.genesis.hex, this.state]]); // ledgers after recent blocks, by hash
     this.held = 0; // bytes of block bodies currently held
@@ -838,7 +840,7 @@ export class Chain extends EventEmitter {
    * one if the header is already known). Throws BlockError: 'orphan' when the block
    * before it is unknown, otherwise the rule it breaks.
    */
-  addHeader(headerBytes, { live = true } = {}) {
+  addHeader(headerBytes, { live = true, deferPrune = false } = {}) {
     const hash = hashHeader(headerBytes);
     const hex = toHex(hash);
     const known = this.entries.get(hex);
@@ -849,26 +851,34 @@ export class Chain extends EventEmitter {
     entry.header = ownCopy(headerBytes);
     this.entries.add(entry);
     adopt(entry.prev, entry);
-    if (entry.work > this.bestHeader.work) this.bestHeader = entry;
-    if (this.entries.size > this.pruneAt) {
+    if (entry.work > this.downloadTip.work) this.bestHeader = entry;
+    if (!deferPrune && this.entries.size > this.pruneAt) {
       this.prune();
-      // It may have been this very header that went: a branch with so little work behind it
-      // that there are fifty thousand better ones to keep.
-      if (entry.status === 'forgotten') throw new BlockError('low-work', 'too little work stands behind this branch for its headers to be kept');
+      if (entry.status === 'forgotten') {
+        // A solicited history may simply be longer than the cache. Give the
+        // downloader a fully checked place to start a bounded scan.
+        const error = new BlockError('low-work', 'too little work stands behind this branch for its headers to be kept');
+        let fork = entry.prev;
+        while (fork.status !== 'valid') fork = fork.prev;
+        error.fork = fork;
+        throw error;
+      }
     }
     return entry;
   }
 
   /** Check a new header without adding it to the tree, including during file recovery. */
-  checkedHeader(headerBytes, live, hash = hashHeader(headerBytes), hex = toHex(hash)) {
+  checkedHeader(headerBytes, live, hash = hashHeader(headerBytes), hex = toHex(hash), cursor = null) {
     const header = parseHeader(headerBytes);
-    const prev = this.entries.named(header.prevHash);
+    const prev = cursor ?? this.entries.named(header.prevHash);
+    if (cursor && !header.prevHash.equals(parentLink(cursor.hash))) throw new BlockError('orphan', 'header scan changed branch');
     if (!prev) throw new BlockError('orphan', 'the block it builds on is not known');
     if (prev.status === 'invalid') throw new BlockError('invalid', 'it builds on a block that breaks the rules');
     // Two blocks that the next header would name the same way cannot both be built on.
     // Finding such a pair means matching 192 bits of two proofs of work; the first one
     // seen stays.
-    if (this.entries.linked(hex)) throw new BlockError('link-taken', 'another block is already named by the same 192 bits');
+    if (this.entries.linked(hex) && !(cursor && this.entries.has(hex))) throw new BlockError('link-taken', 'another block is already named by the same 192 bits');
+    if (cursor && this.entries.get(hex)?.status === 'invalid') throw new BlockError('invalid', 'this block was already found to break the rules');
     // The block time this block was mined for. Whether it is the one governance has set
     // is checked with the block's body, against the ledger (see run).
     const seconds = headerBlockTime(header.version);
@@ -887,6 +897,19 @@ export class Chain extends EventEmitter {
     }
 
     return new Entry(hex, prev, header.time, bits, seconds, prev.work + work(target));
+  }
+
+  /** Verify a detached header stream with the ordinary rules. Only the last
+   * eleven dates and the cumulative fields on its tip are needed. Never cut
+   * links in the block tree: only these private scan entries can be trimmed. */
+  scanHeader(cursor, bytes) {
+    const hash = hashHeader(bytes);
+    const entry = this.checkedHeader(bytes, true, hash, toHex(hash), cursor);
+    entry.status = 'scan';
+    let tail = entry;
+    for (let i = 1; i < MEDIAN_SPAN && tail.status === 'scan'; i++) tail = tail.prev;
+    if (tail.status === 'scan') tail.prev = null;
+    return entry;
   }
 
   /**
@@ -1005,7 +1028,7 @@ export class Chain extends EventEmitter {
     // is all that is kept. A branch can date its blocks so that they become very cheap
     // to make (the schedule counts from the branch's own first block), and without this
     // every one of them would be run and written to disk here.
-    const ahead = () => this.bestHeader.work > this.tip.work && this.ancestor(this.bestHeader, entry.height) === entry;
+    const ahead = () => this.downloadTip.work > this.tip.work && this.ancestor(this.bestHeader, entry.height) === entry;
     const near = entry.prev === this.tip || entry.work > this.index[Math.max(this.tip.height - KEEP_STATES, 0)].work;
     if (!near && !ahead()) return { status: 'header', entry };
     let base = this.stateOf(entry.prev);
@@ -1141,7 +1164,7 @@ export class Chain extends EventEmitter {
     const floor = this.index[Math.max(this.tip.height - KEEP_STATES, 0)].work;
     for (const entry of [...this.holding]) {
       if (entry.work > floor) continue;
-      if (this.bestHeader.work > this.tip.work && this.ancestor(this.bestHeader, entry.height) === entry) continue;
+      if (this.downloadTip.work > this.tip.work && this.ancestor(this.bestHeader, entry.height) === entry) continue;
       this.drop(entry);
     }
   }
@@ -1380,15 +1403,38 @@ export class Chain extends EventEmitter {
    * an already known header, can put the same branch back in contention.
    * Only receive() can activate a branch, after checking its blocks.
    */
-  selectDownload(headers) {
+  selectDownload(headers, scans = []) {
     let best = this.tip;
     for (const hex of headers) {
       const entry = this.entries.get(hex);
       if (entry?.status !== 'header') continue;
       if (entry.work > best.work || (entry.work === best.work && entry === this.bestHeader && best !== this.tip)) best = entry;
     }
+    // A scanned fork may have only one page in the tree. Its page must
+    // match the scan before it can be offered here. No peer-reported work
+    // enters this comparison or the work stored in any block.
+    this.scanned = null;
+    this.scanTip = null;
+    for (const scan of scans) {
+      if (scan.page && scan.page.status !== 'valid' && scan.page.status !== 'header') continue;
+      if (!this.scanTip || scan.end.work > this.scanTip.work) this.scanTip = scan.end;
+      if (scan.page?.status !== 'header' || scan.end.work <= (this.scanned?.end.work ?? best.work)) continue;
+      this.scanned = scan;
+      best = scan.page;
+    }
     this.bestHeader = best;
+    if (this.entries.size > this.pruneAt) this.prune();
     return best;
+  }
+
+  get downloadTip() {
+    return this.scanned?.page === this.bestHeader ? this.scanned.end : this.bestHeader;
+  }
+
+  /** Keep showing the verified lead between pages, even though no bodies
+   * can be requested until the next page has matched its digest. */
+  get syncTip() {
+    return this.scanTip?.work > this.bestHeader.work ? this.scanTip : this.bestHeader;
   }
 
   /**
@@ -1396,7 +1442,7 @@ export class Chain extends EventEmitter {
    * the most work, earliest first. Empty unless that chain has more work than the tip.
    */
   missingBodies(limit) {
-    if (this.bestHeader.work <= this.tip.work) return [];
+    if (this.downloadTip.work <= this.tip.work) return [];
     const path = [];
     for (let e = this.bestHeader; e.status !== 'valid'; e = e.prev) path.push(e);
     return path

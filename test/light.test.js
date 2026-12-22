@@ -148,6 +148,63 @@ test('proposal, competition, order books and signing checks follow the same auth
   assert.deepEqual(detail.instruction, api.proposal('1').instruction);
 });
 
+test('wallet proofs roll back a proposal payment and block size change after an old fork wins', async (t) => {
+  const network = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600,
+    leadPeriod: 1, stabilityWindow: 2, rentDivisor: 64, minFee: 0n });
+  const clock = () => network.genesisTime + 10_000_000;
+  const { chain: a, wallet, signed } = await fixture(t, network);
+  a.clock = clock;
+  wallet.chain.clock = clock;
+  const b = new Chain({ params: network, clock });
+  t.after(() => b.close());
+  const carol = keyFromSeed(Buffer.alloc(57, 6));
+  const dave = keyFromSeed(Buffer.alloc(57, 7));
+  const recipient = encodeAddress('hash', dave.id);
+  function mine(chain, miner) {
+    const raw = mineBlock(chain, { minerId: miner.id, time: chain.tip.time + network.targetSpacing });
+    chain.addBlock(raw);
+    return raw;
+  }
+
+  // Both branches take up the same proposal. Bob's bid decides its outcome.
+  for (let i = 0; i < 11; i++) b.receive(mine(a, i < 3 ? alice : bob));
+  const proposal = signed({ type: 'propose', raise: 100n, mint: 100n, burn: 0n, backing: 20n, fee: 2n,
+    payments: [{ to: toHex(dave.id), amount: 100n }], steps: [{ param: 'blocksize', direction: 'halve' }] });
+  a.addTx(Buffer.from(proposal, 'hex'));
+  for (let i = 0; i < 2; i++) b.receive(mine(a, alice));
+  const { id, key, baseMint, mint } = a.state.active;
+  const { nonce, born } = a.pendingState().account(toHex(bob.id));
+  const bid = { type: 'bid', proposal: id, key, nonce, born, fee: 2n };
+  a.addTx(signTx({ ...bid, auction: 'mint', stash: baseMint + mint }, bob, a.chainId));
+  b.addTx(signTx({ ...bid, auction: 'nonmint', stash: baseMint }, bob, b.chainId));
+
+  // Let the fork point fall out of the node's recent ledgers while Dave still has a balance.
+  for (let i = 0; i < 18; i++) mine(a, alice);
+  const branch = Array.from({ length: 20 }, () => mine(b, carol));
+  assert.equal(a.proposal(id).status, 'minted');
+  assert.equal(b.proposal(id).status, 'rejected');
+  const paid = await wallet.sync();
+  assert.equal(paid.status.stateRoot, toHex(a.stateRoot));
+  assert.equal(paid.status.nextBlock.maxBytes, network.maxBlockBytes / 2);
+  const rentBlocks = BigInt(a.tip.height - a.proposal(id).resolved);
+  assert.equal((await paid.account(recipient)).hashes, 100n - rentBlocks * 4n);
+
+  // The node asks for the first body again once the fork has shown more work.
+  assert.equal(a.receive(branch[0]).status, 'header');
+  for (const raw of branch.slice(1)) a.receive(raw);
+  a.receive(branch[0]);
+  assert.equal(a.proposal(id).status, 'rejected');
+  assert.deepEqual(a.stateRoot, b.stateRoot);
+  const current = await wallet.sync();
+  assert.equal(current.status.tip, displayHash(b.tip.hash));
+  assert.equal(current.status.stateRoot, toHex(b.stateRoot));
+  assert.equal(current.status.nextBlock.maxBytes, network.maxBlockBytes);
+  const unpaid = await current.account(recipient);
+  assert.equal(unpaid.exists, false);
+  assert.equal(unpaid.hashes, 0n);
+  assert.throws(() => paid.requireCurrent(), /new block arrived/);
+});
+
 test('wallet nodes accept HTTPS or loopback without credentials, query parameters or arbitrary paths', () => {
   assert.deepEqual(nodeOrigins('https://hashstash.org/api/\nhttps://hashstash.org http://127.0.0.1:8442'), ['https://hashstash.org', 'http://127.0.0.1:8442']);
   for (const text of ['', 'http://example.com', 'https://user:pass@site.com', 'https://site.com/path', 'https://site.com?q=1', 'file:///tmp/x']) {

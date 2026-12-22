@@ -1008,6 +1008,97 @@ test('a node deep on its own branch gets to a heavier one a batch of headers at 
   });
 });
 
+test('a fork deeper than the loose header cache can prove its work and replace the active chain', async () => {
+  await withNetworks(async (start) => {
+    const params = scaled({ ...OVERRIDES, initialBits: 0x207fffff });
+    const a = new Chain({ params, clock: FAR, maxLooseHeaders: 40 });
+    const b = newChain(params);
+    for (let i = 0; i < 5; i++) b.receive(mine(a, 'alice'));
+    for (let i = 0; i < 70; i++) mine(a, 'alice');
+    for (let i = 0; i < 82; i++) mine(b, 'bob');
+    const changes = [];
+    a.on('reorg', ({ fork, dropped }) => changes.push([fork, dropped]));
+    const remote = await start(b, { headersPerMessage: 13 }); // straddles the 20-header page boundary
+    const local = await start(a, { peers: [at(remote)], window: 8, requestMs: 3000 });
+    await until(() => sameTip(a, b) || local.logs.some((s) => s.includes('disconnected')), 'deep fork to finish');
+    assert.ok(sameTip(a, b), local.logs.join('\n'));
+    assert.deepEqual(changes, [[5, 70]]);
+    assert.equal(digest(a.state), digest(b.state));
+    assert.equal(local.inflight.size, 0);
+    assert.equal(local.ready().length, 1);
+  });
+});
+
+test('a deep scan fetches no bodies for a losing fork or a changed page and recovers on the same connection', async () => {
+  await withNetworks(async (start) => {
+    const params = scaled({ ...OVERRIDES, initialBits: 0x207fffff });
+    const local = new Chain({ params, clock: FAR, maxLooseHeaders: 16 });
+    const source = newChain(params);
+    for (let i = 0; i < 36; i++) mine(local, 'alice');
+    for (let i = 0; i < 45; i++) mine(source, 'bob');
+    const tip = local.tip;
+    const net = await start(local, { requestMs: 5000 });
+    const batch = (count) => Buffer.concat([Buffer.from([count, 0]), source.headerRange(1, count)]);
+    const connect = () => {
+      const peer = rawPeer(net.port, local);
+      peer.hello({ height: source.tip.height, work: source.tip.work.toString(16) });
+      let answers = 0;
+      peer.locator = async () => {
+        const requests = () => peer.frames.filter((f) => f.type === MESSAGE.GETHEADERS);
+        await until(() => requests().length > answers, 'next header request', 4000);
+        return requests()[answers++].payload;
+      };
+      return peer;
+    };
+
+    const short = connect();
+    await short.locator();
+    short.send(MESSAGE.HEADERS, batch(30));
+    await short.locator(); // scan from genesis with a sliding window
+    short.send(MESSAGE.HEADERS, batch(30));
+    await short.locator();
+    short.send(MESSAGE.HEADERS, batch(0));
+    await until(() => !net.ready()[0]?.scan, 'end of losing fork');
+    assert.equal(local.tip, tip);
+    assert.ok(local.entries.size <= local.index.length + 18);
+    assert.ok(!short.frames.some((f) => f.type === MESSAGE.GETBLOCKS));
+    short.socket.destroy();
+    await until(() => !net.ready().length, 'end of first connection');
+
+    const peer = connect();
+    await peer.locator();
+    peer.send(MESSAGE.HEADERS, batch(45));
+    await peer.locator();
+    peer.send(MESSAGE.HEADERS, batch(45));
+    await peer.locator(); // replay must agree with the verified pages
+    assert.equal(local.syncTip.height, 37);
+    assert.equal(local.downloadTip, tip);
+    const changed = batch(8);
+    changed[42] ^= 1;
+    peer.send(MESSAGE.HEADERS, changed);
+    const retry = await peer.locator();
+    assert.deepEqual(retry.subarray(2, 34), tip.hash);
+    assert.ok(!peer.frames.some((f) => f.type === MESSAGE.GETBLOCKS));
+    assert.equal(local.tip, tip);
+    peer.send(MESSAGE.HEADERS, batch(45));
+    await peer.locator();
+    peer.send(MESSAGE.HEADERS, batch(45));
+    await peer.locator();
+    peer.send(MESSAGE.HEADERS, batch(8));
+    await until(() => peer.frames.some((f) => f.type === MESSAGE.GETBLOCKS), 'blocks for a matching page');
+    assert.equal(local.tip, tip);
+    assert.equal(local.downloadTip.height, 37);
+    peer.socket.destroy();
+    await until(() => !net.ready().length, 'the source to disconnect');
+    assert.equal(local.downloadTip, tip);
+    assert.equal(local.syncTip, tip);
+    assert.equal(net.inflight.size, 0);
+    await start(source, { peers: [at(net)], headersPerMessage: 5 });
+    await until(() => sameTip(local, source), 'returning fork to finish');
+    assert.equal(digest(local.state), digest(source.state));
+  });
+});
+
 test('losing a source resumes a reachable fork and a returning source can still win', async () => {
   await withNetworks(async (start) => {
     const local = newChain();

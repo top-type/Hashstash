@@ -95,9 +95,49 @@ test('the verified work selects a shorter fork and a stale node cannot roll it b
   assert.equal(tip.hash, shorter.tip);
   assert.equal(tip.peers.length, 2);
   assert.equal(tip.peers[0], shorter);
-  await assert.rejects(wallet.sync([longer]), /strongest verified chain/);
+  await assert.rejects(wallet.sync([longer]), /selected chain tip/);
   assert.equal(wallet.hashAt(9), shorter.tip);
   assert.equal((await wallet.sync([shorter, longer])).hash, shorter.tip);
+});
+
+test('wallet and full node keep the first branch at the half-block boundary', async () => {
+  const original = fixture(9, { gap: 2 });
+  const fork = fixture(8, { gap: 2, spacing: (i) => i === 7 ? 9 : 5 });
+  const current = original.peer(8);
+  const rival = fork.peer();
+  const extension = original.peer(9);
+  // Both tips share six headers. The fork leads 12 to 11 but its one unit
+  // of extra work is exactly half of the lighter last block (two vs three).
+  const a = original.entries[8];
+  const b = fork.entries[8];
+  assert.deepEqual([a.work, b.work, a.work - a.prev.work, b.work - b.prev.work], [11n, 12n, 2n, 3n]);
+  assert.equal(original.node.displaces(b, a), false);
+  assert.equal(original.node.displaces(original.entries[9], b), true);
+
+  const wallet = client();
+  const tip = await wallet.sync([current, rival]);
+  assert.equal(tip.hash, current.tip);
+  assert.deepEqual(tip.peers, [current]);
+  assert.equal((await wallet.sync([rival, current])).hash, current.tip);
+  await assert.rejects(wallet.sync([rival]), /selected chain tip/);
+  assert.equal(wallet.hashAt(8), current.tip);
+  assert.equal((await wallet.sync([rival, extension])).hash, extension.tip);
+
+  const other = client();
+  assert.equal((await other.sync([rival, current])).hash, rival.tip);
+  assert.equal((await other.sync([extension])).hash, extension.tip);
+});
+
+test('the lighter last block sets the margin on either side of a wallet reorg', async () => {
+  const easy = fixture(13);
+  const hard = fixture(8, { gap: 2, spacing: (i) => i === 7 ? 9 : 5 });
+  const wallet = client();
+  await wallet.sync([easy.peer(11)]);
+  // A one-unit lead clears half an easy block but falls short of half a hard block.
+  assert.equal(easy.node.displaces(hard.entries[8], easy.entries[11]), true);
+  assert.equal((await wallet.sync([hard.peer()])).hash, hard.peer().tip);
+  assert.equal(easy.node.displaces(easy.entries[13], hard.entries[8]), true);
+  assert.equal((await wallet.sync([easy.peer()])).hash, easy.peer().tip);
 });
 
 test('invalid replies leave the last verified chain intact', async () => {

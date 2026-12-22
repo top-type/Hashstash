@@ -6,6 +6,7 @@ import { encodeAddress, keyFromSeed, txSize, signTx, txId } from '../web/lib/has
 import { makeRequest, readRequest, signRequest, readHandoffFile, readAnswer, readSigned } from '../web/lib/offline.js';
 import { reviewCost } from '../web/lib/review.js';
 import { LightWallet } from '../web/lib/light.js';
+import { TipChanged } from '../web/lib/stateproof.js';
 import { NETWORK } from '../web/lib/wallet-state.js';
 
 const key = keyFromSeed('04'.repeat(57));
@@ -219,12 +220,17 @@ function signingFlow(change = () => {}) {
     },
   });
   const client = {
+    signing: LightWallet.prototype.signing,
     async sync() {
       const snapshot = await light.sync();
       snapshot.status = state.status;
       snapshot.active = state.market && { ...state.market, proposalHex };
       snapshot.account = async (address) => {
         assert.equal(address, from);
+        if (state.advance) {
+          state.advance = false;
+          throw new TipChanged('A new block arrived');
+        }
         return state.account;
       };
       return snapshot;
@@ -254,7 +260,11 @@ test('offline signing rechecks the market and submits just the reviewed bytes on
   const hex = signTx({ ...order, fee, nonce: 1, born: 1 }, key, chain);
   assert.equal(id, txId(hex));
   assert.deepEqual(posts, [['tx', { hex }]]);
+  const raced = signingFlow((s) => { s.advance = true; });
+  await raced.send(order);
+  assert.deepEqual(raced.posts, [['tx', { hex }]]);
   for (const [change, error] of [
+    [(s) => { s.advance = true; s.account.nextNonce++; }, /transaction number/],
     [(s) => s.mounted++, /page or address/],
     [(s) => s.watch = null, /page or address/],
     [(s) => s.account.nextNonce++, /transaction number/],

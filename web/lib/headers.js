@@ -213,7 +213,8 @@ export class HeaderChain {
   async branch(peer) {
     let end = this.tip;
     const read = () => fetchHeaders(peer, end.height + 1, Math.min(peer.height - end.height, PAGE - end.height % PAGE));
-    let next = peer.height > end.height ? await read() : null;
+    let next = null;
+    if (peer.height > end.height) next = peer.height === end.height + 1 && peer.lastHeader ? peer.lastHeader : await read();
     let pages;
     if (next && links(next, end)) {
       pages = this.pages.slice();
@@ -231,13 +232,29 @@ export class HeaderChain {
     return { pages, end };
   }
 
+  eligible(peer) {
+    return peer.chainId === this.params.chainId && Number.isSafeInteger(peer.height) && peer.height >= 0 &&
+      typeof peer.tip === 'string' && /^[0-9a-f]{64}$/.test(peer.tip);
+  }
+
+  // New tips may come from different branches. Check that each reporting
+  // node actually serves its tip before waiting on a full branch download.
+  // For the usual one-block extension this is the only header request.
+  async prepare(peer) {
+    this.ready ??= this.restore();
+    await this.ready;
+    if (!peer.height || this.hashAt(peer.height) === peer.tip) return;
+    const header = await fetchHeaders(peer, peer.height, 1);
+    if (display(sha256d(header)) !== peer.tip) throw new Error('Headers do not reach the advertised tip.');
+    peer.lastHeader = header;
+  }
+
   /** Each peer supplies {chainId, height, tip, request(path)}. Keep the
    * first verified branch until a competing branch clears the node's margin. */
   async sync(peers) {
     this.ready ??= this.restore();
     await this.ready;
-    const eligible = peers.filter((p) => p.chainId === this.params.chainId &&
-      Number.isSafeInteger(p.height) && p.height >= 0 && typeof p.tip === 'string' && /^[0-9a-f]{64}$/.test(p.tip));
+    const eligible = peers.filter((p) => this.eligible(p));
     if (!eligible.length) throw new Error('No node reported this network.');
     let best = this.pages;
     let end = this.tip;

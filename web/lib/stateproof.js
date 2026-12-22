@@ -8,6 +8,10 @@ function check(ok, reason) {
   if (!ok) throw new Error('Invalid state proof. ' + reason);
 }
 
+// A different block is a reason to sync headers again, never to accept
+// a response under a different root or change the tip supplied by the caller.
+export class TipChanged extends Error {}
+
 class Reader {
   constructor(bytes) {
     this.bytes = bytes;
@@ -49,6 +53,13 @@ function heightPush(height) {
 }
 
 function verifyCommitment(proof, tip) {
+  if (Number.isSafeInteger(proof?.asOfBlock) && proof.asOfBlock > 0 &&
+      typeof proof.blockHash === 'string' && /^[0-9a-f]{64}$/.test(proof.blockHash) &&
+      proof.blockHash !== tip.hash && proof.commitment?.block === proof.asOfBlock &&
+      typeof proof.commitment.header === 'string' && /^[0-9a-f]{160}$/.test(proof.commitment.header) &&
+      toHex(sha256d(fromHex(proof.commitment.header, 80)).reverse()) === proof.blockHash) {
+    throw new TipChanged('The node answered for a different block. Refresh to check the latest state');
+  }
   check(Number.isSafeInteger(tip.height) && tip.height > 0 && proof?.asOfBlock === tip.height &&
     proof.blockHash === tip.hash, 'The node answered for a different block.');
   const c = proof.commitment;

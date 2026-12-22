@@ -2,7 +2,7 @@
 <html lang="en" data-light>
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lkZaO3shcwdCJ3/cJkbbRCaW5gnEqcHWAcStUIU6MDw='; style-src 'unsafe-inline'; connect-src https: http://localhost:* http://127.0.0.1:*; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lAHNO+KTHwTGSkIWKx1pw/HAIMsn5PSpHUUQXFkIwkQ='; style-src 'unsafe-inline'; connect-src https: http://localhost:* http://127.0.0.1:*; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hashstash light wallet</title>
   <meta name="description" content="Hashstash is a blockchain with permissionless governance. Anyone can propose a change. Two markets test what people will pay in hashes for one stash with and without it.">
@@ -1086,6 +1086,7 @@ dialog.sheet::backdrop {
   font-size: 14px;
 }
 
+.wallet-intro p { max-width: 88ch; text-wrap: balance; }
 .setup > .card {
   padding: clamp(20px, 3.3vw, 38px);
   align-content: stretch;
@@ -6473,12 +6474,13 @@ function walletSetup(root) {
   };
   root.append(h('div', { class: 'stack' },
     banner('Light wallet'),
+    h('div', { class: 'stack tight wallet-intro' },
+      h('h2', null, 'Watch online. Sign offline.'),
+      h('p', { class: 'muted' }, 'Hashstash separates the wallet that talks to the network from the wallet that controls your money. This lets you use the network without ever exposing your private key to an internet-connected device.')),
     h('div', { class: 'grid two setup' },
       h('form', { class: 'card stash stack', onsubmit: watch },
         h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('eye')), h('h2', null, 'Watch a public address')),
-        h('p', { class: 'muted' }, standalone
-          ? 'Paste your public address to check balances and prepare transactions.'
-          : 'This page is the light wallet. Enter your public address to check balances and prepare transactions. No download needed.'),
+        h('p', { class: 'muted' }, 'Paste your public address to check balances and prepare transactions.', !standalone && ' No download needed.'),
         field('Public address', address, 'This browser remembers the address until you stop watching.'),
         h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address', icon('right'))), note),
       h('section', { class: 'card hash stack' },

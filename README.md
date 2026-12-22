@@ -325,13 +325,17 @@ For a local preview, run `npm run preview` and open `http://127.0.0.1:18442/`. T
 
 ### The wallet
 
-The [Wallet page](https://hashstash.org/#/wallet) is the light wallet. You can watch an address, trade, prepare transactions and broadcast signed replies directly in your browser. No download or local node is required.
+**Watch online. Sign offline.** The [Wallet page](https://hashstash.org/#/wallet) is the light wallet. You can check balances and prepare payments or market orders with just your public address. No download or local node is required. Signing happens in a separate wallet so your private key can stay on a computer that never connects to the internet.
+
+To send a payment, prepare it in the light wallet and take the unsigned request to the cold wallet. Check the recipient, amount and fee on the offline screen before signing. Bring the signed reply back to the light wallet to broadcast it. Even if someone takes over the online computer, the public address and signed reply alone cannot authorize a different payment.
 
 **Save app locally** downloads [light.html](https://hashstash.org/light.html). Open the file in a browser on a connected computer. It includes the wallet, network overview, governance and explorer. It contacts only your selected nodes for data and broadcasts. The intro video, mining setup and external links stay on the website. The file contains no personal keys, watched addresses or settings.
 
 The [v0.2.2 release](https://github.com/top-type/Hashstash/releases/tag/v0.2.2) includes `light.html`, `cold.html` and `SHA256SUMS`. To check both release downloads, keep the original filenames and run `sha256sum -c SHA256SUMS` in their directory. On Windows, compare the output of `Get-FileHash -Algorithm SHA256 .\light.html,.\cold.html` with `SHA256SUMS`. The saved light wallet shows its version in the footer.
 
-**Light wallet SHA-256** is `6330c87a181a95767afb7979f416c343b1167114ae237e5b12385413ea8885b4`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+For the current **Save app locally** download, use the checksum below. The website includes updated setup instructions, so its light wallet differs from the v0.2.2 release file.
+
+**Light wallet SHA-256** is `ef4cd6921e5dc2e27c3534967407fdaaa4cbe090e2d49574bc77751a0a0d839f`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
 
 **Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
 

@@ -351,7 +351,7 @@ function walletLinks(view) {
 function walletHint() {
   /* site-only */
   if (!standalone) return h('p', { class: 'hint' },
-    'Signing online exposes your funds to greater risk. For larger amounts, use a dedicated air-gapped computer. ',
+    'Signing online is riskier. Use a separate passphrase and keep amounts small. For larger amounts, use a dedicated air-gapped computer. ',
     h('a', { href: 'https://github.com/top-type/Hashstash/blob/main/README.md#the-wallet', target: '_blank', rel: 'noopener noreferrer' }, 'Verify downloads on GitHub'), '.');
   /* end site-only */
   return h('p', { class: 'hint' }, 'Transfer the included cold wallet to a dedicated air-gapped computer. Only bring your public address and signed replies back here.');
@@ -1918,12 +1918,13 @@ function walletSetup(root) {
   };
   root.append(h('div', { class: 'stack' },
     banner('Light wallet'),
+    h('div', { class: 'stack tight wallet-intro' },
+      h('h2', null, 'Watch online. Sign offline.'),
+      h('p', { class: 'muted' }, 'Hashstash separates the wallet that talks to the network from the wallet that controls your money. This lets you use the network without ever exposing your private key to an internet-connected device.')),
     h('div', { class: 'grid two setup' },
       h('form', { class: 'card stash stack', onsubmit: watch },
         h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('eye')), h('h2', null, 'Watch a public address')),
-        h('p', { class: 'muted' }, standalone
-          ? 'Paste your public address to check balances and prepare transactions.'
-          : 'This page is the light wallet. Enter your public address to check balances and prepare transactions. No download needed.'),
+        h('p', { class: 'muted' }, 'Paste your public address to check balances and prepare transactions.', !standalone && ' No download needed.'),
         field('Public address', address, 'This browser remembers the address until you stop watching.'),
         h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address', icon('right'))), note),
       h('section', { class: 'card hash stack' },

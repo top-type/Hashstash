@@ -1925,7 +1925,7 @@ function walletSetup(root) {
     banner('Light wallet'),
     h('div', { class: 'stack tight wallet-intro' },
       h('h2', null, 'Watch online. Sign offline.'),
-      h('p', { class: 'muted' }, 'Hashstash separates the wallet that talks to the network from the wallet that controls your money. This lets you use the network without ever exposing your private key to an internet-connected device.')),
+      h('p', { class: 'muted' }, 'This light wallet uses your public address to check balances and prepare transactions. You sign in the cold wallet so your private key can stay offline.')),
     h('div', { class: 'grid two setup' },
       h('section', { class: 'card hash stack' },
         h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, '1'), h('h2', null, 'Create your address')),

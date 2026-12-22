@@ -2,7 +2,7 @@
 <html lang="en" data-light>
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ho+eoudnIr3VRo8o/hlnJ5xJm1Y2UtiP2SkSifPQayY='; style-src 'unsafe-inline'; connect-src https: http://localhost:* http://127.0.0.1:*; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-vEoUBHX7jTQX8ni3Yi4obpXvUs0NxeDwwfRVw8OqeMQ='; style-src 'unsafe-inline'; connect-src https: http://localhost:* http://127.0.0.1:*; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hashstash light wallet</title>
   <meta name="description" content="Hashstash is a blockchain with permissionless governance. Anyone can propose a change. Two markets test what people will pay in hashes for one stash with and without it.">
@@ -6475,7 +6475,7 @@ function walletSetup(root) {
     banner('Light wallet'),
     h('div', { class: 'stack tight wallet-intro' },
       h('h2', null, 'Watch online. Sign offline.'),
-      h('p', { class: 'muted' }, 'Hashstash separates the wallet that talks to the network from the wallet that controls your money. This lets you use the network without ever exposing your private key to an internet-connected device.')),
+      h('p', { class: 'muted' }, 'This light wallet uses your public address to check balances and prepare transactions. You sign in the cold wallet so your private key can stay offline.')),
     h('div', { class: 'grid two setup' },
       h('section', { class: 'card hash stack' },
         h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, '1'), h('h2', null, 'Create your address')),

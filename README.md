@@ -45,7 +45,7 @@ In this example, buyers cover the entire sale at up to 1 EH per stash in Fail an
 - **Side systems** let Hashstash scale by handling activity off-chain. They can send fees to the buyback and request payouts through proposals. Future fees give traders a reason to support the payouts. Nodes can settle them without running the side system’s software.
 - **Every block commits to the ledger state** with a Merkle root, so a balance can be proven from a block without replaying the chain.
 - **Nodes form a network.** They pass blocks and transactions to each other, a new node catches up from the others, and all of them follow the branch with the most work.
-- **The wallet is a light client.** Use it [on the site](https://hashstash.org/#/wallet) or [save it as one HTML file](https://hashstash.org/light.html). It checks balances and live markets against block headers. A [separate signer](web/cold.html) holds the key. See [The wallet](#the-wallet).
+- **The web wallet is a light client.** Use it [on the site](https://hashstash.org/#/wallet) or [save it as one HTML file](https://hashstash.org/light.html). It checks balances and live markets against block headers. A [separate signer](web/cold.html) holds the key. See [The wallet](#the-wallet).
 
 ## The governance cycle
 
@@ -325,7 +325,7 @@ For a local preview, run `npm run preview` and open `http://127.0.0.1:18442/`. T
 
 ### The wallet
 
-**Watch online. Sign offline.** The [Wallet page](https://hashstash.org/#/wallet) is the light wallet. It needs only your public address, so your private key can stay on a separate computer that never connects to the internet. If you already have an address, go straight to step 2.
+**Watch online. Sign offline.** We designed the [web wallet](https://hashstash.org/#/wallet) to use a separate signer so your private key can stay offline. Other wallets can prepare and sign transactions in the same app. If you already have an address, go straight to step 2.
 
 1. **Create your address.** Select **Download cold wallet**. Transfer the file to a dedicated offline computer, verify its checksum and open it. Enter a long, unpredictable passphrase. Your `hash1…` address appears automatically. Back up the passphrase offline, then retype it and check that the full address matches.
 2. **Watch your address.** Bring only the public address back to the light wallet. Paste it into **Public address** and select **Watch address**. You can now share the address to receive hashes, check your balance and prepare transactions. The account appears on the blockchain when it first receives funds. No registration is needed.
@@ -338,7 +338,7 @@ The [v0.2.2 release](https://github.com/top-type/Hashstash/releases/tag/v0.2.2) 
 
 For the current **Save app locally** download, use the checksum below. The website includes updated setup instructions, so its light wallet differs from the v0.2.2 release file.
 
-**Light wallet SHA-256** is `a3b27d3df1963a5209442a641848684327d9380105b17830394bfe97bcf6c2c1`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+**Light wallet SHA-256** is `8bfc36af1af917d58f031fb88784a90f1c448cc50b15435ba189e000ee7da4e7`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
 
 **Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
 

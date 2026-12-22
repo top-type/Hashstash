@@ -539,8 +539,9 @@ test('variable difficulty follows the work done, not the number of shares', () =
 });
 
 test('share difficulty settles at the speed of a real miner', async () => {
-  // Blocks need Bitcoin difficulty 1 here, far beyond a CPU: the miner only ever finds shares.
-  const params = scaled({ initialBits: 0x1d00ffff });
+  // Keep this a share-only test. At difficulty 1 a lucky CPU can find a block
+  // and reset the job mid-window. This fixture takes ~2^96 hashes per block.
+  const params = scaled({ initialBits: 0x1500ffff });
   const chain = new Chain({ params });
   const server = new StratumServer({ chain, startDifficulty: 1e-9, minDifficulty: 1e-12, shareSeconds: 0.05 });
   const port = await server.listen();

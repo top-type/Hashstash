@@ -324,9 +324,11 @@ For a local preview, run `npm run preview` and open `http://127.0.0.1:18442/`. T
 
 ### The wallet
 
-The [Wallet page](https://hashstash.org/#/wallet) and [light.html](https://hashstash.org/light.html) run the same light client. Choose **Download light wallet** to save the dashboard. Open that file on an internet-connected computer to watch an address, trade, prepare transactions and broadcast signed replies. It works without a local node. A fresh download in another browser may need your public address again.
+The [Wallet page](https://hashstash.org/#/wallet) is the light wallet. You can watch an address, trade, prepare transactions and broadcast signed replies directly in your browser. No download or local node is required.
 
-**Light wallet SHA-256** is `05c7d02ff15265ca1b932d68ed2ea1e20b5368db9e20077135698a356487161f`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+**Save app locally** downloads the same app as a single [light.html](https://hashstash.org/light.html) file. Open it in your browser to use the wallet without loading the site each time. It still connects to nodes for live data. The file contains no keys, watched addresses or personal settings.
+
+**Light wallet SHA-256** is `238dfa49422b3ef3fcc00953fcc2cc5791c6abeb91e5ad1ba82096f3b0539c03`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
 
 **Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
 

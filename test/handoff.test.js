@@ -124,7 +124,7 @@ test('hosted wallet buttons offer both downloads while standalone and signing vi
       if (showLight) {
         const light = group.children[0];
         assert.equal(light.tag, 'a');
-        assert.ok(light.children.includes('Download light wallet'));
+        assert.ok(light.children.includes('Save app locally'));
         assert.match(light.class, /\bbutton\b/);
         assert.match(light.class, /\bstash\b/);
         assert.equal(light.href, 'light.html');

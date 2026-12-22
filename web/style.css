@@ -101,12 +101,18 @@ code, .mono { font: 0.93em/1.5 var(--mono); }
   min-height: 66px;
 }
 .brand {
+  align-items: baseline;
   gap: 9px;
   font: 700 26px/1 var(--display);
   letter-spacing: -0.06em;
 }
 .brand, .brand:hover { color: var(--hash); }
 .brand .s { color: var(--mint); }
+.brand small {
+  color: var(--muted);
+  font: 500 12px/1 var(--sans);
+  letter-spacing: normal;
+}
 nav {
   gap: clamp(14px, 2.5vw, 38px);
   align-self: stretch;
@@ -1254,7 +1260,8 @@ footer a:hover {
 }
 
 @media (max-width: 380px) {
-  .top .tip { font-size: 10px; }
+  .brand { gap: 6px; font-size: 20px; }
+  .top .tip { gap: 5px; font-size: 10px; }
   nav a { font-size: 11px; }
   .activity-item { gap: 8px; }
   .activity-item .action-symbol { width: 26px; height: 26px; }

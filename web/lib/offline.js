@@ -327,7 +327,7 @@ function checkFileSize(size, kind) {
 function checkFileKind(text, kind) {
   if (kind === 'request' && (text.startsWith(REQUEST) || text.startsWith(ORDER))) return;
   if (kind === 'signed' && text.startsWith(SIGNED)) return;
-  throw new Error(kind === 'request' ? 'Choose the request file saved by the site.' : 'Choose the signed reply saved by the cold wallet.');
+  throw new Error(kind === 'request' ? 'Choose the request file saved by the site.' : 'Choose the signed reply saved by the wallet.');
 }
 
 /** Check the envelope here. Both pages then use the same checks as for pasted text. */

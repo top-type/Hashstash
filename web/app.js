@@ -1,6 +1,6 @@
 // The hashstash site. It reads the chain from this server's node (under api/) and signs
 // nothing: it holds no key. Its wallet watches an address, and whatever is sent from it is
-// written out as a request for the cold wallet, which signs it somewhere else.
+// written out as a request for the standalone wallet, which signs it separately.
 import { encodeAddress, decodeAddress, txSize, parseAmount, exa, exaShort, human, toHex, fromHex } from './lib/hashstash.js';
 import { makeRequest, readRequest, describeRequest, readSigned, readAnswer, memoWords, cutCharacter, readHandoffFile, saveHandoffFile } from './lib/offline.js';
 import { reviewCost, orderLock } from './lib/review.js';
@@ -333,16 +333,16 @@ function setWallet({ watch = null } = {}) {
 const me = () => app.watch;
 // Both links serve the same standalone file. A new tab has no opener and
 // the dashboard receives neither a key nor a message from the signer.
-const COLD_CHECKSUM = 'https://github.com/top-type/Hashstash/blob/main/README.md#the-cold-wallet';
+const COLD_CHECKSUM = 'https://github.com/top-type/Hashstash/blob/main/README.md#the-wallet';
 function coldWalletLinks(compact = true) {
   const button = compact ? 'button small' : 'button';
   return h('div', { class: 'row cold-links' },
-    h('a', { class: button + ' hash', href: 'cold.html', download: 'hashstash-cold-wallet.html' }, icon('download'), 'Download cold wallet'),
-    h('a', { class: button, href: 'cold.html', target: '_blank', rel: 'noopener noreferrer' }, 'Open cold wallet', icon('send')));
+    h('a', { class: button + ' hash', href: 'cold.html', download: 'hashstash-cold-wallet.html' }, icon('download'), 'Download for cold storage'),
+    h('a', { class: button, href: 'cold.html', target: '_blank', rel: 'noopener noreferrer' }, 'Open in browser', icon('send')));
 }
 
 /**
- * Asks for a signature made somewhere else: shows the request for the cold wallet, takes
+ * Asks for a signature made somewhere else: shows the request for the wallet, takes
  * the signed transaction back and broadcasts it. Resolves like a transaction sent from here.
  */
 function signElsewhere(request, order, submit) {
@@ -406,10 +406,10 @@ function signElsewhere(request, order, submit) {
       h(
         'div',
         { class: 'stack' },
-        h('h2', { id: 'sign-title', tabindex: '-1', autofocus: true }, 'Sign it offline'),
-        h('p', { class: 'muted small' }, 'Keep this window open. Take the request to your air-gapped computer. Review and sign it there, then bring back only the signed reply.'),
+        h('h2', { id: 'sign-title', tabindex: '-1', autofocus: true }, 'Sign in your wallet'),
+        h('p', { class: 'muted small' }, 'Keep this window open. Copy the request into your wallet, review it and sign. Paste the signed reply below. For cold storage, use the request and reply files with your air-gapped computer.'),
         coldWalletLinks(),
-        order && h('p', { class: 'muted small' }, 'Use the updated cold wallet. Check the price, full order amount and fee offline before signing.'),
+        order && h('p', { class: 'muted small' }, 'Use the latest wallet. Check the price, full order amount and fee before signing.'),
         h('div', { class: 'stack tight' }, label('1 · Request'), copyBox(request, true, save)),
         h('div', { class: 'stack tight' }, h('div', { class: 'row spread' }, label('2 · Signed transaction'), open), file, answer),
         note,
@@ -425,7 +425,7 @@ function signElsewhere(request, order, submit) {
   });
 }
 
-// Review the very same request that will go to the offline device. Keep the
+// Review the very same request that will go to the wallet. Keep the
 // memo in its own bounded area, separate from the wallet's instructions.
 function confirmReview(request, cost, minimums) {
   const { tx, terms } = request;
@@ -434,7 +434,7 @@ function confirmReview(request, cost, minimums) {
   const eh = (value) => `${exa(value)} EH`;
   return new Promise((resolve, reject) => {
     const dialog = h('dialog', { class: 'sheet review', 'aria-labelledby': 'review-title' });
-    const next = h('button', { type: 'button', class: 'hash', onclick: () => dialog.close('continue') }, 'Continue to offline signing');
+    const next = h('button', { type: 'button', class: 'hash', onclick: () => dialog.close('continue') }, 'Continue to signing');
     dialog.append(h('div', { class: 'stack' },
       h('div', { class: 'stack tight' }, label('Review before signing'), h('h2', { id: 'review-title', tabindex: '-1', autofocus: true }, title)),
       h('div', { class: 'review-lines stack tight' }, does.map((line) => h('p', null, line))),
@@ -453,7 +453,7 @@ function confirmReview(request, cost, minimums) {
         terms && message('warn', 'Orders cannot be cancelled. Funds stay locked until the proposal is decided.'),
         (tx.type === 'propose' || tx.type === 'back') && message('warn', 'Backing goes to the buyback if this proposal is selected. Otherwise it returns to you.'),
         tx.type === 'buyback' && message('warn', 'Payments into the buyback cannot be withdrawn.'),
-        h('p', { class: 'muted small' }, 'Balances are estimates for the next block. Check the details again on the offline device.'),
+        h('p', { class: 'muted small' }, 'Balances are estimates for the next block. Check the details again in your wallet before signing.'),
         h('details', null, h('summary', null, 'Transaction details'), facts(details.slice(2))),
       ),
       h('div', { class: 'row' }, next, h('button', { type: 'button', onclick: () => dialog.close() }, 'Back')),
@@ -1846,15 +1846,16 @@ function walletSetup(root) {
     }
   };
   root.append(h('div', { class: 'stack' },
-    banner('Wallet'),
+    banner('Get started'),
     h('div', { class: 'grid two setup' },
       h('section', { class: 'card hash stack' },
-        h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('offline')), h('h2', null, 'Cold wallet')),
-        h('p', { class: 'muted' }, 'Download the wallet and verify its ', h('a', { href: COLD_CHECKSUM, target: '_blank', rel: 'noopener noreferrer' }, 'SHA-256 on GitHub'), '. Generate your address and sign on a dedicated computer that never connects to a network. Enter your passphrase only there.'),
-        coldWalletLinks(false)),
+        h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('offline')), h('h2', null, 'Wallet')),
+        h('p', { class: 'muted' }, 'Generate an address and sign transactions.'),
+        coldWalletLinks(false),
+        h('p', { class: 'hint' }, 'Using the wallet online exposes your funds to greater risk. For larger amounts, use a dedicated air-gapped computer. ', h('a', { href: COLD_CHECKSUM, target: '_blank', rel: 'noopener noreferrer' }, 'Verify the download on GitHub'), '.')),
       h('form', { class: 'card stash stack', onsubmit: watch },
         h('div', { class: 'setup-title' }, h('span', { class: 'action-symbol' }, icon('eye')), h('h2', null, 'Watch a public address')),
-        h('p', { class: 'muted' }, 'Paste the public address generated by your cold wallet to view balances, prepare transactions and broadcast signed replies.'),
+        h('p', { class: 'muted' }, 'Paste the public address generated by your wallet to view balances, prepare transactions and broadcast signed replies.'),
         field('Public address', address, 'This browser remembers the address until you stop watching.'),
         h('div', { class: 'row' }, h('button', { class: 'stash', type: 'submit' }, 'Watch address', icon('right'))), note))));
   return { refresh() {} };
@@ -1923,7 +1924,7 @@ function walletView(root, panel) {
     (!panel || panel === 'send') && balances,
     !panel && [walletActions(panel), detail, accountMemo.panel],
     transfer && h('section', { class: 'card stack tight' }, h('h2', null, 'Transfer'),
-      h('p', { class: 'muted small' }, 'Review here, then sign on your air-gapped computer.'), transfer.form),
+      h('p', { class: 'muted small' }, 'Review here, then sign in your wallet.'), transfer.form),
     activity && h('section', { class: 'card stack' },
       h('div', { class: 'row spread' }, h('h2', null, panel ? 'Transactions' : 'Recent activity'),
         !panel && h('a', { class: 'button small', href: '#/wallet/activity' }, 'View activity')), recent),
@@ -1934,7 +1935,7 @@ function walletView(root, panel) {
             actionForm({ label: 'Review payment', fields: [field('Amount in EH', amountInput('amount')), memoField()],
               run: async (form) => sent(await send({ type: 'buyback', amount: parseAmount(form.amount.value), memo: memoHex(form.memo.value) })) })),
           h('div', { class: 'stack tight' }, h('h2', null, 'Broadcast a signed transaction'),
-            h('p', { class: 'muted small' }, 'For a transaction already reviewed and signed offline. This form sends it directly without matching it to a request.'),
+            h('p', { class: 'muted small' }, 'For a transaction you already reviewed and signed. This form sends it directly without matching it to a request.'),
             actionForm({ label: 'Broadcast signed transaction', fields: field('Signed transaction', raw),
               run: async () => sent(await api('tx', { hex: readSigned(raw.value) })) })))))));
   return {

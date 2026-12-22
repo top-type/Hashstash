@@ -1,4 +1,4 @@
-// The cold wallet's page. The functions it uses (keyFromPassphrase, encodeAddress,
+// The standalone wallet. The functions it uses (keyFromPassphrase, encodeAddress,
 // readRequest, describeRequest, signRequest) come from web/lib, which the build puts in
 // the same file. Only a request or a signed reply travels between the two pages.
 const $ = (id) => document.getElementById(id);
@@ -137,10 +137,10 @@ $('save-signed').addEventListener('click', () => {
   }
 });
 
-// The browser can report connectivity but cannot verify an air gap.
+// Losing connectivity cannot turn a tab opened from the site into cold storage.
 function connection() {
-  const online = navigator.onLine;
-  if (online === true) $('offline').textContent = 'Browser reports online. Do not enter your passphrase here.';
+  const online = window.location.protocol === 'file:' ? navigator.onLine : true;
+  if (online === true) $('offline').textContent = 'Online mode — Use only small amounts. Never enter your cold-storage passphrase here.';
   else if (online === false) $('offline').textContent = 'Browser reports offline. This does not confirm an air gap.';
   else $('offline').textContent = 'Connection unknown. The browser cannot verify an air gap.';
   $('offline').classList.toggle('bad', online === true);

@@ -97,6 +97,8 @@ test('wallet links put the download first and open the same signer without an op
     (tag, props, ...children) => ({ tag, ...props, children }), String);
   for (const compact of [true, false]) {
     const [download, open] = links(compact).children;
+    assert.ok(download.children.includes('Download for cold storage'));
+    assert.ok(open.children.includes('Open in browser'));
     assert.match(download.class, /\bhash\b/);
     assert.doesNotMatch(open.class, /\bhash\b/);
     assert.equal(open.href, 'cold.html');

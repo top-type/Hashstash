@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#090b0f">
 <meta http-equiv="Content-Security-Policy" content="{{POLICY}}">
-<title>Cold wallet · Hashstash</title>
+<title>Wallet · Hashstash</title>
 <link rel="icon" href="{{LOGO}}">
 <style>
 {{STYLE}}
@@ -15,32 +15,31 @@
 <header>
   <div class="wrap">
     <div class="brand">hash<span>stash</span></div>
-    <h1>Cold wallet</h1>
+    <h1>Wallet</h1>
   </div>
 </header>
 <main class="wrap">
+  <p id="offline" role="status" aria-atomic="true">Connection unknown. The browser cannot verify an air gap.</p>
   <p id="air-gap">
-    <strong>Designed for air-gapped use.</strong>
-    Enter your passphrase only on a dedicated computer that never connects to any network.
+    <strong>For cold storage,</strong> use a separate passphrase on a dedicated computer that never connects to any network.
     Malware can record it offline and send it later if you reconnect.
   </p>
-  <p id="offline" role="status" aria-atomic="true">Connection unknown. The browser cannot verify an air gap.</p>
   <details>
-    <summary>File verification and offline safety</summary>
-    <p>Before entering your passphrase, check this file’s SHA-256 against the README at <code>github.com/top-type/Hashstash</code>. For a tagged release, use that release’s <code>SHA256SUMS</code> instead.</p>
+    <summary>How to use the wallet and verify a download</summary>
+    <p>For cold storage, download the wallet and transfer it to your air-gapped computer. Before entering your passphrase, check this file’s SHA-256 against the README at <code>github.com/top-type/Hashstash</code>. For a tagged release, use that release’s <code>SHA256SUMS</code> instead.</p>
     <ul>
-      <li>Use the online computer to watch your public address, prepare requests and broadcast signed replies.</li>
-      <li>On the air-gapped computer, open the verified file to generate your address and sign transactions. Check the details and fee before signing.</li>
       <li>Choose a long, unpredictable passphrase and keep a backup offline. The key is SHAKE256 of the passphrase, exactly as typed.</li>
       <li>Retype a new passphrase and compare the full address before sending anything to it.</li>
-      <li>Only your public address and signed replies go back to the online computer. Keep your passphrase offline.</li>
+      <li>Paste your public address into the site to watch your balance and prepare transactions.</li>
+      <li>Paste a request here or open its file. Review the details and fee, sign, then return the signed reply to the site for broadcast.</li>
+      <li>For cold storage, keep the passphrase on the air-gapped computer. Only your public address and signed replies go back to the online computer.</li>
     </ul>
   </details>
 
   <section aria-labelledby="phrase-label">
     <h2 id="phrase-label">Passphrase</h2>
     <div class="row">
-      <input id="phrase" aria-labelledby="phrase-label" aria-describedby="air-gap offline phrase-note" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter your passphrase">
+      <input id="phrase" aria-labelledby="phrase-label" aria-describedby="offline air-gap phrase-note" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter your passphrase">
       <button id="show" aria-controls="phrase" type="button">Show</button>
     </div>
     <p class="note" id="phrase-note">Every character counts, including spaces. Keep a backup offline.</p>

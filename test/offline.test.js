@@ -532,19 +532,29 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   const run = new Function('document', 'window', 'navigator', 'setTimeout', 'clearTimeout', 'URL', script);
   const network = {};
   const handlers = {};
-  run(document, { addEventListener(name, fn) { handlers[name] = fn; } }, network, (fn) => timers.push(fn), () => {}, urls);
+  const location = { protocol: 'file:' };
+  run(document, { location, addEventListener(name, fn) { handlers[name] = fn; } }, network, (fn) => timers.push(fn), () => {}, urls);
+  assert.match(built, /<h1>Wallet<\/h1>/);
   assert.match(built, /id="offline" role="status" aria-atomic="true">Connection unknown/);
   const guidance = /<p id="air-gap">([\s\S]*?)<\/p>/.exec(built)[1];
   assert.match(guidance, /dedicated computer that never connects to any network/);
   assert.match(guidance, /send it later if you reconnect/);
-  assert.match(built, /id="phrase"[^>]*aria-describedby="air-gap offline phrase-note"/);
+  assert.match(built, /id="phrase"[^>]*aria-describedby="offline air-gap phrase-note"/);
   assert.match(element('offline').textContent, /Connection unknown/);
+  const onlineWarning = 'Online mode — Use only small amounts. Never enter your cold-storage passphrase here.';
   network.onLine = true;
   handlers.online();
-  assert.match(element('offline').textContent, /Browser reports online\. Do not enter your passphrase here/);
+  assert.equal(element('offline').textContent, onlineWarning);
   network.onLine = false;
   handlers.offline();
   assert.match(element('offline').textContent, /Browser reports offline\. This does not confirm an air gap/);
+  for (const protocol of ['https:', 'http:']) {
+    location.protocol = protocol;
+    handlers.offline();
+    assert.equal(element('offline').textContent, onlineWarning);
+  }
+  location.protocol = 'file:';
+  handlers.offline();
 
   const phrase = 'frozen solid';
   const reference = keyFromSeed(seedFromPassphrase(phrase));
@@ -564,6 +574,7 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
   // A connectivity change updates the warning without changing what can be signed.
   network.onLine = true;
   handlers.online();
+  assert.equal(element('offline').textContent, onlineWarning);
   assert.equal(element('phrase').disabled, false);
   assert.equal(element('sign').disabled, false);
   element('sign').listeners.click();

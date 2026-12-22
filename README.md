@@ -4,7 +4,7 @@ Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyo
 
 [hashstash.org](https://hashstash.org/) · [X](https://x.com/HashstashOrg) · [Telegram](https://t.me/HashstashOrg)
 
-[Run a node](#run-it) · [Cold wallet](#the-cold-wallet) · [Mining](#pointing-an-asic-at-it) · [Governance](#the-governance-cycle) · [API](#http-api)
+[Run a node](#run-it) · [Wallet](#the-wallet) · [Mining](#pointing-an-asic-at-it) · [Governance](#the-governance-cycle) · [API](#http-api)
 
 **Why two tokens?** Would people pay more hashes for one stash if a proposal went ahead? Having a second token to spend lets people answer with real offers to trade. Anyone can verify those offers.
 
@@ -45,7 +45,7 @@ In this example, buyers cover the entire sale at up to 1 EH per stash in Fail an
 - **Side systems** let Hashstash scale by handling activity off-chain. They can send fees to the buyback and request payouts through proposals. Future fees give traders a reason to support the payouts. Nodes can settle them without running the side system’s software.
 - **Every block commits to the ledger state** with a Merkle root, so a balance can be proven from a block without replaying the chain.
 - **Nodes form a network.** They pass blocks and transactions to each other, a new node catches up from the others, and all of them follow the branch with the most work.
-- **A node serves the site.** Watch a public address, prepare transactions, follow proposals and explore the chain. Each node also serves a separate, self-contained [cold wallet](web/cold.html). See [The site](#the-site).
+- **A node serves the site.** Watch a public address, prepare transactions, follow proposals and explore the chain. Each node also serves a separate, self-contained [wallet](web/cold.html). See [The site](#the-site).
 
 ## The governance cycle
 
@@ -144,7 +144,7 @@ More scheduled stash makes either market harder to fill. A larger buyback makes 
 - **A memo can be as long as a block has room for.** With the initial 16,384-byte blocks, a node accepts a transfer with up to 15,738 bytes of memo. If a memo exceeds the limit, the node reports how many bytes will fit.
 - **Only a signed `setmemo` update changes an account memo.** The current value is covered by the account proof. A proposal’s memo stays with its proposal, committed by its transaction ID. Other memos remain in their transactions.
 
-On the command line, anything that sends a transaction takes `--memo-text <words>`, `--memo <hex>` or `--memo-file <file>`. On the site, the forms that send hashes, pay into the buyback and enter a proposal have a memo field: the words typed, without the blanks and line ends before and after them, or `0x` and hex for bytes. Wherever a memo is shown it stands as words in quotes if its bytes read as words, and as hex if they do not. They read as words when they are text and every character of it is one a reader sees: a memo holding anything else (a control character, one that changes the direction of writing, one a screen leaves out) is shown as hex, so that a memo shown as words shows all there is of it. A line end inside the words is the one exception: the site and the cold wallet show such a memo as words, with its lines, and the command line, which prints a memo on one line, shows it as hex.
+On the command line, anything that sends a transaction takes `--memo-text <words>`, `--memo <hex>` or `--memo-file <file>`. On the site, the forms that send hashes, pay into the buyback and enter a proposal have a memo field: the words typed, without the blanks and line ends before and after them, or `0x` and hex for bytes. Wherever a memo is shown it stands as words in quotes if its bytes read as words, and as hex if they do not. They read as words when they are text and every character of it is one a reader sees: a memo holding anything else (a control character, one that changes the direction of writing, one a screen leaves out) is shown as hex, so that a memo shown as words shows all there is of it. A line end inside the words is the one exception: the site and the wallet show such a memo as words, with its lines, and the command line, which prints a memo on one line, shows it as hex.
 
 How long a transaction is:
 
@@ -303,32 +303,38 @@ A block's body is matched to its header by the merkle root of its transactions. 
 Each node serves [web](web) alongside its API at `http://127.0.0.1:8442/` by default. The site loads its assets from the node.
 
 - **Overview** shows circulating hashes, stash supply, pending issuance, the next buyback, current proposals and recent blocks. Select the introduction to play the [video](https://hashstash.org/intro.mp4) with optional [captions](https://hashstash.org/intro.vtt).
-- **Wallet** watches a public address. Check available and locked balances, edit the [public account memo](#account-memos), prepare a transfer or open the [cold wallet](#the-cold-wallet). **Stop watching** clears the saved address. Expand **Account details & advanced actions** to pay into the buyback or broadcast a signed transaction.
+- **Wallet** watches a public address. Check available and locked balances, edit the [public account memo](#account-memos), prepare a transfer or open the [wallet](#the-wallet). **Stop watching** clears the saved address. Expand **Account details & advanced actions** to pay into the buyback or broadcast a signed transaction.
 - **Governance** lets you propose a change or back a candidate. When trading opens, compare the Pass and Fail orders, check how much your order would lock and submit a bid or offer. Under **Past decisions**, expand a proposal to inspect its settlement.
 - **Explorer** finds a block by height or hash, a transaction by ID or an account by address.
 - **Mine** shows Stratum settings, difficulty, rewards and the node’s mining activity.
 
 Explorer and Mine show hashrate and difficulty over the last 20, 50 or 90 blocks. Drag on a chart or use the arrow keys to inspect the same block on both charts. Each hashrate estimate uses up to ten preceding block intervals. A gap means no positive elapsed time was available.
 
-The site honors reduced motion settings. It serves two Latin variable fonts from [web/fonts](web/fonts), [Inter](web/fonts/inter-LICENSE.txt) from Fontsource 5.3.2 and [Space Grotesk](web/fonts/space-grotesk-LICENSE.txt) from Fontsource 5.3.1. Both ship under the SIL Open Font License. The standalone cold wallet uses system fonts.
+The site honors reduced motion settings. It serves two Latin variable fonts from [web/fonts](web/fonts), [Inter](web/fonts/inter-LICENSE.txt) from Fontsource 5.3.2 and [Space Grotesk](web/fonts/space-grotesk-LICENSE.txt) from Fontsource 5.3.1. Both ship under the SIL Open Font License. The standalone wallet uses system fonts.
 
 For a local preview, run `npm run preview` and open `http://127.0.0.1:18442/`. This starts a temporary chain in memory, with a CPU miner and a public test address. It uses different parameters from the launch network.
 
-### The cold wallet
+<a id="the-cold-wallet"></a>
 
-**Designed for air-gapped use.** Enter your passphrase only on a dedicated computer that never connects to any network. Malware can record it offline and send it later if you reconnect. The browser’s connection status cannot verify an air gap.
+### The wallet
 
-- **Online computer.** Use the [Wallet page](https://hashstash.org/#/wallet) to watch your public address, prepare transactions and broadcast signed replies. Choose **Download cold wallet** to save the [standalone file](web/cold.html). **Open cold wallet** opens the same file in a separate tab for inspection. Never enter your passphrase on the online computer.
-- **Air-gapped computer.** Transfer the file to this computer and verify it before use. Open the saved file here to generate your address and sign transactions. Only your public address and signed replies go back to the online computer.
+The [Wallet page](https://hashstash.org/#/wallet) watches a public address, prepares transactions and broadcasts signed replies. Both buttons open or save the same [standalone wallet](web/cold.html). It generates addresses and signs transactions locally.
+
+- **Download for cold storage** saves the wallet as a single file. Transfer it to a dedicated computer that never connects to a network. Verify the file, then open it and choose a new passphrase that you use only there. Only your public address and signed replies go back to the online computer.
+- **Open in browser** opens the wallet in a separate tab. You can receive and send real funds this way. Use only small amounts and a separate passphrase. Never enter your cold-storage passphrase here.
+
+Disconnecting temporarily does not protect a passphrase from malware that records it and sends it later. The website tab keeps the online warning even if your connection drops. A downloaded copy shows the browser’s connection status, which cannot verify an air gap.
+
 - **Which checksum to use.** For the current site download, use the checksum below. For a file from a [tagged release](https://github.com/top-type/Hashstash/releases), use the `SHA256SUMS` attached to that release.
-- **Its SHA-256** is `14466f1fa28f1dfaefb05edbaea3bbdbf40e486fca8aa59a5aa289594172ebd1`. On the air-gapped computer, run the command for your system and compare all 64 characters. If they differ, stop before entering your passphrase.
+- **Its SHA-256** is `bbe7b3172dbf8783ebf38b455e12b0a4ee09c716da7b9832b8483b2d46d31e49`. On the air-gapped computer, run the command for your system and compare all 64 characters. If they differ, stop before entering your passphrase.
   - Linux — `sha256sum hashstash-cold-wallet.html`
   - macOS — `shasum -a 256 hashstash-cold-wallet.html`
   - Windows — `certutil -hashfile hashstash-cold-wallet.html SHA256`
 - **The wallet is a passphrase.** Choose a long, unpredictable passphrase and keep a backup offline. Anyone who guesses it has the key. The wallet derives the Ed448 key from the first 57 bytes of SHAKE256 of the exact UTF-8 text. Every character counts, including spaces and capitalization. The wallet itself does not save your passphrase.
-- **Before signing.** Reenter a new passphrase on the air-gapped computer and compare the full address before sending funds to it. Review the transaction, fee, any new locks and the estimated balance for the next block on the site.
-- **Signing.** Keep the signing dialog open. Copy the request or choose **Save request** and take `hashstash-request.txt` to the offline device. Paste the request or use **Open request** in the saved cold wallet. Check all details and fees there before signing. The wallet displays the memo separately and signs only for its own address. Copy the reply or use **Save signed reply** to bring `hashstash-signed.txt` back. Anyone holding that reply can broadcast it. Paste it or use **Open signed reply**, then select **Broadcast**. The site checks the signed fields, sender, signature, chain, account and current minimum fee. Direct broadcast under advanced actions skips request matching.
-- **Market orders.** Update the node, site and saved cold wallet together. A bid or offer needs the original signed proposal. The wallet verifies its transaction ID and signature, then displays the terms, price in EH per stash and amount for a full fill. Buyer costs round up to a whole hash and seller proceeds round down. The fee is separate. Existing orders can reduce the additional collateral needed because the two markets share a lock. The offline wallet cannot know whether a proposal is still open. If the proposal changes, review the new terms and generate a fresh request.
+- **Watch your address.** Retype a new passphrase in the wallet and compare the full address before sending funds to it. Paste the public address into **Watch a public address** on the site.
+- **Signing.** Review the transaction, fee, any new locks and estimated balance on the site. Keep the signing dialog open. Paste the request into the wallet tab or use **Save request** and **Open request** to take `hashstash-request.txt` to the air-gapped computer. Check the details and fee again in the wallet before signing. The wallet displays the memo separately and signs only for its own address.
+- **Broadcasting.** Paste the signed reply into the dialog or transfer `hashstash-signed.txt` with **Save signed reply** and **Open signed reply**. Select **Broadcast**. Anyone holding that reply can broadcast it. The site checks the signed fields, sender, signature, chain, account and current minimum fee. Direct broadcast under advanced actions skips request matching.
+- **Market orders.** Update the node, site and saved wallet together. A bid or offer needs the original signed proposal. The wallet verifies its transaction ID and signature, then displays the terms, price in EH per stash and amount for a full fill. Buyer costs round up to a whole hash and seller proceeds round down. The fee is separate. Existing orders can reduce the additional collateral needed because the two markets share a lock. The standalone wallet cannot know whether a proposal is still open. If the proposal changes, review the new terms and generate a fresh request.
 
 What travels between the two ([web/lib/offline.js](web/lib/offline.js)):
 
@@ -338,7 +344,7 @@ order     hashstash:order:<base64url JSON containing chain, from, tx and proposa
 answer    hashstash:signed:<the signed transaction as hex>
 ```
 
-A request names addresses and whole-number amounts. The cold wallet builds the transaction from those fields and its own public key. For orders, the wallet requires `proposalHex`, the original signed proposal including its memo. This evidence travels with the request only. It adds no on-chain bytes or fees.
+A request names addresses and whole-number amounts. The wallet builds the transaction from those fields and its own public key. For orders, the wallet requires `proposalHex`, the original signed proposal including its memo. This evidence travels with the request only. It adds no on-chain bytes or fees.
 
 Run `node scripts/build-cold.js` to rebuild [web/cold.html](web/cold.html) from [cold](cold) and the shared JavaScript libraries. This also updates the SHA-256 above. The tests compare the file byte for byte with a fresh build and verify that the wallet and node produce identical signatures.
 
@@ -447,7 +453,7 @@ What has been verified: header hashing against Bitcoin's genesis block and block
 
 Rent and fees destroy nothing by themselves. Rent and the buyback's part of every fee collect in the buyback, where they wait for the next proposal that is taken up.
 
-One exahash (EH) is 10^18 hashes. A rig working at 100 TH/s for a day performs 8.64 EH of work. Mining income depends on which blocks the miner finds. One stash also has 10^18 atomic units. The site, the cold wallet and the command line accept decimal amounts such as `1.5`. The ledger, API and proofs count whole atomic units.
+One exahash (EH) is 10^18 hashes. A rig working at 100 TH/s for a day performs 8.64 EH of work. Mining income depends on which blocks the miner finds. One stash also has 10^18 atomic units. The site, the wallet and the command line accept decimal amounts such as `1.5`. The ledger, API and proofs count whole atomic units.
 
 ## Ledger and state commitment
 
@@ -624,7 +630,7 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
 | [web/app.js](web/app.js), [web/lib/metrics.js](web/lib/metrics.js) | the site, live block stream and charts |
 | [web/lib/review.js](web/lib/review.js), [web/lib/offline.js](web/lib/offline.js) | transaction review, signing requests and signed replies |
 | [web/lib/hashstash.js](web/lib/hashstash.js) | shared address, amount, transaction and signature code |
-| [cold](cold), [scripts/build-cold.js](scripts/build-cold.js) | source and build script for the standalone [cold wallet](web/cold.html) |
+| [cold](cold), [scripts/build-cold.js](scripts/build-cold.js) | source and build script for the standalone [wallet](web/cold.html) |
 | [deploy](deploy) | the server: creating it, the install script, the script that gets the site its certificate, the service and the nginx site; and [deploy/rigs.mjs](deploy/rigs.mjs), renting hashrate |
 | [scripts/demo.js](scripts/demo.js) | the demo: the rules on small numbers, from a first block to two governance rounds |
 | [test](test), [test-support](test-support) | the tests, and what they share: the small numbers, the preview node |
@@ -642,6 +648,6 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
 - The index of blocks is kept in memory, about 400 bytes per block, and beside it the chain's headers end to end, 80 bytes each, in one piece of memory that is doubled whenever it is full: about 300 MB together for a year of one-minute blocks. What a block credited and charged is not in it, nor is the header of a stored block on another branch, and each is one short read from disk when it is asked for (measured: about 0.01 milliseconds). A start reads every stored block to build the index, without running them: that is most of the 0.4 seconds above, and it grows with the chain.
 - The work one block can ask of a node has no ceiling. Every account that runs out of rent in a block, every backer refunded when a proposal is taken up and every order settled when one closes is handled in that block. Measured: about 3 seconds for 100,000 accounts running out at once.
 - See [What the hardware insists on](#what-the-hardware-insists-on) for tested miners, firmware and Stratum support.
-- The command line's wallet file holds its key in plain text. The site holds no key, and the cold wallet stores nothing.
+- The command line's wallet file holds its key in plain text. The dashboard stores only the watched address. The standalone wallet does not save your key or passphrase.
 - Activity is limited to recent transactions the address signed and direct transfers it received. It excludes mining rewards, rent and settlement credits. Use the original block to inspect older transactions.
 - The domain and the node IPs have separate certificates. The IP certificates last six days. Certbot renews them all automatically. The [monitors](#external-monitoring-and-recovery) warn when less than a day remains.

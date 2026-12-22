@@ -47,7 +47,10 @@ test('the online dialog checks the imported reply, requires Broadcast and rechec
   const calls = [];
   const env = {
     document: { body: { append() {} } },
-    h, label: String, copyBox() {}, coldWalletLinks() {},
+    h, label: String, copyBox() {},
+    walletLinks(view) {
+      assert.equal(view, 'sign', 'the signing dialog should only offer the signer');
+    },
     fill(el, text) { el.content = text; },
     sentence: String, message: (_, text) => text,
     saveHandoffFile: (text, kind) => calls.push([kind, text]),
@@ -95,11 +98,11 @@ test('the online dialog checks the imported reply, requires Broadcast and rechec
 });
 
 const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-test('wallet links put the download first and open the same signer without an opener', async (t) => {
+test('hosted wallet buttons offer both downloads while standalone and signing views show only signer links', async (t) => {
   const code = /^const signer = [\s\S]*?^}/m.exec(page)[0];
-  const render = new Function('h', 'icon', 'standalone', 'document', code + '\nreturn coldWalletLinks;');
+  const render = new Function('h', 'icon', 'standalone', 'document', code + '\nreturn walletLinks;');
   const cold = fs.readFileSync(new URL('../web/cold.html', import.meta.url));
-  const h = (tag, props, ...children) => ({ tag, ...props, children });
+  const h = (tag, props, ...children) => ({ tag, ...props, children: children.flat().filter(Boolean) });
   for (const standalone of [false, true]) {
     const links = render(h, String, standalone, {
       getElementById(name) {
@@ -107,16 +110,29 @@ test('wallet links put the download first and open the same signer without an op
         return { content: { textContent: cold.toString('base64') } };
       },
     });
-    const href = links().children[0].href;
+    const href = links('sign').children[0].href;
     if (standalone) {
       t.after(() => URL.revokeObjectURL(href));
       assert.match(href, /^blob:/);
       assert.deepEqual(Buffer.from(await (await fetch(href)).arrayBuffer()), cold);
     } else assert.equal(href, 'cold.html');
-    for (const compact of [true, false]) {
-      const [download, open] = links(compact).children;
-      assert.ok(download.children.includes('Download for cold storage'));
-      assert.ok(open.children.includes('Open in browser'));
+    for (const view of ['setup', 'watch', 'sign']) {
+      const group = links(view);
+      assert.match(group.class, /\bcold-links\b/);
+      const showLight = !standalone && view !== 'sign';
+      assert.equal(group.children.length, showLight ? 3 : 2);
+      if (showLight) {
+        const light = group.children[0];
+        assert.equal(light.tag, 'a');
+        assert.ok(light.children.includes('Download light wallet'));
+        assert.match(light.class, /\bbutton\b/);
+        assert.match(light.class, /\bstash\b/);
+        assert.equal(light.href, 'light.html');
+        assert.equal(light.download, 'light.html');
+      }
+      const [download, open] = group.children.slice(-2);
+      assert.ok(download.children.includes('Download cold wallet'));
+      assert.ok(open.children.includes('Open signer in browser'));
       assert.match(download.class, /\bhash\b/);
       assert.doesNotMatch(open.class, /\bhash\b/);
       assert.equal(open.href, standalone ? 'https://hashstash.org/cold.html' : 'cold.html');

@@ -951,6 +951,8 @@ dialog.sheet::backdrop {
 .cold-links { gap: 10px; }
 .cold-links .button { padding-inline: 14px; font-size: 14px; }
 .cold-links .button.small { padding-inline: 10px; font-size: 13px; }
+.setup .wallet-downloads .button { flex: 1 1 186px; padding-inline: 8px; }
+.setup .wallet-downloads .button:not([download]) { flex-basis: 100%; }
 .balance {
   position: relative;
   isolation: isolate;
@@ -1213,6 +1215,8 @@ footer a:hover {
   .balance .big { margin: 0; }
   .setup > .card { gap: 18px; }
   .setup .action-symbol { width: 36px; height: 36px; }
+  .wallet-desk .wallet-downloads, .wallet-desk .wallet-downloads .button { width: 100%; }
+  .wallet-desk .wallet-downloads .button { min-height: 42px; }
   .banner .inner { min-height: 40px; }
   .wallet-desk > .copybox { flex-wrap: wrap; }
   .wallet-desk > .copybox > span { flex-basis: 100%; }

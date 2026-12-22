@@ -326,14 +326,14 @@ For a local preview, run `npm run preview` and open `http://127.0.0.1:18442/`. T
 
 The [Wallet page](https://hashstash.org/#/wallet) and [light.html](https://hashstash.org/light.html) run the same light client. Choose **Download light wallet** to save the dashboard. Open that file on an internet-connected computer to watch an address, trade, prepare transactions and broadcast signed replies. It works without a local node. A fresh download in another browser may need your public address again.
 
-**Light wallet SHA-256** is `13eb1b4024bcc72971c6b38091f1d7fcb62c3b6ed36c9d0d8142575fe5db5309`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+**Light wallet SHA-256** is `05c7d02ff15265ca1b932d68ed2ea1e20b5368db9e20077135698a356487161f`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
 
 **Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
 
 **Signing** takes place separately. The [cold wallet](web/cold.html) generates addresses and signs locally. The saved light wallet includes a copy for download. Opening the signer in a browser tab uses the hosted copy.
 
-- **Download for cold storage** saves the wallet as a single file. Transfer it to a dedicated computer that never connects to a network. Verify the file, then open it and choose a new passphrase that you use only there. Only your public address and signed replies go back to the online computer.
-- **Open in browser** opens the wallet in a separate tab. You can receive and send real funds this way. Use only small amounts and a separate passphrase. Never enter your cold-storage passphrase here.
+- **Download cold wallet** saves the signer as a single file. Transfer it to a dedicated computer that never connects to a network. Verify the file, then open it and choose a new passphrase that you use only there. Only your public address and signed replies go back to the online computer.
+- **Open signer in browser** opens the signer in a separate tab. You can receive and send real funds this way. Use only small amounts and a separate passphrase. Never enter your cold-storage passphrase here.
 
 Disconnecting temporarily does not protect a passphrase from malware that records it and sends it later. The website tab keeps the online warning even if your connection drops. A downloaded copy shows the browser’s connection status, which cannot verify an air gap.
 

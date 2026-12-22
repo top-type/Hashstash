@@ -2060,31 +2060,90 @@ function hashrateOf(blocks) {
   return Number(work) / seconds;
 }
 
-function miningSettings(mining, hostname, address) {
-  if (!mining) return message('warn', 'This node has no mining server.');
+function miningSettings(mining, hostname, address, official = false) {
+  if (!official && !mining) return message('warn', 'This node has no mining server.');
   // A loopback address entered in the ASIC points back at the ASIC. An HTTP
   // proxy can also make the website reachable while Stratum is local only.
   const host = hostname.toLowerCase().replace(/\.$/, '');
   const local = ['', 'localhost', '0.0.0.0', '[::]', '[::1]'].includes(host)
     || host.endsWith('.localhost') || host.startsWith('127.') || host.startsWith('[::ffff:7f');
-  const port = mining.stratumPort;
-  const suggested = mining.publicStratum || (!local && mining.localOnly === false ? `${hostname}:${port}` : null);
-  return [
+  const port = official ? 3333 : mining.stratumPort;
+  const suggested = official ? 'hashstash.org:3333' : mining.publicStratum || (!local && mining.localOnly === false ? `${hostname}:${port}` : null);
+  // The wallet can sync from either public node or a custom node. Its choice
+  // of data source must never redirect the project's mining instructions.
+  const pools = official ? [
+    label('Pool 1 · New Jersey'), copyBox(`stratum+tcp://${suggested}`),
+    label('Pool 2 · Amsterdam backup'), copyBox('stratum+tcp://45.76.33.157:3333'),
+    h('p', { class: 'hint' }, 'Select failover mode. Use the same username and password for both pools.'),
+  ] : [
     label(mining.publicStratum ? 'Public Stratum server' : suggested ? 'Suggested server' : 'Server'),
     suggested && copyBox(`stratum+tcp://${suggested}`),
     suggested && !mining.publicStratum && h('p', { class: 'hint' }, 'Check the Stratum host and port with the operator. A web proxy may use a different address.'),
     !suggested && mining.localOnly && message('info', 'This node accepts miners only on its own computer. Enable LAN access to connect a separate ASIC.'),
-    h('details', { open: !suggested },
-      h('summary', null, 'Mining on your own node'),
-      h('div', { class: 'stack tight' },
-        h('p', { class: 'muted small' }, 'Use the node computer’s LAN IP in place of NODE_IP. Localhost on an ASIC points to the ASIC itself.'),
-        h('p', { class: 'muted small' }, 'Restart your node with ', h('code', null, '--stratum-host NODE_IP'), ' in your usual command. Keep the same data directory and peer settings.'),
-        h('p', { class: 'muted small' }, 'Allow the ASIC to reach TCP port ', String(port), ' and set its pool URL to ', h('code', null, `stratum+tcp://NODE_IP:${port}`), '.'))),
+  ];
+  const own = h('details', { open: !suggested },
+    h('summary', null, 'Mining on your own node'),
+    h('div', { class: 'stack tight' },
+      h('p', { class: 'muted small' }, 'Use the node computer’s LAN IP in place of NODE_IP. Localhost on an ASIC points to the ASIC itself.'),
+      h('p', { class: 'muted small' }, 'Restart your node with ', h('code', null, '--stratum-host NODE_IP'), ' in your usual command. Keep the same data directory and peer settings.'),
+      h('p', { class: 'muted small' }, 'Allow the ASIC to reach TCP port ', String(port), ' and set its pool URL to ', h('code', null, `stratum+tcp://NODE_IP:${port}`), '.')));
+  return [
+    pools, !suggested && own,
     label('Username · payout address'),
-    address ? [copyBox(address), h('p', { class: 'hint' }, 'Your ASIC’s block rewards go to this address. Verify it against your own wallet before mining.')]
-      : h('div', null, h('a', { class: 'button small hash', href: '#/wallet' }, 'Get an address')),
+    address ? [copyBox(address), h('p', { class: 'hint' }, 'Check this address against your wallet before mining.')]
+      : h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Use your public hash1… address.'), h('a', { href: '#/wallet' }, 'Get an address')),
     label('Password'), copyBox('x'),
-    h('p', { class: 'hint' }, 'Variable difficulty · Version rolling · Optional ', h('code', null, 'd=65536')),
+    h('p', { class: 'hint' }, 'Use the letter x. Never enter a wallet passphrase.'),
+    h('details', null, h('summary', null, 'Advanced settings'),
+      h('p', { class: 'hint' }, 'Variable difficulty and version rolling are supported. To request a starting share difficulty, use a password such as ', h('code', null, 'd=65536'), '.')),
+    suggested && own,
+  ];
+}
+
+// Query each selected mining server once, even if it has multiple aliases.
+// Keep personal lookups off unselected nodes and third-party mirrors.
+function miningSources(selected, origin) {
+  const primary = ['https://hashstash.org', 'https://www.hashstash.org', 'https://144.202.10.107'];
+  const backup = 'https://45.76.33.157';
+  if (!primary.includes(origin) && origin !== backup) {
+    return selected.includes(origin) ? [[origin, 'This node']] : [];
+  }
+  return [
+    [selected.find((url) => primary.includes(url)), 'New Jersey'],
+    [selected.find((url) => url === backup), 'Amsterdam'],
+  ].filter(([url]) => url);
+}
+
+async function miningActivity(sources, address, read) {
+  return Promise.all(sources.map(async ([url, name]) => {
+    try {
+      const row = await read(url, 'mining/' + address, undefined, AbortSignal.timeout(3000));
+      if (row.address === address && [row.workers, row.accepted].every((v) => Number.isSafeInteger(v) && v >= 0)
+          && Number.isFinite(row.hashrate) && row.hashrate >= 0 &&
+          (row.lastShareTime === null || (Number.isSafeInteger(row.lastShareTime) && row.lastShareTime > 0 && row.lastShareTime <= 8640000000000))) {
+        return { name, row };
+      }
+    } catch { /* A failed lookup must not appear as zero hashrate. */ }
+    return { name, row: null };
+  }));
+}
+
+function minerSummary(results) {
+  const live = results.flatMap(({ row }) => row ? [row] : []);
+  const last = Math.max(0, ...live.map((row) => row.lastShareTime || 0));
+  const sum = (key) => live.reduce((n, row) => n + row[key], 0);
+  const workers = sum('workers');
+  return [
+    h('div', { class: 'hs-miner-nodes' }, results.map(({ name, row }) =>
+      h('span', { class: !row ? 'unavailable' : row.workers ? 'connected' : '' },
+        name, ' · ', row ? (row.workers ? plural(row.workers, 'worker') : 'Idle') : 'Unavailable'))),
+    live.length ? facts([
+      ['Estimated hashrate', rate(sum('hashrate'))],
+      ['Accepted shares', full(sum('accepted'))],
+      ['Last accepted share', last ? h('time', { title: when(last) }, since(last)) : workers ? 'Waiting' : '—'],
+    ]) : message('warn', 'Mining statistics are unavailable. Retrying automatically.'),
+    live.length > 0 && h('p', { class: 'hint' }, live.length < results.length ? 'Partial totals. ' : '',
+      'Only current connections count. Reconnecting resets a worker’s statistics.'),
   ];
 }
 
@@ -2092,38 +2151,73 @@ function mineView(root) {
   const helpers = { h, fill, full, when, since, rate, difficultyText, help };
   const stream = blockStream(helpers);
   const charts = trendCharts(helpers);
-  const settings = h('div', { class: 'stack tight' });
+  const official = PUBLIC_NODES.includes(site);
+  const sources = miningSources(origins, location.origin);
+  const settings = h('div', { class: 'stack tight hs-pool-settings' });
+  const activity = h('div', { class: 'stack tight hs-mine-stats' });
+  const lookup = h('input', { class: 'mono', placeholder: 'Public address · hash1…', 'aria-label': 'Miner payout address',
+    autocomplete: 'off', spellcheck: 'false', required: true, value: me() || '' });
+  const error = h('div', { role: 'alert' });
+  let payout = me();
+  const check = (event) => {
+    event.preventDefault();
+    try {
+      payout = encodeAddress(decodeAddress(lookup.value.trim()));
+      lookup.value = payout;
+      fill(error);
+      fill(activity, skeleton('Checking miners'));
+      refreshView();
+    } catch {
+      fill(error, message('error', 'Enter a valid public hash1… address.'));
+    }
+  };
+  const miners = h('section', { class: 'card stack hs-miners' }, h('h2', null, 'Your miners'),
+    sources.length ? [
+      h('form', { class: 'hs-miner-lookup', onsubmit: check }, lookup, h('button', { type: 'submit' }, 'Check')),
+      error, activity,
+    ] : h('p', { class: 'hint' }, 'Select a mining server in Wallet nodes to see activity here.'));
   const stats = h('div', { class: 'hs-mine-stats' });
   const loading = skeleton('Loading mining data', 3);
   const content = h('div', { class: 'stack hs-monitor', hidden: true },
-    stream.element, charts.element,
     h('div', { class: 'hs-mine-info' },
-      h('section', { class: 'card stack' },
-        h('div', { class: 'hs-section-head' }, h('h2', null, 'Connect an ASIC'), h('span', { class: 'hs-bounds' }, 'Solo · Stratum v1')),
-        h('p', { class: 'muted small' }, 'If your ASIC finds a block, you get the full reward in hashes plus the miner’s share of fees. Other shares earn no payout.'),
+      h('section', { class: 'card stack hs-connect' },
+        h('div', { class: 'hs-section-head' }, h('h2', null, 'Connect a Bitcoin ASIC'), h('span', { class: 'hs-bounds' }, 'Solo · Stratum v1')),
+        h('p', { class: 'muted small' }, 'No registration required. If your ASIC finds a block, you get the full reward in hashes plus the miner’s share of fees. Other shares earn no payout.'),
         settings),
-      h('section', { class: 'card stack' }, h('h2', null, 'Mining overview'), stats)));
+      h('div', { class: 'stack hs-mine-side' }, miners,
+        h('section', { class: 'card stack' }, h('h2', null, 'Mining overview'), stats))),
+    stream.element, charts.element);
   root.append(h('div', { class: 'stack' }, banner('Mine'), loading, content));
   let latest, connection;
   return {
     poll: true,
     async refresh(alive) {
       const s = app.status;
+      loading.remove();
+      content.hidden = false;
+      const nextConnection = `${s.mining?.stratumPort}:${s.mining?.localOnly}:${s.mining?.publicStratum}:${me()}`;
+      if (nextConnection !== connection) {
+        connection = nextConnection;
+        fill(settings, miningSettings(s.mining, location.hostname, me(), official));
+      }
+      if (!payout) {
+        fill(activity, h('p', { class: 'hint' }, 'Enter your payout address to see hashrate, accepted shares and the last share time.'));
+      } else if (sources.length) {
+        if (!activity.hasChildNodes()) fill(activity, skeleton('Checking miners'));
+        const selected = payout;
+        miningActivity(sources, selected, client.transport).then((results) => {
+          if (alive()) fill(activity, h('span', { class: 'addr muted', title: selected }, short(selected)), minerSummary(results));
+        });
+      }
       const changed = latest?.[0]?.hash !== s.tip;
       const blocks = changed ? await api('blocks?limit=100') : latest;
       if (!alive()) return;
       latest = blocks;
-      loading.remove();
-      content.hidden = false;
       stream.update(blocks);
       if (changed) charts.update(networkHistory(blocks));
-      const nextConnection = `${s.mining?.stratumPort}:${s.mining?.localOnly}:${s.mining?.publicStratum}:${me()}`;
-      if (nextConnection !== connection) {
-        connection = nextConnection;
-        fill(settings, miningSettings(s.mining, location.hostname, me()));
-      }
       const recent = blocks.filter((b) => b.height > 0).slice(0, 30);
       const speed = hashrateOf(recent);
+      const server = sources.find(([origin]) => origin === s.sources[0])?.[1];
       fill(stats, facts([
         ['Next block reward', hashes(s.nextBlock.reward)],
         ['Next difficulty', h('span', { title: String(s.nextBlock.difficulty) }, difficultyText(s.nextBlock.difficulty))],
@@ -2131,8 +2225,8 @@ function mineView(root) {
         ['Block limit', `${full(s.nextBlock.maxBytes)} bytes`],
         ['Network average', speed === null ? '—' : `${rate(speed)} · ${plural(recent.length, 'block')}`],
         // This node cannot report worker statistics for another mining server.
-        !s.mining?.publicStratum && ['Miners on this node', s.mining ? full(s.mining.miners) : '—'],
-        !s.mining?.publicStratum && ['Node hashrate', s.mining ? rate(s.mining.hashrate) : '—'],
+        server && !s.mining?.publicStratum && [official ? server + ' miners' : 'Miners on this node', s.mining ? full(s.mining.miners) : '—'],
+        server && !s.mining?.publicStratum && [official ? server + ' hashrate' : 'Node hashrate', s.mining ? rate(s.mining.hashrate) : '—'],
         ['Latest block', s.height > 0 ? [blockLink(s.height), ' · ', since(s.tipTime)] : 'Waiting'],
       ]));
     },

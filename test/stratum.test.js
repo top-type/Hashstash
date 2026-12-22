@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import { getParams } from '../src/params.js';
 import { scaled } from '../test-support/scaled.js';
-import { Chain } from '../src/chain.js';
+import { BlockError, Chain } from '../src/chain.js';
 import { StratumServer, swapWords } from '../src/stratum.js';
 import { StratumMiner, parseNotify, headerFromJob } from '../src/miner.js';
 import { mineBlock } from '../src/mining.js';
@@ -132,6 +132,10 @@ test('a Stratum miner mines blocks and is paid at its address', async () => {
     // Twelve blocks, and the miner hearing back about each: the answer to the last share
     // arrives a moment after the block is in the chain.
     await until(() => chain.tip.height >= 12 && shares.filter((s) => s.accepted).length >= 12, 20000, '12 blocks');
+    const summary = server.miningStats(key('rig').id);
+    assert.ok(summary.accepted >= chain.tip.height);
+    assert.equal(summary.accepted, server.stats.shares);
+    assert.ok(summary.hashrate > 0);
   } finally {
     miner.stop();
     await server.close();
@@ -306,10 +310,17 @@ test('protocol errors use the standard Stratum codes', async () => {
     assert.equal((await c.call('mining.submit', share(shareNonce, { ntime: '00000001' }))).error[0], 20);
     assert.equal((await c.call('mining.submit', share(shareNonce, { version: '00000001' }))).error[0], 20); // outside the mask
     assert.equal((await c.call('mining.submit', share(shareNonce, { job: 'nope' }))).error[0], 21);
+    const stats = () => server.miningStats(key('rig').id);
+    assert.deepEqual(stats(), { workers: 1, hashrate: 0, accepted: 0, lastShareTime: null });
+    const before = Math.floor(Date.now() / 1000);
     const accepted = await c.call('mining.submit', share(shareNonce));
     assert.equal(accepted.result, true);
     assert.equal(accepted.error, null);
+    const { lastShareTime } = stats();
+    assert.ok(lastShareTime >= before && lastShareTime <= Math.floor(Date.now() / 1000));
     assert.equal((await c.call('mining.submit', share(shareNonce))).error[0], 22);
+    assert.equal(stats().accepted, 1);
+    assert.equal(stats().lastShareTime, lastShareTime);
     assert.equal(chain.tip.height, 0); // a share, not a block
 
     assert.equal((await c.call('mining.extranonce.subscribe', [])).result, true);
@@ -323,6 +334,26 @@ test('protocol errors use the standard Stratum codes', async () => {
     while (fresh.params[8] !== true);
     assert.equal((await c.call('mining.submit', share(shareNonce))).error[0], 21);
     assert.equal(server.miners()[0].shares, 1);
+  } finally {
+    c.close();
+    await server.close();
+  }
+});
+
+test('a block rejected by the node does not count as an accepted share', async (t) => {
+  const chain = new Chain({ params: EASY });
+  const server = new StratumServer({ chain });
+  const c = rawClient(await server.listen());
+  try {
+    const user = address('rig');
+    const en1 = await c.login(user);
+    const job = parseNotify((await c.next('mining.notify')).params);
+    const en2 = Buffer.alloc(8);
+    const { share } = findNonces(job, en1, en2, chain.next.target, 0n);
+    t.mock.method(chain, 'addBlock', () => { throw new BlockError('stale', 'stale block'); });
+    const reply = await c.call('mining.submit', [user, job.id, toHex(en2), toHex(job.ntime), share.toString(16).padStart(8, '0')]);
+    assert.match(reply.error[1], /Block rejected/);
+    assert.deepEqual(server.miningStats(key('rig').id), { workers: 1, hashrate: 0, accepted: 0, lastShareTime: null });
   } finally {
     c.close();
     await server.close();

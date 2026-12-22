@@ -15,6 +15,7 @@ const expires = now + 86401;
 const genesis = { chainId: chainId(), height: 0, tip: chainId(), tipTime: now - 5000, stateRoot: 'a'.repeat(64), peers: 1 };
 const live = { ...genesis, height: 2, tip: 'b'.repeat(64), tipTime: now - 5, mining: { hashrate: 1234 } };
 const peerUrl = 'https://8.8.8.8/';
+const amsterdam = 'https://45.76.33.157/';
 
 test('desktop alerts retry, deduplicate and recover', { skip: process.platform !== 'win32' }, () => {
   const script = fileURLToPath(new URL('../scripts/watch-desktop.ps1', import.meta.url));
@@ -25,12 +26,13 @@ test('desktop alerts retry, deduplicate and recover', { skip: process.platform !
 });
 
 function check(status, { env = {}, peer = null, page = {}, api = {}, subscribe = () => assert.fail('unexpected Stratum check') } = {}) {
+  const peerSite = env.HASHSTASH_PEER_URL ?? peerUrl;
   return watchSite({
     now, subscribe,
-    env: peer ? { ...env, HASHSTASH_PEER_URL: peerUrl } : env,
+    env: peer ? { ...env, HASHSTASH_PEER_URL: peerSite } : env,
     get: async (url) => {
       if (url.endsWith('/api/status')) {
-        return { body: JSON.stringify(url.startsWith(peerUrl) ? peer : status), expires, ...api };
+        return { body: JSON.stringify(url.startsWith(peerSite) ? peer : status), expires, ...api };
       }
       return { body: '<script type="module" src="app.js"></script>', expires, ...page };
     },
@@ -106,12 +108,40 @@ test('the public checks detect a peer advertising a closed mining port, and Stra
   const primary = { ...genesis, mining: { stratumPort: 3333, localOnly: false } };
   const peer = { ...genesis, mining: { publicStratum: '144.202.10.107:3333' } };
   const env = { HASHSTASH_CHECK_STRATUM: '1' };
-  const subscribe = async () => {};
+  const probes = [];
+  const subscribe = async (endpoint) => probes.push(endpoint);
   await check(primary, { env, peer, subscribe });
+  assert.deepEqual(probes, [{ host: 'hashstash.org', port: 3333 }]);
   await assert.rejects(check({ ...primary, mining: { localOnly: false, stratumPort: 3334 } }, { env, peer, subscribe }), /wrong public Stratum/);
   await assert.rejects(check(primary, { env, peer: primary, subscribe }), /wrong public Stratum/);
   await assert.rejects(check(primary, { env, peer, subscribe: async () => { throw new Error('offline'); } }), /Stratum offline/);
   await assert.rejects(check(primary, { env: { HASHSTASH_CHECK_STRATUM: 'no' } }), /must be 0 or 1/);
+});
+
+test('both public Stratum listeners are checked even at genesis and failures name the affected endpoint', async () => {
+  const primary = { ...genesis, mining: { stratumPort: 3333, localOnly: false, hashrate: 0 } };
+  const env = { HASHSTASH_PEER_URL: amsterdam, HASHSTASH_CHECK_STRATUM: '1' };
+  const probes = [];
+  const subscribe = async (endpoint) => probes.push(endpoint);
+  await check(primary, { env, peer: primary, subscribe });
+  assert.deepEqual(probes, [{ host: 'hashstash.org', port: 3333 }, { host: '45.76.33.157', port: 3333 }]);
+  for (const change of [{ localOnly: true }, { publicStratum: '144.202.10.107:3333' }, { stratumPort: 3334 }]) {
+    const peer = { ...primary, mining: { ...primary.mining, ...change } };
+    await assert.rejects(check(primary, { env, peer, subscribe }), /45\.76\.33\.157.*wrong public Stratum/);
+  }
+  const offline = async ({ host }) => { if (host === '45.76.33.157') throw new Error('offline'); };
+  await assert.rejects(check(primary, { env, peer: primary, subscribe: offline }), /45\.76\.33\.157:3333 Stratum offline/);
+});
+
+test('mining can move to Amsterdam without a low hashrate alert, but cannot disappear from both sites', async () => {
+  const env = { HASHSTASH_PEER_URL: amsterdam };
+  const idle = { ...live, mining: { hashrate: 0 } };
+  const lines = await check(idle, { env, peer: live });
+  assert.match(lines[0], /local hashrate 0 H\/s/);
+  assert.match(lines[1], /local hashrate 1234 H\/s/);
+  await check(live, { env, peer: idle });
+  await assert.rejects(check(idle, { env, peer: idle }), /combined Stratum hashrate/);
+  await assert.rejects(check(idle, { peer: live }), /local Stratum hashrate/);
 });
 
 test('the mining health check only subscribes, validates the reply and disconnects', async (t) => {

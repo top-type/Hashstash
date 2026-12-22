@@ -118,6 +118,58 @@ test('the ASIC instructions use the actual Stratum port and never copy a loopbac
     assert.doesNotMatch(text(peer), /45\.76\.33\.157|only on its own computer|proxy/);
   }
   assert.match(text(settings(null, 'site.test', null)), /no mining server/);
+  for (const host of ['hashstash.org', 'www.hashstash.org', '45.76.33.157', '144.202.10.107']) {
+    // A custom wallet data source must not change the official endpoints.
+    const page = settings({ publicStratum: 'unrelated:1000' }, host, 'payout address', true);
+    assert.deepEqual(flatten(page).filter((el) => el?.tag === 'copy').map(text),
+      ['stratum+tcp://hashstash.org:3333', 'stratum+tcp://45.76.33.157:3333', 'payout address', 'x']);
+    assert.match(text(page), /Pool 1.*New Jersey.*Pool 2.*Amsterdam.*failover mode/);
+  }
+  const view = source.slice(source.indexOf('function mineView('), source.indexOf('/* end site-only */', source.indexOf('function mineView(')));
+  assert.ok(view.indexOf('Connect a Bitcoin ASIC') < view.indexOf('charts.element'));
+});
+
+test('the miner lookup checks only selected servers and counts each physical node once', () => {
+  const sources = load(/^function miningSources\([\s\S]*?^}/m.exec(source)[0] + '\nreturn miningSources;', {});
+  const main = 'https://hashstash.org';
+  const backup = 'https://45.76.33.157';
+  const other = 'https://example.org';
+  const list = [main, 'https://www.hashstash.org', 'https://144.202.10.107', backup, other];
+  for (const site of list.slice(0, 4)) {
+    assert.deepEqual(sources(list, site), [[main, 'New Jersey'], [backup, 'Amsterdam']]);
+    assert.deepEqual(sources([backup], site), [[backup, 'Amsterdam']]);
+    assert.deepEqual(sources([other], site), []);
+  }
+  assert.deepEqual(sources(list, other), [[other, 'This node']]);
+  assert.deepEqual(sources([main, backup], other), []);
+});
+
+test('miner totals survive a failed server and distinguish outages from idle connections', async () => {
+  const code = source.slice(source.indexOf('async function miningActivity('), source.indexOf('function mineView('));
+  const { miningActivity, minerSummary } = load(code + '\nreturn { miningActivity, minerSummary };', {
+    h, message, facts: (pairs) => pairs, rate: (v) => v + ' H/s', full: String, plural: (n) => n + ' workers',
+    since: (t) => 'last ' + t, when: String,
+  });
+  const sources = [['one', 'NJ'], ['two', 'AMS']];
+  const sample = { address: 'example', workers: 2, hashrate: 800, accepted: 27, lastShareTime: 123 };
+  async function render(primary, backup) {
+    const results = await miningActivity(sources, 'example', async (url, path, body, signal) => {
+      assert.equal(path, 'mining/example');
+      assert.equal(body, undefined);
+      assert.ok(signal instanceof AbortSignal);
+      if (url === 'two' && !backup) throw new Error('down');
+      return url === 'one' ? primary : backup;
+    });
+    return text(minerSummary(results));
+  }
+  assert.match(await render(sample, { ...sample, lastShareTime: 129 }), /1600 H\/s.*54.*last 129/);
+  assert.match(await render(sample, null), /AMS.*Unavailable.*800 H\/s.*27.*Partial totals/);
+  assert.match(await render({ ...sample, address: 'other' }, sample), /NJ.*Unavailable.*800 H\/s/);
+  const idle = { ...sample, workers: 0, hashrate: 0, accepted: 0, lastShareTime: null };
+  assert.match(await render(idle, idle), /Idle.*0 H\/s.*Accepted shares 0.*—/);
+  const missing = await render({ ...sample, workers: -1 }, null);
+  assert.match(missing, /statistics are unavailable/);
+  assert.doesNotMatch(missing, /0 H\/s/);
 });
 
 test('the account explorer shows the public memo and the full account size and rent', () => {

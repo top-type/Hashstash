@@ -223,6 +223,26 @@ button.hs-details {
 .hs-mine-stats dl.facts { grid-template-columns: max-content minmax(0, 1fr); gap: 10px; }
 .hs-mine-stats dl.facts dd { text-align: right; margin: 0; }
 .hs-mine-stats .coin.long { white-space: normal; flex-wrap: wrap; justify-content: flex-end; }
+/* site-only */
+.hs-mine-info { align-items: start; }
+.hs-mine-side.stack { gap: 16px; }
+.hs-connect.stack, .hs-miners.stack { gap: 13px; }
+.hs-pool-settings .label:not(:first-child) { margin-top: 5px; }
+.hs-pool-settings details { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 6px; }
+.hs-pool-settings details:not([open]) summary { margin: 0; }
+.hs-pool-settings .row { font-size: 14px; }
+.hs-miner-lookup { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.hs-miner-lookup input, .hs-pool-settings .copybox { font-size: 13px; }
+.hs-miners [role="alert"]:empty { display: none; }
+.hs-miner-nodes { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 13px; }
+.hs-miner-nodes .connected { color: var(--hash-light); }
+.hs-miner-nodes .unavailable { color: var(--error); }
+@media (max-width: 440px) {
+  .hs-pool-settings .copybox { font-size: 12px; padding: 6px 6px 6px 9px; }
+  .hs-pool-settings .copybox button { font-size: 0; width: 42px; padding: 0; gap: 0; }
+  .hs-miner-lookup input.mono { font-size: 16px; }
+}
+/* end site-only */
 
 @media (max-width: 1100px) {
   .hs-blocks :is(th, .hs-summary > td):nth-child(7) { display: none; }

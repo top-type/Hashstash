@@ -2,6 +2,7 @@
 // Amounts are JSON strings because they do not fit in a JavaScript number.
 //
 //   GET  /status              chain, supply, rent, the buyback, governance and mining overview
+//   GET  /mining/<address>    aggregate share activity for this address's live connections on this node
 //   GET  /account/<address>   balances, rent, next nonce, amounts backing or locked in proposals
 //   GET  /activity/<address>  recent transactions signed by or transferred to this address  ?limit=20
 //   GET  /tx/<id>             pending, confirmed or unknown within the reported recent window
@@ -60,7 +61,7 @@ const MAX_LEAVES = 50; // page larger requests by leaf name
 const MAX_RECEIPTS = 20; // one activity page, also fits a conventional HTTP request line
 const MAX_KEPT = 16 * 1024 * 1024; // characters of ready-made answers kept
 const MAX_ACTIVITY = 100;
-const TAKES_ARGUMENT = new Set(['account', 'activity', 'tx', 'block', 'proposal', 'proof', 'pending', 'inclusion']);
+const TAKES_ARGUMENT = new Set(['account', 'activity', 'mining', 'tx', 'block', 'proposal', 'proof', 'pending', 'inclusion']);
 
 // Exactly the public spellings of leafName in statetree.js. All IDs use their
 // canonical form so two different names cannot address the same proof slot.
@@ -355,6 +356,11 @@ export class ApiServer {
         return this.proof(second);
       case 'mempool':
         return this.mempool();
+      case 'mining': {
+        const id = this.accountId(second);
+        if (!this.stratum) throw new HttpError(503, 'mining data unavailable');
+        return { address: this.address(id), ...this.stratum.miningStats(fromHex(id)) };
+      }
       case 'miners':
         this.onlyHere(req);
         return this.stratum ? this.stratum.miners() : [];

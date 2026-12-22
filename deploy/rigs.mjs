@@ -6,9 +6,9 @@
 //   node deploy/rigs.mjs list [--min 550] [--max 620] [--hours 72]  rigs free right now, cheapest first (TH/s)
 //   node deploy/rigs.mjs profile                                    what is saved for this chain's server, and the address it pays
 //   node deploy/rigs.mjs profile --host HOST --address hash1...     save this chain's server as a profile in the account;
-//                        [--port 3333] [--difficulty N] [--name NAME]   saved again, it changes the address that is paid
+//                        [--backup-host HOST] [--port 3333] [--difficulty N] [--name NAME]
 //   node deploy/rigs.mjs rent [RIG] --hours N --host HOST --address hash1... --max-btc BTC
-//                        [--port 3333] [--profile ID] [--min 550] [--max 620]
+//                        [--backup-host HOST] [--port 3333] [--profile ID] [--min 550] [--max 620]
 //   node deploy/rigs.mjs watch                                      rentals that are running, and what they deliver
 //
 // `rent` spends bitcoin from the account's balance, so it is for a person to run: it shows
@@ -22,7 +22,10 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { MARKETS, SEARCH, btc, matches, perPhDay, plan, quote, request, satoshis, terahashes, validatePool } from './rental.mjs';
+import {
+  MARKETS, SEARCH, btc, matches, perPhDay, plan, poolHosts, profileEdits,
+  profileRequest, quote, request, satoshis, terahashes, validId,
+} from './rental.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const [command, ...rest] = process.argv.slice(2);
@@ -67,6 +70,16 @@ function serverIp() {
   const file = path.join(ROOT, 'deploy', 'server.json');
   if (!fs.existsSync(file)) throw new Error('no server yet: deploy/server.json is missing');
   return JSON.parse(fs.readFileSync(file, 'utf8')).ip;
+}
+
+function poolUrl(host, port) {
+  return `stratum+tcp://${host.includes(':') ? `[${host}]` : host}:${port}`;
+}
+
+function showProfile(p) {
+  const pools = p.pools.map((pool, i) =>
+    `${i ? 'backup ' + i : 'primary'} ${poolUrl(pool.host, pool.port)} as ${pool.user}`);
+  return `${p.algo.name}: profile ${p.id} "${p.name}" -> ${pools.join(', ')}`;
 }
 
 /**
@@ -118,59 +131,63 @@ const commands = {
   },
 
   async profile() {
-    const host = flag('host');
-    const address = flag('address');
-    const port = flag('port', '3333');
-    if (host || address) validatePool({ host, port, address });
-    const pools = (await mrr('/account/pool')) ?? [];
-    const profiles = (await mrr('/account/profile')) ?? [];
-    const line = (p) => `${p.algo?.name}: profile ${p.id} "${p.name}" -> stratum+tcp://${p.pools[0].host}:${p.pools[0].port} as ${p.pools[0].user}`;
+    const terms = rest.length ? profileRequest(rest) : null;
+    const profiles = await mrr('/account/profile');
+    if (!Array.isArray(profiles)) throw new Error('cannot read saved profiles');
 
     // Asked nothing: what is saved for this chain's server, which is where `rent` sends a rig and whom it pays.
-    if (!host && !address) {
+    if (!terms) {
       const ip = serverIp();
       const saved = profiles.filter((p) => MARKETS.includes(p.algo?.name) && p.pools?.[0]?.host === ip);
-      console.log(saved.length ? saved.map(line).join('\n') : `no saved profile points at ${ip}`);
+      console.log(saved.length ? saved.map(showProfile).join('\n') : `no saved profile points at ${ip}`);
       return;
     }
-    const difficulty = flag('difficulty');
-    const name = flag('name', `hashstash ${host}`);
+    const { port, address, difficulty, name = `hashstash ${terms.host}` } = terms;
     const user = `${address}.rental`;
     const saved = [];
-    for (const market of MARKETS) {
-      // One pool and one profile for a server and a kind of rig. Saved again with another
-      // address, they are changed where they are: `rent` takes the profile it finds for the
-      // server, and that must never be one left over with an address of before.
-      let pool = pools.find((p) => p.type === market && p.host === host && String(p.port) === String(port));
-      if (pool) {
-        await mrr(`/account/pool/${pool.id}`, { method: 'PUT', body: difficulty ? { user, pass: `d=${difficulty}` } : { user } });
-      } else {
-        pool = await mrr('/account/pool', {
-          method: 'PUT',
-          body: { type: market, name: `${name} (${market})`, host, port: Number(port), user, pass: difficulty ? `d=${difficulty}` : 'x', notes: 'hashstash: solo mining, the username is the address that is paid' },
-        });
-      }
-      const profile = profiles.find((p) => p.algo?.name === market && p.pools?.[0]?.host === host);
+    for (const { market, profile } of profileEdits(profiles, terms)) {
       let profileId = profile?.id;
       if (!profileId) {
         const made = await mrr('/account/profile', { method: 'PUT', body: { name: `${name} (${market})`, algo: market } });
         profileId = made.id ?? made.pid;
       }
-      if (String(profile?.pools?.[0]?.id) !== String(pool.id)) await mrr(`/account/profile/${profileId}`, { method: 'PUT', body: { poolid: pool.id, priority: 0 } });
+      if (!validId(profileId)) throw new Error('missing saved profile ID');
+      for (const [priority, host] of poolHosts(terms).entries()) {
+        const pool = profile?.pools[priority];
+        if (pool) {
+          // Adding a backup leaves the primary's password and share difficulty intact.
+          if (difficulty || pool.user !== user) {
+            await mrr(`/account/pool/${pool.id}`, { method: 'PUT', body: difficulty ? { user, pass: `d=${difficulty}` } : { user } });
+          }
+          continue;
+        }
+        // A new backup can inherit a share difficulty, never an arbitrary password.
+        const primary = profile?.pools[0]?.pass;
+        const pass = difficulty ? `d=${difficulty}` : priority && /^d=\d+$/.test(primary) ? primary : 'x';
+        const created = await mrr('/account/pool', {
+          method: 'PUT',
+          body: {
+            type: market, name: `${name}${priority ? ' backup' : ''} (${market})`, host, port: Number(port), user,
+            pass, notes: 'hashstash: solo mining, the username is the address that is paid',
+          },
+        });
+        if (!validId(created?.id)) throw new Error('missing saved pool ID');
+        await mrr(`/account/profile/${profileId}`, { method: 'PUT', body: { poolid: created.id, priority } });
+      }
       // Read back, because a rental pays whoever the profile names, whatever was sent here.
       const read = await mrr(`/account/profile/${profileId}`);
       const now = Array.isArray(read) ? read[0] : read;
-      if (!matches(now, market, { host, port, address }) || now.pools[0].user !== user) {
-        throw new Error(`check the sole pool, destination and payout in profile ${profileId} before renting`);
+      if (!matches(now, market, { ...terms, profile: String(profileId) }) || now.pools.some((p) => p.user !== user)) {
+        throw new Error(`check pool order, destinations and payouts in profile ${profileId} before renting`);
       }
-      saved.push(line(now));
+      saved.push(showProfile(now));
     }
     console.log(saved.join('\n'));
   },
 
   async rent() {
     const terms = request(rest);
-    const { hours, min, max, host, port, address, cap } = terms;
+    const { hours, min, max, host, backupHost, port, address, cap } = terms;
 
     // Which rig: the one named, or the cheapest per hash of the good ones that are free right now.
     let rigId = terms.rig;
@@ -187,7 +204,7 @@ const commands = {
       const speed = terahashes(rig.hashrate.advertised);
       if (!terms.rig && !(speed >= min && speed <= max && Number(rig.rpi) >= 95)) throw new Error('rig no longer matches the search');
       const profile = (await mrr('/account/profile')).find((p) => matches(p, rig.type, terms));
-      if (!profile) throw new Error(`expected a ${rig.type} profile with a single pool at ${host}:${port} paying ${address}`);
+      if (!profile) throw new Error(`expected a ${rig.type} profile with exactly ${poolHosts(terms).map((h) => poolUrl(h, port)).join(' then ')} paying ${address}`);
       const body = { rig: Number(rig.id), length: hours, profile: Number(profile.id), currency: 'BTC', rate };
       return { rig, profile, speed, maximum, body };
     };
@@ -198,7 +215,8 @@ const commands = {
     console.log(`length    ${hours} hours`);
     console.log(`rate      up to ${body.rate.price} BTC per ${String(body.rate.type).toUpperCase()}/s per day`);
     console.log(`cost      up to ${btc(maximum)} BTC including rate rounding, budget ${btc(cap)} BTC`);
-    console.log(`mines at  stratum+tcp://${host}:${port} paying ${address} (profile ${profile.id})`);
+    console.log(`mines at  ${poolUrl(host, port)} paying ${address} (profile ${profile.id})`);
+    if (backupHost) console.log(`backup    ${poolUrl(backupHost, port)} paying ${address}`);
     console.log(`page      https://www.miningrigrentals.com/rigs/${rig.id}`);
     if (maximum > balance) throw new Error('the balance does not cover that');
     console.log(`balance   ${btc(balance)} BTC, at least ${btc(balance - maximum)} BTC left`);
@@ -246,7 +264,7 @@ const commands = {
 };
 
 if (!Object.hasOwn(commands, command)) {
-  console.log('usage: node deploy/rigs.mjs plan [--hours N] [--th RATE] | balance | list [--min TH] [--max TH] [--hours N] | profile [--host HOST --address ADDR] | rent [RIG] --hours N --host HOST --address ADDR --max-btc BTC [--port 3333] | watch');
+  console.log('usage: node deploy/rigs.mjs plan [--hours N] [--th RATE] | balance | list [--min TH] [--max TH] [--hours N] | profile [--host HOST --address ADDR [--backup-host HOST]] | rent [RIG] --hours N --host HOST --address ADDR --max-btc BTC [--backup-host HOST] [--port 3333] | watch');
   process.exit(command ? 1 : 0);
 }
 try {

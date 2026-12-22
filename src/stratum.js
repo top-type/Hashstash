@@ -33,6 +33,7 @@ const HANDSHAKE_MS = 60 * 1000; // time allowed to subscribe and authorize
 const IDLE_MS = 60 * 60 * 1000; // silence allowed from an authorized miner
 const VARDIFF_SHARES = 24; // shares that are enough evidence to retarget
 const HASHES_PER_DIFF1 = Number(work(DIFF1_TARGET));
+const hashrate = (c, now) => Number(c.hashes) / Math.max((now - c.connected) / 1000, 1);
 
 // Stratum error codes miners already understand.
 const E_OTHER = 20;
@@ -274,6 +275,7 @@ export class StratumServer extends EventEmitter {
       windowShares: 0,
       windowWork: 0, // expected hashes behind the shares in the current window
       shares: 0,
+      lastShareTime: null,
       rejected: 0,
       blocks: 0,
       hashes: 0n, // expected hashes behind all accepted shares
@@ -494,26 +496,31 @@ export class StratumServer extends EventEmitter {
     if (c.seen.size >= MAX_SEEN) c.seen.clear();
     c.seen.add(key);
 
+    let block;
+    if (value <= job.tpl.target) {
+      try {
+        block = this.chain.addBlock(serializeBlock(header, coinbase, job.tpl.txs));
+      } catch (e) {
+        if (!(e instanceof BlockError)) throw e;
+        this.log(`block candidate from ${c.address} rejected: ${e.message}`);
+        return reject(E_OTHER, `Block rejected: ${e.message}`);
+      }
+    }
+
     const shareWork = work(job.target);
     c.shares += 1;
+    c.lastShareTime = Math.floor(Date.now() / 1000);
     this.places.used(c.place); // a share: what counts when every place is taken and one is wanted
     c.hashes += shareWork;
     c.windowShares += 1;
     c.windowWork += Number(shareWork);
     this.stats.shares += 1;
 
-    if (value <= job.tpl.target) {
-      try {
-        const out = this.chain.addBlock(serializeBlock(header, coinbase, job.tpl.txs));
-        c.blocks += 1;
-        this.stats.blocks += 1;
-        this.log(`block ${out.height} ${displayHash(hash)} found by ${c.address}${c.worker ? `.${c.worker}` : ''}: ${exa(out.reward)} EH minted`);
-        this.emit('block', { height: out.height, hash, address: c.address, reward: out.reward });
-      } catch (e) {
-        if (!(e instanceof BlockError)) throw e;
-        this.log(`block candidate from ${c.address} rejected: ${e.message}`);
-        return this.reply(c, id, null, [E_OTHER, `Block rejected: ${e.message}`, null]);
-      }
+    if (block) {
+      c.blocks += 1;
+      this.stats.blocks += 1;
+      this.log(`block ${block.height} ${displayHash(hash)} found by ${c.address}${c.worker ? `.${c.worker}` : ''}: ${exa(block.reward)} EH minted`);
+      this.emit('block', { height: block.height, hash, address: c.address, reward: block.reward });
     }
     this.reply(c, id, true);
     if (this.retarget(c) && this.shareDifficulty(c, this.template) !== c.sentDifficulty) this.sendJob(c, false);
@@ -549,12 +556,25 @@ export class StratumServer extends EventEmitter {
   // -------------------------------------------------------------------------
   // Reporting
 
+  /** Public totals for one payout address. All counters expire with their connections. */
+  miningStats(minerId) {
+    const now = Date.now();
+    const totals = { workers: 0, hashrate: 0, accepted: 0, lastShareTime: null };
+    for (const c of this.clients) {
+      if (!c.ready || c.socket.destroyed || !c.minerId.equals(minerId)) continue;
+      totals.workers++;
+      totals.hashrate += hashrate(c, now);
+      totals.accepted += c.shares;
+      if (c.lastShareTime !== null) totals.lastShareTime = Math.max(totals.lastShareTime ?? 0, c.lastShareTime);
+    }
+    return totals;
+  }
+
   miners() {
     const now = Date.now();
     return [...this.clients]
       .filter((c) => c.ready)
       .map((c) => {
-        const seconds = Math.max((now - c.connected) / 1000, 1);
         return {
           address: c.address,
           worker: c.worker,
@@ -564,7 +584,7 @@ export class StratumServer extends EventEmitter {
           shares: c.shares,
           rejected: c.rejected,
           blocks: c.blocks,
-          hashrate: Number(c.hashes) / seconds,
+          hashrate: hashrate(c, now),
           versionRolling: c.versionMask !== 0,
         };
       });

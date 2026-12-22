@@ -12,7 +12,13 @@ import { getParams } from '../src/params.js';
 
 const launch = 'https://hashstash.org/';
 const primaryIP = '144.202.10.107';
-const stratum = { host: primaryIP, port: getParams().stratumPort };
+const stratum = { host: new URL(launch).hostname, port: getParams().stratumPort };
+const backup = { host: '45.76.33.157', port: stratum.port };
+
+function hashrate(status) {
+  const rate = status.mining?.hashrate;
+  return Number.isFinite(rate) && rate > 0 ? rate : 0;
+}
 
 function peerSite(value) {
   const url = new URL(value);
@@ -61,7 +67,9 @@ function read(url) {
 // Test subscription only. Never authorize a worker, request a payout or send shares.
 export function checkStratum(endpoint = stratum) {
   return new Promise((resolve, reject) => {
-    const socket = net.connect(endpoint);
+    const socket = net.connect(endpoint.host === stratum.host
+      ? { ...endpoint, lookup: lookupPrimary, autoSelectFamily: false }
+      : endpoint);
     const timer = setTimeout(() => finish(new Error('subscription timed out')), 8000);
     let line = '';
     function finish(err) {
@@ -98,6 +106,10 @@ export function checkStratum(endpoint = stratum) {
 export async function watchSite({ env = process.env, get = read, subscribe = checkStratum, now = Math.floor(Date.now() / 1000) } = {}) {
   const sites = [launch];
   if (env.HASHSTASH_PEER_URL) sites.push(peerSite(env.HASHSTASH_PEER_URL));
+  // Only probe these fixed listeners. Never follow a peer URL or an API
+  // suggestion to a different Stratum host.
+  const dual = sites[1] === `https://${backup.host}/`;
+  const endpoints = dual ? [stratum, backup] : [stratum];
   for (const key of ['HASHSTASH_REQUIRE_BLOCKS', 'HASHSTASH_CHECK_STRATUM']) {
     if (!['0', '1'].includes(env[key] || '0')) throw new Error(`${key} must be 0 or 1`);
   }
@@ -111,8 +123,6 @@ export async function watchSite({ env = process.env, get = read, subscribe = che
     if (!page.body.includes('src="app.js"')) throw new Error('missing application on home page');
     const status = JSON.parse(api.body);
     const limits = thresholds({ HASHSTASH_MIN_PEERS: '1' });
-    // Only the primary accepts public miners. Before block one there can be
-    // no fresh tip or active worker.
     const waiting = status?.height === 0;
     checkIdentity(status, id);
     if (typeof status.stateRoot !== 'string' || !/^[0-9a-f]{64}$/.test(status.stateRoot)) throw new Error('invalid state root');
@@ -120,22 +130,32 @@ export async function watchSite({ env = process.env, get = read, subscribe = che
       fs.mkdirSync(env.HASHSTASH_WATCH_DIR, { recursive: true, mode: 0o700 });
       fs.writeFileSync(marker, String(status.height) + '\n', { mode: 0o600 });
     }
-    if (index || waiting) limits.hashrate = 0;
+    // After failover either listener can be idle. Check the pair below.
+    if (dual || index || waiting) limits.hashrate = 0;
     if (waiting) limits.age = 0;
     const alerts = await monitor(id, limits, now, () => status, () => Math.min(page.expires, api.expires));
     if (waiting && requireBlocks) alerts.push('expected a mined chain, found height 0');
     if (env.HASHSTASH_CHECK_STRATUM === '1') {
       const mining = status.mining;
-      const host = url === launch ? primaryIP : new URL(url).hostname;
-      const advertised = mining?.publicStratum ?? (mining?.localOnly === false && `${host}:${mining.stratumPort}`);
-      if (advertised !== `${stratum.host}:${stratum.port}`) alerts.push('wrong public Stratum endpoint');
+      // Both launch nodes serve their own miners. Other sites may instead
+      // point visitors at the primary without exposing a local listener.
+      const valid = endpoints[index]
+        ? mining?.localOnly === false && mining.stratumPort === stratum.port && !mining.publicStratum
+        : mining?.publicStratum === `${primaryIP}:${stratum.port}`;
+      if (!valid) alerts.push('wrong public Stratum endpoint');
     }
     if (alerts.length) throw new Error(alerts.join('; '));
     return status;
   });
-  if (env.HASHSTASH_CHECK_STRATUM === '1') tasks.push(subscribe());
+  const labels = [...sites];
+  if (env.HASHSTASH_CHECK_STRATUM === '1') {
+    for (const endpoint of endpoints) {
+      tasks.push(subscribe(endpoint));
+      labels.push(`${endpoint.host}:${endpoint.port} Stratum`);
+    }
+  }
   const checks = await Promise.allSettled(tasks);
-  const errors = checks.flatMap((r, i) => r.status === 'rejected' ? [`${sites[i] ?? 'Stratum'} ${r.reason.message}`] : []);
+  const errors = checks.flatMap((r, i) => r.status === 'rejected' ? [`${labels[i]} ${r.reason.message}`] : []);
   if (errors.length) throw new Error(errors.join('; '));
   const [primary, peer] = sites.map((_, i) => checks[i].value);
   // Different tip heights are normal while a block is propagating.
@@ -148,11 +168,13 @@ export async function watchSite({ env = process.env, get = read, subscribe = che
   if (peer && Math.abs(primary.height - peer.height) >= 6) {
     throw new Error(`nodes are at heights ${primary.height} and ${peer.height}`);
   }
+  if (dual && (primary.height || peer.height) && hashrate(primary) + hashrate(peer) < 1) {
+    throw new Error('combined Stratum hashrate below 1 H/s');
+  }
   return sites.map((url, i) => {
     const s = checks[i].value;
     const stage = s.height === 0 ? 'waiting for first block' : `height ${s.height}, age ${now - s.tipTime}s`;
-    const rate = Number.isFinite(s.mining?.hashrate) ? s.mining.hashrate : 0;
-    return `${url} ${stage}, peers ${s.peers}` + (i ? '' : `, local hashrate ${rate} H/s`);
+    return `${url} ${stage}, peers ${s.peers}` + (endpoints[i] ? `, local hashrate ${hashrate(s)} H/s` : '');
   });
 }
 

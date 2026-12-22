@@ -313,7 +313,7 @@ Each node serves [web](web) alongside its API at `http://127.0.0.1:8442/` by def
 - **Wallet** watches a public address. Check available and locked balances, edit the [public account memo](#account-memos), prepare a transfer or open the [wallet](#the-wallet). **Stop watching** clears the saved address. Expand **Account details & advanced actions** to pay into the buyback or broadcast a signed transaction.
 - **Governance** lets you propose a change or back a candidate. When trading opens, compare the Pass and Fail orders, check how much your order would lock and submit a bid or offer. Under **Past decisions**, expand a proposal to inspect its settlement.
 - **Explorer** finds a block by height or hash, a transaction by ID or an account by address.
-- **Mine** shows Stratum settings, difficulty, rewards and the node’s mining activity.
+- **Mine** shows connection settings for a Bitcoin ASIC, live statistics for a payout address and network history.
 
 Explorer and Mine show hashrate and difficulty over the last 20, 50 or 90 blocks. Drag on a chart or use the arrow keys to inspect the same block on both charts. Each hashrate estimate uses up to ten preceding block intervals. A gap means no positive elapsed time was available.
 
@@ -400,9 +400,10 @@ On each public server, the minute timer also runs [the public checks](scripts/wa
 ```sh
 HASHSTASH_PEER_URL=https://45.76.33.157/
 HASHSTASH_CHECK_STRATUM=1
+HASHSTASH_MIN_HPS=0
 ```
 
-The check visits [hashstash.org](https://hashstash.org/) in New Jersey and the Amsterdam peer over HTTPS, compares chain IDs, checks peers and certificate expiry, and compares tip hashes and state roots at equal heights. It reports a gap of six blocks or more. It also checks the advertised mining address on both sites and subscribes to New Jersey's Stratum server without authorizing a worker or submitting shares. After seeing a mined block it records a marker in `/var/lib/hashstash-monitor` so a return to height zero raises an alert even after a restart.
+The check visits [hashstash.org](https://hashstash.org/) in New Jersey and the Amsterdam peer over HTTPS, compares chain IDs, checks peers and certificate expiry, and compares tip hashes and state roots at equal heights. It reports a gap of six blocks or more. It checks both Stratum listeners by subscribing without authorizing a worker or submitting shares. Either server can be idle during failover, so the configuration above disables the local minimum and the public check requires at least 1 H/s **across the pair** after block one. After seeing a mined block it records a marker in `/var/lib/hashstash-monitor` so a return to height zero raises an alert even after a restart.
 
 For independent Windows notifications, run `.\scripts\watch-desktop.ps1 -Install` from PowerShell in this checkout. The scheduled task checks both public sites and Stratum every minute while the computer is awake and you are signed in. It notifies you after three consecutive failures and once on recovery. Check the latest result in `%LOCALAPPDATA%\Hashstash\PublicWatch\desktop.json`. Use `-Check` for an immediate check or `-Uninstall` to remove the task. Keep this checkout in place while the task is installed.
 
@@ -420,16 +421,22 @@ On any other Ubuntu server (x64), copy the folders `src`, `web` and `deploy` and
 
 ## Pointing an ASIC at it
 
-**The public mining endpoint is `stratum+tcp://hashstash.org:3333` in New Jersey.** The same server is available at `144.202.10.107:3333`. An ASIC calls this its pool URL. Hashstash uses solo payouts. The node sends each worker a block template tied to its payout address. Ordinary shares let the node estimate hashrate and adjust share difficulty. Only a block accepted on the active chain pays a reward, all to the address of the worker that found it.
+Use a Bitcoin ASIC with Stratum v1. Get a [public payout address](#the-wallet), open your miner’s pool settings and choose **failover**. The [Mine page](https://hashstash.org/#/mine) has copy buttons for these settings.
 
-Amsterdam serves the site and relays blocks. Its Mine page points to New Jersey via `HASHSTASH_PUBLIC_STRATUM=144.202.10.107:3333` in `/etc/default/hashstash`. This changes the advertised endpoint only. It leaves the local listener and firewall alone. Restart the node after changing the setting.
+| Setting | Value |
+|---|---|
+| Pool 1 · New Jersey | `stratum+tcp://hashstash.org:3333` |
+| Pool 2 · Amsterdam | `stratum+tcp://45.76.33.157:3333` |
+| Username on both | Your public `hash1…` address, optionally followed by `.rigname` |
+| Password on both | `x` |
 
-1. To mine through your own node, use `node src/cli.js node --data data/launch --peer HOST:8443 --stratum-host LAN_IP`. Replace HOST with a running peer and LAN_IP with your node's address on the miner's network. Omit `--peer HOST:8443` for a standalone node. A rented rig needs a public Stratum endpoint.
-2. In the miner's settings, where it asks for a pool, use:
-   - URL: `stratum+tcp://<node address>:3333`
-   - Worker / username: your address, optionally followed by `.rigname`
-   - Password: anything
-3. Verify that the first block your worker finds credits the intended address with the full work reward in hashes plus the miner's share of transaction fees. Compare its hash and state root on both nodes. Miners can bid for stash on the same terms as any other buyer.
+Save both entries. The ASIC or rental provider switches to Amsterdam if New Jersey becomes unreachable. A miner configured with only one URL cannot switch. Amsterdam uses its IP so it also works during a DNS outage. Both nodes serve the same chain. Never enter your wallet passphrase in a miner.
+
+**Check your connection.** On Mine, **Your miners** checks the address watched by the site. You can also enter a public address just for this page. It checks the mining servers selected in your wallet node settings. Anyone with the address can see the active worker count, estimated hashrate, accepted shares and latest accepted share time. The counters cover current connections and reset for a worker when it reconnects. Worker names and IPs stay private.
+
+**Solo payouts.** Ordinary shares help the node estimate hashrate and adjust share difficulty. Only a block accepted on the active chain pays a reward. Verify that your first block credits your address with the full work reward in hashes plus the miner’s share of fees. Compare the block hash and state root on both nodes. Miners can bid for stash on the same terms as any other buyer.
+
+**Your own node.** Run `node src/cli.js node --data data/launch --peer HOST:8443 --stratum-host LAN_IP`. Replace HOST with a running peer and LAN_IP with your node's address on the miner's network. Use `stratum+tcp://LAN_IP:3333` as the pool URL. A rented rig needs a publicly reachable endpoint.
 
 The server supports version rolling (ASICBoost), variable share difficulty, `mining.suggest_difficulty`, and `d=<difficulty>` in the password. The share difficulty it sends is always a whole number of at least 1, and never harder than a block. A rented rig arrives through the rental market's proxy, which may pass on the rig's rolled version bits without asking for version rolling itself; those shares are accepted too.
 
@@ -451,15 +458,15 @@ For MiningRigRentals, [deploy/rigs.mjs](deploy/rigs.mjs) uses the following acco
 
 ```
 node deploy/rigs.mjs list    # defaults to 550–620 TH/s for 72 hours
-node deploy/rigs.mjs profile --host 144.202.10.107 --port 3333 --address <hash1...>
+node deploy/rigs.mjs profile --host 144.202.10.107 --backup-host 45.76.33.157 --port 3333 --address <hash1...>
 node deploy/rigs.mjs profile  # review the saved destination and payout
-node deploy/rigs.mjs rent --hours 72 --host 144.202.10.107 --port 3333 --address <hash1...> --max-btc <budget>
+node deploy/rigs.mjs rent --hours 72 --host 144.202.10.107 --backup-host 45.76.33.157 --port 3333 --address <hash1...> --max-btc <budget>
 node deploy/rigs.mjs watch   # check delivery on active rentals
 ```
 
-There is one set of saved settings for a server, and `rent` uses it. `profile` run again with another address changes the address that set pays; it does not add a second set.
+Use the same `--backup-host` in both commands. The backup shares the primary’s port and payout address. Adding the backup leaves the existing primary’s share difficulty intact. Saving a new payout address updates both entries. For a single-pool profile, omit `--backup-host` from both commands.
 
-`rent` spends bitcoin only after you type `RENT` in an interactive terminal. It requires explicit hours, destination, payout and a BTC budget for that rental. It checks the sole pool in the saved profile, calculates a ceiling including rate rounding, and rechecks the terms before submitting. The [provider API](https://www.miningrigrentals.com/apidocv2) accepts a unit-rate limit. The tool enforces the total budget locally against the quote and checks the receipt. A rig number after `rent` selects that rig. Arrange a handoff before expiry if other miners have yet to join.
+`rent` spends bitcoin only after you type `RENT` in an interactive terminal. It requires explicit hours, destination, payout and a BTC budget for that rental. It checks the order, destination and payout of every pool in the saved profile, calculates a ceiling including rate rounding, and rechecks the terms before submitting. The [provider API](https://www.miningrigrentals.com/apidocv2) accepts a unit-rate limit. The tool enforces the total budget locally against the quote and checks the receipt. A rig number after `rent` selects that rig. Arrange a handoff before expiry if other miners have yet to join.
 
 The market judges a rig by its shares and wants one every 10 to 60 seconds. The server aims for one every 20 seconds by itself; `--difficulty` is where a rig starts, and about 4,650 times its TH/s is right (524288 for a rig of around 100 TH/s).
 
@@ -616,6 +623,7 @@ GET  /proposal/<number>/transaction   original signed proposal for an open marke
 GET  /block/<n|latest>    GET  /mempool
 GET  /blocks?limit=20&before=<height>   summaries of recent blocks, newest first
 GET  /miners              POST /tx   {"hex": "<signed transaction>"}
+GET  /mining/<address>    active workers, estimated H/s, accepted shares and lastShareTime (Unix seconds or null) on this node
 GET  /peers               connected nodes
 GET  /proof/<address>     balances as of the tip (or proof that the address has no account), with the proof
 GET  /headers?from=1&limit=2000    consecutive 80-byte headers as one hex string

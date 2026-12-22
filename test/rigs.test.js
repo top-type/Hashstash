@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { btc, matches, perPhDay, plan, quote, request, satoshis, terahashes } from '../deploy/rental.mjs';
+import { btc, matches, perPhDay, plan, profileEdits, profileRequest, quote, request, satoshis, terahashes } from '../deploy/rental.mjs';
 import { encodeAddress } from '../src/keys.js';
 
 const address = encodeAddress('hash', Buffer.alloc(20, 1));
@@ -59,6 +59,62 @@ test('explicit profile selection still requires the correct algorithm and a sing
   assert.equal(ok({ ...profile, pools: [pool, pool] }), false);
   for (const change of [{ user: address + 'x' }, { port: '3334' }, { host: 'other.example.org' }]) {
     assert.equal(ok({ ...profile, pools: [{ ...pool, ...change }] }), false);
+  }
+});
+
+const backup = '45.76.33.157';
+const pair = request([...args, '--backup-host', backup]);
+const primaryPool = { id: '1', host, type: rig.type, port: '3333', user: address + '.rental', priority: 0 };
+const backupPool = { ...primaryPool, id: '2', host: backup, priority: 1 };
+const profile = { id: '8', algo: { name: rig.type }, pools: [primaryPool, backupPool] };
+
+test('profile and rent require an explicit, different public backup on the same port', () => {
+  const save = ['--host', host, '--address', address];
+  assert.equal(profileRequest([...save, '--backup-host', backup]).backupHost, backup);
+  assert.equal(pair.backupHost, backup);
+  for (const invalid of [host, host.toUpperCase() + '.', '', '10.1.2.3', '::1', backup + ':3333', 'https://pool.example.org']) {
+    assert.throws(() => profileRequest([...save, '--backup-host', invalid]), /--backup-host/);
+    assert.throws(() => request([...args, '--backup-host', invalid]), /--backup-host/);
+  }
+  for (const extra of [['--backup-host'], ['--backup-host', backup, '--backup-host', host], ['--backup-port', '4444']]) {
+    assert.throws(() => profileRequest([...save, ...extra]));
+    assert.throws(() => request([...args, ...extra]));
+  }
+});
+
+test('failover quotes require both exact destinations, priorities, market and payout address', () => {
+  const ok = (...pools) => matches({ ...profile, pools }, rig.type, pair);
+  assert.equal(ok(primaryPool, backupPool), true);
+  assert.equal(ok(primaryPool, { ...backupPool, priority: '1' }), true);
+  assert.equal(ok(primaryPool, { ...backupPool, priority: undefined }), true);
+  assert.equal(ok(primaryPool, { ...backupPool, id: primaryPool.id }), false);
+  assert.equal(matches(profile, rig.type, terms), false);
+  assert.equal(ok(primaryPool), false);
+  assert.equal(ok(backupPool, primaryPool), false);
+  assert.equal(ok(primaryPool, backupPool, primaryPool), false);
+  assert.equal(matches({ ...profile, algo: { name: 'other' } }, 'other', pair), false);
+  for (const change of [
+    { host: 'elsewhere.example.org' }, { port: '3334' }, { priority: 2 }, { priority: null },
+    { type: 'sha256' }, { type: undefined }, { user: address + 'x' }, { user: null }, { user: ['unknown'] },
+  ]) {
+    assert.equal(ok({ ...primaryPool, ...change }, backupPool), false);
+    assert.equal(ok(primaryPool, { ...backupPool, ...change }), false);
+  }
+});
+
+test('adding and re-saving a backup leaves other profiles alone and rejects ambiguous edits', () => {
+  const single = { ...profile, pools: [primaryPool] };
+  const elsewhere = { ...profile, id: '9', pools: [{ ...primaryPool, host: 'another.example.org', id: '3' }] };
+  const edit = (profiles, options = pair) => profileEdits(profiles, options).find((p) => p.market === rig.type);
+  assert.equal(edit([elsewhere]).profile, undefined);
+  assert.equal(edit([elsewhere, single]).profile, single);
+  assert.equal(edit([elsewhere, profile]).profile, profile);
+  assert.equal(edit([single], terms).profile, single);
+  assert.throws(() => edit([profile], terms), /backup/);
+  assert.throws(() => edit([single, profile]), /profile/);
+  assert.throws(() => edit([profile, { ...elsewhere, pools: [...elsewhere.pools, backupPool] }]), /shared/);
+  for (const change of [{ host }, { id: 'bad' }, { type: 'sha256' }, { port: 3334 }, { priority: 0 }]) {
+    assert.throws(() => edit([{ ...profile, pools: [primaryPool, { ...backupPool, ...change }] }]), /pool/);
   }
 });
 

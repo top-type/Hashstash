@@ -13,7 +13,8 @@ import { getParams } from '../src/params.js';
 const launch = 'https://hashstash.org/';
 const primaryIP = '144.202.10.107';
 const stratum = { host: new URL(launch).hostname, port: getParams().stratumPort };
-const backup = { host: '45.76.33.157', port: stratum.port };
+const backupIP = '45.76.33.157';
+const backup = { host: 'ams.hashstash.org', port: stratum.port };
 
 function hashrate(status) {
   const rate = status.mining?.hashrate;
@@ -34,17 +35,18 @@ function peerSite(value) {
 
 // Check the domain's DNS and certificate together. Only connect to the
 // expected public address, even if the resolver returns a different one.
-function lookupPrimary(hostname, options, done) {
+function lookupEndpoint(hostname, options, done) {
+  const expected = hostname === backup.host ? backupIP : primaryIP;
   lookup(hostname, 4, (err, address) => {
     if (err) return done(err);
-    if (address !== primaryIP) return done(new Error(`${hostname} did not resolve to ${primaryIP}`));
+    if (address !== expected) return done(new Error(`${hostname} did not resolve to ${expected}`));
     done(null, address, 4);
   });
 }
 
 function read(url) {
   return new Promise((resolve, reject) => {
-    const options = { agent: false, signal: AbortSignal.timeout(12000), autoSelectFamily: false, lookup: lookupPrimary };
+    const options = { agent: false, signal: AbortSignal.timeout(12000), autoSelectFamily: false, lookup: lookupEndpoint };
     https.get(url, options, async (res) => {
       try {
         if (res.statusCode !== 200) throw new Error(`HTTP ${res.statusCode}`);
@@ -67,8 +69,8 @@ function read(url) {
 // Test subscription only. Never authorize a worker, request a payout or send shares.
 export function checkStratum(endpoint = stratum) {
   return new Promise((resolve, reject) => {
-    const socket = net.connect(endpoint.host === stratum.host
-      ? { ...endpoint, lookup: lookupPrimary, autoSelectFamily: false }
+    const socket = net.connect(endpoint.host === stratum.host || endpoint.host === backup.host
+      ? { ...endpoint, lookup: lookupEndpoint, autoSelectFamily: false }
       : endpoint);
     const timer = setTimeout(() => finish(new Error('subscription timed out')), 8000);
     let line = '';
@@ -108,7 +110,7 @@ export async function watchSite({ env = process.env, get = read, subscribe = che
   if (env.HASHSTASH_PEER_URL) sites.push(peerSite(env.HASHSTASH_PEER_URL));
   // Only probe these fixed listeners. Never follow a peer URL or an API
   // suggestion to a different Stratum host.
-  const dual = sites[1] === `https://${backup.host}/`;
+  const dual = sites[1] === `https://${backupIP}/`;
   const endpoints = dual ? [stratum, backup] : [stratum];
   for (const key of ['HASHSTASH_REQUIRE_BLOCKS', 'HASHSTASH_CHECK_STRATUM']) {
     if (!['0', '1'].includes(env[key] || '0')) throw new Error(`${key} must be 0 or 1`);

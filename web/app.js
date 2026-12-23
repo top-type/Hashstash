@@ -21,6 +21,12 @@ try {
   const saved = localStorage.getItem(STORE_NODES);
   if (saved) origins = nodeOrigins(saved);
 } catch { /* Private browsing or invalid local preference. */ }
+/* site-only */
+// A previous dashboard on this port may have saved public wallet nodes.
+// In the desktop app all wallet reads and broadcasts stay on this node.
+const desktop = location.hostname === '127.0.0.1' && document.documentElement.hasAttribute('data-desktop');
+if (desktop) origins = [location.origin];
+/* end site-only */
 const client = new LightWallet({ origins, params: network, progress(height, total) {
   const text = 'Checking headers · ' + full(height) + (total ? ' / ' + full(total) : '');
   document.getElementById('tip-text').textContent = text;
@@ -1880,6 +1886,10 @@ function accountMemoEditor() {
 
 function lightControls() {
   const status = h('span', { id: 'light-status', class: 'muted small', role: 'status' }, 'Checking headers…');
+  /* site-only */
+  if (desktop) return h('div', { class: 'stack tight light-controls' }, status,
+    h('span', { class: 'muted small' }, 'This wallet uses only your local node.'));
+  /* end site-only */
   const list = h('textarea', { rows: 3, class: 'mono', spellcheck: 'false', autocapitalize: 'off', value: origins.join('\n') });
   const error = h('div', { role: 'alert' });
   const save = (event) => {
@@ -2049,6 +2059,8 @@ function walletView(root, panel) {
 /* site-only */
 // Mine
 
+const AMSTERDAM_STRATUM = 'ams.hashstash.org:3333';
+
 /** Network hashrate over the listed blocks (newest first). */
 function hashrateOf(blocks) {
   const mined = blocks.filter((b) => b.height > 0);
@@ -2060,44 +2072,222 @@ function hashrateOf(blocks) {
   return Number(work) / seconds;
 }
 
-function miningSettings(mining, hostname, address, official = false) {
-  if (!official && !mining) return message('warn', 'This node has no mining server.');
+function miningSettings(mining, hostname, address, official = false, desktop = null) {
+  const setting = (name, value, note) => h('div', { class: 'hs-pool-row' },
+    h('div', { class: 'hs-pool-title' }, label(name), note && h('span', { class: 'hs-bounds' }, note)),
+    typeof value === 'string' ? copyBox(value) : value);
+  const primary = 'stratum+tcp://hashstash.org:3333';
+  let pools;
+  if (official) {
+    pools = [
+      setting('Pool 1', primary, 'New Jersey'),
+      setting('Pool 2', 'stratum+tcp://' + AMSTERDAM_STRATUM, 'Amsterdam backup'),
+      h('p', { class: 'hint' }, 'Use failover mode with the same username and password on both pools.'),
+    ];
+  } else if (desktop) {
+    if (!desktop.listening) return message('warn', 'The mining server is offline. Choose a connection above and save to try again.');
+    pools = desktop.mode === 'local'
+      ? setting('Local URL', desktop.endpoint, 'This computer only')
+      : [
+          setting('Pool 1', desktop.endpoint, 'Your node'),
+          setting('Pool 2', primary, 'Optional backup · New Jersey'),
+          h('p', { class: 'hint' }, 'To use the backup, select failover mode and enter the same username and password on both pools.'),
+        ];
+  } else pools = nodeMiningSettings(mining, hostname);
+  const username = address || h('div', { class: 'row' },
+    h('a', { class: 'button small hash', href: '#/wallet' }, 'Get an address'),
+    h('span', { class: 'muted small' }, 'Or use your public hash1… address.'));
+  return [
+    pools,
+    setting('Username', username, 'Payout address'),
+    setting('Password', 'x'),
+    h('p', { class: 'hint' }, address && 'Check your payout address against your wallet. ', 'Use the letter x for the password.'),
+    h('details', null, h('summary', null, 'Advanced settings'),
+      h('p', { class: 'hint' }, 'Variable difficulty and version rolling are supported. To request a starting share difficulty, use a password such as ', h('code', null, 'd=65536'), '.')),
+    official && h('div', { class: 'hs-own-node row spread' },
+      h('span', { class: 'small' }, 'Mine on your own node'),
+      h('a', { class: 'button small', href: 'https://hashstash.org/node.html' }, icon('download'), 'Download full node')),
+  ];
+}
+
+function nodeMiningSettings(mining, hostname) {
+  if (!mining) return message('warn', 'This node has no mining server.');
   // A loopback address entered in the ASIC points back at the ASIC. An HTTP
   // proxy can also make the website reachable while Stratum is local only.
   const host = hostname.toLowerCase().replace(/\.$/, '');
   const local = ['', 'localhost', '0.0.0.0', '[::]', '[::1]'].includes(host)
     || host.endsWith('.localhost') || host.startsWith('127.') || host.startsWith('[::ffff:7f');
-  const port = official ? 3333 : mining.stratumPort;
-  const suggested = official ? 'hashstash.org:3333' : mining.publicStratum || (!local && mining.localOnly === false ? `${hostname}:${port}` : null);
-  // The wallet can sync from either public node or a custom node. Its choice
-  // of data source must never redirect the project's mining instructions.
-  const pools = official ? [
-    label('Pool 1 · New Jersey'), copyBox(`stratum+tcp://${suggested}`),
-    label('Pool 2 · Amsterdam backup'), copyBox('stratum+tcp://45.76.33.157:3333'),
-    h('p', { class: 'hint' }, 'Select failover mode. Use the same username and password for both pools.'),
-  ] : [
+  const port = mining.stratumPort;
+  const suggested = mining.publicStratum || (!local && mining.localOnly === false ? `${hostname}:${port}` : null);
+  return [
     label(mining.publicStratum ? 'Public Stratum server' : suggested ? 'Suggested server' : 'Server'),
     suggested && copyBox(`stratum+tcp://${suggested}`),
     suggested && !mining.publicStratum && h('p', { class: 'hint' }, 'Check the Stratum host and port with the operator. A web proxy may use a different address.'),
     !suggested && mining.localOnly && message('info', 'This node accepts miners only on its own computer. Enable LAN access to connect a separate ASIC.'),
+    h('details', { open: !suggested },
+      h('summary', null, 'Mining on your own node'),
+      h('div', { class: 'stack tight' },
+        h('p', { class: 'muted small' }, 'Use the node computer’s LAN IP in place of NODE_IP. Localhost on an ASIC points to the ASIC itself.'),
+        h('p', { class: 'muted small' }, 'Restart your node with ', h('code', null, '--stratum-host NODE_IP'), ' in your usual command. Keep the same data directory and peer settings.'),
+        h('p', { class: 'muted small' }, 'Allow the ASIC to reach TCP port ', String(port), ' and set its pool URL to ', h('code', null, `stratum+tcp://NODE_IP:${port}`), '.'))),
   ];
-  const own = h('details', { open: !suggested },
-    h('summary', null, 'Mining on your own node'),
-    h('div', { class: 'stack tight' },
-      h('p', { class: 'muted small' }, 'Use the node computer’s LAN IP in place of NODE_IP. Localhost on an ASIC points to the ASIC itself.'),
-      h('p', { class: 'muted small' }, 'Restart your node with ', h('code', null, '--stratum-host NODE_IP'), ' in your usual command. Keep the same data directory and peer settings.'),
-      h('p', { class: 'muted small' }, 'Allow the ASIC to reach TCP port ', String(port), ' and set its pool URL to ', h('code', null, `stratum+tcp://NODE_IP:${port}`), '.')));
-  return [
-    pools, !suggested && own,
-    label('Username · payout address'),
-    address ? [copyBox(address), h('p', { class: 'hint' }, 'Check this address against your wallet before mining.')]
-      : h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Use your public hash1… address.'), h('a', { href: '#/wallet' }, 'Get an address')),
-    label('Password'), copyBox('x'),
-    h('p', { class: 'hint' }, 'Use the letter x. Never enter a wallet passphrase.'),
-    h('details', null, h('summary', null, 'Advanced settings'),
-      h('p', { class: 'hint' }, 'Variable difficulty and version rolling are supported. To request a starting share difficulty, use a password such as ', h('code', null, 'd=65536'), '.')),
-    suggested && own,
-  ];
+}
+
+// Control requests always go directly to this app, never a wallet data source.
+async function desktopRequest(path = '', token, body) {
+  if (!desktop) throw new Error('Open the full node app to change settings.');
+  const change = body !== undefined;
+  if (change && !token) throw new Error('Reload the full node app before saving.');
+  const response = await fetch('/api/desktop' + path, {
+    method: change ? 'POST' : 'GET', mode: 'same-origin', credentials: 'omit',
+    cache: 'no-store', redirect: 'error', referrerPolicy: 'same-origin', signal: AbortSignal.timeout(15000),
+    ...(change && { headers: { 'Content-Type': 'application/json', 'X-Hashstash-Token': token }, body: JSON.stringify(body) }),
+  });
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result.error || 'Node settings are unavailable.'), {
+    status: response.status, workers: result.workers,
+  });
+  return result;
+}
+
+function publicMiningCheck(state) {
+  if (state.port !== 3333) return h('p', { class: 'hint' }, 'Test this address with a miner outside your local network.');
+  const result = h('div', { role: 'status' });
+  const button = h('button', { type: 'button', class: 'small', async onclick() {
+    button.disabled = true;
+    fill(result, 'Checking port 3333…');
+    try {
+      const { reachable } = await desktopRequest('/check', state.token, {});
+      fill(result, reachable ? message('ok', 'New Jersey reached your mining server on TCP port 3333.')
+        : message('warn', 'Port 3333 was unreachable. Check your firewall and router port forwarding, then test again.'));
+    } catch (error) {
+      fill(result, message('error', sentence(error.message)));
+    } finally {
+      button.disabled = false;
+    }
+  } }, 'Test from New Jersey');
+  return h('div', { class: 'stack tight hs-public-check' },
+    h('p', { class: 'hint' }, 'This test shares your public IP with the New Jersey node so it can try connecting on TCP port 3333.'),
+    h('div', { class: 'row' }, button), result);
+}
+
+function stopNodeButton() {
+  const note = h('span', { role: 'alert' });
+  const button = h('button', { type: 'button', async onclick() {
+    button.disabled = true;
+    fill(note);
+    try {
+      const state = await desktopRequest();
+      const warning = state.workers ? ' This will disconnect ' + plural(state.workers, 'worker') + '.' : '';
+      if (!confirm('Stop your local Hashstash node?' + warning + ' Open the app again to restart it.')) return;
+      const result = await desktopRequest('/stop', state.token, state.workers ? { disconnect: true } : {});
+      if (!result.stopping) throw new Error('The node did not confirm shutdown.');
+      showStopping();
+    } catch (error) {
+      fill(note, error.status === 409 && error.workers ? 'A worker just connected. Try again to confirm disconnection.'
+        : 'Could not stop the node. ' + sentence(error.message));
+    } finally {
+      button.disabled = false;
+    }
+  } }, 'Stop node');
+  return h('span', { class: 'hs-stop' }, button, note);
+}
+
+function showStopping() {
+  clearInterval(refreshTimer);
+  window.removeEventListener('hashchange', route);
+  ticking = app.view = null;
+  app.mounted += 1;
+  hideTip();
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  for (const el of document.querySelectorAll('header, footer, #connection')) el.hidden = true;
+  document.title = 'Stopping Hashstash';
+  const title = h('h1', { tabindex: '-1' }, 'Stopping your node');
+  fill(document.getElementById('view'), h('div', { class: 'stack' }, title,
+    h('p', { class: 'muted' }, 'You can close this tab. Open the full node app to start Hashstash again.')));
+  title.focus();
+}
+
+function desktopServer(onSettings) {
+  const root = h('div', { class: 'hs-server stack tight' });
+  const reload = () => h('button', { type: 'button', class: 'small', onclick: load }, 'Reload settings');
+  async function load() {
+    fill(root, skeleton('Reading mining settings'));
+    try {
+      render(await desktopRequest());
+    } catch {
+      fill(root, message('error', 'Could not read the local mining settings.'), reload());
+    }
+  }
+  function render(state, saved = false) {
+    const lan = h('select', null, state.interfaces.map(({ name, address }) =>
+      h('option', { value: address, selected: address === state.lanAddress }, address + ' · ' + name)));
+    const ip = h('input', { value: state.publicAddress, autocomplete: 'off', spellcheck: 'false', inputmode: 'decimal' });
+    const modes = [['local', 'This computer only'], ['lan', 'Local network'], ['public', 'Public internet']];
+    const mode = h('div', { class: 'hs-server-modes' }, modes.map(([value, name]) =>
+      h('label', null, h('input', { type: 'radio', name: 'mode', value, checked: state.mode === value }), name)));
+    const address = field('Network address', lan);
+    const publicIP = field('Public IPv4 address', ip);
+    const hint = h('div', { class: 'hint' });
+    const save = h('button', { class: 'small hash', type: 'submit' }, 'Save settings');
+    const cancel = h('button', { class: 'small', type: 'button', onclick: () => render(state) }, 'Cancel');
+    const buttons = h('div', { class: 'row' }, save, cancel);
+    const inputs = h('fieldset', { class: 'stack tight' }, h('legend', null, 'Mining server'), mode, address, publicIP, hint, buttons);
+    const note = h('div', { class: 'stack tight', role: 'status' });
+    const test = h('div', null);
+    const form = h('form', { oninput: update, onsubmit(event) { event.preventDefault(); apply(false); } }, inputs);
+    function update() {
+      const current = form.elements.mode.value;
+      const noLan = current === 'lan' && !lan.value;
+      const changed = current !== state.mode || !state.listening || !!state.warning ||
+        (current === 'lan' && lan.value !== state.lanAddress) ||
+        (current === 'public' && ip.value.trim() !== state.publicAddress);
+      address.hidden = current !== 'lan' || noLan;
+      publicIP.hidden = current !== 'public';
+      ip.required = !publicIP.hidden;
+      buttons.hidden = !changed;
+      save.disabled = noLan;
+      test.hidden = changed;
+      if (current === 'local') {
+        fill(hint, 'Choose Local network to connect an ASIC on your home network.');
+      } else if (current === 'lan') {
+        fill(hint, noLan ? 'No private IPv4 address found. Connect to your network and reload settings.'
+          : `Allow TCP port ${state.port} on your private network. Keep the ASIC on the same network as this computer.`);
+      } else {
+        fill(hint, 'Anyone who can reach this computer can connect. Allow TCP port ', String(state.port),
+          ' in your firewall. If you use a router, forward that port to ',
+          state.interfaces.length === 1 ? h('code', null, lan.value) : 'this computer’s LAN address', '. Keep the wallet and API ports private.');
+      }
+      fill(note, noLan && reload(), state.warning && message('warn', state.warning),
+        changed && h('p', { class: 'hint' }, 'The current settings stay active until you save.'));
+    }
+    async function apply(disconnect) {
+      const mode = form.elements.mode.value;
+      const body = { mode };
+      if (mode === 'lan') body.lanAddress = lan.value;
+      if (mode === 'public') body.publicAddress = ip.value.trim();
+      if (disconnect) body.disconnect = true;
+      inputs.disabled = true;
+      fill(note, 'Saving…');
+      try {
+        render(await desktopRequest('', state.token, body), true);
+      } catch (error) {
+        inputs.disabled = false;
+        if (error.status === 409 && error.workers > 0) {
+          save.disabled = true;
+          fill(note, message('warn', 'Saving will disconnect ', plural(error.workers, 'worker'), '.'),
+            h('div', { class: 'row' }, h('button', { type: 'button', class: 'small hash', onclick: () => apply(true) }, 'Disconnect and save')));
+        } else fill(note, message('error', sentence(error.message)), reload());
+      }
+    }
+    if (state.mode === 'public' && state.listening) fill(test, publicMiningCheck(state));
+    fill(root, form, note, test);
+    update();
+    if (saved && !note.firstChild) fill(note, message('ok', 'Mining settings saved.'));
+    onSettings(state);
+  }
+  load();
+  return root;
 }
 
 // Query each selected mining server once, even if it has multiple aliases.
@@ -2105,9 +2295,7 @@ function miningSettings(mining, hostname, address, official = false) {
 function miningSources(selected, origin) {
   const primary = ['https://hashstash.org', 'https://www.hashstash.org', 'https://144.202.10.107'];
   const backup = 'https://45.76.33.157';
-  if (!primary.includes(origin) && origin !== backup) {
-    return selected.includes(origin) ? [[origin, 'This node']] : [];
-  }
+  if (!primary.includes(origin) && origin !== backup) return selected.includes(origin) ? [[origin, 'This node']] : [];
   return [
     [selected.find((url) => primary.includes(url)), 'New Jersey'],
     [selected.find((url) => url === backup), 'Amsterdam'],
@@ -2128,11 +2316,23 @@ async function miningActivity(sources, address, read) {
   }));
 }
 
-function minerSummary(results) {
+// Active workers are local to each server. Block rewards already span the
+// whole chain, so display them once, at the wallet's current tip.
+function minerHistory(live, tip, height) {
+  const rows = live.filter((r) => r.tip === tip && Number.isSafeInteger(r.blocksFound) &&
+    r.blocksFound >= 0 && r.blocksFound <= height &&
+    typeof r.totalEarned === 'string' && /^(0|[1-9]\d{0,77})$/.test(r.totalEarned));
+  const first = rows[0];
+  if (!first || rows.some((r) => r.blocksFound !== first.blocksFound || r.totalEarned !== first.totalEarned)) return null;
+  return first;
+}
+
+function minerSummary(results, tip, height) {
   const live = results.flatMap(({ row }) => row ? [row] : []);
   const last = Math.max(0, ...live.map((row) => row.lastShareTime || 0));
   const sum = (key) => live.reduce((n, row) => n + row[key], 0);
   const workers = sum('workers');
+  const history = minerHistory(live, tip, height);
   return [
     h('div', { class: 'hs-miner-nodes' }, results.map(({ name, row }) =>
       h('span', { class: !row ? 'unavailable' : row.workers ? 'connected' : '' },
@@ -2140,10 +2340,12 @@ function minerSummary(results) {
     live.length ? facts([
       ['Estimated hashrate', rate(sum('hashrate'))],
       ['Accepted shares', full(sum('accepted'))],
-      ['Last accepted share', last ? h('time', { title: when(last) }, since(last)) : workers ? 'Waiting' : '—'],
+      ['Last share', last ? h('time', { title: when(last) }, since(last)) : workers ? 'Waiting' : '—'],
+      ['Blocks found', history ? full(history.blocksFound) : '—'],
+      ['Total earned', history ? hashes(BigInt(history.totalEarned)) : '—'],
     ]) : message('warn', 'Mining statistics are unavailable. Retrying automatically.'),
     live.length > 0 && h('p', { class: 'hint' }, live.length < results.length ? 'Partial totals. ' : '',
-      'Only current connections count. Reconnecting resets a worker’s statistics.'),
+      'Share counts reset on reconnect. ', history ? 'Earnings include all block rewards and miner fees paid to this address.' : 'Block history is unavailable at this tip.'),
   ];
 }
 
@@ -2182,7 +2384,8 @@ function mineView(root) {
     h('div', { class: 'hs-mine-info' },
       h('section', { class: 'card stack hs-connect' },
         h('div', { class: 'hs-section-head' }, h('h2', null, 'Connect a Bitcoin ASIC'), h('span', { class: 'hs-bounds' }, 'Solo · Stratum v1')),
-        h('p', { class: 'muted small' }, 'No registration required. If your ASIC finds a block, you get the full reward in hashes plus the miner’s share of fees. Other shares earn no payout.'),
+        h('p', { class: 'muted small' }, 'Find a block to earn its full reward in hashes plus the miner’s share of fees. Ordinary shares track your hashrate.'),
+        desktop && desktopServer((state) => fill(settings, miningSettings(null, location.hostname, me(), false, state))),
         settings),
       h('div', { class: 'stack hs-mine-side' }, miners,
         h('section', { class: 'card stack' }, h('h2', null, 'Mining overview'), stats))),
@@ -2196,17 +2399,17 @@ function mineView(root) {
       loading.remove();
       content.hidden = false;
       const nextConnection = `${s.mining?.stratumPort}:${s.mining?.localOnly}:${s.mining?.publicStratum}:${me()}`;
-      if (nextConnection !== connection) {
+      if (!desktop && nextConnection !== connection) {
         connection = nextConnection;
         fill(settings, miningSettings(s.mining, location.hostname, me(), official));
       }
       if (!payout) {
-        fill(activity, h('p', { class: 'hint' }, 'Enter your payout address to see hashrate, accepted shares and the last share time.'));
+        fill(activity, h('p', { class: 'hint' }, 'Enter your payout address to check live shares, hashrate and total earnings.'));
       } else if (sources.length) {
         if (!activity.hasChildNodes()) fill(activity, skeleton('Checking miners'));
         const selected = payout;
         miningActivity(sources, selected, client.transport).then((results) => {
-          if (alive()) fill(activity, h('span', { class: 'addr muted', title: selected }, short(selected)), minerSummary(results));
+          if (alive()) fill(activity, h('span', { class: 'addr muted', title: selected }, short(selected)), minerSummary(results, s.tip, s.height));
         });
       }
       const changed = latest?.[0]?.hash !== s.tip;
@@ -2375,4 +2578,8 @@ if (standalone && !location.hash) history.replaceState(null, '', '#/wallet');
 window.addEventListener('hashchange', route);
 route();
 tick(true);
+/* site-only */
+if (desktop) document.getElementById('node-link')?.replaceWith(stopNodeButton());
+const refreshTimer =
+/* end site-only */
 setInterval(tick, POLL_MS);

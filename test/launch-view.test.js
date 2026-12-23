@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { exaShort } from '../web/lib/hashstash.js';
-import { LightWallet } from '../web/lib/light.js';
+import { LightWallet, nodeOrigins, PUBLIC_NODES } from '../web/lib/light.js';
 import { NETWORK } from '../web/lib/wallet-state.js';
 
 // Run the page's update loop and settings with a stand-in DOM and no server.
@@ -95,9 +95,10 @@ test('peer and sync notices distinguish an isolated node from an unreachable nod
   assert.match(elements['light-status'].textContent, /offline/);
 });
 
-test('the ASIC instructions use the actual Stratum port and never copy a loopback endpoint', () => {
-  const settings = load(/^function miningSettings\([\s\S]*?^}/m.exec(source)[0] + '\nreturn miningSettings;', {
-    h, message, label: String, copyBox: (value) => h('copy', null, value),
+test('ASIC setup uses the actual Stratum port and reserves loopback for desktop miners on the same computer', () => {
+  const code = source.slice(source.indexOf('const AMSTERDAM_STRATUM'), source.indexOf('async function desktopRequest('));
+  const settings = load(code + '\nreturn miningSettings;', {
+    h, message, icon: String, label: String, copyBox: (value) => h('copy', null, value),
   });
   const mining = { stratumPort: 3355, localOnly: false };
   for (const host of ['localhost', 'rig.localhost', '127.0.0.1', '127.0.0.3', '[::1]', '0.0.0.0']) {
@@ -122,8 +123,22 @@ test('the ASIC instructions use the actual Stratum port and never copy a loopbac
     // A custom wallet data source must not change the official endpoints.
     const page = settings({ publicStratum: 'unrelated:1000' }, host, 'payout address', true);
     assert.deepEqual(flatten(page).filter((el) => el?.tag === 'copy').map(text),
-      ['stratum+tcp://hashstash.org:3333', 'stratum+tcp://45.76.33.157:3333', 'payout address', 'x']);
+      ['stratum+tcp://hashstash.org:3333', 'stratum+tcp://ams.hashstash.org:3333', 'payout address', 'x']);
     assert.match(text(page), /Pool 1.*New Jersey.*Pool 2.*Amsterdam.*failover mode/);
+    assert.ok(flatten(page).some((el) => el?.href === 'https://hashstash.org/node.html'));
+  }
+  const local = settings(null, '127.0.0.1', null, false,
+    { mode: 'local', listening: true, endpoint: 'stratum+tcp://127.0.0.1:3344' });
+  assert.match(text(local), /This computer only.*127\.0\.0\.1:3344/);
+  assert.doesNotMatch(text(local), /hashstash\.org|Download full node/);
+  for (const mode of ['lan', 'public']) {
+    const desktop = { mode, listening: true, endpoint: 'stratum+tcp://192.168.1.45:3344' };
+    const page = settings({ publicStratum: 'foreign:3333' }, '127.0.0.1', 'payout', false, desktop);
+    assert.deepEqual(flatten(page).filter((el) => el?.tag === 'copy').map(text), [
+      desktop.endpoint, 'stratum+tcp://hashstash.org:3333', 'payout', 'x',
+    ]);
+    assert.doesNotMatch(text(page), /NODE_IP|foreign|Download full node/);
+    assert.doesNotMatch(text(settings(null, '127.0.0.1', null, false, { ...desktop, listening: false })), /stratum\+tcp/);
   }
   const view = source.slice(source.indexOf('function mineView('), source.indexOf('/* end site-only */', source.indexOf('function mineView(')));
   assert.ok(view.indexOf('Connect a Bitcoin ASIC') < view.indexOf('charts.element'));
@@ -142,13 +157,112 @@ test('the miner lookup checks only selected servers and counts each physical nod
   }
   assert.deepEqual(sources(list, other), [[other, 'This node']]);
   assert.deepEqual(sources([main, backup], other), []);
+  const local = 'http://127.0.0.1:8442';
+  assert.deepEqual(sources([local], local), [[local, 'This node']]);
+  assert.deepEqual(sources([local, main], local), [[local, 'This node']]);
+  assert.deepEqual(sources([other], local), []);
+});
+
+test('desktop ignores saved external nodes without changing the website or standalone preferences', () => {
+  const code = source.slice(source.indexOf('const standalone ='), source.indexOf('const client ='));
+  const controls = source.slice(source.indexOf('function lightControls('), source.indexOf('function paintLight('));
+  const local = 'http://127.0.0.1:8442';
+  function read(origin, attribute) {
+    return load(code + controls + '\nreturn { desktop, origins, lightControls };', {
+      h, network: NETWORK, PUBLIC_NODES, nodeOrigins, location: new URL(origin),
+      localStorage: { getItem: () => PUBLIC_NODES.join('\n') },
+      document: { documentElement: { hasAttribute: (key) => key === attribute } },
+    });
+  }
+  const desktop = read(local, 'data-desktop');
+  assert.deepEqual(desktop.origins, [local]);
+  const page = desktop.lightControls();
+  assert.match(text(page), /only your local node/);
+  assert.equal(flatten(page).some((el) => el?.tag === 'form'), false);
+  assert.deepEqual(read(local).origins, PUBLIC_NODES);
+  assert.deepEqual(read(local, 'data-light').origins, PUBLIC_NODES);
+  assert.equal(read(PUBLIC_NODES[0], 'data-desktop').desktop, false);
+});
+
+test('desktop settings and tests stay on the local API, including explicit reachability checks', async () => {
+  const code = source.slice(source.indexOf('async function desktopRequest('), source.indexOf('function stopNodeButton('));
+  const calls = [];
+  let response = { reachable: true };
+  const env = {
+    h, message, sentence: String, fill(el, ...children) { el.children = children; },
+    async fetch(url, options) {
+      calls.push({ url, ...options });
+      return { ok: !response.error, status: response.error ? 409 : 200, json: () => response };
+    },
+  };
+  const make = (desktop) => load(code + '\nreturn { desktopRequest, publicMiningCheck };', { ...env, desktop });
+  await assert.rejects(make(false).desktopRequest(), /full node app/);
+  const { desktopRequest, publicMiningCheck } = make(true);
+  await assert.rejects(desktopRequest('/check', '', {}), /Reload/);
+  assert.doesNotMatch(text(publicMiningCheck({ port: 3344 })), /Test from New Jersey/);
+  const page = publicMiningCheck({ port: 3333, token: 'local' });
+  assert.match(text(page), /shares your public IP.*Test from New Jersey/);
+  assert.equal(calls.length, 0);
+  const button = flatten(page).find((el) => el?.tag === 'button');
+  await button.onclick();
+  assert.equal(calls.length, 1);
+  const req = calls[0];
+  assert.equal(req.url, '/api/desktop/check');
+  assert.equal(req.method, 'POST');
+  assert.equal(req.mode, 'same-origin');
+  assert.equal(req.redirect, 'error');
+  assert.equal(req.headers['X-Hashstash-Token'], 'local');
+  assert.equal(req.body, '{}');
+  assert.match(text(page), /reached your mining server/);
+  response = { reachable: false };
+  await button.onclick();
+  assert.match(text(page), /unreachable.*port forwarding/);
+  response = { error: 'Verifier unavailable' };
+  await button.onclick();
+  assert.match(text(page), /Verifier unavailable/);
+  assert.equal(button.disabled, false);
+});
+
+test('desktop stop requires confirmation, including explicit consent to disconnect active workers', async () => {
+  const code = source.slice(source.indexOf('function stopNodeButton('), source.indexOf('function showStopping('));
+  const requests = [], prompts = [];
+  let accept = false, workers = 0, stopped = false;
+  const button = load(code + '\nreturn stopNodeButton();', {
+    h, sentence: String, plural: (count, name) => count + ' ' + name + 's',
+    confirm(question) { prompts.push(question); return accept; },
+    fill(el, ...children) { el.children = children; },
+    showStopping() { stopped = true; },
+    async desktopRequest(path, token, body) {
+      if (!path) return { workers, token: 'local' };
+      requests.push({ path, token, body });
+      if (requests.length === 1) throw Object.assign(new Error(), { status: 409, workers: 2 });
+      return { stopping: true };
+    },
+  });
+  const click = flatten(button).find((el) => el?.tag === 'button').onclick;
+  await click();
+  assert.equal(requests.length, 0);
+  accept = true;
+  await click();
+  assert.deepEqual(requests, [{ path: '/stop', token: 'local', body: {} }]);
+  assert.match(text(button), /confirm disconnection/);
+  assert.equal(stopped, false);
+  workers = 2;
+  accept = false;
+  await click();
+  assert.match(prompts.at(-1), /disconnect 2 workers/);
+  assert.equal(requests.length, 1);
+  accept = true;
+  await click();
+  assert.deepEqual(requests[1], { path: '/stop', token: 'local', body: { disconnect: true } });
+  assert.equal(stopped, true);
 });
 
 test('miner totals survive a failed server and distinguish outages from idle connections', async () => {
   const code = source.slice(source.indexOf('async function miningActivity('), source.indexOf('function mineView('));
   const { miningActivity, minerSummary } = load(code + '\nreturn { miningActivity, minerSummary };', {
     h, message, facts: (pairs) => pairs, rate: (v) => v + ' H/s', full: String, plural: (n) => n + ' workers',
-    since: (t) => 'last ' + t, when: String,
+    since: (t) => 'last ' + t, when: String, hashes: (n) => n + ' hashes',
   });
   const sources = [['one', 'NJ'], ['two', 'AMS']];
   const sample = { address: 'example', workers: 2, hashrate: 800, accepted: 27, lastShareTime: 123 };
@@ -160,7 +274,7 @@ test('miner totals survive a failed server and distinguish outages from idle con
       if (url === 'two' && !backup) throw new Error('down');
       return url === 'one' ? primary : backup;
     });
-    return text(minerSummary(results));
+    return text(minerSummary(results, 'active tip', 70));
   }
   assert.match(await render(sample, { ...sample, lastShareTime: 129 }), /1600 H\/s.*54.*last 129/);
   assert.match(await render(sample, null), /AMS.*Unavailable.*800 H\/s.*27.*Partial totals/);
@@ -170,6 +284,16 @@ test('miner totals survive a failed server and distinguish outages from idle con
   const missing = await render({ ...sample, workers: -1 }, null);
   assert.match(missing, /statistics are unavailable/);
   assert.doesNotMatch(missing, /0 H\/s/);
+  const history = { ...sample, tip: 'active tip', blocksFound: 3, totalEarned: '9000000000000000001' };
+  const expected = /Blocks found 3 Total earned 9000000000000000001 hashes/;
+  assert.match(await render(history, history), expected);
+  assert.match(await render({ ...history, tip: 'stale', blocksFound: 4 }, history), expected);
+  assert.match(await render(history, null), expected);
+  assert.match(await render({ ...idle, blocksFound: 0, totalEarned: '0', tip: 'active tip' }, idle), /Blocks found 0 Total earned 0 hashes/);
+  assert.match(await render(history, { ...history, totalEarned: '20' }), /Block history is unavailable/);
+  for (const bad of [{ tip: 'stale' }, { blocksFound: 71 }, { totalEarned: '-1' }, { totalEarned: null }]) {
+    assert.match(await render({ ...history, ...bad }, sample), /Blocks found — Total earned —/);
+  }
 });
 
 test('the account explorer shows the public memo and the full account size and rent', () => {

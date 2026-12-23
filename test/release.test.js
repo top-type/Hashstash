@@ -12,10 +12,26 @@ const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const { version } = JSON.parse(file('package.json'));
 const commit = '0123456789abcdef'.repeat(2) + '01234567';
 const archive = `Hashstash-v${version}-${commit}.tar`;
+const windows = `Hashstash-v${version}-windows-x64.zip`;
+const linux = `Hashstash-v${version}-linux-x64.tar.gz`;
+const zip = Buffer.from([80, 75, 13, 10, 255]);
+const gzip = Buffer.from([31, 139, 0, 255]);
 const cold = file('web/cold.html');
 const light = file('web/light.html');
 const tar = Buffer.from([0, 13, 10, 255]);
 const readme = file('README.md').toString();
+
+test('the site links to both desktop downloads and their matching verification files', () => {
+  const root = 'https://hashstash.org/releases/v' + version + '/';
+  const page = file('web/node.html').toString();
+  const guide = file('web/verify.html').toString();
+  assert.ok(file('web/index.html').toString().includes('href="node.html" id="node-link"'));
+  assert.ok(page.includes('href="verify.html"'));
+  for (const name of [windows, linux]) assert.ok(page.includes('href="' + root + name + '" download'));
+  for (const name of ['hashstash-release.pub', 'SHA256SUMS', 'SHA256SUMS.sig', 'fingerprint.txt']) {
+    assert.ok(guide.includes('href="' + root + name + '"'));
+  }
+});
 
 // Use the real builders and source files even in an extracted tar without .git.
 function checkout(overrides = {}) {
@@ -39,16 +55,45 @@ function destination(t) {
   return path.join(dir, 'unsigned');
 }
 
-test('unsigned downloads preserve exact bytes and a three-line LF manifest', (t) => {
+function apps(dir) {
+  const input = path.dirname(dir);
+  fs.writeFileSync(path.join(input, windows), zip);
+  fs.writeFileSync(path.join(input, linux), gzip);
+  fs.writeFileSync(path.join(input, 'not-for-release.txt'), 'ignore');
+  return input;
+}
+
+test('unsigned downloads preserve exact bytes and a five-line LF manifest', (t) => {
   const dir = destination(t);
-  assert.deepEqual(prepareRelease(dir, checkout()), { version, commit, chainId: chainId() });
+  assert.deepEqual(prepareRelease(dir, checkout(), apps(dir)), { version, commit, chainId: chainId() });
   const output = (name) => fs.readFileSync(path.join(dir, name));
-  assert.deepEqual(fs.readdirSync(dir).sort(), ['cold.html', 'light.html', archive, 'SHA256SUMS'].sort());
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['cold.html', 'light.html', archive, windows, linux, 'SHA256SUMS'].sort());
   assert.deepEqual(output('cold.html'), cold);
   assert.deepEqual(output('light.html'), light);
   assert.deepEqual(output(archive), tar);
+  assert.deepEqual(output(windows), zip);
+  assert.deepEqual(output(linux), gzip);
   assert.equal(output('SHA256SUMS').toString(),
-    `${hash(cold)}  cold.html\n${hash(light)}  light.html\n${hash(tar)}  ${archive}\n`);
+    `${hash(cold)}  cold.html\n${hash(light)}  light.html\n${hash(tar)}  ${archive}\n` +
+    `${hash(zip)}  ${windows}\n${hash(gzip)}  ${linux}\n`);
+});
+
+test('require both desktop inputs before writing any unsigned files', (t) => {
+  const dir = destination(t);
+  const input = apps(dir);
+  assert.throws(() => prepareRelease(dir, checkout(), ''), /HASHSTASH_DESKTOP_DIR/);
+  for (const name of [windows, linux]) {
+    const file = path.join(input, name);
+    fs.unlinkSync(file);
+    assert.throws(() => prepareRelease(dir, checkout(), input), { code: 'ENOENT' });
+    fs.mkdirSync(file);
+    assert.throws(() => prepareRelease(dir, checkout(), input), /nonempty regular file/);
+    fs.rmdirSync(file);
+    fs.writeFileSync(file, '');
+    assert.throws(() => prepareRelease(dir, checkout(), input), /nonempty regular file/);
+    apps(dir);
+  }
+  assert.equal(fs.existsSync(dir), false);
 });
 
 test('reject uncommitted changes, a short commit, stale wallets and wrong or missing checksums before writing', (t) => {
@@ -71,6 +116,6 @@ test('refuse to mix new downloads with an existing signature', (t) => {
   const dir = destination(t);
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir, 'SHA256SUMS.sig'), 'existing');
-  assert.throws(() => prepareRelease(dir, checkout()), { code: 'EEXIST' });
+  assert.throws(() => prepareRelease(dir, checkout(), apps(dir)), { code: 'EEXIST' });
   assert.deepEqual(fs.readdirSync(dir), ['SHA256SUMS.sig']);
 });

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { chainId } from '../deploy/monitor.mjs';
 import { buildCold, STATED_HASH } from './build-cold.js';
 import { buildLight } from './build-light.js';
+import { desktopArchives } from './verify-release.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -18,7 +19,7 @@ function runGit(...args) {
   });
 }
 
-export function prepareRelease(directory, git = runGit) {
+export function prepareRelease(directory, git = runGit, desktopDir = process.env.HASHSTASH_DESKTOP_DIR) {
   if (git('rev-parse', '--show-prefix').toString().trim() ||
       git('status', '--porcelain', '--untracked-files=normal').length) {
     throw new Error('prepare the release from a clean Git checkout of Hashstash');
@@ -43,6 +44,13 @@ export function prepareRelease(directory, git = runGit) {
   const id = chainId();
   const prefix = 'Hashstash-v' + version;
   files.set(prefix + '-' + commit + '.tar', git('archive', '--format=tar', '--prefix=' + prefix + '/', commit));
+  for (const name of desktopArchives('v' + version)) {
+    if (!desktopDir) throw new Error('set HASHSTASH_DESKTOP_DIR to the output directory of scripts/build-desktop.py');
+    const file = path.join(desktopDir, name);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || !stat.size) throw new Error('expected a nonempty regular file: ' + name);
+    files.set(name, fs.readFileSync(file));
+  }
   const sums = Array.from(files, ([name, bytes]) => sha256(bytes) + '  ' + name + '\n').join('');
   files.set('SHA256SUMS', sums);
 

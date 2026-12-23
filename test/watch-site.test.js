@@ -124,13 +124,13 @@ test('both public Stratum listeners are checked even at genesis and failures nam
   const probes = [];
   const subscribe = async (endpoint) => probes.push(endpoint);
   await check(primary, { env, peer: primary, subscribe });
-  assert.deepEqual(probes, [{ host: 'hashstash.org', port: 3333 }, { host: '45.76.33.157', port: 3333 }]);
+  assert.deepEqual(probes, [{ host: 'hashstash.org', port: 3333 }, { host: 'ams.hashstash.org', port: 3333 }]);
   for (const change of [{ localOnly: true }, { publicStratum: '144.202.10.107:3333' }, { stratumPort: 3334 }]) {
     const peer = { ...primary, mining: { ...primary.mining, ...change } };
     await assert.rejects(check(primary, { env, peer, subscribe }), /45\.76\.33\.157.*wrong public Stratum/);
   }
-  const offline = async ({ host }) => { if (host === '45.76.33.157') throw new Error('offline'); };
-  await assert.rejects(check(primary, { env, peer: primary, subscribe: offline }), /45\.76\.33\.157:3333 Stratum offline/);
+  const offline = async ({ host }) => { if (host === 'ams.hashstash.org') throw new Error('offline'); };
+  await assert.rejects(check(primary, { env, peer: primary, subscribe: offline }), /ams\.hashstash\.org:3333 Stratum offline/);
 });
 
 test('mining can move to Amsterdam without a low hashrate alert, but cannot disappear from both sites', async () => {

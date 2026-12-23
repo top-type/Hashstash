@@ -2,7 +2,7 @@
 // Amounts are JSON strings because they do not fit in a JavaScript number.
 //
 //   GET  /status              chain, supply, rent, the buyback, governance and mining overview
-//   GET  /mining/<address>    aggregate share activity for this address's live connections on this node
+//   GET  /mining/<address>    local share activity and active-chain block payouts to this address
 //   GET  /account/<address>   balances, rent, next nonce, amounts backing or locked in proposals
 //   GET  /activity/<address>  recent transactions signed by or transferred to this address  ?limit=20
 //   GET  /tx/<id>             pending, confirmed or unknown within the reported recent window
@@ -159,7 +159,9 @@ function loopback(address) {
 
 export class ApiServer {
   /** `webDir` is the folder of the website to serve next to the API; null serves the API alone. */
-  constructor({ chain, stratum = null, publicStratum, p2p = null, host = '127.0.0.1', port = 0, webDir = WEB_DIR }) {
+  constructor({ chain, stratum = null, publicStratum, desktop, p2p = null, host = '127.0.0.1', port = 0, webDir = WEB_DIR }) {
+    if (desktop && host !== '127.0.0.1') throw new Error('desktop controls require a loopback listener');
+    this.desktop = desktop;
     this.chain = chain;
     this.stratum = stratum;
     this.publicStratum = publicStratum;
@@ -220,6 +222,7 @@ export class ApiServer {
       const canonical = `/${(underApi ? ['api', ...parts] : parts).join('/')}`;
       // The bare API ("/api", which answers with the status) may end in a slash.
       if (spelled !== canonical && !(parts.length === 0 && spelled === `${canonical}/`)) throw new HttpError(404, 'not found');
+      if (this.desktop && underApi && parts[0] === 'desktop') return await this.desktop(req, res);
       // Public nodes also serve the standalone wallet (file: origin) and other
       // sites. No credentials, no cross-origin access to /miners or /peers.
       if (PUBLIC.has(parts[0] ?? 'status')) {
@@ -284,6 +287,13 @@ export class ApiServer {
     };
     // Each standalone wallet authenticates its own embedded script in a meta policy.
     if (page && !['cold.html', 'light.html'].includes(path.basename(file))) headers['content-security-policy'] = WEB_POLICY;
+    if (this.desktop && path.relative(this.webDir, file).toLowerCase() === 'index.html') {
+      headers['content-security-policy'] = WEB_POLICY.replace(/connect-src [^;]+/, "connect-src 'self'");
+      const html = await fs.promises.readFile(file, 'utf8');
+      const bytes = Buffer.from(html.replace('<html lang="en">', '<html lang="en" data-desktop>'));
+      res.writeHead(200, { ...headers, 'content-length': bytes.length, 'x-frame-options': 'DENY' });
+      return res.end(req.method === 'HEAD' ? undefined : bytes);
+    }
     // A browser may probe the first few bytes, then seek straight to a later scene.
     // Serve one range at a time. For multipart or unknown ranges send the full file.
     headers['accept-ranges'] = 'bytes';
@@ -359,7 +369,12 @@ export class ApiServer {
       case 'mining': {
         const id = this.accountId(second);
         if (!this.stratum) throw new HttpError(503, 'mining data unavailable');
-        return { address: this.address(id), ...this.stratum.miningStats(fromHex(id)) };
+        return {
+          address: this.address(id),
+          ...this.stratum.miningStats(fromHex(id)),
+          tip: displayHash(this.chain.tip.hash),
+          ...this.chain.miningHistory(id),
+        };
       }
       case 'miners':
         this.onlyHere(req);

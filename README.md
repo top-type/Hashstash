@@ -4,7 +4,7 @@ Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyo
 
 [hashstash.org](https://hashstash.org/) · [X](https://x.com/HashstashOrg) · [Telegram](https://t.me/HashstashOrg)
 
-[Run a node](#run-it) · [Wallet](#the-wallet) · [Mining](#pointing-an-asic-at-it) · [Governance](#the-governance-cycle) · [API](#http-api)
+[Download full node](https://hashstash.org/node.html) · [Run from source](#run-it) · [Wallet](#the-wallet) · [Mining](#pointing-an-asic-at-it) · [Governance](#the-governance-cycle) · [API](#http-api)
 
 **Why two tokens?** Would people pay more hashes for one stash if a proposal went ahead? Having a second token to spend lets people answer with real offers to trade. Anyone can verify those offers.
 
@@ -195,7 +195,11 @@ Governance can raise rent if dust accounts pile up or lower it if active account
 
 ## Run it
 
-Use Node.js 22 or newer. There are no packages to install. The chain ID shown by `/status` is `78399ee3d304e5aaa3d006613de154945c98ea635d696b4e5bbc505e934507a7`. The [genesis parameters](src/params.js) use the timestamp and hash of [Bitcoin block 980877](https://blockstream.info/block/00000000000000000001c522baaac4a592dbf562441f1f8e296c85ad956b6fd0), chosen after the block was mined. Use a separate data directory for each chain ID.
+**[Download the full node](https://hashstash.org/node.html)** for Windows or Linux x64. [Verify](https://hashstash.org/verify.html) and extract the archive. Open `Hashstash.exe` on Windows or run `./Hashstash` on Linux. It opens [your dashboard](http://127.0.0.1:8442/), connects to both public peers and validates the chain. The wallet reads from your node. Closing the tab leaves the node running. Choose **Stop node** in the footer to quit.
+
+The app stores the chain and mining settings under `%LOCALAPPDATA%\Hashstash\FullNode` on Windows or `$XDG_DATA_HOME/hashstash` (normally `~/.local/share/hashstash`) on Linux. To upgrade, stop the node and extract the new app into a fresh folder. The chain stays in place.
+
+**From source**, use Node.js 22 or newer. There are no packages to install. The chain ID shown by `/status` is `78399ee3d304e5aaa3d006613de154945c98ea635d696b4e5bbc505e934507a7`. The [genesis parameters](src/params.js) use the timestamp and hash of [Bitcoin block 980877](https://blockstream.info/block/00000000000000000001c522baaac4a592dbf562441f1f8e296c85ad956b6fd0), chosen after the block was mined. Use a separate data directory for each chain ID.
 
 **Compatibility.** Version 0.2.2 fixes deep fork downloads and brings the light wallet's fork choice in line with full nodes. Nodes running v0.2.0 or v0.2.1 can upgrade in place with the same chain ID and data directory. The light wallet needs the proof APIs introduced in v0.2.1. Version 0.1.1 uses a different chain ID. Public addresses are unchanged. Generate fresh signing requests on the current chain.
 
@@ -334,11 +338,11 @@ To send a payment, prepare it in the light wallet and take the unsigned request 
 
 **Save app locally** downloads [light.html](https://hashstash.org/light.html). Open the file in a browser on a connected computer. It includes the wallet, network overview, governance and explorer. It contacts only your selected nodes for data and broadcasts. The intro video, mining setup and external links stay on the website. The file contains no personal keys, watched addresses or settings.
 
-**Verify downloads before opening them.** Starting with v0.2.3, look for `SHA256SUMS`, `SHA256SUMS.sig` and `hashstash-release.pub` on the [release page](https://github.com/top-type/Hashstash/releases). Check the key fingerprint independently of GitHub, verify the signature, then compare your file with its signed entry. Follow the [verification guide](https://hashstash.org/verify.html) or the [manual steps](RELEASING.md#verify-a-download). The signed manifest covers both wallets and the named source archive for the node. It does not authenticate a live browser tab.
+**Verify downloads before opening them.** Starting with v0.2.3, look for `SHA256SUMS`, `SHA256SUMS.sig` and `hashstash-release.pub` on the [release page](https://github.com/top-type/Hashstash/releases). Check the key fingerprint independently of GitHub, verify the signature, then compare your file with its signed entry. Follow the [verification guide](https://hashstash.org/verify.html) or the [manual steps](RELEASING.md#verify-a-download). From v0.2.5 the signed manifest covers both wallets, both full node downloads and the named source archive. It does not authenticate a live browser tab.
 
 The hashes below describe this checkout. Use the signed manifest for your specific release. A development build can differ from the signed download even when the footer shows the same version.
 
-**Light wallet SHA-256** is `8648138700f16fff11c9011bab0a6aa4cc176f8662d09ed3b380666d3d41ded8`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+**Light wallet SHA-256** is `3fcb8fae8afc2291ae780d362426335f95297c336a215a63e4079a2842e15fee`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
 
 **Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
 
@@ -426,17 +430,19 @@ Use a Bitcoin ASIC with Stratum v1. Get a [public payout address](#the-wallet), 
 | Setting | Value |
 |---|---|
 | Pool 1 · New Jersey | `stratum+tcp://hashstash.org:3333` |
-| Pool 2 · Amsterdam | `stratum+tcp://45.76.33.157:3333` |
+| Pool 2 · Amsterdam | `stratum+tcp://ams.hashstash.org:3333` |
 | Username on both | Your public `hash1…` address, optionally followed by `.rigname` |
 | Password on both | `x` |
 
-Save both entries. The ASIC or rental provider switches to Amsterdam if New Jersey becomes unreachable. A miner configured with only one URL cannot switch. Amsterdam uses its IP so it also works during a DNS outage. Both nodes serve the same chain. Never enter your wallet passphrase in a miner.
+Save both entries. The ASIC or rental provider switches to Amsterdam if New Jersey becomes unreachable. A miner configured with only one URL cannot switch. For hardware without DNS, use `144.202.10.107` and `45.76.33.157` respectively on the same port. Both nodes serve the same chain. Never enter your wallet passphrase in a miner.
 
-**Check your connection.** On Mine, **Your miners** checks the address watched by the site. You can also enter a public address just for this page. It checks the mining servers selected in your wallet node settings. Anyone with the address can see the active worker count, estimated hashrate, accepted shares and latest accepted share time. The counters cover current connections and reset for a worker when it reconnects. Worker names and IPs stay private.
+**Check your connection.** On Mine, **Your miners** checks the address watched by the site. You can also enter a public address just for this page. It checks the mining servers selected in your wallet node settings. Anyone with the address can see the active worker count, estimated hashrate, accepted shares and latest accepted share time. Share counters reset on reconnect. **Blocks found** and **Total earned** cover all blocks paying that address on the active chain, including the miner’s share of fees. A reorganization updates both totals. Worker names and IPs stay private.
 
 **Solo payouts.** Ordinary shares help the node estimate hashrate and adjust share difficulty. Only a block accepted on the active chain pays a reward. Verify that your first block credits your address with the full work reward in hashes plus the miner’s share of fees. Compare the block hash and state root on both nodes. Miners can bid for stash on the same terms as any other buyer.
 
-**Your own node.** Run `node src/cli.js node --data data/launch --peer HOST:8443 --stratum-host LAN_IP`. Replace HOST with a running peer and LAN_IP with your node's address on the miner's network. Use `stratum+tcp://LAN_IP:3333` as the pool URL. A rented rig needs a publicly reachable endpoint.
+**Your own node.** The [full node app](https://hashstash.org/node.html) starts with Stratum limited to this computer. Running a node alone does not mine. After sync, open **Mine**, select **Local network**, choose the address on the ASIC’s network and save. Copy the displayed pool URL into the ASIC. New Jersey is an optional backup. For remote rigs choose **Public internet**, enter your public IPv4 and forward only TCP 3333 to the node. Anyone who can reach that port can use its mining server. The optional connection test asks New Jersey to subscribe back to the same public IPv4 on 3333. Leave the dashboard on loopback.
+
+**From the command line**, run `node src/cli.js node --data data/launch --peer HOST:8443 --stratum-host LAN_IP`. Replace HOST with a running peer and LAN_IP with your node's address on the miner's network. Use `stratum+tcp://LAN_IP:3333` as the pool URL. A rented rig needs a publicly reachable endpoint.
 
 The server supports version rolling (ASICBoost), variable share difficulty, `mining.suggest_difficulty`, and `d=<difficulty>` in the password. The share difficulty it sends is always a whole number of at least 1, and never harder than a block. A rented rig arrives through the rental market's proxy, which may pass on the rig's rolled version bits without asking for version rolling itself; those shares are accepted too.
 
@@ -623,7 +629,7 @@ GET  /proposal/<number>/transaction   original signed proposal for an open marke
 GET  /block/<n|latest>    GET  /mempool
 GET  /blocks?limit=20&before=<height>   summaries of recent blocks, newest first
 GET  /miners              POST /tx   {"hex": "<signed transaction>"}
-GET  /mining/<address>    active workers, estimated H/s, accepted shares and lastShareTime (Unix seconds or null) on this node
+GET  /mining/<address>    local workers, estimated H/s, accepted shares and lastShareTime, plus active-chain blocksFound and totalEarned (hashes)
 GET  /peers               connected nodes
 GET  /proof/<address>     balances as of the tip (or proof that the address has no account), with the proof
 GET  /headers?from=1&limit=2000    consecutive 80-byte headers as one hex string
@@ -673,6 +679,7 @@ Beside the blocks the node writes down the ledger, so that it does not have to r
 | [src/chain.js](src/chain.js) | the tree of blocks, which branch is the chain, switching branches, block validation, storage, mempool |
 | [src/ledgerfile.js](src/ledgerfile.js) | the ledger written to disk every 64 blocks, and the line that says what each block did |
 | [src/p2p.js](src/p2p.js), [src/discovery.js](src/discovery.js) | peer discovery, handshakes, syncing and relaying blocks and transactions |
+| [src/desktop.js](src/desktop.js) | full node app, local controls and mining access |
 | [src/stratum.js](src/stratum.js) | Stratum v1 mining server |
 | [src/places.js](src/places.js) | who gets a place when nodes and miners call, and who gives one up |
 | [src/coinbase.js](src/coinbase.js), [src/merkle.js](src/merkle.js) | Bitcoin-format coinbase and merkle tree |

@@ -286,6 +286,7 @@ export class Chain extends EventEmitter {
     this.entries = new Known(); // every known block, by hash
     this.entries.add(this.genesis);
     this.index = [this.genesis]; // the active chain, by height
+    this.mined = new Map(); // payout address ID -> gross earnings on the active chain, independent of account life
     // The headers of the active chain end to end in one piece of memory, 80 bytes a block:
     // the header of the block at height h starts at byte 80 × h. A node that is catching up
     // asks for runs of them, as often as it likes, and an answer is a cut of this piece:
@@ -436,7 +437,7 @@ export class Chain extends EventEmitter {
         const below = branch[i];
         // One line at a time: a line holds whole proposals, and only the newest of them are kept (see archive).
         const did = this.outcomeLog.read(below.logged);
-        this.extend(below);
+        this.extend(below, did);
         // What it credited and charged stays on its line (see blockSummary).
         below.decided = did.resolved.length > 0 ? did.resolved.map((record) => record.id) : NONE;
         for (const record of did.resolved) this.archive(record);
@@ -1255,9 +1256,10 @@ export class Chain extends EventEmitter {
       }
     }
 
-    // What the dropped blocks decided is no longer history.
+    // The dropped blocks' mining payouts and decisions leave the active history.
     let undone = 0;
     for (const entry of dropped) {
+      this.undoPayout(entry);
       for (const id of entry.decided) {
         if (!this.closed.delete(id)) this.forgotten -= 1; // it was too old to be remembered already
         undone += 1;
@@ -1271,10 +1273,11 @@ export class Chain extends EventEmitter {
     let written = false;
     for (const step of steps ?? this.walk(fork, path, null)) {
       const { entry, outcome } = step;
-      this.extend(entry);
+      const did = entry.did ?? summaryOf(step);
+      this.extend(entry, did);
       // Written down already unless the block came from disk without it (the line was lost, or the file is new).
       if (entry.logAt === null) {
-        entry.did = summaryOf(step);
+        entry.did = did;
         if (this.record(entry, outcome.resolved, false)) written = true;
       }
       entry.decided = outcome.resolved.length > 0 ? outcome.resolved.map((record) => record.id) : NONE;
@@ -1342,7 +1345,7 @@ export class Chain extends EventEmitter {
    * the chain's headers are kept in. (A switch of branches cuts the chain back first; what
    * is left in the piece beyond the chain's end is written over as the chain grows again.)
    */
-  extend(entry) {
+  extend(entry, { minerId, reward, fees }) {
     const at = 80 * this.index.length;
     if (at + 80 > this.headers.length) {
       const larger = Buffer.allocUnsafeSlow(2 * this.headers.length); // room for as many again
@@ -1351,6 +1354,39 @@ export class Chain extends EventEmitter {
     }
     this.headerOf(entry).copy(this.headers, at); // not on the chain yet: from where it has been kept so far
     this.index.push(entry);
+    // Both replay and checkpoint restore already have this summary in hand.
+    // Only canonical blocks count. The miner's share of fees is already split.
+    if (this.mined !== null) {
+      const totals = this.mined.get(minerId) ?? { blocksFound: 0, totalEarned: 0n };
+      totals.blocksFound++;
+      totals.totalEarned += reward + fees;
+      this.mined.set(minerId, totals);
+    }
+  }
+
+  undoPayout(entry) {
+    if (this.mined === null) return;
+    try {
+      const { minerId, reward, fees } = this.didOf(entry);
+      const totals = this.mined.get(minerId);
+      const paid = reward + fees;
+      if (!totals || (totals.blocksFound === 1 ? totals.totalEarned !== paid : totals.totalEarned <= paid)) {
+        throw new Error('inconsistent payout summary');
+      }
+      totals.totalEarned -= paid;
+      if (--totals.blocksFound === 0) this.mined.delete(minerId);
+    } catch (e) {
+      // An unreadable local history cache must never prevent a reorg or
+      // leave partial earnings on display. Startup rebuilds the index.
+      this.mined = null;
+      this.log(`mining history unavailable after undoing block ${entry.height}: ${e.message}`);
+    }
+  }
+
+  miningHistory(id) {
+    if (this.mined === null) return { blocksFound: null, totalEarned: null };
+    const totals = this.mined.get(id);
+    return { blocksFound: totals?.blocksFound ?? 0, totalEarned: totals?.totalEarned ?? 0n };
   }
 
   /**

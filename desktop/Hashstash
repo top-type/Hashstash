@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+case "$#:${1:-}" in
+  0:|1:--no-browser) ;;
+  *) echo "usage: Hashstash [--no-browser]" >&2; exit 2 ;;
+esac
+unset NODE_OPTIONS NODE_PATH NODE_COMPILE_CACHE NODE_REDIRECT_WARNINGS
+app=$(readlink -f -- "$0")
+cd -P -- "$(dirname -- "$app")"
+exec ./runtime/node src/desktop-main.js "$@"

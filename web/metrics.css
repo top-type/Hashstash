@@ -227,10 +227,41 @@ button.hs-details {
 .hs-mine-info { align-items: start; }
 .hs-mine-side.stack { gap: 16px; }
 .hs-connect.stack, .hs-miners.stack { gap: 13px; }
-.hs-pool-settings .label:not(:first-child) { margin-top: 5px; }
-.hs-pool-settings details { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 6px; }
+.hs-pool-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 5px; }
+.hs-pool-title .hs-bounds { color: var(--muted); }
+.hs-pool-settings details, .hs-own-node { border-top: 1px solid var(--line); padding-top: 13px; margin-top: 4px; }
 .hs-pool-settings details:not([open]) summary { margin: 0; }
 .hs-pool-settings .row { font-size: 14px; }
+.hs-pool-settings .hint, .hs-server .hint { line-height: 1.5; }
+.hs-server { border-block: 1px solid var(--line); padding-block: 14px; }
+.hs-server > div:empty, .hs-pool-settings:empty { display: none; }
+.hs-server form { grid-template-columns: minmax(0, 1fr); }
+.hs-server fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.hs-server legend { padding: 0 0 10px; font: 600 16px var(--display); }
+.hs-server-modes { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.hs-server-modes label {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 13px;
+  min-height: 30px;
+}
+.hs-server-modes label:has(:checked) { color: var(--text); }
+.hs-server-modes input[type="radio"] { width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--hash); }
+.hs-server .row button { min-height: 38px; }
+.hs-public-check [role="status"]:empty, .hs-stop [role="alert"]:empty { display: none; }
+.hs-stop { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.hs-stop button {
+  padding: 0;
+  min-height: 36px;
+  background: none;
+  border: 0;
+  font: inherit;
+  color: var(--muted);
+}
+.hs-stop button:hover, .hs-stop [role="alert"] { color: var(--error); }
 .hs-miner-lookup { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .hs-miner-lookup input, .hs-pool-settings .copybox { font-size: 13px; }
 .hs-miners [role="alert"]:empty { display: none; }

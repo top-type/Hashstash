@@ -88,3 +88,44 @@ test('verify all three downloads and reject malformed manifests even when signed
     assert.throws(verify, /unexpected SHA256SUMS/);
   }
 });
+
+test('require both signed full node downloads in order starting with v0.2.5', { skip }, (t) => {
+  const { dir, write, pin, sign } = fixture(t);
+  const commit = 'b'.repeat(40);
+  function line(name) {
+    const bytes = Buffer.from('contents of ' + name);
+    write(name, bytes);
+    return createHash('sha256').update(bytes).digest('hex') + '  ' + name + '\n';
+  }
+  function publish(text) {
+    write('SHA256SUMS', text);
+    write('SHA256SUMS.sig', sign(Buffer.from(text), 'hashstash-release'));
+  }
+  for (const version of ['v0.2.4', 'v0.2.5', 'v0.2.10', 'v0.3.0', 'v1.0.0']) {
+    const verify = () => verifyRelease(dir, version, pin);
+    const base = line('cold.html') + line('light.html') + line(`Hashstash-${version}-${commit}.tar`);
+    const win = `Hashstash-${version}-windows-x64.zip`;
+    const nix = `Hashstash-${version}-linux-x64.tar.gz`;
+    const windows = line(win);
+    const linux = line(nix);
+    const full = base + windows + linux;
+    const legacy = version === 'v0.2.4';
+    publish(legacy ? full : base);
+    assert.throws(verify, /unexpected SHA256SUMS/);
+    publish(legacy ? base : full);
+    assert.deepEqual(verify(), { version, commit });
+    if (version !== 'v0.2.5') continue;
+    for (const name of [win, nix]) {
+      write(name, 'corrupt');
+      assert.throws(verify, /SHA-256 mismatch/);
+      line(name);
+    }
+    for (const malformed of [
+      base + windows, base + linux, base + linux + windows, full + linux, base + windows + windows,
+      full.replace(win, '../' + win), full.replace(nix, nix.replace(version, 'v0.2.4')),
+    ]) {
+      publish(malformed);
+      assert.throws(verify, /unexpected SHA256SUMS/);
+    }
+  }
+});

@@ -8,6 +8,13 @@ import { fileURLToPath } from 'node:url';
 
 const sha256 = (bytes) => createHash('sha256').update(bytes);
 
+// Keep this verifier standalone so it can check older releases as well.
+export function desktopArchives(tag) {
+  const [major, minor, patch] = tag.slice(1).split('.').map(Number);
+  if (major === 0 && (minor < 2 || (minor === 2 && patch < 5))) return [];
+  return ['Hashstash-' + tag + '-windows-x64.zip', 'Hashstash-' + tag + '-linux-x64.tar.gz'];
+}
+
 export function verifySignature(bytes, signature, publicKey, fingerprint, namespace) {
   if (namespace !== 'hashstash-release' && namespace !== 'git') throw new Error('unexpected signature namespace');
   const key = /^ssh-ed25519[ \t]+([A-Za-z0-9+/]{68})(?:[ \t][^\r\n\0]*)?(?:\r?\n)?$/.exec(publicKey.toString());
@@ -43,12 +50,21 @@ export function verifyRelease(directory, version, fingerprint) {
   }
   const sums = read('SHA256SUMS');
   verifySignature(sums, read('SHA256SUMS.sig'), read('hashstash-release.pub'), fingerprint, 'hashstash-release');
-  const manifest = /^([0-9a-f]{64})  cold\.html\n([0-9a-f]{64})  light\.html\n([0-9a-f]{64})  (Hashstash-(v\d+\.\d+\.\d+)-([0-9a-f]{40})\.tar)\n$/;
-  const match = manifest.exec(sums.toString());
-  if (!match) throw new Error('unexpected SHA256SUMS format or filenames');
-  const [, cold, light, tar, archive, tag, commit] = match;
+  const lines = sums.toString().split('\n');
+  const invalid = new Error('unexpected SHA256SUMS format or filenames');
+  if (lines.pop() !== '') throw invalid;
+  const entries = lines.map((line) => {
+    const match = /^([0-9a-f]{64})  (\S+)$/.exec(line);
+    if (!match) throw invalid;
+    return { digest: match[1], name: match[2] };
+  });
+  const source = /^Hashstash-(v\d+\.\d+\.\d+)-([0-9a-f]{40})\.tar$/.exec(entries[2]?.name);
+  if (!source) throw invalid;
+  const [archive, tag, commit] = source;
   if (version !== tag) throw new Error('unexpected release version ' + tag);
-  for (const [name, digest] of [['cold.html', cold], ['light.html', light], [archive, tar]]) {
+  const names = ['cold.html', 'light.html', archive, ...desktopArchives(tag)];
+  if (entries.length !== names.length || names.some((name, i) => entries[i].name !== name)) throw invalid;
+  for (const { digest, name } of entries) {
     if (sha256(read(name)).digest('hex') !== digest) throw new Error('SHA-256 mismatch for ' + name);
   }
   return { version, commit };
@@ -60,7 +76,8 @@ if (import.meta.main ?? (entry && fs.existsSync(entry) && fileURLToPath(import.m
   try {
     if (process.argv.length !== 5) throw new Error('usage: node scripts/verify-release.mjs DIR vX.Y.Z SHA256:FINGERPRINT');
     const { version, commit } = verifyRelease(...process.argv.slice(2));
-    console.log('Verified Hashstash ' + version + ' (' + commit + '): cold.html, light.html and source archive');
+    console.log('Verified Hashstash ' + version + ' (' + commit + '): cold.html, light.html, source archive' +
+      (desktopArchives(version).length ? ', Windows and Linux apps' : ''));
   } catch (err) {
     console.error(err.message);
     process.exitCode = 1;

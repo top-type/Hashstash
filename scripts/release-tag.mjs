@@ -13,6 +13,8 @@ const git = (args, input) => execFileSync('git', args, { cwd: root, input, windo
 const write = (dir, name, bytes) => fs.writeFileSync(path.join(dir, name), bytes, { flag: 'wx' });
 
 function build(directory) {
+  // Both stages read the same prebuilt apps from HASHSTASH_DESKTOP_DIR.
+  // Recompiling the Windows launcher can change the signed archive bytes.
   const { version, commit, chainId } = prepareRelease(directory);
   const tag = 'v' + version;
   const date = git(['show', '-s', '--format=%ct', commit]);
@@ -73,7 +75,8 @@ try {
   } else if (action === 'assemble' && process.argv.length === 6) {
     assemble(directory, returned, pin);
   } else {
-    throw new Error('usage: node scripts/release-tag.mjs prepare KIT_DIR | assemble OUTPUT_DIR RETURN_DIR SHA256:FINGERPRINT');
+    throw new Error('usage: node scripts/release-tag.mjs prepare KIT_DIR | assemble OUTPUT_DIR RETURN_DIR SHA256:FINGERPRINT\n' +
+      'For v0.2.5 and later, set HASHSTASH_DESKTOP_DIR to the same app directory for both commands.');
   }
 } catch (err) {
   console.error(err.message);

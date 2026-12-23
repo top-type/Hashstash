@@ -1,0 +1,254 @@
+// The desktop app runs the normal full node. Its browser controls stay on
+// loopback even when the operator opens the Stratum listener to other machines.
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { once } from 'node:events';
+import { isIPv4 } from 'node:net';
+import { randomBytes } from 'node:crypto';
+import { startNode } from './node.js';
+import { publicAddress } from './discovery.js';
+import { checkPublicPort } from './port-check.js';
+
+const LOCAL = '127.0.0.1';
+const PEERS = ['hashstash.org:8443', '45.76.33.157:8443'];
+const virtual = /virtual|vEthernet|vmware|virtualbox|hyper-v|docker|^veth|wsl|vpn|utun|^tun|^tap|^br-|^wg\d|tailscale|zerotier/i;
+
+export function privateIPv4(ip) {
+  return isIPv4(ip) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
+}
+
+// Prefer ordinary Ethernet and Wi-Fi adapters. Keep other private interfaces
+// selectable for hosts where a virtual adapter really is the intended LAN.
+export function desktopInterfaces(network) {
+  const found = new Map();
+  for (const [name, rows] of Object.entries(network)) {
+    for (const { internal, address } of rows || []) {
+      if (!internal && privateIPv4(address) && !found.has(address)) found.set(address, { name, address });
+    }
+  }
+  return [...found.values()].sort((a, b) => Number(virtual.test(a.name)) - Number(virtual.test(b.name)) ||
+    a.name.localeCompare(b.name) || a.address.localeCompare(b.address));
+}
+
+class ControlError extends Error {
+  constructor(status, message, workers) {
+    super(message);
+    this.status = status;
+    this.workers = workers;
+  }
+}
+
+// Never accept an arbitrary bind host from a browser or a saved file.
+function configuration(input, network) {
+  if (input?.mode === 'local') return { mode: 'local' };
+  if (input?.mode === 'lan') {
+    const lan = desktopInterfaces(network).find((row) => row.address === input.lanAddress);
+    if (!lan) throw new ControlError(400, 'Choose an available local network address.');
+    return { mode: 'lan', lanAddress: lan.address, adapter: lan.name };
+  }
+  if (input?.mode === 'public') {
+    if (!isIPv4(input.publicAddress) || !publicAddress(input.publicAddress)) {
+      throw new ControlError(400, 'Enter your public IPv4 address.');
+    }
+    // A laptop may have moved to another network since public access was
+    // enabled. Require a fresh choice if the IPv4 interfaces have changed.
+    const addresses = Object.values(network).flat().filter((row) => row && !row.internal && isIPv4(row.address) &&
+      !row.address.startsWith('169.254.')).map((row) => row.address).sort();
+    if (!addresses.length) throw new ControlError(400, 'Connect to a network before enabling public access.');
+    return { mode: 'public', publicAddress: input.publicAddress, addresses };
+  }
+  throw new ControlError(400, 'Choose a mining server mode.');
+}
+
+function bindHost(config) {
+  if (config.mode === 'public') return '0.0.0.0';
+  return config.lanAddress || LOCAL;
+}
+
+// Reuse the existing net.Server, template and chain subscriptions. Closing the
+// HTTP server here would discard the very request that changed the setting.
+async function rebind(stratum, host) {
+  if (stratum.server.listening) {
+    await new Promise((resolve) => {
+      stratum.server.close(resolve);
+      for (const c of stratum.clients) c.socket.destroy();
+    });
+  }
+  stratum.server.listen(stratum.port, host);
+  await once(stratum.server, 'listening');
+  stratum.host = host;
+}
+
+async function readBody(req) {
+  if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+    throw new ControlError(415, 'Expected JSON.');
+  }
+  const size = Number(req.headers['content-length']);
+  if (!Number.isInteger(size) || size > 1024) throw new ControlError(413, 'Invalid request length.');
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* rejected below */ }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ControlError(400, 'Invalid settings.');
+  return body;
+}
+
+function reply(res, status, data) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+    'Cross-Origin-Resource-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(JSON.stringify(data));
+}
+
+export async function createDesktop({
+  dataDir, settingsDir = dataDir, params, apiPort, p2pPort, stratumPort, peers = PEERS,
+  log = () => {}, onStop = () => {}, networkInterfaces = os.networkInterfaces, bind = rebind,
+}) {
+  fs.mkdirSync(settingsDir, { recursive: true, mode: 0o700 });
+  const file = path.join(settingsDir, 'mining.json');
+  const token = randomBytes(32).toString('hex');
+  let node, pending, closing;
+  let stopping = false;
+  let warning = '';
+  let config = { mode: 'local' };
+
+  const workers = () => node.stratum.miners().length;
+  function info() {
+    const interfaces = desktopInterfaces(networkInterfaces());
+    const port = node.stratum.port;
+    const host = config.publicAddress || config.lanAddress || LOCAL;
+    return {
+      mode: config.mode, interfaces, port, token, warning, workers: workers(),
+      lanAddress: config.lanAddress || interfaces[0]?.address || '',
+      publicAddress: config.publicAddress || '',
+      endpoint: 'stratum+tcp://' + host + ':' + port,
+      listening: node.stratum.server.listening,
+    };
+  }
+
+  function checkWorkers(body) {
+    const count = workers();
+    if (count && body.disconnect !== true) throw new ControlError(409, 'This will disconnect active workers.', count);
+  }
+
+  async function apply(body, restore = false) {
+    const next = configuration(body, networkInterfaces());
+    if (restore && JSON.stringify(next) !== JSON.stringify(body)) {
+      throw new ControlError(400, 'Network interfaces changed. Confirm your mining settings.');
+    }
+    const { stratum } = node;
+    const change = !stratum.server.listening || bindHost(config) !== bindHost(next);
+    if (change) checkWorkers(body);
+    const temp = file + '.' + randomBytes(8).toString('hex') + '.tmp';
+    // Reject new sockets during a transition, including while the settings
+    // file is being committed. Only expose a new listener after success.
+    let staged = false;
+    try {
+      if (!restore) {
+        fs.writeFileSync(temp, JSON.stringify(next) + '\n', { mode: 0o600, flag: 'wx', flush: true });
+        staged = true;
+      }
+      if (change) {
+        stratum.acceptClient = () => false;
+        await bind(stratum, bindHost(next));
+      }
+      if (staged) {
+        fs.renameSync(temp, file);
+        staged = false;
+      }
+      config = next;
+      warning = '';
+    } catch (error) {
+      log('Stratum settings: ' + error.message);
+      if (change && (!stratum.server.listening || stratum.host !== bindHost(config))) {
+        try {
+          await bind(stratum, bindHost(config));
+        } catch {
+          config = { mode: 'local' };
+          warning = 'Could not restore the previous listener. Check your mining settings.';
+          if (!stratum.server.listening) await bind(stratum, LOCAL);
+        }
+      }
+      throw new ControlError(409, 'Could not apply mining settings. Check the network address, port and settings directory.');
+    } finally {
+      stratum.acceptClient = config.mode === 'lan' ? privateIPv4 : config.mode === 'local' ? (ip) => ip === LOCAL : undefined;
+      if (staged) fs.rmSync(temp, { force: true });
+    }
+  }
+
+  function close() {
+    stopping = true;
+    closing ??= (async () => {
+      if (pending) await pending.catch(() => {});
+      await node.close();
+    })();
+    return closing;
+  }
+
+  async function desktop(req, res) {
+    try {
+      if (!node || stopping) throw new ControlError(503, 'The node is starting or stopping.');
+      const stop = req.url === '/api/desktop/stop';
+      const check = req.url === '/api/desktop/check';
+      const host = LOCAL + ':' + node.api.port;
+      const origin = 'http://' + host;
+      const headers = req.headers;
+      const forwarded = Object.keys(headers).some((k) => /^(forwarded$|via$|x-real-ip$|x-forwarded-)/.test(k));
+      if ((!stop && !check && req.url !== '/api/desktop') || forwarded || headers.host !== host ||
+          req.socket.localAddress !== LOCAL || req.socket.remoteAddress !== LOCAL ||
+          (headers.origin !== undefined && headers.origin !== origin) ||
+          (headers['sec-fetch-site'] && headers['sec-fetch-site'] !== 'same-origin')) {
+        throw new ControlError(404, 'Not found.');
+      }
+      if (req.method === 'GET' && !stop && !check) return reply(res, 200, info());
+      if (req.method !== 'POST') throw new ControlError(405, 'Method not allowed.');
+      if (headers.origin !== origin || headers['x-hashstash-token'] !== token) {
+        throw new ControlError(403, 'Reload the app and try again.');
+      }
+      const body = await readBody(req);
+      if (stopping || pending) throw new ControlError(409, 'Another change is in progress.');
+      if (check) {
+        if (Object.keys(body).length) throw new ControlError(400, 'Unexpected check parameters.');
+        if (config.mode !== 'public') throw new ControlError(409, 'Enable public mining before checking the connection.');
+        pending = checkPublicPort(node.stratum, config.publicAddress);
+        try {
+          return reply(res, 200, { reachable: await pending });
+        } catch (err) {
+          throw new ControlError(503, err.message);
+        } finally { pending = undefined; }
+      }
+      if (stop) {
+        checkWorkers(body);
+        stopping = true;
+        res.once('close', () => close().then(() => onStop(), (err) => onStop(err)));
+        return reply(res, 200, { stopping: true });
+      }
+      pending = apply(body);
+      try { await pending; } finally { pending = undefined; }
+      return reply(res, 200, info());
+    } catch (err) {
+      if (err instanceof ControlError) return reply(res, err.status, { error: err.message, workers: err.workers });
+      log('Desktop controls: ' + err.message);
+      return reply(res, 500, { error: 'Could not update the node.' });
+    }
+  }
+
+  node = await startNode({ params, dataDir, apiPort, p2pPort, stratumPort, peers, log, desktop });
+  try {
+    if (fs.existsSync(file)) {
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+      pending = apply(saved, true);
+      await pending;
+    }
+  } catch (err) {
+    if (!node.stratum.server.listening) {
+      await node.close();
+      throw err;
+    }
+    warning = 'Saved mining settings could not be restored. Only this computer can connect. Check your network settings.';
+    log(warning);
+  } finally { pending = undefined; }
+  return { node, url: 'http://' + LOCAL + ':' + node.api.port + '/', close };
+}

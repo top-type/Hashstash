@@ -24,6 +24,7 @@ import { serializeBlock } from './block.js';
 import { decodeAddress } from './keys.js';
 import { BlockError } from './chain.js';
 import { Places, addressOf } from './places.js';
+import { createPortChecker } from './port-check.js';
 
 const MAX_LINE = 16 * 1024; // longest message accepted from a miner
 const MAX_JOBS = 256; // jobs remembered per connection for the current block
@@ -106,6 +107,10 @@ export class StratumServer extends EventEmitter {
     this.txTimer = null;
     this.tickTimer = null;
     this.server = net.createServer((socket) => this.onConnection(socket));
+    // Only an explicitly enabled public server can perform a callback.
+    if (host === '0.0.0.0' && port === 3333 && process.env.HASHSTASH_CHECK_STRATUM === '1') {
+      this.portChecker = createPortChecker();
+    }
     this.onBlock = () => this.guard(() => this.refresh(true));
     this.onTx = () => {
       // Batch bursts of transactions into one job update.
@@ -237,6 +242,9 @@ export class StratumServer extends EventEmitter {
   // Connections
 
   onConnection(socket) {
+    // Desktop LAN mode also checks the caller, in case a router forwards
+    // outside connections to the selected private interface.
+    if (this.acceptClient && !this.acceptClient(socket.remoteAddress)) return socket.destroy();
     const got = this.places.enter(addressOf(socket));
     if (got === null) {
       socket.destroy(); // its address holds its share of the places already
@@ -338,9 +346,20 @@ export class StratumServer extends EventEmitter {
 
   onMessage(c, message) {
     if (!message || typeof message !== 'object' || typeof message.method !== 'string') return;
+    if (c.checking) return;
     const params = Array.isArray(message.params) ? message.params : [];
     const { id } = message;
     switch (message.method) {
+      case 'hashstash.check':
+        if (!this.portChecker || c.authorized || c.subscribed || id !== 1) {
+          return this.reply(c, id, null, [E_OTHER, 'Port check unavailable', null]);
+        }
+        c.checking = true;
+        this.portChecker(c.socket.remoteAddress, params).then(
+          (result) => this.reply(c, id, result),
+          () => this.reply(c, id, null, [E_OTHER, 'Port check failed', null]),
+        );
+        return;
       case 'mining.configure':
         return this.onConfigure(c, id, params);
       case 'mining.subscribe':
@@ -398,6 +417,7 @@ export class StratumServer extends EventEmitter {
 
   onSubscribe(c, id, params) {
     c.agent = printable(params[0] ?? '', 80);
+    if (this.listenerCount('port-check')) this.emit('port-check', c.socket.remoteAddress, c.agent);
     c.subscribed = true;
     const subscription = toHex(c.extranonce1);
     this.reply(c, id, [

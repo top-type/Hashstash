@@ -3,8 +3,8 @@
 import { fromHex, toHex, sha256d } from './hashstash.js';
 
 export const MAINNET = Object.freeze({
-  chainId: '78399ee3d304e5aaa3d006613de154945c98ea635d696b4e5bbc505e934507a7',
-  genesisTime: 1797742532,
+  chainId: 'ea399d56363244f09feaa028cb231a5a8eeafd4bf49072b29653bcd3fa6216e1',
+  genesisTime: 1798068980,
   initialBits: 0x1a021344,
   easiestBits: 0x1d00ffff,
   targetSpacing: 60,

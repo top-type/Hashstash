@@ -1,6 +1,7 @@
 // The commands of the command line, which cli.js starts: run a node, keep a wallet, send
 // transactions, take part in governance, and mine with the built-in CPU miner.
 import fs from 'node:fs';
+import { NETWORK_DIR } from './params.js';
 import path from 'node:path';
 import { generateSeed, keyFromSeed, encodeAddress, decodeAddress, SEED_BYTES } from './keys.js';
 import { decodeTx, signTx, txSize, verifyTx, STEP_PARAMS } from './tx.js';
@@ -16,7 +17,7 @@ Usage: node src/cli.js <command> [options]
 
 Run a node
   node                          start a node (chain + Stratum mining server + HTTP API)
-      --data DIR                where blocks are stored (default ./data/launch)
+      --data DIR                where blocks are stored (default ./data/${NETWORK_DIR})
       --stratum-host HOST       interface miners connect to (default 127.0.0.1;
                                 use 0.0.0.0 to accept ASICs from your network)
       --stratum-port N          (default 3333)
@@ -444,7 +445,7 @@ function main(params) {
     async node() {
       const { startNode } = await import('./node.js');
       const { leadSeconds, windowSeconds, stashPerDay } = await import('./consensus.js');
-      const dataDir = path.resolve(opt('data', 'data/launch'));
+      const dataDir = path.resolve(opt('data', path.join('data', NETWORK_DIR)));
       const stamp = () => new Date().toISOString().slice(11, 19);
       const startDifficulty = opt('start-difficulty') === undefined ? undefined : Number(opt('start-difficulty'));
       // Checked here: a share difficulty that is no number would only show once a miner connects, and then it gets no work.

@@ -197,13 +197,13 @@ Governance can raise rent if dust accounts pile up or lower it if active account
 
 **[Download the full node](https://hashstash.org/node.html)** for Windows or Linux x64. [Verify](https://hashstash.org/verify.html) and extract the archive. Open `Hashstash.exe` on Windows or run `./Hashstash` on Linux. It opens [your dashboard](http://127.0.0.1:8442/), connects to both public peers and validates the chain. The wallet reads from your node. Closing the tab leaves the node running. Choose **Stop node** in the footer to quit.
 
-The app stores the chain and mining settings under `%LOCALAPPDATA%\Hashstash\FullNode` on Windows or `$XDG_DATA_HOME/hashstash` (normally `~/.local/share/hashstash`) on Linux. To upgrade, stop the node and extract the new app into a fresh folder. The chain stays in place.
+The app keeps the chain and mining settings in `%LOCALAPPDATA%\Hashstash\FullNode\launch-981360` on Windows or `$XDG_DATA_HOME/hashstash/launch-981360` (normally `~/.local/share/hashstash/launch-981360`) on Linux.
 
-**From source**, use Node.js 22 or newer. There are no packages to install. The chain ID shown by `/status` is `78399ee3d304e5aaa3d006613de154945c98ea635d696b4e5bbc505e934507a7`. The [genesis parameters](src/params.js) use the timestamp and hash of [Bitcoin block 980877](https://blockstream.info/block/00000000000000000001c522baaac4a592dbf562441f1f8e296c85ad956b6fd0), chosen after the block was mined. Use a separate data directory for each chain ID.
+**From source**, use Node.js 22 or newer. There are no packages to install. The chain ID shown by `/status` is `ea399d56363244f09feaa028cb231a5a8eeafd4bf49072b29653bcd3fa6216e1`. Hashstash uses the hash and timestamp of [Bitcoin block 981,360](https://mempool.space/block/0000000000000000000013fa47420b123dd099268e7867eafbecd0bd0e36ecea). The [genesis commitment](GENESIS.md) and its [derivation script](scripts/derive-genesis.mjs) were [published before that block](https://github.com/top-type/Hashstash/pull/5).
 
-**Compatibility.** Version 0.2.2 fixes deep fork downloads and brings the light wallet's fork choice in line with full nodes. Nodes running v0.2.0 or v0.2.1 can upgrade in place with the same chain ID and data directory. The light wallet needs the proof APIs introduced in v0.2.1. Version 0.1.1 uses a different chain ID. Public addresses are unchanged. Generate fresh signing requests on the current chain.
+**Upgrading to v0.2.6.** Stop the old node, extract the new app into a fresh folder and download the new light wallet. The desktop app and CLI use a fresh chain directory by default. If you set `--data`, choose an empty directory. Mining access starts on this computer only. Reconfigure any remote miners and custom wallet endpoints. Public addresses and the cold wallet still work. Balances and transactions from earlier networks do not carry over. Prepare new signing requests.
 
-Join both public peers, [New Jersey](https://hashstash.org/) and [Amsterdam](https://45.76.33.157/). Each uses port 8443. Both are operated by this project. The default data directory is `data/launch`. Keep the same directory and peer settings when you restart.
+Join both public peers, [New Jersey](https://hashstash.org/) and [Amsterdam](https://45.76.33.157/). Each uses port 8443. Both are operated by this project. The default data directory is `data/launch-981360`. Keep the same directory and peer settings when you restart.
 
 ```
 npm start -- --peer hashstash.org:8443 --peer 45.76.33.157:8443
@@ -215,7 +215,7 @@ To start a standalone node instead, run the commands below. Omit the wallet comm
 
 ```
 node src/cli.js wallet new
-node src/cli.js node --data data/launch
+node src/cli.js node --data data/launch-981360
 ```
 
 Then, in a second terminal:
@@ -275,7 +275,7 @@ Back up the data folder before upgrading. Blocks made under incompatible consens
 Every node listens for other nodes on port 8443. Tell a node about another one with `--peer`, and it connects and stays connected:
 
 ```
-node src/cli.js node --data data/launch --peer HOST:8443
+node src/cli.js node --data data/launch-981360 --peer HOST:8443
 ```
 
 For DNS discovery, use `npm start -- --seed seed.example.org` with a real DNS name you trust. Operators can publish several nodes as A and AAAA records. Names are looked up at startup and roughly once per minute. Each name can include a port, which defaults to 8443. You can supply up to eight names. At most eight discovered connections are opened at once. Only public addresses are used. Use `--peer` for a private address. Explicit peers are retried independently.
@@ -342,7 +342,7 @@ To send a payment, prepare it in the light wallet and take the unsigned request 
 
 The hashes below describe this checkout. Use the signed manifest for your specific release. A development build can differ from the signed download even when the footer shows the same version.
 
-**Light wallet SHA-256** is `3fcb8fae8afc2291ae780d362426335f95297c336a215a63e4079a2842e15fee`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+**Light wallet SHA-256** is `91dea766e459c9e7948b711dccc26af8fdfb4f5f0dba48187641d0218bcf0a56`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
 
 **Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
 
@@ -442,7 +442,7 @@ Save both entries. The ASIC or rental provider switches to Amsterdam if New Jers
 
 **Your own node.** The [full node app](https://hashstash.org/node.html) starts with Stratum limited to this computer. Running a node alone does not mine. After sync, open **Mine**, select **Local network**, choose the address on the ASIC’s network and save. Copy the displayed pool URL into the ASIC. New Jersey is an optional backup. For remote rigs choose **Public internet**, enter your public IPv4 and forward only TCP 3333 to the node. Anyone who can reach that port can use its mining server. The optional connection test asks New Jersey to subscribe back to the same public IPv4 on 3333. Leave the dashboard on loopback.
 
-**From the command line**, run `node src/cli.js node --data data/launch --peer HOST:8443 --stratum-host LAN_IP`. Replace HOST with a running peer and LAN_IP with your node's address on the miner's network. Use `stratum+tcp://LAN_IP:3333` as the pool URL. A rented rig needs a publicly reachable endpoint.
+**From the command line**, run `node src/cli.js node --data data/launch-981360 --peer HOST:8443 --stratum-host LAN_IP`. Replace HOST with a running peer and LAN_IP with your node's address on the miner's network. Use `stratum+tcp://LAN_IP:3333` as the pool URL. A rented rig needs a publicly reachable endpoint.
 
 The server supports version rolling (ASICBoost), variable share difficulty, `mining.suggest_difficulty`, and `d=<difficulty>` in the password. The share difficulty it sends is always a whole number of at least 1, and never harder than a block. A rented rig arrives through the rental market's proxy, which may pass on the rig's rolled version bits without asking for version rolling itself; those shares are accepted too.
 
@@ -657,7 +657,7 @@ The proposal response gives `price` as a decimal string in EH per stash and `pri
 
 Once trading opens, `baseMint` is the scheduled amount on both sides. Each auction reports `freshStash` and `forSale`, which includes holder offers. Settlement reports `result.baseMinted` (the scheduled portion of `result.stashMinted`) and `result.baseBurned` (hashes burned from that sale). The instruction can spend only the proposal's `raise`.
 
-The node stores each checked block in `data/launch/blocks.dat` with its own checksum. At startup it evaluates branches in their original storage order. A checksum error, inconsistent lengths or a later intact record after damage stops startup and leaves the file unchanged. Restore a backup or investigate a separate copy. The node can trim a consistent partial final write or limited zero padding after it has successfully loaded the preceding chain.
+The node stores each checked block in `data/launch-981360/blocks.dat` with its own checksum. At startup it evaluates branches in their original storage order. A checksum error, inconsistent lengths or a later intact record after damage stops startup and leaves the file unchanged. Restore a backup or investigate a separate copy. The node can trim a consistent partial final write or limited zero padding after it has successfully loaded the preceding chain.
 
 With a data folder, the node saves signed transactions waiting for a block in `pending.dat`. On restart it checks them in order against the recovered chain, skips entries that are already confirmed or invalid, and discards an incomplete final record. An in-memory node loses its queue on exit. A backup of `blocks.dat` alone restores confirmed history.
 
@@ -665,7 +665,7 @@ Peers exchange waiting transactions in batches once they reach the same tip. A s
 
 A node must obtain an exclusive lock before opening a data folder. Folder aliases resolve to the same path. Linux can recover a stale socket after a crash. On other Unix systems, verify that no writer remains and that `in-use.sock` is a stale socket before removing it. Snapshot cleanup errors are logged and retried without delaying confirmation or notifications.
 
-Beside the blocks the node writes down the ledger, so that it does not have to run the chain from its first block to know it. Every 64 blocks the ledger after that block goes to `data/launch/ledger-<height>-<hash>.json`. Of these files the two newest are kept, and the two newest at every doubling of that distance (every 128 blocks, 256, 512 and so on): they are close together near the tip and few further back, 14 of them after a year. On start the node reads the newest one and runs only the blocks after it. A switch to another branch starts from the ledger at the fork if that is still at hand, and otherwise from the file nearest before the fork. A ledger from disk is used only if it has the state root its block commits to, so a file that is damaged, or that somebody else wrote, is found out, and the blocks are run instead. No leaf of the state tree holds a proposal's memo, so the memo of each open proposal in the file is held against the transaction that entered it. The list of who backed the proposal under consideration is in no leaf either, and nothing checks it: no rule reads it, and a node only shows it. `data/launch/outcomes.log` has a line for every block that says what it did: what it credited its miner, the rent it charged, the proposals it decided. That is what the explorer shows for a block, and a ledger does not hold it. A running node keeps little of it in memory: what a block credited and charged is read from its line when the block is asked about. Of a stored block it keeps the header if the block is on the chain, and reads it from `blocks.dat` if it is on another branch. `blocks.dat` alone is a whole data folder: a node that finds nothing else runs every block once and writes the rest down again. Measured on a chain of 10,000 blocks: a start takes 0.4 seconds with the ledger on disk and 2.6 seconds running every block, and a ledger of 100,000 accounts is 9 MB and is read back in 2 seconds.
+Beside the blocks the node writes down the ledger, so that it does not have to run the chain from its first block to know it. Every 64 blocks the ledger after that block goes to `data/launch-981360/ledger-<height>-<hash>.json`. Of these files the two newest are kept, and the two newest at every doubling of that distance (every 128 blocks, 256, 512 and so on): they are close together near the tip and few further back, 14 of them after a year. On start the node reads the newest one and runs only the blocks after it. A switch to another branch starts from the ledger at the fork if that is still at hand, and otherwise from the file nearest before the fork. A ledger from disk is used only if it has the state root its block commits to, so a file that is damaged, or that somebody else wrote, is found out, and the blocks are run instead. No leaf of the state tree holds a proposal's memo, so the memo of each open proposal in the file is held against the transaction that entered it. The list of who backed the proposal under consideration is in no leaf either, and nothing checks it: no rule reads it, and a node only shows it. `data/launch-981360/outcomes.log` has a line for every block that says what it did: what it credited its miner, the rent it charged, the proposals it decided. That is what the explorer shows for a block, and a ledger does not hold it. A running node keeps little of it in memory: what a block credited and charged is read from its line when the block is asked about. Of a stored block it keeps the header if the block is on the chain, and reads it from `blocks.dat` if it is on another branch. `blocks.dat` alone is a whole data folder: a node that finds nothing else runs every block once and writes the rest down again. Measured on a chain of 10,000 blocks: a start takes 0.4 seconds with the ledger on disk and 2.6 seconds running every block, and a ledger of 100,000 accounts is 9 MB and is read back in 2 seconds.
 
 ## Code
 

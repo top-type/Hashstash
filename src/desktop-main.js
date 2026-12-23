@@ -2,10 +2,11 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { createDesktop } from './desktop.js';
+import { NETWORK_DIR } from './params.js';
 
 const tray = process.argv.includes('--tray');
 const home = os.homedir();
-const settingsDir = process.platform === 'win32'
+const appDir = process.platform === 'win32'
   ? path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Hashstash', 'FullNode')
   : path.join(process.env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'hashstash');
 
@@ -19,7 +20,7 @@ function finished(error) {
 
 try {
   const app = await createDesktop({
-    settingsDir, dataDir: path.join(settingsDir, 'launch'),
+    dataDir: path.join(appDir, NETWORK_DIR),
     log: (line) => console.error(line), onStop: finished,
   });
   const stop = () => app.close().then(() => finished(), finished);

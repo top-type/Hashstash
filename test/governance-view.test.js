@@ -9,7 +9,7 @@ import { orderLock } from '../web/lib/review.js';
 // lock calculations, substituting only elements and helpers that need a browser.
 const source = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
 const marketCode = [
-  /^function playIntro\([\s\S]*?^}/m.exec(source)[0],
+  /^function videoLink\([\s\S]*?^}/m.exec(source)[0],
   /^function homeView\([\s\S]*?^}/m.exec(source)[0],
   /^const marketName = .*$/m.exec(source)[0],
   source.slice(source.indexOf('const RENT_SALE ='), source.indexOf('function rentInFull(')),

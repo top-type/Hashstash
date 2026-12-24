@@ -569,11 +569,15 @@ const needWallet = () => h('div', { class: 'row' }, h('a', { class: 'button hash
 // Home
 
 /* site-only */
-// The overview doesn't request any media until the visitor chooses to watch.
-function playIntro() {
-  const title = 'What is Hashstash?';
-  const player = h('video', { controls: true, playsinline: true, src: 'intro.mp4', 'aria-label': title },
-    h('track', { kind: 'captions', srclang: 'en', label: 'English', src: 'intro.vtt' }));
+// Keep the video and captions off the network until the visitor presses play.
+function videoLink(name, title, duration) {
+  return h('button', { class: 'intro-link', type: 'button', 'aria-haspopup': 'dialog', onclick: () => playVideo(name, title) },
+    icon('play'), title, h('span', { class: 'mono muted' }, duration));
+}
+
+function playVideo(name, title) {
+  const player = h('video', { controls: true, playsinline: true, src: name + '.mp4', 'aria-label': title },
+    h('track', { kind: 'captions', srclang: 'en', label: 'English', src: name + '.vtt' }));
   const dialog = h('dialog', { class: 'sheet intro', 'aria-label': title },
     h('div', { class: 'row spread' }, h('strong', null, title),
       h('button', { type: 'button', class: 'small', 'aria-label': 'Close video', onclick: () => dialog.close() }, icon('close'))),
@@ -589,7 +593,7 @@ function playIntro() {
   });
   player.addEventListener('error', () => {
     player.replaceWith(h('p', { role: 'alert' }, 'Video unavailable on this node. ',
-      h('a', { href: 'https://hashstash.org/intro.mp4', target: '_blank', rel: 'noopener noreferrer' }, 'Watch on the public site')));
+      h('a', { href: 'https://hashstash.org/' + name + '.mp4', target: '_blank', rel: 'noopener noreferrer' }, 'Watch on the public site')));
   });
   document.body.append(dialog);
   dialog.showModal();
@@ -605,8 +609,7 @@ function homeView(root) {
   root.append(h('div', { class: 'stack landing' },
     h('h1', { class: 'sr-only' }, 'Network overview'),
     /* site-only */
-    h('button', { class: 'intro-link', type: 'button', 'aria-haspopup': 'dialog', onclick: playIntro },
-      icon('play'), 'What is Hashstash?', h('span', { class: 'mono muted' }, '2:59')),
+    videoLink('intro', 'What is Hashstash?', '2:59'),
     /* end site-only */
     stats,
     h('div', { class: 'overview-columns' },
@@ -2000,6 +2003,9 @@ function transferForm() {
 
 function walletView(root, panel) {
   const address = me();
+  /* site-only */
+  if (!address || !panel) root.append(videoLink('wallet-tutorial', 'Wallet tutorial', '1:55'));
+  /* end site-only */
   if (!address) return walletSetup(root);
   const balances = h('div', { class: 'stack tight' }, skeleton('Loading balances', panel ? 1 : 2));
   const recent = h('div', { class: 'stack tight' }, skeleton('Loading transactions', 2));

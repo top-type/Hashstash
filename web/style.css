@@ -236,6 +236,7 @@ main { padding: 30px 0 72px; min-height: 76vh; }
   stroke: none;
 }
 .intro-link .mono { margin-left: auto; font-size: 14px; letter-spacing: 0; }
+#view > .intro-link { width: 100%; margin-bottom: 24px; }
 dialog.sheet.intro {
   width: min(1060px, 100% - 16px, (100dvh - 84px) * 16 / 9);
   max-width: none;

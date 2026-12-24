@@ -1,0 +1,127 @@
+WEBVTT
+
+00:00:00.090 --> 00:00:03.870
+Here’s how to receive and send hashes with
+Hashstash.
+
+00:00:03.970 --> 00:00:06.270
+[Recommended for cold storage]
+You’ll use two computers.
+
+00:00:06.430 --> 00:00:11.480
+The light wallet stays online, so you can
+see your balance and prepare payments.
+
+00:00:11.640 --> 00:00:16.620
+The cold wallet signs them on a computer
+that never goes online.
+
+00:00:16.800 --> 00:00:19.670
+[Instrumental music] Open Wallet on
+hashstash.org.
+
+00:00:19.700 --> 00:00:23.570
+Download the cold wallet for offline
+signing.
+
+00:00:23.600 --> 00:00:28.970
+Copy the wallet to the offline computer.
+Verify it there before opening it.
+
+00:00:29.000 --> 00:00:31.770
+Aim for a long passphrase that’s easy for
+you to remember
+
+00:00:31.800 --> 00:00:34.570
+and impossible for anyone else to guess.
+
+00:00:34.600 --> 00:00:38.170
+Back it up offline. The wallet does not
+save your passphrase.
+
+00:00:38.200 --> 00:00:40.770
+Clear the field. Retype the passphrase from
+your backup.
+
+00:00:40.800 --> 00:00:43.670
+Check that the full address matches.
+
+00:00:43.700 --> 00:00:47.070
+Bring only the public address online.
+
+00:00:47.100 --> 00:00:49.770
+Paste the address into Public address.
+
+00:00:49.800 --> 00:00:52.270
+Choose Watch address.
+
+00:00:52.300 --> 00:00:54.970
+Use Receive to find your address.
+
+00:00:55.000 --> 00:00:58.620
+Verify it against your offline copy before
+sharing it with the sender.
+
+00:00:58.650 --> 00:01:01.970
+Check Recent activity for the incoming
+payment.
+
+00:01:02.000 --> 00:01:04.970
+Choose Send. We’ll send 0.5 EH.
+
+00:01:05.000 --> 00:01:06.770
+Paste the recipient’s address.
+
+00:01:06.800 --> 00:01:08.570
+Enter 0.5 in Amount in EH.
+
+00:01:08.600 --> 00:01:11.070
+Check the fee. Select Review transfer.
+
+00:01:11.100 --> 00:01:13.770
+Check the total. Continue to signing.
+
+00:01:13.800 --> 00:01:16.870
+Choose Save request. Leave this window
+open.
+
+00:01:16.900 --> 00:01:19.720
+Take hashstash-request.txt offline.
+
+00:01:19.750 --> 00:01:22.820
+Use Open request in the cold wallet.
+
+00:01:22.850 --> 00:01:27.320
+Compare the full destination with the
+address the recipient gave you.
+
+00:01:27.350 --> 00:01:30.520
+Verify the sender, amount and network fee.
+
+00:01:30.550 --> 00:01:33.020
+Sign only if everything matches.
+
+00:01:33.050 --> 00:01:36.070
+Choose Save signed reply. Anyone with the
+file can send this payment.
+
+00:01:36.100 --> 00:01:39.120
+Return hashstash-signed.txt to the online
+computer.
+
+00:01:39.150 --> 00:01:42.520
+Use Open signed reply in the window you
+left open.
+
+00:01:42.550 --> 00:01:45.470
+Check that the reply matches your request.
+
+00:01:45.500 --> 00:01:47.670
+Select Broadcast.
+
+00:01:47.700 --> 00:01:50.670
+Pending means the node has the transaction.
+
+00:01:50.700 --> 00:01:54.430
+Confirmed means the transaction is now in a
+block. Check Wallet activity.

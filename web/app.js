@@ -609,7 +609,7 @@ function homeView(root) {
   root.append(h('div', { class: 'stack landing' },
     h('h1', { class: 'sr-only' }, 'Network overview'),
     /* site-only */
-    videoLink('intro', 'What is Hashstash?', '2:59'),
+    videoLink('intro', 'What is Hashstash?', '2:03'),
     /* end site-only */
     stats,
     h('div', { class: 'overview-columns' },
@@ -1184,7 +1184,7 @@ function proposalTerms(p) {
 }
 
 /** What the buyback is, for the question mark beside it. */
-const BUYBACK = 'The buyback collects direct payments, a share of fees, rent and the selected proposal’s backing. It bids for stash at the proposer’s price in both markets. Only the winning market spends those hashes. The chain burns all stash the buyback receives and any hashes it leaves unspent.';
+const BUYBACK = 'The buyback collects direct payments, a share of fees, rent and the selected proposal’s backing. It bids in both markets and burns the stash it buys in the winning market. Unspent hashes carry forward to the next proposal. If neither market fills, the entire buyback carries forward.';
 
 /** The hashes that pay for so much stash at a proposal's price, rounded up the way the chain rounds what a buyer pays. */
 function costAt(p, wanted) {
@@ -1606,11 +1606,13 @@ function settlementFacts(p) {
   if (p.status === 'unfilled') return [
     ['Settlement', 'Neither market filled. No stash was minted. Traders got their locked funds back.'],
     ['Scheduled', [stash(p.baseMint), ' returned in full to the pending amount']],
+    [['Buyback', help(BUYBACK)], [hashes(r.buybackCarried), ' carried forward in full']],
   ];
   return [
     ['Settlement', [stash(r.stashSold), ' sold, ', stash(r.stashMinted), ' newly minted']],
     ['Scheduled', [stash(r.baseMinted), ' minted, ', hashes(r.baseBurned), ' in proceeds burned']],
     p.status === 'minted' && ['Extra minted', stash(BigInt(r.stashMinted) - BigInt(r.baseMinted))],
+    [['Buyback', help(BUYBACK)], [hashes(r.buybackSpent), ' spent to buy and burn ', stash(r.stashBurned), ', ', hashes(r.buybackCarried), ' carried forward']],
   ];
 }
 
@@ -1635,7 +1637,6 @@ function decisionTimeline(closed, expanded) {
             p.status === 'dropped' && ['Backing returned', hashes(p.backing)],
             ...(result ? settlementFacts(p) : []),
             p.status === 'minted' && ['Raise', [hashes(result.paidByInstruction), ' paid out, ', hashes(result.burnedByInstruction), ' burned']],
-            result && ['Buyback burned', [stash(result.stashBurned), ' and ', hashes(result.buybackBurned)]],
           ]),
           h('div', { class: 'row' }, proposalLink(p.id), blockLink(p.resolved)),
         ),
@@ -1773,10 +1774,9 @@ function proposalView(root, id) {
                 ...settlementFacts(p),
                 [['Raise paid out', help('Hashes from the raise that went to the addresses the proposal named.')], hashes(r.paidByInstruction)],
                 [['Raise burned', help('Hashes from the raise that the proposal itself said to destroy.')], hashes(r.burnedByInstruction)],
-                [['Buyback', help(BUYBACK)], [hashes(p.buyback), ' · ', amount(r.buybackSpent, 'hashes'), ' paid for the stash it got, ', amount(r.buybackBurned, 'hashes'), ' left over']],
                 [
-                  ['Burned in all', help('The buyback burns its stash and unspent hashes. The chain also burns scheduled sale proceeds, any burn in the proposal and rounding dust.')],
-                  [stash(r.stashBurned), ' and ', hashes(BigInt(r.baseBurned) + BigInt(r.buybackBurned) + BigInt(r.burnedByInstruction) + BigInt(r.dustBurned ?? 0))],
+                  ['Burned in all', help('The chain burns stash bought by the buyback, proceeds from scheduled sales, hashes the proposal directs it to burn and rounding dust.')],
+                  [stash(r.stashBurned), ' and ', hashes(BigInt(r.baseBurned) + BigInt(r.burnedByInstruction) + BigInt(r.dustBurned))],
                 ],
                 r.allocations && r.allocations.length > 0 && ['Buyers', people(r.allocations, stash, 'stash')],
               ]),
@@ -2004,7 +2004,10 @@ function transferForm() {
 function walletView(root, panel) {
   const address = me();
   /* site-only */
-  if (!address || !panel) root.append(videoLink('wallet-tutorial', 'Wallet tutorial', '1:55'));
+  if (!address || !panel) root.append(
+    videoLink('wallet-tutorial', 'Wallet tutorial', '1:55'),
+    h('p', { class: 'hint' }, 'v0.3.0 starts a new chain with zero balances. Your address and cold wallet still work. ',
+      h('a', { href: 'light.html', download: 'light.html' }, 'Update a saved light wallet')));
   /* end site-only */
   if (!address) return walletSetup(root);
   const balances = h('div', { class: 'stack tight' }, skeleton('Loading balances', panel ? 1 : 2));

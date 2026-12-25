@@ -20,4 +20,12 @@ hash=$(bitcoin-cli getblockhash 981486)
 node scripts/derive-genesis.mjs "$(bitcoin-cli getblockheader "$hash" false)"
 ```
 
-The script computes the result for the supplied header. Verify its height on Bitcoin independently. The release will pin the header after a successor confirms it on Bitcoin mainnet. The resulting Hashstash chain stays fixed even if Bitcoin later reorganizes. There is no runtime Bitcoin service, fallback genesis or operator-selected nonce.
+The script computes the result for the supplied header. Verify its height on Bitcoin independently. The release pins the header after one successor on Bitcoin mainnet. The resulting Hashstash chain stays fixed even if Bitcoin later reorganizes. There is no runtime Bitcoin service, fallback genesis or operator-selected nonce.
+
+## Launch record
+
+The [published commitment](https://github.com/top-type/Hashstash/blob/df55b52948e2517aca3a32b589325a4e15fce09c/GENESIS.md) fixes the rules and anchor height.
+
+- Bitcoin block [981,486](https://mempool.space/block/0000000000000000000031107e00bf53a88a58dca1cd3ed73ca01655b30b0920) at 2026-12-24 23:52:06 UTC
+- Successor [981,487](https://mempool.space/block/000000000000000000005544a450f45af41343560c39402f89e2b8a4d06c2baf)
+- Hashstash chain ID `f81fe7ad16d30b38221a8e4023036718444309cd7116f24ebd026cadc38fbeaf`

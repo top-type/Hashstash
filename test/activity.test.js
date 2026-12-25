@@ -163,7 +163,7 @@ test('projected balances and market locks apply waiting orders without counting 
   assert.deepEqual((await get(`/account/${address(alice)}`)).locked, a.pending.locked);
 });
 
-test('the API carries more than a day of scheduled stash through an unfilled proposal', async (t) => {
+test('the API carries the full buyback and more than a day of scheduled stash through an unfilled proposal', async (t) => {
   const chain = open({ targetSpacing: 1200, stashPerSecond: 1n, stabilityWindow: 1 });
   const get = await serve(t, chain);
   for (let i = 0; i < 79; i++) mine(chain);
@@ -174,12 +174,15 @@ test('the API carries more than a day of scheduled stash through an unfilled pro
   mine(chain);
   assert.equal((await get('/proposal/1')).baseMint, '88800');
   mine(chain);
-  assert.equal((await get('/proposal/1')).status, 'unfilled');
+  const closed = await get('/proposal/1');
+  assert.deepEqual([closed.status, closed.result.buybackSpent, closed.result.buybackCarried], ['unfilled', '0', '1']);
   const after = await get('/status');
+  assert.equal(after.buyback, closed.buyback);
   assert.deepEqual([after.pendingStash, after.stash.supply], ['90000', '0']);
   send(chain, terms);
   mine(chain);
   const next = await get('/proposal/2');
+  assert.deepEqual([next.collected, next.buyback, next.buybackBidsFor], ['1', '2', '1']);
   assert.deepEqual([next.baseMint, next.nonmintAuction.forSale, next.mintAuction.forSale], ['91200', '91200', '91210']);
 });
 

@@ -91,9 +91,11 @@ Governance: the competition, open while no proposal is under consideration
 
 Governance: the proposal under consideration
   Both auctions offer the same scheduled stash, fixed when trading opens. Only the
-  winning auction mints it. The hashes paid for it are burned. If neither fills,
-  all of it carries over to the next proposal. The pass auction also sells
-  the extra stash set by --mint or --price to fund the proposal's raise.
+  winning auction mints it. The hashes paid for it are burned. The pass auction
+  also sells the extra stash set by --mint or --price to fund the proposal's raise.
+  The buyback bids in both auctions and burns the stash it buys. Unspent hashes
+  carry forward. If neither fills, all scheduled stash and the entire buyback
+  carry forward to the next proposal.
 
   bid ID pass|fail              commit to buy in one of its two auctions
       --stash N | --hashes N    how much stash to buy, or how many hashes to commit
@@ -801,7 +803,7 @@ function main(params) {
       }
       else say('rent        off');
       if (!s.rent.perByte && s.rent.activationHeight) say(`            per-byte rent and account memos begin at block ${s.rent.activationHeight}`);
-      say(`buyback     ${fmt(s.buyback)} EH of fees and rent, waiting for the next proposal: it buys stash and burns it`);
+      say(`buyback     ${fmt(s.buyback)} EH available for the next proposal`);
       const moved = Object.entries(s.steps).filter(([, k]) => k.up !== 0 || k.halve !== 0);
       if (moved.length) {
         say(`changed     ${moved.map(([name, k]) => `${PARAMETER[name]} x${stepFactor(k)}`).join(', ')} (by proposals, from the starting values)`);
@@ -859,7 +861,7 @@ function main(params) {
     }
     const collected = BigInt(p.collected) > 0n ? ` (${fmt(p.collected)} EH of it collected before this proposal)` : '';
     say(`  scheduled     ${fmt(p.baseMint)} stash in both auctions, proceeds burned`);
-    say(`  buyback ${fmt(p.buyback)} EH${collected}: bids for ${fmt(p.buybackBidsFor)} stash in both auctions; what it buys is burned, and so is what it does not spend`);
+    say(`  buyback ${fmt(p.buyback)} EH${collected} bids for ${fmt(p.buybackBidsFor)} stash in both auctions. Purchased stash is burned. Unspent hashes carry forward.`);
     for (const [name, book] of [['pass', p.mintAuction], ['fail', p.nonmintAuction]]) {
       say(`  ${name} auction  ${fmt(book.bids)} stash bid for ${fmt(book.forSale)} stash on sale (${fmt(book.freshStash)} new, ${fmt(book.offeredByHolders)} from holders): ${book.filled ? 'filled' : 'not filled'}`);
     }
@@ -868,6 +870,7 @@ function main(params) {
       else say(`  ${marketName(p.leader)} is leading since block ${p.leaderSince}, for ${span(p.heldFor)}; locks in after ${span(p.locksInAfter)} more unless it flips`);
     } else {
       say(`  resolved at block ${p.resolved}: ${fmt(p.result.stashSold)} stash sold, ${fmt(p.result.stashMinted)} stash minted, ${fmt(p.result.stashBurned)} stash bought by the buyback and burned`);
+      say(`  buyback spent ${fmt(p.result.buybackSpent)} EH and carried ${fmt(p.result.buybackCarried)} EH forward to the next proposal`);
       if (p.status === 'unfilled') say('  No stash minted. All scheduled stash carried over to the next proposal.');
       else say(`  of the stash minted, ${fmt(p.result.baseMinted)} was scheduled and its proceeds of ${fmt(p.result.baseBurned)} EH were burned`);
       for (const step of p.result.steps) say(`  ${stepText(step)}: ${step.applied ? 'done' : 'not possible, nothing changed'}`);

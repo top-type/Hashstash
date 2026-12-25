@@ -321,7 +321,7 @@ test('past decisions are expandable, newest first and keyed by the proposal tran
   const { decisionTimeline } = view();
   const minted = {
     ...proposal, status: 'minted', resolved: 14,
-    result: { stashSold: proposal.mint, stashMinted: proposal.mint, baseMinted: '0', baseBurned: '0', paidByInstruction: proposal.raise, burnedByInstruction: '0', stashBurned: '0', buybackBurned: '0' },
+    result: { stashSold: proposal.mint, stashMinted: proposal.mint, baseMinted: '0', baseBurned: '0', paidByInstruction: proposal.raise, burnedByInstruction: '0', stashBurned: '0', buybackSpent: '0', buybackCarried: '0' },
   };
   const dropped = { ...proposal, id: 4, key: 'd', status: 'dropped', resolved: 19, backing: String(10n * unit) };
   const rows = flatten(decisionTimeline([minted, dropped], new Set([minted.key]))).filter((e) => e?.tag === 'details');
@@ -335,11 +335,12 @@ test('past decisions are expandable, newest first and keyed by the proposal tran
 test('settlement separates scheduled issuance, burnt proceeds and any Pass-only mint', () => {
   const { decisionTimeline } = view();
   const settled = (status, scheduled, extra) => text(decisionTimeline([{
-    ...proposal, status, resolved: 15, baseMint: String(5n * unit),
+    ...proposal, status, resolved: 15, baseMint: String(5n * unit), buyback: String(3n * unit),
     result: {
       stashSold: String((scheduled + extra) * unit), stashMinted: String((scheduled + extra) * unit),
       baseMinted: String(scheduled * unit), baseBurned: String(scheduled * 2n * unit),
-      paidByInstruction: String(extra * 2n * unit), burnedByInstruction: '0', stashBurned: '0', buybackBurned: '0',
+      paidByInstruction: String(extra * 2n * unit), burnedByInstruction: '0', stashBurned: String(scheduled ? unit : 0n),
+      buybackSpent: String(scheduled ? 2n * unit : 0n), buybackCarried: String(scheduled ? unit : 3n * unit),
     },
   }], new Set()));
   const pass = settled('minted', 5n, 50n);
@@ -348,7 +349,8 @@ test('settlement separates scheduled issuance, burnt proceeds and any Pass-only 
   assert.match(pass, /55 newly minted.*Scheduled 5 minted.*10 in proceeds burned.*Extra minted 50/);
   assert.match(fail, /5 newly minted.*Scheduled 5 minted.*10 in proceeds burned/);
   assert.doesNotMatch(fail, /Extra minted/);
-  assert.match(none, /No stash was minted.*5 returned in full to the pending amount/);
+  for (const outcome of [pass, fail]) assert.match(outcome, /Buyback 2 spent to buy and burn 1.*1 carried forward/);
+  assert.match(none, /No stash was minted.*5 returned in full to the pending amount.*Buyback 3 carried forward in full/);
 });
 
 test('proposal details include scheduled sales in the burn total and show final demand on each side', async () => {
@@ -361,11 +363,11 @@ test('proposal details include scheduled sales in the burn total and show final 
     result: {
       stashSold: amt(55), stashMinted: amt(55), baseMinted: amt(5), baseBurned: amt(10),
       paidByInstruction: amt(96), burnedByInstruction: amt(4), stashBurned: amt(1),
-      buybackSpent: amt(2), buybackBurned: amt(2), dustBurned: '0',
+      buybackSpent: amt(2), buybackCarried: amt(2), dustBurned: '0',
     },
   };
   let box;
   const page = view(p).proposalView({ append(el) { box = el; } }, p.id);
   await page.refresh(() => true);
-  assert.match(text(box), /Burned in all 1 and 16.*Pass At close 110 bid for 55 offered.*bob 216.*Fail At close 2 bid for 5 offered/);
+  assert.match(text(box), /Buyback 2 spent to buy and burn 1.*2 carried forward.*Burned in all 1 and 14.*Pass At close 110 bid for 55 offered.*bob 216.*Fail At close 2 bid for 5 offered/);
 });

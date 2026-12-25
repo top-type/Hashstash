@@ -265,7 +265,7 @@ try {
   say(`   ${asStash(done1.result.stashMinted)} minted. Alice got ${asStash(balance('Alice').stash)} and Carol got ${asStash(balance('Carol').stash)}.`);
   say(`   The scheduled sale raised ${eh(done1.result.baseBurned)}, all burned.`);
   say(`   The buyback bought the other ${asStash(done1.result.stashBurned)} for ${eh(done1.result.buybackSpent)}, and that stash was burned.`);
-  say(`   The ${eh(done1.result.buybackBurned)} of the buyback that bought nothing was burned too.`);
+  say(`   The buyback carries the remaining ${eh(done1.result.buybackCarried)} forward to the next proposal.`);
   say(`   Dave was paid ${eh(done1.result.paidByInstruction)} out of the proposal's raise. Stash supply is now ${asStash(chain.state.stashSupply)}.`);
   if (done1.result.baseMinted !== p1.baseMint || done1.result.baseBurned !== 2n * p1.baseMint ||
       done1.result.stashMinted !== p1.baseMint + mint || chain.state.stashSupply !== done1.result.stashMinted - done1.result.stashBurned) {
@@ -284,6 +284,7 @@ try {
   const second = await enter('Carol', { raise, mint, burn: raise, payments: [], steps: [], backing: backing2 });
   say(`   Proposal ${second} (Carol): raise ${eh(raise)} at 2 EH per stash and burn it. Backed with ${eh(backing2)}.`);
   const p2 = consider(second);
+  if (p2.collected < done1.result.buybackCarried) throw new Error('demo check failed: the next buyback should include the unspent hashes');
   if (p2.baseMint !== BigInt(p2.leaderAt - openedAt) * demoStashPerSecond) throw new Error('demo check failed: the next schedule should include time spent trading');
   say(`   Block ${p2.takenUp}: it is taken under consideration. Its buyback of ${eh(p2.buyback)}, ${eh(p2.collected)} of it collected before, bids for ${asStash(p2.buybackStash)} in both auctions.`);
   const before2 = chain.state.stashSupply;

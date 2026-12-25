@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { scaled, V025_GENESIS } from '../test-support/scaled.js';
+import { scaled } from '../test-support/scaled.js';
 import { Chain } from '../src/chain.js';
 import { mineBlock } from '../src/mining.js';
 import { parseBlock } from '../src/block.js';
@@ -151,7 +151,11 @@ const copyOf = (dir, body) =>
 
 test('a data directory from the previous genesis is rejected without changing its contents', () => {
   inFolder((dir) => {
-    const prior = new Chain({ params: scaled({ ...PARAMS, ...V025_GENESIS }), dataDir: dir, clock: FAR });
+    const prior = new Chain({ params: scaled({
+      ...PARAMS,
+      genesisTime: 1798068980,
+      genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 981360, 0000000000000000000013fa47420b123dd099268e7867eafbecd0bd0e36ecea. Governed capacity v6',
+    }), dataDir: dir, clock: FAR });
     mine(prior, 'alice');
     prior.close();
 

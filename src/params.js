@@ -9,15 +9,15 @@ import { bitsToTarget, BLOCK_TIME_MASK, MAX_BLOCK_TIME } from './pow.js';
 import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
 
 // Isolate chain data and desktop mining settings from previous launches.
-export const NETWORK_DIR = 'launch-981360';
+export const NETWORK_DIR = 'launch-981486';
 export const SECONDS_PER_DAY = 86_400n;
 
 export const PARAMS = Object.freeze({
   hrp: 'hash', // address prefix
-  // Bitcoin block 981360 supplies the launch timestamp and the public anchor.
+  // Bitcoin block 981486 supplies the launch timestamp and the public anchor.
   // No network request or operator clock is used to derive the chain ID.
-  genesisTime: 1798068980, // 2026-12-23 23:36:20 UTC
-  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 981360, 0000000000000000000013fa47420b123dd099268e7867eafbecd0bd0e36ecea. Governed capacity v6',
+  genesisTime: 1798156326, // 2026-12-24 23:52:06 UTC
+  genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 981486, 0000000000000000000031107e00bf53a88a58dca1cd3ed73ca01655b30b0920. Buyback carry-forward v7',
 
   // Mining
   easiestBits: 0x1d00ffff, // Bitcoin difficulty 1: the easiest a block can ever be

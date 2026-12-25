@@ -55,12 +55,11 @@
 //      wins. If neither fills, nothing happens. A winner locks in only after the
 //      leading outcome has held for a stability window; a flip restarts the clock.
 //
-//   3. The buyback. When a proposal is taken up, its backing joins the buyback, and none
-//      of it is ever returned. The buyback stands as one buyer in BOTH auctions, and the
-//      stash it buys in the auction that settles is burned: a buy-and-burn paid for by
-//      whoever wanted the proposal considered, and by everyone who held an account or
-//      sent a transaction since the last one. Its hashes that end up buying nothing are
-//      burned as hashes. Nothing goes back to anyone, and the next buyback starts from nothing.
+//   3. The buyback. When a proposal is taken up, its backing joins the buyback
+//      permanently. The buyback bids in BOTH auctions and burns the stash it buys
+//      in the one that settles. All unspent hashes carry forward to the next proposal
+//      alongside new fees, rent and direct payments. If neither auction fills, the
+//      entire balance carries forward.
 //
 // The instruction. It pays the raised hashes to addresses and/or burns them. It can also
 // carry steps, "halve X" or "raise X by half", for the rent rate, the minimum fee, the
@@ -84,7 +83,7 @@
 //     only one auction can ever settle.
 //   * "Neither auction is filled" is treated like the other two outcomes: once it has
 //     held through the stability window, the proposal closes and nothing happens.
-//     Orders are refunded; the buyback is not.
+//     Orders are refunded. The buyback keeps all its hashes.
 //   * The leading outcome is judged once per block, after all its transactions.
 //   * The lead period and the stability window are lengths of time, not counts of blocks:
 //     so many block times. They are measured on a clock the ledger keeps, which counts
@@ -220,7 +219,7 @@ export class State {
     this.rentTotal = 0n; // cumulative hashes charged per rent unit
     this.payingUnits = 0n; // derived sum of bytes still able to pay, rebuilt on restore
     this.clock = 0; // seconds of time while blocks were coming: what the periods of governance are counted on
-    this.buyback = 0n; // fee shares, rent and direct payments for the next proposal
+    this.buyback = 0n; // unspent hashes, fee shares, rent and direct payments for the next proposal
     this.outOfHashes = 0; // accounts kept for their stash whose hashes have run out: they owe their rent
     this.steps = NO_STEPS; // for each governed parameter, how often it was raised by half and how often halved
     this.candidates = new Map(); // proposals competing for consideration: number -> record
@@ -228,7 +227,7 @@ export class State {
     this.active = null; // the one proposal under consideration, if any
     this.nextProposalId = 1;
     this.minted = 0n; // hashes ever created by mining
-    this.burned = 0n; // instructions, scheduled sales, unused buyback and rounding
+    this.burned = 0n; // instructions, scheduled sales and rounding
     this.stashSupply = 0n;
     this.pendingStash = 0n; // accrued for the next pair of auctions, still unissued
     // Bookkeeping, not part of the ledger itself:
@@ -933,7 +932,7 @@ function takeUp(state, c, height) {
   }
   state.candidates = new Map();
   state.lead = null;
-  // Everything collected since the last proposal was taken up bids for this one, and its backing with it.
+  // Snapshot the carried balance and fresh collections, then add this proposal's backing.
   const collected = state.buyback;
   state.buyback = 0n;
   // Both books use this one snapshot. Time during trading accrues for the next pair.
@@ -1074,7 +1073,7 @@ function resolve(state, p, outcome, ctx) {
     paidByInstruction: 0n,
     burnedByInstruction: 0n,
     buybackSpent: 0n, // the buyback's hashes that bought stash
-    buybackBurned: 0n, // the buyback's hashes that bought nothing and were destroyed
+    buybackCarried: 0n, // unspent hashes available for the next proposal
     dustBurned: 0n,
     steps: [], // the instruction's parameter steps, and whether each took effect
     allocations: {},
@@ -1137,11 +1136,11 @@ function resolve(state, p, outcome, ctx) {
     if (result.dustBurned < 0n) throw new Error('internal error: buyers paid less than is owed');
     state.burned += result.dustBurned;
   }
-  // The buyback is never returned. Whatever it did not spend buying stash is destroyed,
-  // and it makes no difference whether those hashes came from the backing or were collected before.
-  result.buybackBurned = p.buyback - result.buybackSpent;
-  if (result.buybackBurned < 0n) throw new Error('internal error: the buyback overspent');
-  state.burned += result.buybackBurned;
+  // Keep every unspent hash, including any too small to bid at this price.
+  // The next buyback may already contain collections from the trading window.
+  result.buybackCarried = p.buyback - result.buybackSpent;
+  if (result.buybackCarried < 0n) throw new Error('internal error: the buyback overspent');
+  state.buyback += result.buybackCarried;
   // Rate changes affect future accrual. The pending balance was earned at the old rate.
   if (outcome === 'mint') result.steps = applySteps(state, p.steps, ctx.reward, ctx.params);
   // From here the proposal is no longer under consideration and nothing is on offer any

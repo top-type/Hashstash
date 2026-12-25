@@ -4,7 +4,7 @@
 // network: it is the one set of rules with different inputs.
 import { getParams, SECONDS_PER_DAY } from '../src/params.js';
 
-// The old ledger replay and fixed-nonce browser vectors depend on these exact bytes.
+// Fixed-nonce browser test vectors depend on these exact bytes.
 export const V025_GENESIS = {
   genesisTime: 1797742532,
   genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 980877, 00000000000000000001c522baaac4a592dbf562441f1f8e296c85ad956b6fd0. Governed capacity v5',

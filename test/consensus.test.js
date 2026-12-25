@@ -311,7 +311,8 @@ test('issuance above 128 bits can roll over, sell and burn in full', () => {
   assert.equal(result.baseMinted, 15n * MAX_U128);
   assert.equal(result.stashBurned, result.baseMinted);
   assert.equal(result.baseBurned, 15n);
-  assert.equal(w.state.burned, 24n);
+  assert.equal(w.state.burned, 15n);
+  assert.equal(w.state.buyback, 9n);
   assert.equal(w.state.stashSupply, 0n);
   assert.equal(w.state.pendingStash, 5n * MAX_U128);
 });
@@ -367,7 +368,8 @@ test('both auctions can bootstrap from zero stash, but only the winning side iss
     assert.equal(w.account('carol').stash, issued);
     assert.equal(w.account('carol').hashes, REWARD - 2n * issued);
     assert.equal(w.account('dave').hashes, pass ? 600n : 0n);
-    assert.equal(w.state.burned, 30n + 1n + (pass ? 400n : 0n)); // scheduled sale, backing, instruction
+    assert.equal(w.state.burned, 30n + (pass ? 400n : 0n)); // scheduled sale and instruction
+    assert.equal(w.state.buyback, 1n);
     assert.equal(w.state.stashSupply, issued);
     assert.equal(w.state.pendingStash, pass ? 10n : 15n);
   }
@@ -391,12 +393,13 @@ test('scheduled proceeds and holder proceeds round down independently in either 
     assert.equal(r.burnedByInstruction, extra ? 7n : 0n);
     assert.equal(r.paidByBuyers, 31n + r.burnedByInstruction);
     assert.equal(r.dustBurned, 2n);
-    assert.equal(w.state.burned, 25n + 2n + 1n + r.burnedByInstruction);
+    assert.equal(w.state.burned, 25n + 2n + r.burnedByInstruction);
+    assert.equal(w.state.buyback, 1n);
     assert.equal(w.state.stashSupply, 13n + extra);
   }
 });
 
-test('repeated unfilled rounds return all scheduled issuance, including days of earlier accrual', () => {
+test('repeated unfilled rounds carry all scheduled issuance and accumulated backing forward', () => {
   const w = world({ targetSpacing: 3600, stabilityWindow: 1 });
   w.block([], 'alice');
   w.block([], 'carol');
@@ -416,9 +419,42 @@ test('repeated unfilled rounds return all scheduled issuance, including days of 
     assert.equal(p.result.stashMinted, 0n);
     assert.equal(w.state.stashSupply, 0n);
     assert.equal(w.account('carol').hashes, REWARD);
-    assert.equal(w.state.burned, BigInt(round)); // only the unused buyback each round
+    assert.equal(p.collected, BigInt(round - 1));
+    assert.equal(p.result.buybackCarried, BigInt(round));
+    assert.equal(w.state.buyback, BigInt(round));
+    assert.equal(w.state.burned, 0n);
     assert.equal(w.state.pendingStash, frozen + 3600n);
   }
+});
+
+test('a payment during trading joins the unfilled buyback for the next scheduled sale', () => {
+  const w = world({ stabilityWindow: 1 });
+  w.block([], 'alice');
+  w.block([propose(w, { backing: 17n })]);
+  assert.equal(w.state.active.baseMint, 10n);
+  assert.equal(w.state.active.buybackStash, 8n);
+  // This deposit would fill the market if it were included in the current bid.
+  w.block([w.tx('alice', { type: 'buyback', amount: 9n })]);
+  assert.equal(w.proposal().status, 'unfilled');
+  assert.equal(w.proposal().result.buybackCarried, 17n);
+  assert.equal(w.state.buyback, 26n);
+  assert.equal(w.state.pendingStash, 15n);
+  const restored = ledgerFromText(ledgerText(w.state));
+  audit(restored);
+  assert.equal(restored.buyback, 26n);
+  assert.deepEqual(restored.root(), w.state.root());
+
+  w.block([propose(w, { backing: 14n })]);
+  assert.equal(w.state.active.buyback, 40n);
+  assert.equal(w.state.active.baseMint, 20n);
+  assert.equal(w.state.active.leader, 'nonmint');
+  w.block();
+  const r = w.proposal(2).result;
+  assert.equal(r.buybackSpent, 40n);
+  assert.equal(r.buybackCarried, 0n);
+  assert.equal(w.state.buyback, 0n);
+  assert.equal(w.state.burned, 40n);
+  assert.equal(w.state.stashSupply, 0n);
 });
 
 test('a buyback can buy and burn the entire scheduled sale without creating a private holder', () => {
@@ -432,7 +468,8 @@ test('a buyback can buy and burn the entire scheduled sale without creating a pr
   assert.equal(p.result.baseMinted, 10n);
   assert.equal(p.result.stashBurned, 10n);
   assert.equal(p.result.buybackSpent, 20n);
-  assert.equal(p.result.buybackBurned, 0n);
+  assert.equal(p.result.buybackCarried, 0n);
+  assert.equal(w.state.buyback, 0n);
   assert.equal(p.result.baseBurned, 20n);
   assert.equal(w.state.stashSupply, 0n);
   assert.equal(w.state.burned, 20n);
@@ -910,8 +947,8 @@ test('mint wins when only the mint auction fills, and buyers are filled pro rata
   assert.equal(w.state.stashSupply, 2n * REWARD + 500n);
   assert.equal(p.result.stashMinted, 500n);
   assert.equal(p.result.dustBurned, 0n);
-  assert.equal(p.result.buybackBurned, 1n); // the buyback of 1 hash bought nothing
-  assert.equal(w.state.burned, 401n);
+  assert.equal(p.result.buybackCarried, 1n); // too little for a bid at this price
+  assert.equal(w.state.burned, 400n);
   w.rejects('carol', { type: 'bid', proposal: 1, key: w.key(1), auction: 'mint', stash: 1n }, /not under consideration/);
 });
 
@@ -950,7 +987,8 @@ test('non-mint wins when both auctions fill: status quo bias', () => {
   assert.equal(w.account('carol').stash, 0n);
   assert.equal(w.account('dave').hashes, 0n);
   assert.equal(w.state.stashSupply, 2n * REWARD);
-  assert.equal(w.state.burned, 1n); // only the unused fee
+  assert.equal(w.state.burned, 0n);
+  assert.equal(w.state.buyback, 1n);
 });
 
 test('a non-mint bid with nothing offered keeps the status quo and trades nothing', () => {
@@ -989,7 +1027,7 @@ test('with nothing offered there the non-mint auction is filled, bids or no bids
   assert.equal(w.account('carol').hashes, 2n * REWARD);
   assert.equal(w.account('dave').hashes, 0n);
   assert.equal(w.state.stashSupply, 2n * REWARD);
-  assert.equal(p.result.buybackBurned, 1n);
+  assert.equal(p.result.buybackCarried, 1n);
 });
 
 test('a flip restarts the stability window', () => {
@@ -1031,8 +1069,8 @@ test('if neither auction is filled through the window, nothing happens: orders a
   assert.equal(w.state.stashSupply, 2n * REWARD);
   assert.equal(w.account('dave').hashes, 0n);
   assert.equal(w.account('alice').hashes, REWARD - 1n);
-  assert.equal(w.state.burned, 1n);
-  assert.equal(w.proposal().result.buybackBurned, 1n);
+  assert.equal(w.state.burned, 0n);
+  assert.equal(w.proposal().result.buybackCarried, 1n);
 });
 
 test('an auction filling late restarts the window instead of closing with nothing', () => {
@@ -1079,14 +1117,15 @@ test('prices that do not divide evenly never create or lose value', () => {
   assert.equal(w.account('dave').hashes, 1000n);
   assert.equal(p.result.paidByBuyers - 1000n - 666n, p.result.dustBurned);
   assert.ok(p.result.dustBurned >= 0n && p.result.dustBurned <= 2n);
-  assert.equal(w.state.burned, p.result.dustBurned + p.result.buybackBurned);
+  assert.equal(w.state.burned, p.result.dustBurned);
+  assert.equal(w.state.buyback, p.result.buybackCarried);
   assert.equal(w.account('carol').stash + (w.account('bob').stash - REWARD), 5n);
 });
 
 // ---------------------------------------------------------------------------
-// The buyback: the winning proposal's backing buys and burns in both auctions
+// The buyback bids in both auctions and burns only the stash it buys.
 
-test('the buyback bids in both auctions, so with nothing offered the status quo wins and the buyback is burned', () => {
+test('when the status quo wins with nothing offered, the buyback carries forward in full', () => {
   const w = governed();
   w.block([propose(w, { backing: 1000n })]); // height 5: 1000 hashes of fee = a bid for 500 stash
   const p0 = w.proposal();
@@ -1100,8 +1139,9 @@ test('the buyback bids in both auctions, so with nothing offered the status quo 
   assert.equal(p.status, 'rejected');
   assert.equal(p.result.stashSold, 0n);
   assert.equal(p.result.buybackSpent, 0n);
-  assert.equal(p.result.buybackBurned, 1000n); // nobody sold, so the whole buyback is destroyed
-  assert.equal(w.state.burned, 1000n);
+  assert.equal(p.result.buybackCarried, 1000n);
+  assert.equal(w.state.buyback, 1000n);
+  assert.equal(w.state.burned, 0n);
   assert.equal(w.account('alice').hashes, REWARD - 1000n);
   assert.equal(w.state.stashSupply, 2n * REWARD);
   assert.equal(w.account('dave').hashes, 0n);
@@ -1118,12 +1158,13 @@ test('when non-mint wins, the buyback buys the stash holders offered and burns i
   assert.equal(p.result.stashSold, 300n);
   assert.equal(p.result.stashBurned, 300n);
   assert.equal(p.result.buybackSpent, 600n);
-  assert.equal(p.result.buybackBurned, 400n);
+  assert.equal(p.result.buybackCarried, 400n);
   assert.deepEqual(p.result.allocations, {}); // no one received stash
   assert.equal(w.account('bob').hashes, REWARD + 600n); // paid out of the buyback
   assert.equal(w.account('bob').stash, REWARD - 300n);
   assert.equal(w.state.stashSupply, 2n * REWARD - 300n); // bought and burned
-  assert.equal(w.state.burned, 400n);
+  assert.equal(w.state.buyback, 400n);
+  assert.equal(w.state.burned, 0n);
 });
 
 test('the buyback shares the non-mint auction pro rata with other buyers', () => {
@@ -1139,7 +1180,9 @@ test('the buyback shares the non-mint auction pro rata with other buyers', () =>
   assert.equal(w.account('bob').hashes, REWARD + 600n);
   assert.equal(w.state.stashSupply, 2n * REWARD - 150n);
   assert.equal(p.result.buybackSpent, 300n);
-  assert.equal(w.state.burned, 700n);
+  assert.equal(p.result.buybackCarried, 700n);
+  assert.equal(w.state.buyback, 700n);
+  assert.equal(w.state.burned, 0n);
 });
 
 test('when mint wins, the buyback buys its share of the sale and that stash is burned', () => {
@@ -1161,8 +1204,9 @@ test('when mint wins, the buyback buys its share of the sale and that stash is b
   assert.equal(p.result.paidByBuyers, 1000n);
   assert.equal(w.account('dave').hashes, 600n);
   assert.equal(p.result.buybackSpent, 500n);
-  assert.equal(p.result.buybackBurned, 500n);
-  assert.equal(w.state.burned, 400n + 500n); // the instruction's burn, and the unused half of the buyback
+  assert.equal(p.result.buybackCarried, 500n);
+  assert.equal(w.state.buyback, 500n);
+  assert.equal(w.state.burned, 400n); // the instruction's burn
   assert.equal(w.account('alice').stash, REWARD); // her non-mint offer did not trade
   assert.equal(w.account('alice').hashes, REWARD - 1000n);
 });
@@ -1519,7 +1563,7 @@ test('forced liquidation: when a proposal is taken up, an account that owes rent
   assert.equal(done.result.paidToSellers, 160n);
   assert.equal(w.state.stashSupply, supply - 80n);
   // The 160 paid the rent he owed when the proposal was taken up. Four blocks have gone by since.
-  assert.equal(w.state.buyback, buyback + out.rent.collected + 160n);
+  assert.equal(w.state.buyback, buyback + out.rent.collected + 160n + done.result.buybackCarried);
   assert.deepEqual(w.account('bob'), { hashes: 0n, stash: stash - 80n, nonce: 1, born: 2 });
   assert.equal(w.state.owed(bob), 4n * RENT);
 
@@ -1565,12 +1609,12 @@ test('forced liquidation: a proposal at an absurdly low price sells none of the 
   w.blocks(2); // 10, 11: the status quo locks in
   const done = w.proposal(p.id);
   assert.equal(done.status, 'rejected');
-  // Nothing was for sale there. She bought nothing, and so did the buyback, which is burned.
+  // Nothing was for sale there. Both buyers keep their hashes.
   assert.equal(done.result.stashSold, 0n);
   assert.equal(done.result.stashBurned, 0n);
   assert.equal(done.result.paidToSellers, 0n);
   assert.deepEqual(done.result.allocations, {});
-  assert.equal(done.result.buybackBurned, p.buyback);
+  assert.equal(done.result.buybackCarried, p.buyback);
   assert.equal(w.account('alice').hashes, hers - 2n * RENT); // her hashes are back
   assert.equal(w.state.stashSupply, supply);
   // So is his stash, all of it. He owes the rent as before, and the account stays.
@@ -1673,7 +1717,7 @@ test('stash on offer still counts as stash the account holds: it stays when its 
   assert.equal(w.proposal(p.id).status, 'rejected');
   const owed = 2n * RENT - 35n;
   assert.deepEqual(w.account('bob'), { hashes: proceedsOf(p, stash) - owed, stash: 0n, nonce: 2, born: 2 }); // the same account
-  assert.equal(w.state.buyback, buyback + out.rent.collected + owed);
+  assert.equal(w.state.buyback, buyback + out.rent.collected + owed + w.proposal(p.id).result.buybackCarried);
   assert.equal(w.state.owed(bob), 0n);
 });
 
@@ -1701,7 +1745,7 @@ test('a payment from the instruction to an account that owes rent, with its stas
   // The same account as before, one hash less in debt.
   assert.deepEqual(w.account('bob'), { hashes: 0n, stash, nonce: 2, born: 2 });
   assert.equal(w.state.owed(bob), owed + RENT - 1n);
-  assert.equal(w.state.buyback, buyback + out.rent.collected + 1n);
+  assert.equal(w.state.buyback, buyback + out.rent.collected + 1n + w.proposal(p.id).result.buybackCarried);
 });
 
 test('an account that never sent a transaction, with all its stash in a forced sale, stays when it is paid exactly what it owes', () => {
@@ -1905,8 +1949,8 @@ test('the index of who runs out next stays right however often balances change',
 // ---------------------------------------------------------------------------
 // The buyback: fees and rent wait in it for the next proposal
 
-test('the backing joins what the buyback has collected: what it buys is burned, and so is what it does not spend', () => {
-  const w = governed(); // rent is off here, so the buyback grows by its half of the fees only
+test('unspent buyback joins fresh fees and backing at the next price, including after no trade', () => {
+  const w = governed();
   const FLOOR = 500n; // what a transfer pays here: 250 of it goes to the buyback, 250 to the miner
   const pay = { type: 'transfer', amount: 1n, fee: FLOOR };
   w.block([
@@ -1928,36 +1972,48 @@ test('the backing joins what the buyback has collected: what it buys is burned, 
   w.blocks(2); // 8, 9 = 6 + 3
   p = w.proposal(1);
   assert.equal(p.status, 'rejected');
-  // The buyback bought bob's 400 stash for 800 hashes, and it is gone. The 1000 hashes it did
-  // not spend are burned too. Which of them came from the backing and which from the buyback does not matter.
+  // The buyback burns Bob's 400 stash. The remaining hashes join the fees collected while trading.
   assert.equal(p.result.stashBurned, 400n);
   assert.equal(p.result.buybackSpent, 800n);
-  assert.equal(p.result.buybackBurned, 1000n);
-  assert.equal(w.state.burned, 1000n);
-  assert.equal(w.state.buyback, FLOOR); // nothing came back to it: only what was collected since
+  assert.equal(p.result.buybackCarried, 1000n);
+  assert.equal(w.state.burned, 0n);
+  assert.equal(w.state.buyback, 1000n + FLOOR);
   assert.equal(w.state.stashSupply, 2n * REWARD - 400n);
   assert.equal(w.account('bob').hashes, REWARD - 4n * FLOOR + 800n);
 
   // The next proposal takes up the buyback as it stands by then.
   w.block([w.tx('carol', { type: 'propose', raise: 100n, mint: 100n, burn: 100n, payments: [], backing: 1000n, fee: 2n * FLOOR })]); // 10
   p = w.proposal(2);
-  assert.equal(p.buyback, 2000n); // 1000 of backing, and the 1000 collected since the last proposal was taken up
-  assert.equal(p.collected, 1000n);
-  assert.equal(p.buybackStash, 2000n);
+  assert.equal(p.buyback, 3000n); // 1000 carried, 1000 from fees, 1000 from backing
+  assert.equal(p.collected, 2000n);
+  assert.equal(p.buybackStash, 3000n);
   assert.equal(w.state.buyback, 0n);
   // Holders offer more than the buyback bids for in both markets, so neither is filled.
   w.block([
-    w.tx('alice', { type: 'offer', proposal: 2, key: w.key(2), auction: 'nonmint', stash: 2001n, fee: 2n * FLOOR }),
-    w.tx('bob', { type: 'offer', proposal: 2, key: w.key(2), auction: 'mint', stash: 2000n, fee: 2n * FLOOR }),
+    w.tx('alice', { type: 'offer', proposal: 2, key: w.key(2), auction: 'nonmint', stash: 3001n, fee: 2n * FLOOR }),
+    w.tx('bob', { type: 'offer', proposal: 2, key: w.key(2), auction: 'mint', stash: 3000n, fee: 2n * FLOOR }),
   ]); // 11
   assert.equal(w.proposal(2).leader, 'none');
   w.blocks(3); // 12, 13, 14 = 11 + 3
   p = w.proposal(2);
   assert.equal(p.status, 'unfilled');
   assert.equal(p.result.buybackSpent, 0n);
-  assert.equal(p.result.buybackBurned, 2000n); // nothing happened, and the whole buyback is burned
-  assert.equal(w.state.burned, 3000n);
-  assert.equal(w.state.buyback, 2n * FLOOR); // the buyback's half of the two fees paid since
+  assert.equal(p.result.buybackCarried, 3000n);
+  assert.equal(w.state.burned, 0n);
+  assert.equal(w.state.buyback, 3000n + 2n * FLOOR);
+
+  // After a no-trade round the entire balance can be spent at a new price.
+  w.block([propose(w, { backing: 2n })]);
+  const next = w.state.active;
+  assert.equal(next.collected, 4000n);
+  assert.equal(next.buybackStash, 2001n);
+  const before = w.account('bob').hashes;
+  w.block([offer(w, 'bob', 'nonmint', 2001n, next.id)]);
+  w.blocks(2);
+  assert.equal(w.proposal(next.id).result.buybackSpent, 4002n);
+  assert.equal(w.account('bob').hashes, before + 4002n);
+  assert.equal(w.state.buyback, 0n);
+  assert.equal(w.state.burned, 0n);
 });
 
 test('every transaction fee is split between the miner and the buyback: half each to start, and a proposal can move the split', () => {
@@ -2690,6 +2746,9 @@ function randomised(overrides, { withSteps = false, extras = [], stepParams = ['
   const actors = [...names, ...extras];
 
   const w = world({ stashPerSecond: 0n, leadPeriod: 1, stabilityWindow: 2, maxCandidates: 4, ...overrides });
+  // During bootstrap, sample larger raises too. At low prices the accumulating
+  // buyback can cover the entire scheduled sale on its own every round.
+  const maxRaise = w.params.stashPerDay ? Number(REWARD) : 5000;
   for (let i = 0; i < 6; i++) w.block([], names[i % 3]);
   if (!w.params.stashPerDay) seedStash(w, { alice: 2n * REWARD, bob: REWARD, carol: REWARD });
   const stats = { outcomes: { minted: 0, rejected: 0, unfilled: 0, dropped: 0 }, accepted: 0, deleted: 0, keptForStash: 0, reborn: 0, stepsApplied: 0, stepsRefused: 0, buybackSpent: 0n, rates: new Set(), baseMinted: 0n };
@@ -2706,7 +2765,7 @@ function randomised(overrides, { withSteps = false, extras = [], stepParams = ['
       const roll = rand();
       let fields;
       if (roll < 0.14) {
-        const raise = amount(roll < 0.05 ? 50 : 5000);
+        const raise = amount(roll < 0.05 ? 50 : maxRaise);
         const burn = BigInt(Math.floor(rand() * (Number(raise) + 1)));
         const rest = raise - burn;
         const payments = [];
@@ -2762,6 +2821,7 @@ function randomised(overrides, { withSteps = false, extras = [], stepParams = ['
     for (const p of out.resolved) {
       stats.outcomes[p.status] += 1;
       if (!p.result) continue;
+      assert.equal(p.result.buybackSpent + p.result.buybackCarried, p.buyback);
       stats.buybackSpent += p.result.buybackSpent;
       stats.baseMinted += p.result.baseMinted;
       assert.equal(p.result.baseMinted, p.status === 'unfilled' ? 0n : p.baseMint);
@@ -2941,14 +3001,15 @@ test('every account comes out of an auction with exactly what the rules give it'
     const r = done.result;
     assert.deepEqual([r.baseMinted, r.baseBurned], [base, proceeds(base)]);
     assert.deepEqual(
-      [r.stashSold, r.stashMinted, r.stashBurned, r.buybackSpent, r.buybackBurned, r.dustBurned, r.paidByBuyers, r.paidToSellers],
+      [r.stashSold, r.stashMinted, r.stashBurned, r.buybackSpent, r.buybackCarried, r.dustBurned, r.paidByBuyers, r.paidToSellers],
       [sold, issued, buybackBought, cost(buybackBought), backing - cost(buybackBought), dust, paidByBuyers, paidToSellers],
       `trial ${trial}`,
     );
     assert.equal(w.account('payee').hashes - start.payee.hashes, minted ? paid : 0n);
     assert.equal(w.account('prop').hashes, start.prop.hashes - backing); // the backing is never returned
     assert.equal(w.state.stashSupply, supplyBefore + issued - buybackBought);
-    assert.equal(w.state.burned, burnedBefore + (backing - cost(buybackBought)) + dust + proceeds(base) + (minted ? R - paid : 0n));
+    assert.equal(w.state.buyback, backing - cost(buybackBought));
+    assert.equal(w.state.burned, burnedBefore + dust + proceeds(base) + (minted ? R - paid : 0n));
   }
   // The run met every kind of ending.
   const wanted = ['minted', 'rejected', 'unfilled', 'more bid for than is on sale', 'bids equal to what is on sale', 'the buyback is the only buyer', 'nothing on sale', 'bought and sold in one auction'];

@@ -1,14 +1,14 @@
 # hashstash
 
-Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyone can propose payments, hash burns or changes to network parameters. The chain settles one proposal at a time through two markets at a single fixed price.
+Hashstash is a proof-of-work blockchain with **permissionless governance**. Anyone can propose a payment or a change to network settings. People decide whether a proposal passes by trading two tokens, **hashes** and **stash**.
 
 [hashstash.org](https://hashstash.org/) · [X](https://x.com/HashstashOrg) · [Telegram](https://t.me/HashstashOrg)
 
 [Download full node](https://hashstash.org/node.html) · [Run from source](#run-it) · [Wallet](#the-wallet) · [Mining](#pointing-an-asic-at-it) · [Governance](#the-governance-cycle) · [API](#http-api)
 
-Miners earn **hashes** using [Bitcoin mining hardware](#pointing-an-asic-at-it). The block reward equals the expected number of hash attempts at the block’s difficulty. One exahash (EH) is 10¹⁸ hashes.
+Miners earn **hashes** using [Bitcoin mining hardware](#pointing-an-asic-at-it). The block reward equals the number of hash attempts it takes, on average, to find a block at that difficulty. One exahash (EH) is 10¹⁸ hashes. You can send hashes directly to another account.
 
-The supply of **stash** starts at zero. Anyone can transfer hashes directly between accounts. Stash is issued and changes hands only when a proposal market settles.
+You can buy or sell **stash** only through proposal markets. The chain considers one proposal at a time, with one market for approval and another for rejection. Both use the same fixed price in hashes per stash.
 
 ## The governance cycle
 
@@ -16,7 +16,7 @@ The supply of **stash** starts at zero. Anyone can transfer hashes directly betw
 
 A proposal specifies how many hashes to raise and how much extra stash to sell if it passes. Their ratio fixes the **price in hashes per stash** for both markets. Both amounts must be positive.
 
-The proposer allocates the entire raise to one or more payments, a burn, or a combination of the two. The same proposal can include [parameter changes](#parameters-a-proposal-can-change) and a [memo](#fees-and-memos). Nodes execute the signed instructions. They store the memo without interpreting it.
+The proposer specifies where all the hashes raised will go. The same proposal can include [parameter changes](#parameters-a-proposal-can-change) and a [memo](#fees-and-memos). Nodes execute the signed instructions. They store the memo without interpreting it.
 
 Anyone can back a proposal with hashes. Once a proposal holds the most backing for the full lead period, its backing joins the [buyback](#the-buyback). The chain refunds the backing on every other proposal. Competition resumes in the block after settlement.
 
@@ -39,19 +39,29 @@ A market **fills** when bids cover all the stash for sale in it. Nodes check bot
 |---|---|
 | Pass only | Pass trades settle. The extra stash is issued and the proposal’s instructions execute. |
 | Fail only or both | Fail trades settle. The proposal raises nothing and makes no changes. |
-| Neither | No trades settle. The scheduled stash carries over to the next round. |
+| Neither | No trades settle. All scheduled stash and the full buyback carry forward. |
 
-When a market settles, holders receive hashes for the stash they sold. The chain burns the hashes paid for scheduled issuance. Buyers, including the buyback, receive stash in proportion to their bids. The chain returns unused collateral to traders in all three outcomes. Transaction fees still apply.
+When a market settles, buyers, including the buyback, receive stash in proportion to their bids. Where the hashes go depends on who sold the stash.
+
+- **Existing stash.** The holders who sold it receive the hashes.
+- **Scheduled stash.** The chain burns the hashes, removing them from circulation.
+- **Extra stash in Pass.** The proposal can pay one or more recipients, burn the hashes or split the proceeds between payments and a burn.
+
+The chain returns unused collateral to traders in all three outcomes. Transaction fees still apply.
 
 [Governance commands](#taking-part-in-governance) · [Launch parameters](#parameters) · [Ledger rules](src/consensus.js)
 
 ### Scheduled issuance
 
-The initial rate is **1,000 stash per day** of governance time. The [governance clock](#competition-and-settlement-rules) also measures the lead period and stability window. At launch these are six hours and 24 hours respectively.
+The supply of stash starts at zero. The chain uses proposal markets to get stash into circulation. At launch, it schedules **1,000 stash per day** of governance time.
 
-Both markets offer the amount accrued when trading opens. Only the settling market issues it. Stash accrued during trading goes toward the next proposal.
+Both markets offer the same amount of scheduled stash when trading opens. Only the market that settles issues it. Stash scheduled while trading is open goes toward the next proposal.
+
+An approved proposal can [change the daily rate](#parameters-a-proposal-can-change) starting with the next block. The new rate leaves previously scheduled amounts unchanged.
 
 The scheduled sale uses the proposal’s exact price. Its proceeds are separate from the proposal’s raise and cannot be directed to recipients.
+
+The [governance clock](#competition-and-settlement-rules) also measures the lead period and stability window. At launch these are six hours and 24 hours respectively.
 
 ## Account memos
 
@@ -101,7 +111,7 @@ The buyback collects all [rent](#rent), a share of each transaction fee (initial
 
 When trading opens, the chain divides the buyback balance by the proposal price, rounds down to whole atomic units of stash and bids for that quantity in each market. Hashes collected after opening go to the next round.
 
-The buyback burns the stash it receives and any hashes left unspent from that round. If neither market fills, the entire committed balance burns as hashes.
+The buyback burns the stash it buys. **Every unspent hash stays in the buyback** for the next proposal. If neither market fills, the entire balance carries forward, including the selected proposal’s backing.
 
 ### Side systems
 
@@ -165,13 +175,13 @@ The two kinds of step do not undo each other: half of one and a half is three qu
 
 **[Download the full node](https://hashstash.org/node.html)** for Windows or Linux x64. [Verify](https://hashstash.org/verify.html) and extract the archive. Open `Hashstash.exe` on Windows or run `./Hashstash` on Linux. It opens [your dashboard](http://127.0.0.1:8442/), connects to both public peers and validates the chain. The wallet reads from your node. Closing the tab leaves the node running. Choose **Stop node** in the footer to quit.
 
-The app keeps the chain and mining settings in `%LOCALAPPDATA%\Hashstash\FullNode\launch-981360` on Windows or `$XDG_DATA_HOME/hashstash/launch-981360` (normally `~/.local/share/hashstash/launch-981360`) on Linux.
+The app keeps the chain and mining settings in `%LOCALAPPDATA%\Hashstash\FullNode\launch-981486` on Windows or `$XDG_DATA_HOME/hashstash/launch-981486` (normally `~/.local/share/hashstash/launch-981486`) on Linux.
 
-**From source**, use Node.js 22 or newer. There are no packages to install. The chain ID shown by `/status` is `ea399d56363244f09feaa028cb231a5a8eeafd4bf49072b29653bcd3fa6216e1`. Hashstash uses the hash and timestamp of [Bitcoin block 981,360](https://mempool.space/block/0000000000000000000013fa47420b123dd099268e7867eafbecd0bd0e36ecea). The [genesis commitment](GENESIS.md) and its [derivation script](scripts/derive-genesis.mjs) were [published before that block](https://github.com/top-type/Hashstash/pull/5).
+**From source**, use Node.js 22 or newer. There are no packages to install. The chain ID shown by `/status` is `f81fe7ad16d30b38221a8e4023036718444309cd7116f24ebd026cadc38fbeaf`. Hashstash uses the hash and timestamp of [Bitcoin block 981,486](https://mempool.space/block/0000000000000000000031107e00bf53a88a58dca1cd3ed73ca01655b30b0920). The [genesis commitment](GENESIS.md) and its [derivation script](scripts/derive-genesis.mjs) were [published before that block](https://github.com/top-type/Hashstash/pull/8).
 
-**Upgrading to v0.2.6.** Stop the old node, extract the new app into a fresh folder and download the new light wallet. The desktop app and CLI use a fresh chain directory by default. If you set `--data`, choose an empty directory. Mining access starts on this computer only. Reconfigure any remote miners and custom wallet endpoints. Public addresses and the cold wallet still work. Balances and transactions from earlier networks do not carry over. Prepare new signing requests.
+**Upgrading to v0.3.0.** Stop the old node, extract the new app into a fresh folder and download the new light wallet. The desktop app and CLI use a fresh chain directory by default. If you set `--data`, choose an empty directory. Mining access starts on this computer only. Reconfigure any remote miners and custom wallet endpoints. Public addresses and the cold wallet still work. Balances and transactions from earlier networks do not carry over. Prepare new signing requests.
 
-Join both public peers, [New Jersey](https://hashstash.org/) and [Amsterdam](https://45.76.33.157/). Each uses port 8443. Both are operated by this project. The default data directory is `data/launch-981360`. Keep the same directory and peer settings when you restart.
+Join both public peers, [New Jersey](https://hashstash.org/) and [Amsterdam](https://45.76.33.157/). Each uses port 8443. Both are operated by this project. The default data directory is `data/launch-981486`. Keep the same directory and peer settings when you restart.
 
 ```
 npm start -- --peer hashstash.org:8443 --peer 45.76.33.157:8443
@@ -183,7 +193,7 @@ To start a standalone node instead, run the commands below. Omit the wallet comm
 
 ```
 node src/cli.js wallet new
-node src/cli.js node --data data/launch-981360
+node src/cli.js node --data data/launch-981486
 ```
 
 Then, in a second terminal:
@@ -218,7 +228,7 @@ Back up the data folder before upgrading. Blocks made under incompatible consens
 Every node listens for other nodes on port 8443. Tell a node about another one with `--peer`, and it connects and stays connected:
 
 ```
-node src/cli.js node --data data/launch-981360 --peer HOST:8443
+node src/cli.js node --data data/launch-981486 --peer HOST:8443
 ```
 
 For DNS discovery, use `npm start -- --seed seed.example.org` with a real DNS name you trust. Operators can publish several nodes as A and AAAA records. Names are looked up at startup and roughly once per minute. Each name can include a port, which defaults to 8443. You can supply up to eight names. At most eight discovered connections are opened at once. Only public addresses are used. Use `--peer` for a private address. Explicit peers are retried independently.
@@ -285,7 +295,7 @@ To send a payment, prepare it in the light wallet and take the unsigned request 
 
 The hashes below describe this checkout. Use the signed manifest for your specific release. A development build can differ from the signed download even when the footer shows the same version.
 
-**Light wallet SHA-256** is `91dea766e459c9e7948b711dccc26af8fdfb4f5f0dba48187641d0218bcf0a56`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+**Light wallet SHA-256** is `fc475425782554bd21e87c0aa8d5a23cf29770da50696e3f7ccaa86fb028e303`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
 
 **Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
 
@@ -385,7 +395,7 @@ Save both entries. The ASIC or rental provider switches to Amsterdam if New Jers
 
 **Your own node.** The [full node app](https://hashstash.org/node.html) starts with Stratum limited to this computer. Running a node alone does not mine. After sync, open **Mine**, select **Local network**, choose the address on the ASIC’s network and save. Copy the displayed pool URL into the ASIC. New Jersey is an optional backup. For remote rigs choose **Public internet**, enter your public IPv4 and forward only TCP 3333 to the node. Anyone who can reach that port can use its mining server. The optional connection test asks New Jersey to subscribe back to the same public IPv4 on 3333. Leave the dashboard on loopback.
 
-**From the command line**, run `node src/cli.js node --data data/launch-981360 --peer HOST:8443 --stratum-host LAN_IP`. Replace HOST with a running peer and LAN_IP with your node's address on the miner's network. Use `stratum+tcp://LAN_IP:3333` as the pool URL. A rented rig needs a publicly reachable endpoint.
+**From the command line**, run `node src/cli.js node --data data/launch-981486 --peer HOST:8443 --stratum-host LAN_IP`. Replace HOST with a running peer and LAN_IP with your node's address on the miner's network. Use `stratum+tcp://LAN_IP:3333` as the pool URL. A rented rig needs a publicly reachable endpoint.
 
 The server supports version rolling (ASICBoost), variable share difficulty, `mining.suggest_difficulty`, and `d=<difficulty>` in the password. The share difficulty it sends is always a whole number of at least 1, and never harder than a block. A rented rig arrives through the rental market's proxy, which may pass on the rig's rolled version bits without asking for version rolling itself; those shares are accepted too.
 
@@ -428,7 +438,7 @@ What has been verified: header hashing against Bitcoin's genesis block and block
 | In proposal markets | buyers bid hashes | sellers offer stash |
 | Created by | mining, one per expected hash | scheduled issuance when either market settles, plus extra issuance in Pass |
 | Changes hands by | transfers, proposal payments and market settlements | market settlements only |
-| Destroyed by | scheduled sale proceeds, instructions that burn, unused buyback hashes and settlement rounding | the buyback burns what it buys |
+| Destroyed by | scheduled sale proceeds, instructions that burn and settlement rounding | the buyback burns what it buys |
 
 Rent and fees destroy nothing by themselves. Rent and the buyback's part of every fee collect in the buyback, where they wait for the next proposal that is taken up.
 
@@ -589,7 +599,9 @@ The proposal response gives `price` as a decimal string in EH per stash and `pri
 
 Once trading opens, `baseMint` is the scheduled amount on both sides. Each auction reports `freshStash` and `forSale`, which includes holder offers. Settlement reports `result.baseMinted` (the scheduled portion of `result.stashMinted`) and `result.baseBurned` (hashes burned from that sale). The instruction can spend only the proposal's `raise`.
 
-The node stores each checked block in `data/launch-981360/blocks.dat` with its own checksum. At startup it evaluates branches in their original storage order. A checksum error, inconsistent lengths or a later intact record after damage stops startup and leaves the file unchanged. Restore a backup or investigate a separate copy. The node can trim a consistent partial final write or limited zero padding after it has successfully loaded the preceding chain.
+`result.buybackSpent` and `result.buybackCarried` sum to the buyback balance at opening. The next round combines the carried amount with hashes collected during trading and the next selected proposal’s backing.
+
+The node stores each checked block in `data/launch-981486/blocks.dat` with its own checksum. At startup it evaluates branches in their original storage order. A checksum error, inconsistent lengths or a later intact record after damage stops startup and leaves the file unchanged. Restore a backup or investigate a separate copy. The node can trim a consistent partial final write or limited zero padding after it has successfully loaded the preceding chain.
 
 With a data folder, the node saves signed transactions waiting for a block in `pending.dat`. On restart it checks them in order against the recovered chain, skips entries that are already confirmed or invalid, and discards an incomplete final record. An in-memory node loses its queue on exit. A backup of `blocks.dat` alone restores confirmed history.
 
@@ -597,7 +609,7 @@ Peers exchange waiting transactions in batches once they reach the same tip. A s
 
 A node must obtain an exclusive lock before opening a data folder. Folder aliases resolve to the same path. Linux can recover a stale socket after a crash. On other Unix systems, verify that no writer remains and that `in-use.sock` is a stale socket before removing it. Snapshot cleanup errors are logged and retried without delaying confirmation or notifications.
 
-Beside the blocks the node writes down the ledger, so that it does not have to run the chain from its first block to know it. Every 64 blocks the ledger after that block goes to `data/launch-981360/ledger-<height>-<hash>.json`. Of these files the two newest are kept, and the two newest at every doubling of that distance (every 128 blocks, 256, 512 and so on): they are close together near the tip and few further back, 14 of them after a year. On start the node reads the newest one and runs only the blocks after it. A switch to another branch starts from the ledger at the fork if that is still at hand, and otherwise from the file nearest before the fork. A ledger from disk is used only if it has the state root its block commits to, so a file that is damaged, or that somebody else wrote, is found out, and the blocks are run instead. No leaf of the state tree holds a proposal's memo, so the memo of each open proposal in the file is held against the transaction that entered it. The list of who backed the proposal under consideration is in no leaf either, and nothing checks it: no rule reads it, and a node only shows it. `data/launch-981360/outcomes.log` has a line for every block that says what it did: what it credited its miner, the rent it charged, the proposals it decided. That is what the explorer shows for a block, and a ledger does not hold it. A running node keeps little of it in memory: what a block credited and charged is read from its line when the block is asked about. Of a stored block it keeps the header if the block is on the chain, and reads it from `blocks.dat` if it is on another branch. `blocks.dat` alone is a whole data folder: a node that finds nothing else runs every block once and writes the rest down again. Measured on a chain of 10,000 blocks: a start takes 0.4 seconds with the ledger on disk and 2.6 seconds running every block, and a ledger of 100,000 accounts is 9 MB and is read back in 2 seconds.
+Beside the blocks the node writes down the ledger, so that it does not have to run the chain from its first block to know it. Every 64 blocks the ledger after that block goes to `data/launch-981486/ledger-<height>-<hash>.json`. Of these files the two newest are kept, and the two newest at every doubling of that distance (every 128 blocks, 256, 512 and so on): they are close together near the tip and few further back, 14 of them after a year. On start the node reads the newest one and runs only the blocks after it. A switch to another branch starts from the ledger at the fork if that is still at hand, and otherwise from the file nearest before the fork. A ledger from disk is used only if it has the state root its block commits to, so a file that is damaged, or that somebody else wrote, is found out, and the blocks are run instead. No leaf of the state tree holds a proposal's memo, so the memo of each open proposal in the file is held against the transaction that entered it. The list of who backed the proposal under consideration is in no leaf either, and nothing checks it: no rule reads it, and a node only shows it. `data/launch-981486/outcomes.log` has a line for every block that says what it did: what it credited its miner, the rent it charged, the proposals it decided. That is what the explorer shows for a block, and a ledger does not hold it. A running node keeps little of it in memory: what a block credited and charged is read from its line when the block is asked about. Of a stored block it keeps the header if the block is on the chain, and reads it from `blocks.dat` if it is on another branch. `blocks.dat` alone is a whole data folder: a node that finds nothing else runs every block once and writes the rest down again. Measured on a chain of 10,000 blocks: a start takes 0.4 seconds with the ledger on disk and 2.6 seconds running every block, and a ledger of 100,000 accounts is 9 MB and is read back in 2 seconds.
 
 ## Code
 

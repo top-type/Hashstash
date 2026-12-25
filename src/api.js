@@ -868,7 +868,7 @@ export class ApiServer {
     // proposal raise use only the extra stash issued if the proposal passes.
     view.baseMint = p.baseMint;
     // The buyback: what had been collected, and the backing the proposal won with. It bids in
-    // both auctions. What it buys is burned, and what it does not spend is burned too.
+    // both auctions. It burns the stash it buys and keeps unspent hashes for the next round.
     view.buyback = p.buyback;
     view.collected = p.collected; // how much of it was collected before; the rest is the backing
     view.buybackBidsFor = p.buybackStash; // stash the buyback asks for in each auction

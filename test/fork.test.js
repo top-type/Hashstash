@@ -108,6 +108,8 @@ test('a reorganisation replaces everything the dropped blocks decided, proposal 
   send(a, 'alice', { type: 'propose', raise: 100n, mint: 100n, burn: 100n, payments: [], steps: [], backing: 20n });
   for (let i = 0; i < 4; i++) mine(a, 'alice'); // 12: it leads. 13: taken up. 15: decided.
   assert.equal(a.proposal(1).status, 'unfilled');
+  const carried = a.proposal(1).result.buybackCarried;
+  assert.equal(carried, a.proposal(1).buyback);
   assert.equal(a.state.pendingStash, BigInt(a.state.clock));
   assert.equal(a.proposal(1).proposer, id('alice'));
 
@@ -125,6 +127,8 @@ test('a reorganisation replaces everything the dropped blocks decided, proposal 
   // Proposal 1 is now bob's, with what happened to it on this branch.
   assert.equal(history(a), history(b));
   assert.equal(a.proposal(1).proposer, id('bob'));
+  assert.notEqual(a.proposal(1).result.buybackCarried, carried);
+  assert.equal(a.proposal(1).result.buybackCarried, b.proposal(1).result.buybackCarried);
   assert.equal(a.state.buyback, b.state.buyback);
   assert.equal(a.state.rentTotal, b.state.rentTotal);
 

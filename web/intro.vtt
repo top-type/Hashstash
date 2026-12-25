@@ -1,242 +1,148 @@
 WEBVTT
 
-00:00:00.210 --> 00:00:02.665
-Bitcoin gave us
-peer-to-peer payments.
+00:00:00.220 --> 00:00:02.800
+Hashstash is a proof-of-work blockchain
 
-00:00:02.665 --> 00:00:04.916
-Hashstash adds a new kind of sender.
+00:00:02.800 --> 00:00:04.780
+with permissionless governance.
 
-00:00:04.916 --> 00:00:06.791
-The entire network itself.
+00:00:04.780 --> 00:00:06.950
+Anyone can propose payments
 
-00:00:06.791 --> 00:00:08.241
-But if no one’s in charge,
+00:00:06.950 --> 00:00:09.330
+or changes to network settings.
 
-00:00:08.241 --> 00:00:09.920
-who decides who gets paid?
+00:00:09.330 --> 00:00:11.700
+People decide by trading two tokens,
 
-00:00:10.285 --> 00:00:13.952
-People decide by trading two tokens
-on one blockchain.
+00:00:11.700 --> 00:00:13.470
+hashes and stash.
 
-00:00:13.952 --> 00:00:16.721
-Miners use
-the same hardware as Bitcoin.
+00:00:13.470 --> 00:00:16.150
+Miners use the same hardware as Bitcoin.
 
-00:00:16.721 --> 00:00:19.642
-Each block pays
-its expected work in hashes.
+00:00:16.150 --> 00:00:19.820
+The reward for each block equals
+the number of hashes it takes,
 
-00:00:19.642 --> 00:00:21.909
-You can buy stash with those hashes.
+00:00:19.820 --> 00:00:22.170
+on average, to find it.
 
-00:00:21.909 --> 00:00:25.744
-The goal is to pick proposals that make
-each stash worth more hashes.
+00:00:22.170 --> 00:00:24.130
+You can send hashes directly.
 
-00:00:25.969 --> 00:00:27.771
-If you expect that price to rise,
+00:00:24.130 --> 00:00:27.080
+You can also use them to back a proposal.
 
-00:00:27.771 --> 00:00:29.746
-you might buy and hold stash.
+00:00:27.080 --> 00:00:29.060
+A proposal goes to market
 
-00:00:29.746 --> 00:00:31.490
-The network buys it too.
+00:00:29.060 --> 00:00:32.080
+once it holds the lead
+in backing long enough.
 
-00:00:31.490 --> 00:00:33.711
-Hashes from various revenue sources
+00:00:32.080 --> 00:00:35.320
+Its backing goes into
+the network’s buyback.
 
-00:00:33.711 --> 00:00:35.036
-go into the buyback.
-
-00:00:35.036 --> 00:00:37.330
-The network burns the stash it buys.
-
-00:00:37.715 --> 00:00:39.665
-Anyone can propose a payment.
-
-00:00:39.665 --> 00:00:43.291
-Say Alex made a video
-that brought new buyers to Hashstash.
-
-00:00:43.291 --> 00:00:46.510
-Someone proposes paying him
-10,000 exahashes.
-
-00:00:46.815 --> 00:00:49.708
-The network considers
-one proposal at a time.
-
-00:00:49.708 --> 00:00:52.237
-Anyone can back their choice with hashes.
-
-00:00:52.237 --> 00:00:54.146
-Here, the proposal to pay Alex
-
-00:00:54.146 --> 00:00:56.457
-holds the lead long enough
-to go to market.
-
-00:00:56.457 --> 00:00:58.512
-Its backing goes into the buyback.
-
-00:00:58.512 --> 00:01:00.281
+00:00:35.320 --> 00:00:37.780
 All other backing is refunded.
 
-00:01:00.606 --> 00:01:02.469
-Alex hasn’t been paid yet.
+00:00:37.780 --> 00:00:40.960
+Two markets open at one fixed price.
 
-00:01:02.469 --> 00:01:05.098
-Would paying him make stash
-worth more hashes?
+00:00:40.960 --> 00:00:43.790
+Whoever submits the proposal sets it.
 
-00:01:05.473 --> 00:01:08.288
-It could. A reward sets a precedent.
+00:00:43.790 --> 00:00:47.020
+That price is measured
+in hashes per stash.
 
-00:01:08.288 --> 00:01:11.470
-It gives the next person a reason
-to bring in more buyers.
+00:00:47.020 --> 00:00:49.540
+In the Pass market,
+your order goes through
 
-00:01:11.745 --> 00:01:14.525
-Traders answer that question
-in two markets.
+00:00:49.540 --> 00:00:52.500
+only if the proposal is approved.
 
-00:01:14.525 --> 00:01:17.661
-In Pass, you trade only
-if Alex gets paid.
+00:00:52.500 --> 00:00:55.990
+In Fail, only if it’s rejected.
 
-00:01:17.661 --> 00:01:19.881
-In Fail, you trade only if he doesn’t.
+00:00:55.990 --> 00:00:59.780
+In either market, you can bid hashes
+to buy stash,
 
-00:01:20.106 --> 00:01:23.114
-The proposer locks in one price
-for both markets.
-
-00:01:23.114 --> 00:01:24.737
-Two exas per stash.
-
-00:01:24.737 --> 00:01:29.396
-To pay Alex, the network offers
-an extra 5,000 stash in Pass.
-
-00:01:29.396 --> 00:01:32.630
-At two apiece,
-that raises the full 10,000.
-
-00:01:32.955 --> 00:01:34.901
-You can bid hashes in either market,
-
-00:01:34.901 --> 00:01:37.151
+00:00:59.780 --> 00:01:01.880
 or sell stash you already own.
 
-00:01:37.151 --> 00:01:40.005
+00:01:01.880 --> 00:01:03.380
+Stash starts at zero.
+
+00:01:03.380 --> 00:01:05.220
+To get it into circulation,
+
+00:01:05.220 --> 00:01:08.240
+the chain schedules
+a daily amount for sale.
+
+00:01:08.240 --> 00:01:10.440
+Governance can change that rate.
+
+00:01:10.440 --> 00:01:12.720
+Both markets offer that stash.
+
+00:01:12.720 --> 00:01:16.840
+Only Pass adds extra stash
+to fund the proposal.
+
+00:01:16.840 --> 00:01:20.360
 The network places the same
 buyback bid in both.
 
-00:01:40.290 --> 00:01:43.731
+00:01:20.360 --> 00:01:24.840
 A market fills when bids cover
 all the stash for sale.
 
-00:01:43.731 --> 00:01:46.365
-If neither market fills,
-no one trades.
+00:01:24.840 --> 00:01:28.720
+For approval, the Pass market
+must fill on its own.
 
-00:01:46.365 --> 00:01:47.670
-You get your funds back.
+00:01:28.720 --> 00:01:31.510
+If the Fail market fills, it wins,
 
-00:01:47.935 --> 00:01:49.469
-If Fail fills, it wins,
+00:01:31.510 --> 00:01:32.960
+even if both fill.
 
-00:01:49.469 --> 00:01:51.026
-even if Pass fills too.
+00:01:32.960 --> 00:01:36.340
+If neither fills, no trade takes place.
 
-00:01:51.301 --> 00:01:54.665
-So Alex gets paid only if
-Pass fills on its own.
-
-00:01:54.665 --> 00:01:57.530
+00:01:36.340 --> 00:01:39.600
 The result has to hold
-for the full decision period.
+for the full decision period
 
-00:01:57.815 --> 00:02:00.864
-Say you expect the reward
-to attract more buyers.
+00:01:39.600 --> 00:01:41.400
+before it’s final.
 
-00:02:00.864 --> 00:02:04.089
-You’d pay two exas per stash
-if Alex gets paid.
+00:01:41.400 --> 00:01:43.830
+In the winning market, buyers split stash
 
-00:02:04.089 --> 00:02:05.999
-Otherwise, two is too much.
-
-00:02:05.999 --> 00:02:08.470
-So you bid for 100 stash in Pass,
-
-00:02:08.470 --> 00:02:09.880
-and nothing in Fail.
-
-00:02:09.880 --> 00:02:12.718
-In Pass, buyers want 20,000 stash,
-
-00:02:12.718 --> 00:02:14.848
-but only 10,000 are for sale.
-
-00:02:14.848 --> 00:02:17.266
-At the same price,
-Fail comes up short.
-
-00:02:17.591 --> 00:02:20.653
-Only Pass fills,
-even with the extra stash.
-
-00:02:20.653 --> 00:02:24.142
-That suggests stash would be worth more
-if Alex gets paid.
-
-00:02:24.142 --> 00:02:26.652
-That result holds,
-so only Pass settles.
-
-00:02:26.917 --> 00:02:29.941
-Buyers split the stash
+00:01:43.830 --> 00:01:46.000
 in proportion to their bids.
 
-00:02:29.941 --> 00:02:31.802
-Demand is twice the supply,
+00:01:46.000 --> 00:01:47.780
+Sellers receive hashes,
 
-00:02:31.802 --> 00:02:34.334
-so everyone gets half,
-including the network.
+00:01:47.780 --> 00:01:50.330
+and unused funds go back to traders.
 
-00:02:34.609 --> 00:02:36.934
-Your 50 stash cost you 100.
+00:01:50.330 --> 00:01:53.200
+The network burns any stash it buys back.
 
-00:02:36.934 --> 00:02:38.607
-You get the other 100 back.
+00:01:53.200 --> 00:01:56.140
+In Pass, the proceeds of the extra sale
 
-00:02:38.607 --> 00:02:40.803
-And Alex gets the full 10,000.
+00:01:56.140 --> 00:01:58.760
+go where the proposal specifies.
 
-00:02:41.148 --> 00:02:43.070
-That’s a retroactive reward.
-
-00:02:43.070 --> 00:02:44.954
-A little like Roko’s basilisk.
-
-00:02:45.269 --> 00:02:47.370
-Investments and side system payouts
-
-00:02:47.370 --> 00:02:48.715
-are two more examples.
-
-00:02:49.060 --> 00:02:52.215
-The chain never has to understand
-what it’s paying for.
-
-00:02:52.215 --> 00:02:54.078
-People judge the proposal.
-
-00:02:54.078 --> 00:02:57.333
-Every node can verify the trades
-and carry out the payment.
+00:01:58.760 --> 00:02:00.850
+Every node verifies the result.

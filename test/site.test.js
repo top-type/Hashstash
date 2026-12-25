@@ -81,7 +81,7 @@ test('the node serves the site, and the API both at the top and under /api', asy
     assert.equal(script.headers.get('x-content-type-options'), 'nosniff');
     const dashboard = await script.text();
     assert.ok(dashboard.includes("href: 'verify.html'"));
-    assert.ok(dashboard.includes("videoLink('intro', 'What is Hashstash?', '2:03')"));
+    assert.ok(dashboard.includes("videoLink('intro', 'What is Hashstash?', '2:26')"));
     assert.ok(dashboard.includes("videoLink('wallet-tutorial', 'Wallet tutorial', '1:55')"));
     assert.doesNotMatch(dashboard, /type: 'password'|keyFromPassphrase|signRequest\(|lib\/online\.js/);
     assert.equal((await get('/lib/online.js')).status, 404);

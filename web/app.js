@@ -609,7 +609,7 @@ function homeView(root) {
   root.append(h('div', { class: 'stack landing' },
     h('h1', { class: 'sr-only' }, 'Network overview'),
     /* site-only */
-    videoLink('intro', 'What is Hashstash?', '2:03'),
+    videoLink('intro', 'What is Hashstash?', '2:26'),
     /* end site-only */
     stats,
     h('div', { class: 'overview-columns' },

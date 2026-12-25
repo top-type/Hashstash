@@ -59,7 +59,9 @@ Both markets offer the same amount of scheduled stash when trading opens. Only t
 
 An approved proposal can [change the daily rate](#parameters-a-proposal-can-change) starting with the next block. The new rate leaves previously scheduled amounts unchanged.
 
-The scheduled sale uses the proposal’s exact price. Its proceeds are separate from the proposal’s raise and cannot be directed to recipients.
+When either market settles, the chain burns the hashes paid for scheduled stash. Only the extra sale in Pass can fund the proposal.
+
+**Scheduled sales can help offset hash inflation from mining.** For the same amount of scheduled stash, a higher price burns more hashes. For example, selling 1,000 stash at 0.02 EH per stash burns 20 EH. In another round, selling the same amount at 0.04 EH burns 40 EH. If neither market fills, there is no sale and no scheduled burn.
 
 The [governance clock](#competition-and-settlement-rules) also measures the lead period and stability window. At launch these are six hours and 24 hours respectively.
 
@@ -111,7 +113,9 @@ The buyback collects all [rent](#rent), a share of each transaction fee (initial
 
 When trading opens, the chain divides the buyback balance by the proposal price, rounds down to whole atomic units of stash and bids for that quantity in each market. Hashes collected after opening go to the next round.
 
-The buyback burns the stash it buys. **Every unspent hash stays in the buyback** for the next proposal. If neither market fills, the entire balance carries forward, including the selected proposal’s backing.
+When bids exceed the amount for sale, the buyback receives its share in proportion to its bid, just like any other buyer. It pays only for the stash it receives and burns that stash.
+
+**Every unspent hash stays in the buyback** for the next proposal, which sets its own price. If neither market fills, the entire balance carries forward, including the selected proposal’s backing.
 
 ### Side systems
 

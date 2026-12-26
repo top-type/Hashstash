@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import { once } from 'node:events';
 import { createDesktop, desktopInterfaces, privateIPv4 } from '../src/desktop.js';
 import { startNode } from '../src/node.js';
 
@@ -116,8 +117,99 @@ test('desktop controls stay on the exact local origin and are absent on CLI node
   try {
     const base = 'http://' + local + ':' + cli.api.port + '/';
     assert.equal((await fetch(base + 'api/desktop')).status, 404);
+    assert.equal((await fetch(base + 'api/desktop/peers')).status, 404);
     assert.doesNotMatch(await (await fetch(base)).text(), /data-desktop|Full node v\d/);
   } finally { await cli.close(); }
+});
+
+test('desktop peer changes are local, authenticated and validated before dialling', async (t) => {
+  const { endpoint, info, post, close, node } = await setup(t);
+  try {
+    const dial = t.mock.method(node.p2p, 'dial', () => {}); // No DNS or external connections.
+    const read = await fetch(endpoint + '/peers');
+    assert.equal(read.headers.get('cache-control'), 'no-store');
+    assert.equal(read.headers.get('access-control-allow-origin'), null);
+    assert.deepEqual(await read.json(), { peers: [], defaults: [], warning: '', token: info.token });
+    const add = (address, headers) => post({ action: 'add', address }, headers, '/peers');
+    for (const headers of [{ origin: 'null' }, { 'sec-fetch-site': 'cross-site' }, { 'x-forwarded-for': local }]) {
+      assert.equal((await fetch(endpoint + '/peers', { headers })).status, 404);
+      assert.equal((await add(local, headers)).status, 404);
+    }
+    assert.equal((await add(local, { 'x-hashstash-token': 'bad' })).status, 403);
+    assert.equal((await post({ action: 'set' }, undefined, '/peers')).status, 400);
+    for (const bad of [null, [], '', 'a b', '-x', 'x-.com', 'a..b', 'http://x', 'user@peer', 'host/path',
+      '::1', '[::1', '[::gg]:8443', '0.0.0.0', '127.1', '1.2.3.256', 'host:', 'host:0', 'host:65536']) {
+      assert.equal((await add(bad)).status, 400, String(bad));
+    }
+    assert.equal(dial.mock.callCount(), 0);
+    assert.equal((await add(' Node.Example. ')).status, 200);
+    assert.equal((await add('node.example:8443')).status, 409);
+    assert.equal((await add('[0:0:0:0:0:0:0:1]:8000')).status, 200);
+    assert.equal((await add('[::1]:8000')).status, 409);
+    const result = await (await add(lan)).json();
+    assert.deepEqual(result.peers.map((p) => p.address), ['node.example:8443', '[::1]:8000', lan + ':8443']);
+    assert.equal(dial.mock.callCount(), 3);
+  } finally { await close(); }
+});
+
+test('peer edits apply live and persist, including confirmed empty lists', async (t) => {
+  const remote = await startNode(opts);
+  t.after(() => remote.close());
+  const custom = local + ':' + remote.p2p.port;
+  const app = await setup(t);
+  const read = async (a) => (await fetch(a.endpoint + '/peers')).json();
+  const change = (a, body) => a.post(body, undefined, '/peers');
+  try {
+    const connected = once(app.node.p2p, 'peer', { signal: AbortSignal.timeout(5000) });
+    assert.equal((await change(app, { action: 'add', address: custom })).status, 200);
+    await connected;
+    assert.deepEqual((await read(app)).peers, [{ address: custom, status: 'connected', height: remote.chain.tip.height }]);
+    assert.equal(fs.existsSync(app.file), false); // Mining settings are independent.
+    assert.equal(app.node.stratum.port, app.info.port);
+  } finally { await app.close(); }
+  const other = await startNode(opts);
+  t.after(() => other.close());
+  const standard = local + ':' + other.p2p.port;
+  const second = await app.start({ peers: [standard] });
+  try {
+    const saved = await read(second);
+    assert.deepEqual(saved.defaults, [standard]);
+    assert.deepEqual(saved.peers.map((p) => p.address), [custom]);
+    const restored = await (await change(second, { action: 'restore' })).json();
+    assert.deepEqual(restored.peers.map((p) => p.address), [custom, standard]);
+    const results = await Promise.all([custom, standard].map((address) => change(second, { action: 'remove', address })));
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+    const [{ address }] = (await read(second)).peers;
+    const removed = await change(second, { action: 'remove', address, allowEmpty: true });
+    assert.deepEqual((await removed.json()).peers, []);
+    assert.deepEqual(second.node.p2p.ready(), []);
+  } finally { await second.close(); }
+  const third = await app.start({ peers: [standard] });
+  try {
+    assert.deepEqual((await read(third)).peers, []);
+  } finally { await third.close(); }
+});
+
+test('failed peer writes preserve live targets and invalid settings never silently restore defaults', async (t) => {
+  const app = await setup(t);
+  const peerFile = path.join(path.dirname(app.file), 'peers.json');
+  try {
+    fs.mkdirSync(peerFile); // Force the atomic rename to fail.
+    const result = await app.post({ action: 'add', address: local }, undefined, '/peers');
+    assert.equal(result.status, 409);
+    assert.deepEqual(app.node.p2p.configuredPeers(), []);
+    fs.rmdirSync(peerFile);
+    fs.writeFileSync(peerFile, JSON.stringify([local, 'bad:port']));
+  } finally { await app.close(); }
+  const restarted = await app.start({ peers: [local + ':' + app.node.p2p.port] });
+  try {
+    const start = await (await fetch(restarted.endpoint + '/peers')).json();
+    assert.match(start.warning, /saved peer list/);
+    assert.deepEqual(start.peers, []);
+    const recovered = await (await restarted.post({ action: 'restore' }, undefined, '/peers')).json();
+    assert.equal(recovered.warning, '');
+    assert.deepEqual(recovered.peers.map((p) => p.address), start.defaults);
+  } finally { await restarted.close(); }
 });
 
 test('mode changes rebind just Stratum and restore only the confirmed network', async (t) => {

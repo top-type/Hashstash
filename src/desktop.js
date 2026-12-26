@@ -4,14 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { once } from 'node:events';
-import { isIPv4 } from 'node:net';
+import { isIPv4, isIPv6, SocketAddress } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { startNode } from './node.js';
+import { PARAMS } from './params.js';
 import { publicAddress } from './discovery.js';
 import { checkPublicPort } from './port-check.js';
 
 const LOCAL = '127.0.0.1';
-const PEERS = ['hashstash.org:8443', '45.76.33.157:8443'];
+const PEERS = ['hashstash.org', '45.76.33.157'];
 const virtual = /virtual|vEthernet|vmware|virtualbox|hyper-v|docker|^veth|wsl|vpn|utun|^tun|^tap|^br-|^wg\d|tailscale|zerotier/i;
 
 export function privateIPv4(ip) {
@@ -37,6 +38,28 @@ class ControlError extends Error {
     this.status = status;
     this.workers = workers;
   }
+}
+
+// Direct peers may be on a LAN. Accept hostnames and literal addresses only,
+// using the same spelling on disk, in the dashboard and in the retry list.
+function peerAddress(input) {
+  const match = typeof input === 'string' && /^(\[[a-f\d:.]+\]|[a-z\d.-]+)(?::(\d{1,5}))?$/i.exec(input.trim());
+  const invalid = new ControlError(400, 'Enter a hostname, IPv4 address or [IPv6] address, optionally followed by :port.');
+  if (!match) throw invalid;
+  let host = match[1].toLowerCase().replace(/\.$/, '');
+  const port = match[2] === undefined ? PARAMS.p2pPort : Number(match[2]);
+  if (port < 1 || port > 65535) throw new ControlError(400, 'Use a port from 1 to 65535.');
+  if (host.startsWith('[')) {
+    const address = host.slice(1, -1);
+    if (!isIPv6(address)) throw invalid;
+    host = '[' + new SocketAddress({ address, family: 'ipv6' }).address + ']';
+  } else if (!isIPv4(host)) {
+    const labels = host.split('.');
+    if (host.length > 253 || /^(?:\d+|0x[\da-f]+)$/.test(labels.at(-1)) ||
+        labels.some((label) => !/^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/.test(label))) throw invalid;
+  }
+  if (host === '0.0.0.0' || host === '[::]') throw invalid;
+  return host + ':' + port;
 }
 
 // Never accept an arbitrary bind host from a browser or a saved file.
@@ -108,11 +131,64 @@ export async function createDesktop({
 }) {
   fs.mkdirSync(settingsDir, { recursive: true, mode: 0o700 });
   const file = path.join(settingsDir, 'mining.json');
+  const peerFile = path.join(settingsDir, 'peers.json');
+  const defaults = [...new Set(peers.map(peerAddress))];
   const token = randomBytes(32).toString('hex');
   let node, pending, closing;
   let stopping = false;
   let warning = '';
+  let peerWarning = '';
   let config = { mode: 'local' };
+
+  function loadPeers() {
+    try {
+      const saved = JSON.parse(fs.readFileSync(peerFile, 'utf8'));
+      if (!Array.isArray(saved)) throw new Error('Expected a peer list.');
+      return [...new Set(saved.map(peerAddress))];
+    } catch (err) {
+      if (err.code === 'ENOENT') return defaults;
+      // A broken file must not quietly re-enable peers the operator removed.
+      peerWarning = 'Could not read the saved peer list. Add a peer or restore the defaults.';
+      log(peerWarning);
+      return [];
+    }
+  }
+
+  function peerInfo() {
+    return { peers: node.p2p.configuredPeers(), defaults, warning: peerWarning, token };
+  }
+
+  function changePeers({ action, address, allowEmpty }) {
+    const current = new Set(node.p2p.configuredPeers().map((peer) => peer.address));
+    const next = new Set(current);
+    if (action === 'restore') {
+      for (const peer of defaults) next.add(peer);
+    } else if (action === 'add') {
+      const peer = peerAddress(address);
+      if (current.has(peer)) throw new ControlError(409, 'This peer is already on the list.');
+      next.add(peer);
+    } else if (action === 'remove') {
+      if (!next.delete(peerAddress(address))) throw new ControlError(409, 'This peer is no longer on the list.');
+      if (!next.size && allowEmpty !== true) throw new ControlError(409, 'Confirm removing the last peer to stop syncing.');
+    } else {
+      throw new ControlError(400, 'Unknown peer action.');
+    }
+    // Commit the list before changing any connections. Both steps are
+    // synchronous so simultaneous edits from different tabs cannot race.
+    const temp = peerFile + '.' + randomBytes(8).toString('hex') + '.tmp';
+    try {
+      fs.writeFileSync(temp, JSON.stringify([...next]) + '\n', { mode: 0o600, flag: 'wx', flush: true });
+      fs.renameSync(temp, peerFile);
+    } catch (error) {
+      log('Peer settings: ' + error.message);
+      fs.rmSync(temp, { force: true });
+      throw new ControlError(409, 'Could not save peers. Check the settings directory.');
+    }
+    for (const peer of current) if (!next.has(peer)) node.p2p.disconnect(peer);
+    for (const peer of next) if (!current.has(peer)) node.p2p.connect(peer);
+    peerWarning = '';
+    return peerInfo();
+  }
 
   const workers = () => node.stratum.miners().length;
   function info() {
@@ -192,23 +268,25 @@ export async function createDesktop({
       if (!node || stopping) throw new ControlError(503, 'The node is starting or stopping.');
       const stop = req.url === '/api/desktop/stop';
       const check = req.url === '/api/desktop/check';
+      const managePeers = req.url === '/api/desktop/peers';
       const host = LOCAL + ':' + node.api.port;
       const origin = 'http://' + host;
       const headers = req.headers;
       const forwarded = Object.keys(headers).some((k) => /^(forwarded$|via$|x-real-ip$|x-forwarded-)/.test(k));
-      if ((!stop && !check && req.url !== '/api/desktop') || forwarded || headers.host !== host ||
+      if ((!stop && !check && !managePeers && req.url !== '/api/desktop') || forwarded || headers.host !== host ||
           req.socket.localAddress !== LOCAL || req.socket.remoteAddress !== LOCAL ||
           (headers.origin !== undefined && headers.origin !== origin) ||
           (headers['sec-fetch-site'] && headers['sec-fetch-site'] !== 'same-origin')) {
         throw new ControlError(404, 'Not found.');
       }
-      if (req.method === 'GET' && !stop && !check) return reply(res, 200, info());
+      if (req.method === 'GET' && !stop && !check) return reply(res, 200, managePeers ? peerInfo() : info());
       if (req.method !== 'POST') throw new ControlError(405, 'Method not allowed.');
       if (headers.origin !== origin || headers['x-hashstash-token'] !== token) {
         throw new ControlError(403, 'Reload the app and try again.');
       }
       const body = await readBody(req);
       if (stopping || pending) throw new ControlError(409, 'Another change is in progress.');
+      if (managePeers) return reply(res, 200, changePeers(body));
       if (check) {
         if (Object.keys(body).length) throw new ControlError(400, 'Unexpected check parameters.');
         if (config.mode !== 'public') throw new ControlError(409, 'Enable public mining before checking the connection.');
@@ -235,7 +313,7 @@ export async function createDesktop({
     }
   }
 
-  node = await startNode({ params, dataDir, apiPort, p2pPort, stratumPort, peers, log, desktop });
+  node = await startNode({ params, dataDir, apiPort, p2pPort, stratumPort, peers: loadPeers(), log, desktop });
   try {
     if (fs.existsSync(file)) {
       const saved = JSON.parse(fs.readFileSync(file, 'utf8'));

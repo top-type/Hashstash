@@ -91,10 +91,13 @@ function decodeHashes(payload) {
 }
 
 function parseAddress(text) {
-  const cut = String(text).lastIndexOf(':');
-  const port = Number(String(text).slice(cut + 1));
+  const name = String(text);
+  const cut = name.lastIndexOf(':');
+  const port = Number(name.slice(cut + 1));
   if (cut < 1 || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`a peer is given as HOST:PORT, not "${text}"`);
-  return { host: String(text).slice(0, cut), port, name: String(text) };
+  let host = name.slice(0, cut);
+  if (host.startsWith('[') && host.endsWith(']') && net.isIPv6(host.slice(1, -1))) host = host.slice(1, -1);
+  return { host, port, name };
 }
 
 // A deep fork can run out of loose-header space before it catches up.
@@ -252,6 +255,30 @@ export class PeerNetwork extends EventEmitter {
     const target = { ...parseAddress(address), peer: null, delay: this.retryMs, timer: null, twin: null };
     this.targets.push(target);
     this.dial(target);
+  }
+
+  /** Stop dialling this address. Leave independent inbound connections alone. */
+  disconnect(address) {
+    const removed = this.targets.filter((target) => target.name === address);
+    if (!removed.length) return false;
+    this.targets = this.targets.filter((target) => target.name !== address);
+    for (const target of removed) {
+      clearTimeout(target.timer);
+      if (target.peer) this.drop(target.peer, 'removed from the peer list');
+    }
+    return true;
+  }
+
+  /** Configured addresses include dials still waiting for a connection or a hello. */
+  configuredPeers() {
+    return this.targets.map((target) => {
+      const linked = target.peer?.ready ? target.peer : this.connectedTwin(target);
+      return {
+        address: target.name,
+        status: linked ? 'connected' : target.peer ? 'connecting' : 'retrying',
+        height: linked?.height ?? null,
+      };
+    });
   }
 
   /** Discovered addresses live for a single dial. Connected peers can stay,
@@ -422,19 +449,22 @@ export class PeerNetwork extends EventEmitter {
     else if (peer.reason && peer.reason !== 'this node is stopping') this.log(`peer ${peer.address} refused: ${peer.reason}`);
     this.emit('gone', peer);
     if (!this.running) return;
-    if (peer.target && !peer.target.discovered) {
+    if (peer.target && !peer.target.discovered && this.targets.includes(peer.target)) {
       peer.target.peer = null;
       this.redial(peer.target);
     }
     this.fetch(); // what it was asked for has to come from someone else
   }
 
+  // Two nodes that list each other keep one connection between them, not two.
+  connectedTwin({ twin }) {
+    return twin && this.ready().find((peer) => peer.nonce === twin.nonce && peer.host === twin.host);
+  }
+
   redial(target) {
     clearTimeout(target.timer);
     target.timer = setTimeout(() => {
-      // Two nodes that list each other keep one connection between them, not two.
-      const linked = target.twin !== null && this.ready().some((peer) => peer.nonce === target.twin.nonce && peer.host === target.twin.host);
-      if (linked) this.redial(target);
+      if (this.connectedTwin(target)) this.redial(target);
       else this.dial(target);
     }, target.delay);
     target.timer.unref();

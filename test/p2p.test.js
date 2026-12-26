@@ -72,6 +72,44 @@ async function withNetworks(body) {
 const at = (network) => `127.0.0.1:${network.port}`;
 const sameTip = (...chains) => chains.every((c) => toHex(c.tip.hash) === toHex(chains[0].tip.hash));
 
+test('configured IPv6 peers retain their bracketed address but dial the bare literal', () => {
+  const address = '[2001:db8::1]:8443';
+  const network = new PeerNetwork({ chain: newChain(), peers: [address] });
+  assert.equal(network.targets[0].host, '2001:db8::1');
+  assert.equal(network.targets[0].port, 8443);
+  assert.equal(network.configuredPeers()[0].address, address);
+});
+
+test('removing live, connecting and retrying peers cancels each dial without losing other connections', async () => {
+  await withNetworks(async (start) => {
+    const local = await start(newChain());
+    const first = await start(newChain());
+    const second = await start(newChain());
+    local.connect(at(first));
+    assert.deepEqual(local.configuredPeers(), [{ address: at(first), status: 'connecting', height: null }]);
+    local.connect(at(second));
+    await until(() => local.peers().length === 2, 'both peers to connect');
+    const kept = local.ready().find((peer) => peer.address === at(second));
+    assert.equal(local.disconnect(at(first)), true);
+    assert.equal(local.disconnect(at(first)), false);
+    assert.deepEqual(local.configuredPeers(), [{ address: at(second), status: 'connected', height: 0 }]);
+    assert.equal(local.ready().length, 1);
+    assert.equal(local.ready()[0], kept);
+    local.drop(kept, 'lost connection');
+    assert.deepEqual(local.configuredPeers(), [{ address: at(second), status: 'retrying', height: null }]);
+    local.disconnect(at(second));
+    local.connect(at(first));
+    local.disconnect(at(first));
+    const nextId = local.nextId;
+    await sleep(local.retryMs * 3);
+    assert.equal(local.nextId, nextId, 'no retries after removal');
+    assert.equal(local.connections.size, 0);
+    assert.deepEqual(local.configuredPeers(), []);
+    local.connect(at(first));
+    await until(() => local.peers().length === 1, 'a removed peer to be added again');
+  });
+});
+
 test('DNS discovery is opt-in and takes bounded hostname lists with optional ports', () => {
   const chain = newChain();
   assert.equal(new PeerNetwork({ chain }).seedResolver, null);
@@ -693,6 +731,8 @@ test('two nodes that list each other keep a single connection between them', asy
     assert.equal(netB.peers().length, 1);
     assert.equal(netA.connections.size, 1);
     assert.equal(netB.connections.size, 1);
+    assert.deepEqual(netA.configuredPeers(), [{ address: at(netB), status: 'connected', height: 0 }]);
+    assert.deepEqual(netB.configuredPeers(), [{ address: at(netA), status: 'connected', height: 0 }]);
     mine(a, 'alice');
     await until(() => b.tip.height === 1, 'a block over the one connection');
     mine(b, 'bob');

@@ -253,7 +253,7 @@ button.hs-details {
 .hs-server .row button { min-height: 38px; }
 .hs-public-check [role="status"]:empty, .hs-stop [role="alert"]:empty { display: none; }
 .hs-stop { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.hs-stop button {
+.hs-stop button, button.hs-peers {
   padding: 0;
   min-height: 36px;
   background: none;
@@ -262,6 +262,20 @@ button.hs-details {
   color: var(--muted);
 }
 .hs-stop button:hover, .hs-stop [role="alert"] { color: var(--error); }
+button.hs-peers:hover { color: var(--text); }
+.peers [role]:empty { display: none; }
+.peer-entry, .peer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+.peer-row { padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.peer-row:last-child { border-bottom: 1px solid var(--line); }
+.peer-state.connected { color: var(--stash-light); }
+@media (max-width: 440px) {
+  .peer-entry { grid-template-columns: minmax(0, 1fr); }
+}
 .hs-miner-lookup { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .hs-miner-lookup input, .hs-pool-settings .copybox { font-size: 13px; }
 .hs-miners [role="alert"]:empty { display: none; }

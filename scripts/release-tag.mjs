@@ -16,6 +16,10 @@ function build(directory) {
   // Both stages read the same prebuilt apps from HASHSTASH_DESKTOP_DIR.
   // Recompiling the Windows launcher can change the signed archive bytes.
   const { version, commit, chainId } = prepareRelease(directory);
+  // Inspect the copies about to be signed, even if the input archive names look current.
+  execFileSync(process.platform === 'win32' ? 'python' : 'python3',
+    ['-I', '-B', 'scripts/check-desktop.py', path.resolve(directory), '--unsigned'],
+    { cwd: root, windowsHide: true, stdio: ['ignore', 'inherit', 'inherit'] });
   const tag = 'v' + version;
   const date = git(['show', '-s', '--format=%ct', commit]);
   const sums = fs.readFileSync(path.join(directory, 'SHA256SUMS'));

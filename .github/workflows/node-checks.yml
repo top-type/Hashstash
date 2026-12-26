@@ -29,6 +29,8 @@ jobs:
           package-manager-cache: false
       - name: Show runtime
         run: node --version
+      - name: Test desktop archive checks
+        run: python -I -B test/check_desktop_test.py
       - name: Run all tests
         run: npm test -- --test-reporter=tap
       - name: Run the standalone demo

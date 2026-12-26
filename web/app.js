@@ -2004,10 +2004,7 @@ function transferForm() {
 function walletView(root, panel) {
   const address = me();
   /* site-only */
-  if (!address || !panel) root.append(
-    videoLink('wallet-tutorial', 'Wallet tutorial', '1:55'),
-    h('p', { class: 'hint' }, 'v0.3.0 starts a new chain with zero balances. Your address and cold wallet still work. ',
-      h('a', { href: 'light.html', download: 'light.html' }, 'Update a saved light wallet')));
+  if (!address || !panel) root.append(videoLink('wallet-tutorial', 'Wallet tutorial', '1:55'));
   /* end site-only */
   if (!address) return walletSetup(root);
   const balances = h('div', { class: 'stack tight' }, skeleton('Loading balances', panel ? 1 : 2));

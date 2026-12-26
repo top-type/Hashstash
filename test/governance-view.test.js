@@ -37,6 +37,7 @@ const account = { address: 'holder', hashes: String(20n * unit), stash: String(5
 function view(detail, request = async () => detail) {
   const h = (tag, props, ...children) => ({
     tag, ...props, children, value: tag === 'select' ? 'mint' : '',
+    append(child) { this.children.push(child); },
     addEventListener(name, handler) { this[name] = handler; },
     setAttribute(name, value) { this[name] = value; },
     querySelectorAll() { return []; },
@@ -49,9 +50,11 @@ function view(detail, request = async () => detail) {
     hashes: exa, stash: exa, amount: exa, addressLink: String, proposalLink: String, perStash: (p) => p.price,
     facts: (pairs) => pairs, ago: String, sentence: String, help() {}, priceText: (p) => p.price, glyph() {},
     blockLink: String, full: String, me: () => null, needWallet() {}, label: String, icon() {}, skeleton() {}, stat: (name, value) => [name, value], when: (t) => new Date(t * 1000).toISOString(),
-    actionForm: ({ fields, label }) => [fields, label], field: (_, input) => input, amountInput: () => h('input'),
+    actionForm: ({ fields, label, run }) => h('form', { run }, fields, label),
+    field: (_, input) => input, amountInput: (name) => h('input', { name }), memoField: () => h('textarea', { name: 'memo' }),
+    decodeAddress: String, send: (tx) => tx, sent: (tx) => tx,
   };
-  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { homeView, orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView, proposalEstimate, governanceView, parameters };')(...Object.values(env));
+  const controls = new Function(...Object.keys(env), marketCode + '\nreturn { homeView, orderForms, openProposal, projectedOrder, competitionStatus, decisionTimeline, stashSchedule, proposalView, proposeForm, proposalEstimate, governanceView, parameters };')(...Object.values(env));
   return { ...controls, status };
 }
 
@@ -184,6 +187,49 @@ test('the parameter panel uses the live proposal capacity, and paging keeps the 
   await screen.refresh(() => true);
   assert.equal(pager.hidden, true);
   assert.match(text(root), /1 leads with/);
+});
+
+test('proposal burns are optional under Advanced and stay visible once entered', async () => {
+  const { proposeForm, status } = view();
+  status.minimums.backing = String(unit);
+  const { form, update } = proposeForm();
+  const elements = flatten(form);
+  const advanced = elements.find((el) => el?.tag === 'details');
+  assert.ok(!advanced.open);
+  assert.equal(text(advanced.children[0]), 'Advanced');
+  for (const el of elements.filter((el) => el?.name)) {
+    form[el.name] = el;
+    el.value = '';
+  }
+  form.querySelectorAll = (selector) => elements.filter((el) => el?.name && selector === '[name=' + el.name + ']');
+  assert.ok(flatten(advanced).includes(form.burn));
+  assert.ok(flatten(advanced).includes(form['step-stash']));
+  assert.ok(!form.burn.required);
+  const visible = () => text(form.children[0].filter((child) => child !== advanced));
+  form.raise.value = form.payAmount.value = '10';
+  form.price.value = form.backing.value = '1';
+  form.payTo.value = 'recipient';
+  update();
+  assert.doesNotMatch(visible(), /burn/i);
+  assert.equal((await form.run(form)).burn, 0n);
+  form.burn.value = '2';
+  update();
+  assert.match(visible(), /Burn 2 EH/);
+  await assert.rejects(form.run(form), /must match the raise/);
+  form.payAmount.value = '8';
+  const split = await form.run(form);
+  assert.equal(split.burn, 2n * unit);
+  assert.deepEqual(split.payments, [{ to: 'recipient', amount: 8n * unit }]);
+  form.payTo.value = form.payAmount.value = '';
+  form.burn.value = '10';
+  form['step-stash'].value = 'halve';
+  const only = await form.run(form);
+  assert.deepEqual(only.payments, []);
+  assert.equal(only.burn, only.raise);
+  assert.deepEqual(only.steps, [{ param: 'stash', direction: 'halve' }]);
+  form.burn.value = '';
+  update();
+  assert.doesNotMatch(visible(), /burn/i);
 });
 
 test('proposal estimate uses exact live backing and fees for the selected payments, steps and memo', () => {

@@ -1494,6 +1494,9 @@ function proposalEstimate(form, minimums) {
 function proposeForm() {
   const payments = h('div', { class: 'stack tight' });
   const estimate = h('div', { class: 'hint', role: 'status' });
+  const allocation = h('p', { class: 'hint' });
+  const burnInput = h('input', { name: 'burn', placeholder: '0.00', autocomplete: 'off', inputmode: 'decimal' });
+  const burnAmount = () => parseAmount(burnInput.value.trim() || '0');
   const addPayment = () => payments.append(h('div', { class: 'fields' }, field('Recipient', h('input', { name: 'payTo', class: 'mono', placeholder: 'hash1…', autocomplete: 'off', spellcheck: 'false' })), field('Payment in EH', h('input', { name: 'payAmount', placeholder: '0.00', autocomplete: 'off', inputmode: 'decimal' }))));
   addPayment();
   const steps = h(
@@ -1509,11 +1512,14 @@ function proposeForm() {
       estimate,
       h('p', { class: 'hint' }, 'Backing locks until selection. Selected proposals send it to the buyback. Others get a refund.'),
       h('h3', null, 'If it passes'),
-      h('p', { class: 'hint' }, 'Payments + burn must equal the raise.'),
+      allocation,
       payments,
-      h('div', { class: 'fields' }, field('Burn in EH', h('input', { name: 'burn', placeholder: '0.00', autocomplete: 'off', inputmode: 'decimal' })), h('div', { class: 'row' }, h('button', { type: 'button', class: 'small', onclick: addPayment }, 'Another payment'))),
-      // Most proposals only raise and pay. What else one can carry is closed until asked for.
-      h('details', null, h('summary', null, 'Parameters and memo'), h('div', { class: 'stack tight' }, steps, h('div', { class: 'fields' }, memoField()))),
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'small', onclick: addPayment }, 'Another payment')),
+      h('details', null, h('summary', null, 'Advanced'),
+        h('div', { class: 'stack' },
+          field('Burn in EH', burnInput, 'Permanently remove this amount from circulation if the proposal passes.'),
+          h('div', { class: 'stack tight' }, h('h3', null, 'Parameter changes'), steps),
+          memoField())),
     ],
     run: async (form) => {
       const raise = parseAmount(form.raise.value);
@@ -1526,14 +1532,24 @@ function proposeForm() {
       const { payments, steps, memo } = proposalExtras(form);
       const list = payments.map((p) => ({ to: decodeAddress(p.to), amount: parseAmount(p.amount) }));
       const paid = list.reduce((sum, p) => sum + p.amount, 0n);
-      const burn = form.burn.value.trim() ? parseAmount(form.burn.value) : 0n;
-      if (paid + burn !== raise) throw new Error(`Payments and burn must add up to the raise: they come to ${exa(paid + burn)} EH, the raise is ${exa(raise)} EH`);
+      const burn = burnAmount();
+      if (paid + burn !== raise) {
+        const what = burn ? 'Payments and burn' : 'Payments';
+        throw new Error(`${what} total ${exa(paid + burn)} EH. They must match the raise of ${exa(raise)} EH`);
+      }
       return sent(await send({ type: 'propose', raise, mint, burn, payments: list, steps, backing: parseAmount(form.backing.value), memo }));
     },
   });
   const update = () => {
     const { minimums } = app.status;
     form.backing.placeholder = `EH, at least ${exaShort(minimums.backing, true)}`;
+    // A burn stays in effect when Advanced is collapsed.
+    try {
+      const burn = burnAmount();
+      fill(allocation, burn ? `Burn ${exa(burn)} EH from the raise. Pay any remainder to recipients.` : 'Payments must add up to the raise.');
+    } catch {
+      fill(allocation, 'Check the burn amount in Advanced.');
+    }
     try {
       fill(estimate, proposalEstimate(form, minimums));
     } catch (e) {

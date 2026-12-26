@@ -2177,6 +2177,103 @@ function publicMiningCheck(state) {
     h('div', { class: 'row' }, button), result);
 }
 
+function managePeers() {
+  const dialog = h('dialog', { class: 'sheet peers', 'aria-labelledby': 'peers-title' });
+  const address = h('input', { id: 'peer-address', class: 'mono', required: true, spellcheck: 'false',
+    autocomplete: 'off', autocapitalize: 'off', placeholder: 'node.example.org:8443' });
+  const add = h('button', { type: 'submit', class: 'hash', disabled: true }, 'Add peer');
+  const restore = h('button', { type: 'button', class: 'small', disabled: true,
+    onclick: () => update({ action: 'restore' }) }, 'Restore defaults');
+  const list = h('div', { class: 'peer-list' }, 'Loading peers…');
+  const note = h('div', { role: 'alert' });
+  const warning = h('div', { role: 'status' });
+  let state, saving = false, request = 0, timer;
+
+  function remove(peer) {
+    const allowEmpty = state.peers.length === 1;
+    if (allowEmpty && !confirm('Remove your last peer? Your node will stop connecting to other nodes until you add a peer.')) return;
+    update({ action: 'remove', address: peer, allowEmpty });
+  }
+
+  function render(next) {
+    // Keep focus on the same controls while connection status and heights change.
+    if (!state || state.peers.length !== next.peers.length ||
+        state.peers.some((peer, i) => peer.address !== next.peers[i].address)) {
+      fill(list, next.peers.length ? next.peers.map(({ address: peer }) =>
+        h('div', { class: 'peer-row' },
+          h('div', null, h('div', { class: 'mono' }, peer), h('div', { class: 'peer-state small muted' })),
+          h('button', { type: 'button', class: 'small', 'aria-label': 'Remove ' + peer, onclick: () => remove(peer) }, 'Remove')))
+        : message('warn', 'No peers configured. Add a peer to sync with the network.'));
+    }
+    state = next;
+    list.querySelectorAll('.peer-state').forEach((line, i) => {
+      const { address: peer, status, height } = state.peers[i];
+      const label = status === 'connected' ? 'Connected' : status === 'connecting' ? 'Connecting…' : 'Retrying…';
+      line.textContent = label + (height == null ? '' : ' · block ' + full(height)) +
+        (state.defaults.includes(peer) ? ' · default' : '');
+      line.classList.toggle('connected', status === 'connected');
+    });
+    fill(warning, state.warning && message('warn', state.warning));
+  }
+
+  function controls() {
+    const busy = saving || !state;
+    add.disabled = busy;
+    restore.disabled = busy || state.defaults.every((peer) => state.peers.some((p) => p.address === peer));
+    for (const button of list.querySelectorAll('button')) button.disabled = busy;
+  }
+
+  async function update(body) {
+    if (saving || !dialog.open) return;
+    clearTimeout(timer);
+    const id = ++request;
+    if (body) {
+      saving = true;
+      controls();
+      fill(note);
+    }
+    try {
+      const next = await desktopRequest('/peers', state?.token, body);
+      if (id !== request || !dialog.open) return;
+      render(next);
+      if (body?.action === 'add' && address.value === body.address) {
+        address.value = '';
+        address.focus();
+      }
+    } catch (error) {
+      if (id !== request || !dialog.open) return;
+      if (body) fill(note, message('error', sentence(error.message)));
+      else fill(warning, message('warn', 'Could not refresh peers. Retrying…'));
+    } finally {
+      if (id === request && dialog.open) {
+        saving = false;
+        controls();
+        timer = setTimeout(update, 2000);
+      }
+    }
+  }
+
+  dialog.append(h('div', { class: 'stack' },
+    h('div', { class: 'row spread' }, h('h2', { id: 'peers-title' }, 'Peers'),
+      h('button', { type: 'button', class: 'small', onclick: () => dialog.close() }, 'Close')),
+    h('form', { onsubmit(event) {
+      event.preventDefault();
+      if (state) update({ action: 'add', address: address.value });
+    } },
+      h('label', { for: address.id }, 'Peer address'),
+      h('div', { class: 'peer-entry' }, address, add),
+      h('p', { class: 'small muted' }, 'Enter a hostname or IP address. The default port is 8443.'), note),
+    warning, list,
+    h('div', { class: 'row spread' }, h('span', { class: 'small muted' }, 'Changes are saved on this computer.'), restore)));
+  dialog.addEventListener('close', () => {
+    clearTimeout(timer);
+    dialog.remove();
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  update();
+}
+
 function stopNodeButton() {
   const note = h('span', { role: 'alert' });
   const button = h('button', { type: 'button', async onclick() {
@@ -2585,7 +2682,8 @@ window.addEventListener('hashchange', route);
 route();
 tick(true);
 /* site-only */
-if (desktop) document.getElementById('node-link')?.replaceWith(stopNodeButton());
+if (desktop) document.getElementById('node-link')?.replaceWith(
+  h('button', { type: 'button', class: 'hs-peers', 'aria-haspopup': 'dialog', onclick: managePeers }, 'Peers'), stopNodeButton());
 const refreshTimer =
 /* end site-only */
 setInterval(tick, POLL_MS);

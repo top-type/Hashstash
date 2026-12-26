@@ -177,7 +177,9 @@ The two kinds of step do not undo each other: half of one and a half is three qu
 
 ## Run it
 
-**[Download the full node](https://hashstash.org/node.html)** for Windows or Linux x64. [Verify](https://hashstash.org/verify.html) and extract the archive. Open `Hashstash.exe` on Windows or run `./Hashstash` on Linux. It opens [your dashboard](http://127.0.0.1:8442/), connects to both public peers and validates the chain. The wallet reads from your node. The dashboard footer shows the installed version beside the chain ID. Closing the tab leaves the node running. Choose **Stop node** in the footer to quit.
+**[Download the full node](https://hashstash.org/node.html)** for Windows or Linux x64. [Verify](https://hashstash.org/verify.html) and extract the archive. Open `Hashstash.exe` on Windows or run `./Hashstash` on Linux. It opens [your dashboard](http://127.0.0.1:8442/) and validates the chain. The wallet reads from your node. The footer shows the installed version beside the chain ID. Closing the tab leaves the node running. Choose **Stop node** in the footer to quit.
+
+**Peers** in the dashboard footer shows which nodes you connect to and their latest reported block heights. Start with the two public peers or add another operator’s hostname or IP address. Port `8443` is the default. For a different port, enter `node.example.org:8453` or `[2001:db8::1]:8453`. Changes take effect immediately and survive restarts. **Restore defaults** adds back the public peers and keeps your custom entries.
 
 The app keeps the chain and mining settings in `%LOCALAPPDATA%\Hashstash\FullNode\launch-981486` on Windows or `$XDG_DATA_HOME/hashstash/launch-981486` (normally `~/.local/share/hashstash/launch-981486`) on Linux.
 
@@ -235,7 +237,7 @@ node src/cli.js node --data data/launch-981486 --peer HOST:8443
 
 For DNS discovery, use `npm start -- --seed seed.example.org` with a real DNS name you trust. Operators can publish several nodes as A and AAAA records. Names are looked up at startup and roughly once per minute. Each name can include a port, which defaults to 8443. You can supply up to eight names. At most eight discovered connections are opened at once. Only public addresses are used. Use `--peer` for a private address. Explicit peers are retried independently.
 
-The command-line node has no preset peers. The desktop app connects to both public peers automatically. With zero peers, the node may mine alone and has no way to compare its chain to others. Before joining an existing network, compare the chain ID, block hash and state root at a common height with independent operators. A node can report that it has finished syncing while disconnected.
+The command-line node has no preset peers. The desktop app starts with two public peers unless you change the list in **Peers**. With zero peers, the node may mine alone and has no way to compare its chain to others. Before joining an existing network, compare the chain ID, block hash and state root at a common height with independent operators. A node can report that it has finished syncing while disconnected.
 
 A second node on the same machine needs its own data folder and ports:
 
@@ -297,7 +299,7 @@ To send a payment, prepare it in the light wallet and take the unsigned request 
 
 The hashes below describe this checkout. Use the signed manifest for your specific release. A development build can differ from the signed download even when the footer shows the same version.
 
-**Light wallet SHA-256** is `9ed48543e08c6e8de0cad8113184d42fb1d3ad19f51f96f86e09fda258c0bcd9`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+**Light wallet SHA-256** is `e250d7f1fe99b7efb1c302a2608871f4b8c288eabcf10356f437ebd5b5bcde91`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
 
 **Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
 

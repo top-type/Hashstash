@@ -177,7 +177,7 @@ The two kinds of step do not undo each other: half of one and a half is three qu
 
 ## Run it
 
-**[Download the full node](https://hashstash.org/node.html)** for Windows or Linux x64. [Verify](https://hashstash.org/verify.html) and extract the archive. Open `Hashstash.exe` on Windows or run `./Hashstash` on Linux. It opens [your dashboard](http://127.0.0.1:8442/), connects to both public peers and validates the chain. The wallet reads from your node. Closing the tab leaves the node running. Choose **Stop node** in the footer to quit.
+**[Download the full node](https://hashstash.org/node.html)** for Windows or Linux x64. [Verify](https://hashstash.org/verify.html) and extract the archive. Open `Hashstash.exe` on Windows or run `./Hashstash` on Linux. It opens [your dashboard](http://127.0.0.1:8442/), connects to both public peers and validates the chain. The wallet reads from your node. The dashboard footer shows the installed version beside the chain ID. Closing the tab leaves the node running. Choose **Stop node** in the footer to quit.
 
 The app keeps the chain and mining settings in `%LOCALAPPDATA%\Hashstash\FullNode\launch-981486` on Windows or `$XDG_DATA_HOME/hashstash/launch-981486` (normally `~/.local/share/hashstash/launch-981486`) on Linux.
 
@@ -297,7 +297,7 @@ To send a payment, prepare it in the light wallet and take the unsigned request 
 
 The hashes below describe this checkout. Use the signed manifest for your specific release. A development build can differ from the signed download even when the footer shows the same version.
 
-**Light wallet SHA-256** is `3b3fa156d55a52cdd714e2cb7765e3515d1abd0f7f5399b3aa4dc3deeac32d85`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
+**Light wallet SHA-256** is `9ed48543e08c6e8de0cad8113184d42fb1d3ad19f51f96f86e09fda258c0bcd9`. Check the saved file with `sha256sum light.html` or `Get-FileHash -Algorithm SHA256 .\light.html`. To reproduce it from this checkout run `node scripts/build-light.js` after building the cold wallet.
 
 **Wallet nodes** shows the selected servers. The public site and saved wallet start with New Jersey and Amsterdam. Both are operated by this project. A self-hosted site starts with its own node. Enter one HTTPS origin per line or use a local node at `http://127.0.0.1:8442`. A server that receives an address query can see that address. Signed replies go to the selected nodes at the verified tip.
 

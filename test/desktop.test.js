@@ -57,6 +57,19 @@ test('LAN choices prefer physical adapters and exclude public or non-IPv4 addres
   }
 });
 
+test('desktop footer shows the installed version beside the chain ID', async (t) => {
+  const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const { url, close } = await setup(t);
+  try {
+    const html = await (await fetch(url)).text();
+    const footer = html.match(/<footer>([\s\S]*?)<\/footer>/)?.[1];
+    assert.equal(footer?.match(/Full node v([\d.]+)<\/span>\s*<span id="chain">/)?.[1], version);
+    assert.equal(await (await fetch(url + 'index.html')).text(), html);
+    const head = await fetch(url, { method: 'HEAD' });
+    assert.equal(Number(head.headers.get('content-length')), Buffer.byteLength(html));
+  } finally { await close(); }
+});
+
 test('desktop controls stay on the exact local origin and are absent on CLI nodes', async (t) => {
   const { node, url, endpoint, info, post, file, close } = await setup(t);
   try {
@@ -103,7 +116,7 @@ test('desktop controls stay on the exact local origin and are absent on CLI node
   try {
     const base = 'http://' + local + ':' + cli.api.port + '/';
     assert.equal((await fetch(base + 'api/desktop')).status, 404);
-    assert.doesNotMatch(await (await fetch(base)).text(), /data-desktop/);
+    assert.doesNotMatch(await (await fetch(base)).text(), /data-desktop|Full node v\d/);
   } finally { await cli.close(); }
 });
 

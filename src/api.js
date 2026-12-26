@@ -162,6 +162,11 @@ export class ApiServer {
   constructor({ chain, stratum = null, publicStratum, desktop, p2p = null, host = '127.0.0.1', port = 0, webDir = WEB_DIR }) {
     if (desktop && host !== '127.0.0.1') throw new Error('desktop controls require a loopback listener');
     this.desktop = desktop;
+    if (desktop) {
+      const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+      if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('invalid desktop version');
+      this.desktopVersion = version;
+    }
     this.chain = chain;
     this.stratum = stratum;
     this.publicStratum = publicStratum;
@@ -290,7 +295,9 @@ export class ApiServer {
     if (this.desktop && path.relative(this.webDir, file).toLowerCase() === 'index.html') {
       headers['content-security-policy'] = WEB_POLICY.replace(/connect-src [^;]+/, "connect-src 'self'");
       const html = await fs.promises.readFile(file, 'utf8');
-      const bytes = Buffer.from(html.replace('<html lang="en">', '<html lang="en" data-desktop>'));
+      const bytes = Buffer.from(html
+        .replace('<html lang="en">', '<html lang="en" data-desktop>')
+        .replace('<span id="chain"></span>', `<span class="row"><span>Full node v${this.desktopVersion}</span>$&</span>`));
       res.writeHead(200, { ...headers, 'content-length': bytes.length, 'x-frame-options': 'DENY' });
       return res.end(req.method === 'HEAD' ? undefined : bytes);
     }

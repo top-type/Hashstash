@@ -172,7 +172,7 @@ The two kinds of step do not undo each other: half of one and a half is three qu
 - Rent, fees and backing each have a maximum of 2^128 − 1 hashes. The equivalent limit on scheduled issuance is 2^128 − 1 atomic units of stash per second. The lead period and stability window each span a whole number of block times. The block time has to fit in the header. The chain counts each parameter's raises and halvings separately up to 2^32 − 1. Further steps in that direction have no effect.
 - The fee split is a ratio, miners : buyback. It starts at 1 : 1, half each. Raising `miners` by half makes it 3 : 2, three fifths to miners. Halving it makes it 1 : 2, one third. No step sets a side to nothing, but the miner's part is rounded down, so far enough to one side it comes to nothing all the same: halved 55 times, the miners' part of a 0.03 EH fee is less than one hash.
 - The block time is the gap between blocks that the difficulty steers toward. Each block's header states the block time it was mined for (see [What the hardware insists on](#what-the-hardware-insists-on)), so a chain of headers can be checked without the ledger; the ledger then confirms every header stated the right one. The lead period and the stability window are each so many block times, so they get shorter or longer in minutes with it.
-- A block must always have room for a proposal to raise the size again. Its minimum is the 400-byte reserve plus a 273-byte proposal with a single `blocksize` step and its 3-byte length prefix. The upper bound comes from the four-byte length in the peer protocol and block files. There is no separate 32 MiB rule. Raising the limit does not provision more memory, processing time or bandwidth on existing nodes.
+- A block must always have room for a proposal to raise the size again. Its minimum is the 400-byte reserve plus a 273-byte proposal with a single `blocksize` step and its 3-byte length prefix. The upper bound comes from the four-byte length in the peer protocol and block files. Raising the limit does not provision more memory, processing time or bandwidth on existing nodes.
 - The `candidates` limit applies to the next competition. A full competition still admits a proposal with more backing than the weakest entry and refunds the displaced backers. One proposal at a time goes to trading.
 
 ## Run it
@@ -183,8 +183,6 @@ The app keeps the chain and mining settings in `%LOCALAPPDATA%\Hashstash\FullNod
 
 **From source**, use Node.js 22 or newer. There are no packages to install. The chain ID shown by `/status` is `f81fe7ad16d30b38221a8e4023036718444309cd7116f24ebd026cadc38fbeaf`. Hashstash uses the hash and timestamp of [Bitcoin block 981,486](https://mempool.space/block/0000000000000000000031107e00bf53a88a58dca1cd3ed73ca01655b30b0920). The [genesis commitment](GENESIS.md) and its [derivation script](scripts/derive-genesis.mjs) were [published before that block](https://github.com/top-type/Hashstash/pull/8).
 
-**Upgrading to v0.3.0.** Stop the old node, extract the new app into a fresh folder and download the new light wallet. The desktop app and CLI use a fresh chain directory by default. If you set `--data`, choose an empty directory. Mining access starts on this computer only. Reconfigure any remote miners and custom wallet endpoints. Public addresses and the cold wallet still work. Balances and transactions from earlier networks do not carry over. Prepare new signing requests.
-
 Join both public peers, [New Jersey](https://hashstash.org/) and [Amsterdam](https://45.76.33.157/). Each uses port 8443. Both are operated by this project. The default data directory is `data/launch-981486`. Keep the same directory and peer settings when you restart.
 
 ```
@@ -193,14 +191,14 @@ npm start -- --peer hashstash.org:8443 --peer 45.76.33.157:8443
 
 To check that two nodes agree, compare their chain IDs, then compare the tip hash and state root at the same height. [New Jersey status](https://hashstash.org/api/status) · [Amsterdam status](https://45.76.33.157/api/status)
 
-To start a standalone node instead, run the commands below. Omit the wallet command if you already have an address or use an offline wallet.
+To start a standalone node, run the commands below. Skip `wallet new` if you already have a wallet or use an offline signer.
 
 ```
 node src/cli.js wallet new
 node src/cli.js node --data data/launch-981486
 ```
 
-Then, in a second terminal:
+In a second terminal, check the node and your balance. If you skipped `wallet new`, use `node src/cli.js balance <address>` with your public `hash1…` address.
 
 ```
 node src/cli.js status
@@ -237,7 +235,7 @@ node src/cli.js node --data data/launch-981486 --peer HOST:8443
 
 For DNS discovery, use `npm start -- --seed seed.example.org` with a real DNS name you trust. Operators can publish several nodes as A and AAAA records. Names are looked up at startup and roughly once per minute. Each name can include a port, which defaults to 8443. You can supply up to eight names. At most eight discovered connections are opened at once. Only public addresses are used. Use `--peer` for a private address. Explicit peers are retried independently.
 
-The default has no preset peers. With zero peers, the node may mine alone and has no way to compare its chain to others. Before joining an existing network, compare the chain ID, block hash and state root at a common height with independent operators. A node can report that it has finished syncing while disconnected.
+The command-line node has no preset peers. The desktop app connects to both public peers automatically. With zero peers, the node may mine alone and has no way to compare its chain to others. Before joining an existing network, compare the chain ID, block hash and state root at a common height with independent operators. A node can report that it has finished syncing while disconnected.
 
 A second node on the same machine needs its own data folder and ports:
 
@@ -295,7 +293,7 @@ To send a payment, prepare it in the light wallet and take the unsigned request 
 
 **Save app locally** downloads [light.html](https://hashstash.org/light.html). Open the file in a browser on a connected computer. It includes the wallet, network overview, governance and explorer. It contacts only your selected nodes for data and broadcasts. The intro video, mining setup and external links stay on the website. The file contains no personal keys, watched addresses or settings.
 
-**Verify downloads before opening them.** Starting with v0.2.3, look for `SHA256SUMS`, `SHA256SUMS.sig` and `hashstash-release.pub` on the [release page](https://github.com/top-type/Hashstash/releases). Check the key fingerprint independently of GitHub, verify the signature, then compare your file with its signed entry. Follow the [verification guide](https://hashstash.org/verify.html) or the [manual steps](RELEASING.md#verify-a-download). From v0.2.5 the signed manifest covers both wallets, both full node downloads and the named source archive. It does not authenticate a live browser tab.
+**Verify downloads before opening them.** Get `SHA256SUMS`, `SHA256SUMS.sig` and `hashstash-release.pub` for your version from the [release page](https://github.com/top-type/Hashstash/releases). Check the key fingerprint independently of GitHub, verify the signature, then compare your file with its signed entry. The signed checksums cover both wallets, both full node downloads and the named source archive. They do not authenticate a live browser tab. Follow the [verification guide](https://hashstash.org/verify.html) or the [manual steps](RELEASING.md#verify-a-download).
 
 The hashes below describe this checkout. Use the signed manifest for your specific release. A development build can differ from the signed download even when the footer shows the same version.
 
@@ -348,11 +346,15 @@ node deploy/deploy.mjs check     # check chain progress, mining, peers and certi
 node deploy/deploy.mjs logs
 ```
 
-Before switching an existing server, preserve the previous installation and its data and run `node deploy/deploy.mjs close` if its mining and peer ports are open. The new service keeps its own chain ID and blocks in `/var/lib/hashstash-launch` and leaves `/var/lib/hashstash` alone. Deployment refuses a mismatched or unmarked nonempty launch directory. Use `node deploy/monitor.mjs id` to check the release ID offline. Miners connect on 3333 and other nodes on 8443 after `open`. This only controls access to this server. Anyone running the same release can produce blocks independently. nginx serves the site and passes `/api/` on to the node; the two calls that list miners and peers with their addresses are not published: nginx refuses them, and the node itself answers them only to a request addressed to its own machine. What goes up is `src`, `web`, the service and monitoring files in `deploy`, `package.json` and this file: no wallet, no chain data and no keys.
+The service stores its chain ID and blocks in `/var/lib/hashstash-launch`. Deployment stops if a nonempty directory lacks a chain ID or belongs to a different chain. Run `node deploy/monitor.mjs id` to check the release’s chain ID offline.
+
+Back up the installation and data before replacing a node. Use `node deploy/deploy.mjs close` to block incoming connections from miners and peers. The `open` command allows miners on port 3333 and peers on port 8443.
+
+nginx serves the site and forwards `/api/` requests to the node. Only local clients can list miner and peer addresses. The deployment includes `src`, `web`, `scripts/watch-site.mjs`, the server files in `deploy`, `package.json` and this README. Wallet keys and chain data stay on your machine.
 
 The site is on plain http, port 80, until `https` has been run. That gets it a certificate from Let's Encrypt for the server's address itself, so the server needs no domain name. From then on nginx serves the site over https on port 443, and port 80 only sends browsers there. Running it installs Certbot on the server, accepts Let's Encrypt's subscriber agreement and opens an account with them that has no email address. A certificate for an address lasts six days. Certbot gets the next one when half of that is left and has nginx read it; if that failed until the six days were over, browsers would warn about the site until it worked again. `status` shows how long the present one lasts.
 
-Set persistent peer options in `/etc/default/hashstash`, for example `HASHSTASH_PEERS="--peer HOST:8443 --seed seed.example.org"` with the actual addresses, and restart the service with `sudo systemctl restart hashstash`. Run `sudo journalctl -u hashstash-monitor -p err` to read the local alerts. The timer runs once per minute. It checks the chain ID, the latest block time (15 minutes), locally observed mining activity, peers (at least one if configured), and the certificate served by nginx (24 hours to expiry). Before mining starts, set `HASHSTASH_WAIT_FOR_FIRST_BLOCK=1` to defer only the age and hashrate checks at height zero. Those checks run from block one. Remove the setting at launch to detect a return to genesis. Use `HASHSTASH_MIN_HPS=0` on a peer without a local miner. Adjust `HASHSTASH_MAX_TIP_AGE`, `HASHSTASH_MIN_HPS`, `HASHSTASH_MIN_PEERS` and `HASHSTASH_TLS_HOURS` in that file. Set a threshold to zero to disable that check. You can also forward these journal entries to your monitoring service.
+Set persistent peer options in `/etc/default/hashstash`, for example `HASHSTASH_PEERS="--peer HOST:8443 --seed seed.example.org"` with the actual addresses, and restart the service with `sudo systemctl restart hashstash`. Run `sudo journalctl -u hashstash-monitor -p err` to read the local alerts. The timer runs once per minute. It checks the chain ID, the latest block time (15 minutes), locally observed mining activity, peers (at least one if configured), and the certificate served by nginx (24 hours to expiry). Leave `HASHSTASH_WAIT_FOR_FIRST_BLOCK` unset on a running network so the monitor can flag a return to height zero. Setting it to `1` skips the block age and hashrate checks at height zero. Use `HASHSTASH_MIN_HPS=0` on a peer without a local miner. Adjust `HASHSTASH_MAX_TIP_AGE`, `HASHSTASH_MIN_HPS`, `HASHSTASH_MIN_PEERS` and `HASHSTASH_TLS_HOURS` in that file. Set a threshold to zero to disable that check. You can also forward these journal entries to your monitoring service.
 
 ### External monitoring and recovery
 
@@ -405,13 +407,13 @@ The server supports version rolling (ASICBoost), variable share difficulty, `min
 
 ### What the hardware insists on
 
-A miner looks at the "previous block hash" of a job before it works on it. Whatsminer firmware (btminer 4.9.2, measured on a rented rig) works on a job only if the top 64 bits of that hash are zero. Given any other job it says nothing, keeps hashing the last job it accepted, and reconnects after 90 seconds. A difficulty of 2^32 times the easiest difficulty guarantees those bits are zero, about 300 PH/s for a one-minute block. This chain starts at about 1/530 of that difficulty, and its genesis block was never mined at all.
+WhatsMiner firmware (btminer 4.9.2) accepts a job only when the top 64 bits of the previous block hash are zero. Otherwise it keeps hashing the last job it accepted and reconnects after 90 seconds. Guaranteeing those zero bits through difficulty alone would require a difficulty of 2^32, about 300 PH/s for a one-minute block. Hashstash starts at about 1/530 of that difficulty.
 
 So a header does not carry the whole hash of the block before it. It carries that hash with the top 64 bits set to zero: the lower 192 bits, which still pin the block down. The rule is the same for every block, the genesis block included. A block's own hash, the one shown in the explorer and the one that must meet the target, is still the whole 256 bits. If two blocks ever had the same lower 192 bits, a node would keep the first it saw and refuse the second.
 
 The header's version field carries one more thing. Its low 13 bits state the block time the block was mined for, in seconds: 60 to begin with. Governance sets the block time, and only the ledger knows what governance has decided; stating it in the header is what lets the difficulty of a run of headers be checked from the headers alone. Miners roll other bits of the version (the mask is `1fffe000`) and leave these alone.
 
-Everything else about the job passed the same test on that rig unchanged: the height written the short way, coinbase outputs of zero, this chain's difficulty bits, no merkle branches, one-character job ids.
+**Hardware tested.** A WhatsMiner running btminer 4.9.2 mined blocks with this header format. The node also accepted shares from miners reporting as Antminer S21 units.
 
 ### Planning a rental
 
@@ -433,8 +435,6 @@ Use the same `--backup-host` in both commands. The backup shares the primary’s
 
 The market judges a rig by its shares and wants one every 10 to 60 seconds. The server aims for one every 20 seconds by itself; `--difficulty` is where a rig starts, and about 4,650 times its TH/s is right (524288 for a rig of around 100 TH/s).
 
-What has been verified: header hashing against Bitcoin's genesis block and block 1; job and share encoding against the example in the original Stratum documentation; the full connect-mine-submit path over TCP with the included CPU miner; and, on the live server, MiningRigRentals' own pool test from its servers in Europe and the United States (connect, subscribe, authorise, difficulty, work). On 2026-11-29 a rented Whatsminer (btminer 4.9.2, about 98 TH/s, arriving through MiningRigRentals' proxy) mined block 1 on the live server and went on to the job built on it. Before that the same rig was sent the job shape at heights 1, 2, 127, 128, 300, 40,000 and 70,000 from a test endpoint and worked on every one. On 2026-12-02 the chain was started again from its first block with the block time stated in the header, and the same rig found the new block 1 two minutes after the node came up: it works on jobs whose version states the block time in its low bits. The December 13, 2026 restart used the earlier miner-stash rules. The current chain uses scheduled stash issuance. On 2026-12-10 a rented Whatsminer of about 130 TH/s mined more than 450 blocks in seven hours, about one a minute, and in the three days after that, on the chain before the last restart, the same rig mined more than 3,500 blocks. On December 18, 2026 UTC, the launch node accepted shares from miners identifying themselves as Antminer S21 units.
-
 ## Money
 
 | | Hashes | Stash |
@@ -450,7 +450,7 @@ One exahash (EH) is 10^18 hashes. A rig working at 100 TH/s for a day performs 8
 
 ## Ledger and state commitment
 
-The ledger is account-based, not UTXO: each account id maps to its level (which gives its hashes), its stash, a nonce and the block it was created in.
+The ledger stores each account’s hash and stash balances, [rent checkpoint](#how-rent-is-collected), nonce, creation block and optional public memo. To find the current hash balance, the node subtracts rent accrued since the checkpoint. A negative balance represents unpaid rent.
 
 - **Transactions** are committed the way Bitcoin does it: the header's merkle root covers the coinbase and every transaction. That is what miners hash.
 - **State** is committed by a sparse Merkle tree over everything in the ledger that a rule reads: every account, the competing proposals and who backs them, the open proposal with its scheduled sale and every order in both markets, and the ledger totals (supply, pending stash, the rent charged so far, the buyback, the governed parameters). Two things are in the ledger only to be shown, and no leaf holds them: a proposal's memo, and the list of who backed the proposal under consideration.

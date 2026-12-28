@@ -7,8 +7,9 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { createDesktop, desktopInterfaces, privateIPv4 } from '../src/desktop.js';
 import { startNode } from '../src/node.js';
+import { getPublicParams } from '../src/params.js';
 
-const opts = { apiPort: 0, stratumPort: 0, p2pPort: 0, peers: [] };
+const opts = { apiPort: 0, stratumPort: 0, p2pPort: 0, peers: [], params: getPublicParams() };
 const local = '127.0.0.1';
 const lan = '192.168.1.28';
 const internet = '8.8.8.8'; // Just a form value, never contacted.
@@ -58,13 +59,17 @@ test('LAN choices prefer physical adapters and exclude public or non-IPv4 addres
   }
 });
 
-test('desktop footer shows the installed version beside the chain ID', async (t) => {
+test('desktop shows the installed version and chain ID on a separate node panel', async (t) => {
   const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const { url, close } = await setup(t);
   try {
     const html = await (await fetch(url)).text();
-    const footer = html.match(/<footer>([\s\S]*?)<\/footer>/)?.[1];
-    assert.equal(footer?.match(/Full node v([\d.]+)<\/span>\s*<span id="chain">/)?.[1], version);
+    const panel = await (await fetch(url + 'node')).text();
+    assert.ok(panel.includes('Full node v' + version));
+    assert.match(panel, /id="chain"/);
+    assert.match(panel, /Restore default peers/);
+    assert.match(panel, /Check public reachability/);
+    assert.doesNotMatch(panel, /Launch rehearsal|Test balances/);
     assert.equal(await (await fetch(url + 'index.html')).text(), html);
     const head = await fetch(url, { method: 'HEAD' });
     assert.equal(Number(head.headers.get('content-length')), Buffer.byteLength(html));
@@ -84,7 +89,11 @@ test('desktop controls stay on the exact local origin and are absent on CLI node
     assert.match(info.token, /^[0-9a-f]{64}$/);
     const index = await fetch(url);
     assert.match(index.headers.get('content-security-policy'), /connect-src 'self';/);
-    assert.match(await index.text(), /<html lang="en" data-desktop>/);
+    assert.equal(await index.text(), fs.readFileSync(new URL('../web/index.html', import.meta.url), 'utf8'));
+    const statusInfo = await (await fetch(url + 'api/status')).json();
+    assert.equal(statusInfo.profile, 'curve-main');
+    assert.equal(statusInfo.desktop, true);
+    assert.equal((await fetch(url + 'node', { headers: { 'x-forwarded-host': 'example.invalid' } })).status, 404);
     assert.ok(!(await (await fetch(url + 'api/status')).text()).includes(info.token));
     const get = await fetch(endpoint);
     assert.equal(get.headers.get('cache-control'), 'no-store');
@@ -118,7 +127,8 @@ test('desktop controls stay on the exact local origin and are absent on CLI node
     const base = 'http://' + local + ':' + cli.api.port + '/';
     assert.equal((await fetch(base + 'api/desktop')).status, 404);
     assert.equal((await fetch(base + 'api/desktop/peers')).status, 404);
-    assert.doesNotMatch(await (await fetch(base)).text(), /data-desktop|Full node v\d/);
+    assert.equal((await fetch(base + 'node')).status, 404);
+    assert.equal((await (await fetch(base + 'api/status')).json()).desktop, false);
   } finally { await cli.close(); }
 });
 
@@ -210,6 +220,26 @@ test('failed peer writes preserve live targets and invalid settings never silent
     assert.equal(recovered.warning, '');
     assert.deepEqual(recovered.peers.map((p) => p.address), start.defaults);
   } finally { await restarted.close(); }
+});
+
+test('offline desktop startup ignores saved peers and listener settings without rewriting them', async t => {
+  const app = await setup(t);
+  await app.close();
+  const peerFile = path.join(path.dirname(app.file), 'peers.json');
+  const peers = JSON.stringify(['127.0.0.1:8443']);
+  const mining = JSON.stringify({ mode: 'public', publicAddress: internet, addresses: [lan, internet] });
+  fs.writeFileSync(peerFile, peers);
+  fs.writeFileSync(app.file, mining);
+  const offline = await app.start({ offline: true, peers: ['127.0.0.1:9443'] });
+  try {
+    assert.equal(offline.info.mode, 'local');
+    assert.equal(offline.node.stratum.host, local);
+    assert.deepEqual(offline.node.p2p.configuredPeers(), []);
+    assert.equal((await offline.post({ action: 'restore' }, undefined, '/peers')).status, 409);
+    assert.equal((await offline.post({ mode: 'local' })).status, 409);
+    assert.equal(fs.readFileSync(peerFile, 'utf8'), peers);
+    assert.equal(fs.readFileSync(app.file, 'utf8'), mining);
+  } finally { await offline.close(); }
 });
 
 test('mode changes rebind just Stratum and restore only the confirmed network', async (t) => {

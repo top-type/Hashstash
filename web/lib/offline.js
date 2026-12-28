@@ -33,7 +33,7 @@ export function keyFromPassphrase(passphrase) {
 // length is a client constraint, independent of the governed block size.
 const MAX_TEXT = 2 ** 29 - 24;
 const TOO_LARGE = 'This transaction is too large for the browser wallet. Try a smaller transaction or use a wallet that can handle larger files.';
-function toBase64Url(text) {
+export function toBase64Url(text) {
   if (4 * Math.ceil(text.length / 3) + ORDER.length > MAX_TEXT) throw new Error(TOO_LARGE);
   const bytes = new TextEncoder().encode(text);
   if (4 * Math.ceil(bytes.length / 3) + ORDER.length > MAX_TEXT) throw new Error(TOO_LARGE);
@@ -46,7 +46,7 @@ function toBase64Url(text) {
   return chunks.join('').replace(/=+$/, '');
 }
 
-function fromBase64Url(text) {
+export function fromBase64Url(text) {
   const binary = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
@@ -60,6 +60,7 @@ function fromBase64Url(text) {
  * the signed transaction that entered the proposal, in hex.
  */
 export function makeRequest(tx, from, chain, proposalHex) {
+  if (Object.hasOwn(tx, 'expiry')) throw new Error('Expiry requires the curve wallet');
   // Any kind of transaction can carry a memo: bytes of the sender's choosing, as hex.
   const out = { type: tx.type, nonce: tx.nonce, born: tx.born, fee: String(tx.fee), memo: tx.memo ?? null };
   if (tx.type === 'transfer') Object.assign(out, { to: encodeAddress(tx.to), amount: String(tx.amount) });
@@ -137,6 +138,7 @@ export function readRequest(text) {
   }
   if (!body || typeof body !== 'object' || !body.tx || typeof body.tx !== 'object') throw new Error('the request is damaged: copy all of it again');
   const t = body.tx;
+  if (Object.hasOwn(t, 'expiry')) throw new Error('Expiry requires the curve wallet');
   if (prefix === REQUEST && isOrder(t.type)) throw new Error(`bids and offers need a new ${ORDER} request from the updated site to verify the price`);
   if (prefix === ORDER && !isOrder(t.type)) throw new Error(`only bids and offers can use ${ORDER}`);
   const tx = { type: t.type, nonce: countOf(t.nonce, 'transaction number'), born: countOf(t.born, 'account block'), fee: amountOf(t.fee, 'fee'), memo: memoOf(t.memo) };
@@ -332,9 +334,11 @@ function checkFileSize(size) {
 }
 
 function checkFileKind(text, kind) {
+  if (kind === 'curve-request' && text.startsWith('hashstash:curve:')) return;
+  if (kind === 'curve-signed' && text.startsWith('hashstash:curve-signed:')) return;
   if (kind === 'request' && (text.startsWith(REQUEST) || text.startsWith(ORDER))) return;
   if (kind === 'signed' && text.startsWith(SIGNED)) return;
-  throw new Error(kind === 'request' ? 'Choose the request file saved by the site.' : 'Choose the signed reply saved by the wallet.');
+  throw new Error(kind === 'request' || kind === 'curve-request' ? 'Choose the request file saved by the site.' : 'Choose the signed reply saved by the wallet.');
 }
 
 /** Check the envelope here. Both pages then use the same checks as for pasted text. */

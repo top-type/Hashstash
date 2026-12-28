@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildLight } from '../scripts/build-light.js';
+import { buildCold } from '../scripts/build-cold.js';
 import { encodeAddress, keyFromSeed, txSize, signTx, txId } from '../web/lib/hashstash.js';
 import { makeRequest, readRequest, signRequest, readHandoffFile, readAnswer, readSigned } from '../web/lib/offline.js';
 import { reviewCost } from '../web/lib/review.js';
@@ -156,8 +157,8 @@ test('wallet setup orders the two address steps before the optional site downloa
   }
 });
 
-test('the saved wallet exports only its embedded signer and the site can also open a separate signer tab', async (t) => {
-  const cold = fs.readFileSync(new URL('../web/cold.html', import.meta.url));
+test('the saved fixed-price wallet fixture exports only its embedded signer', async (t) => {
+  const cold = Buffer.from(buildCold());
   for (const standalone of [false, true]) {
     const { walletLinks: links } = walletViews(t, standalone);
     const href = links('sign').children[0].href;

@@ -1,0 +1,2240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#090b0f">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-D9qaiojFIiQ62Od+ssZL4u4JifcFpKSL3db7OOPodo8='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+<title>Launch rehearsal signer · Hashstash</title>
+<link rel="icon" href="data:image/png;base64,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">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #090b0f;
+  --line: #252b35;
+  --text: #f4f6fa;
+  --muted: #a0acbe;
+  --accent: #ff7926;
+  --hash: #ff944e;
+  --stash: #68a7ff;
+  --mono: 'SFMono-Regular', 'Cascadia Mono', Consolas, 'Liberation Mono', Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+[hidden], #review:empty { display: none; }
+h1, h2, p, pre { margin: 0; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.55 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.wrap {
+  width: min(780px, 100% - clamp(32px, 7vw, 96px));
+  margin-inline: auto;
+}
+
+header { border-bottom: 1px solid var(--line); }
+header .wrap {
+  display: flex;
+  align-items: center;
+  min-height: 66px;
+  gap: clamp(24px, 4vw, 60px);
+}
+
+.brand { color: var(--accent); font: 700 26px/1 system-ui, sans-serif; letter-spacing: -0.06em; }
+.brand span { color: var(--stash); }
+
+h1 {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  border-bottom: 2px solid var(--accent);
+  margin-bottom: -1px;
+  font-size: 14px;
+  letter-spacing: -0.015em;
+  font-weight: 550;
+}
+
+main { padding: 26px 0 48px; }
+#air-gap {
+  margin-top: 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+#air-gap strong { color: var(--text); }
+#offline {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+#offline.bad { color: var(--hash); }
+#offline::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+details, .note { font-size: 14px; color: var(--muted); }
+summary {
+  width: fit-content;
+  padding-block: 8px;
+  cursor: pointer;
+  font-weight: 550;
+}
+
+summary:hover { color: var(--text); }
+ul { padding-left: 22px; margin: 10px 0; }
+li + li { margin-top: 8px; }
+
+section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-top: 24px;
+}
+
+section + section {
+  margin-top: 28px;
+  border-top: 1px solid var(--line);
+}
+
+h2 {
+  font-size: 21px;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  font-weight: 650;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.actions { flex-wrap: wrap; }
+input, textarea, button {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--text);
+  min-height: 44px;
+}
+
+input, textarea {
+  min-width: 0;
+  width: 100%;
+  padding: 11px 13px;
+  background: #050608;
+  font: 16px/1.4 var(--mono);
+  resize: vertical;
+}
+
+input::placeholder, textarea::placeholder {
+  color: #828fa2;
+  font-family: system-ui, sans-serif;
+}
+
+:focus-visible { outline: 2px solid var(--stash); outline-offset: 2px; }
+
+button {
+  padding: 10px 16px;
+  background: #1b212c;
+  border-color: #38404e;
+  font: 600 14px/1.35 system-ui, sans-serif;
+  letter-spacing: -0.015em;
+  cursor: pointer;
+}
+
+button:hover:enabled { border-color: var(--muted); }
+#show { min-width: 76px; }
+#sign {
+  padding-inline: 20px;
+  color: #170c02;
+  background: var(--hash);
+  border: 0;
+}
+
+#sign:enabled:hover { background: #ffb16d; }
+button:disabled { opacity: 0.45; cursor: default; }
+
+.label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.075em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+code { font-family: var(--mono); overflow-wrap: anywhere; }
+.row code { min-width: 0; user-select: all; }
+#address { color: #90c4ff; }
+#signed {
+  width: 100%;
+  max-height: 150px;
+  overflow: auto;
+  font-size: 14px;
+  padding: 12px;
+  background: #050608;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+#copy-signed { margin-left: auto; }
+#review { overflow-wrap: anywhere; }
+.does { font-weight: 550; }
+.does:first-child { font-size: 18px; font-weight: 650; }
+.does + .does { margin-top: 8px; }
+
+/* Keep sender-authored text separate from transaction facts. */
+.memo {
+  margin-top: 12px;
+  max-height: 260px;
+  overflow: auto;
+  font: 15px/1.55 var(--mono);
+  white-space: pre-wrap;
+  border: 1px solid #38404e;
+  border-radius: 9px;
+  padding: 14px;
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: 174px minmax(0, 1fr);
+  gap: 14px;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  font-size: 14px;
+}
+
+.does + .fact, .memo + .fact { margin-top: 16px; }
+.fact span:first-child { color: var(--muted); }
+.fact span:last-child { font-family: var(--mono); }
+.does + .fact span:last-child, .memo + .fact span:last-child {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.error {
+  color: #ff9aa5;
+  background: #ff9aa514;
+  border: 1px solid #ff9aa566;
+  padding: 10px 14px;
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 620px) {
+  main { padding-top: 20px; }
+  h2 { font-size: 19px; }
+  button { padding-inline: 12px; }
+  #sign { width: 100%; }
+  .fact { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+}
+
+@media (max-width: 370px) {
+  .row:has(h2) { flex-wrap: wrap; }
+  #open-request { width: 100%; }
+}
+
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="brand">hash<span>stash</span></div>
+    <h1>Launch rehearsal signer</h1>
+  </div>
+</header>
+<main class="wrap">
+  <p id="offline" role="status" aria-atomic="true">Connection unknown. The browser cannot verify an air gap.</p>
+  <p id="air-gap"><strong>Launch rehearsal · test funds only.</strong> Use a separate test passphrase. For cold storage, keep the signer on a computer that never connects to a network.</p>
+
+  <section aria-labelledby="phrase-label">
+    <h2 id="phrase-label">Create wallet or reopen with your passphrase</h2>
+    <div class="row">
+      <input id="phrase" aria-labelledby="phrase-label" aria-describedby="offline air-gap phrase-note" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter your passphrase">
+      <button id="show" aria-controls="phrase" type="button">Show</button>
+    </div>
+    <p class="note" id="phrase-note">Choose a long, unique test passphrase. To reopen your wallet, enter it exactly, including spaces. A different passphrase creates a different address. Keep a backup offline.</p>
+    <div id="address-box" hidden>
+      <span class="label">Your public address</span>
+      <div class="row">
+        <code id="address"></code>
+        <button id="copy-address" type="button" aria-label="Copy address">Copy</button>
+      </div>
+      <p class="note">In the light wallet, choose <strong>Watch existing address</strong> and paste your public address. Never paste your passphrase there.</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="request-label">
+    <div class="row">
+      <h2 id="request-label">Review request</h2>
+      <input id="request-file" type="file" accept=".txt,text/plain" hidden>
+      <button id="open-request" type="button">Open request</button>
+    </div>
+    <textarea id="request" aria-labelledby="request-label" rows="3" autocomplete="off" spellcheck="false" placeholder="Paste a request or open its .txt file"></textarea>
+    <div id="review" aria-live="polite"></div>
+    <div class="row actions">
+      <p class="note" id="sign-note">Check all details and the fee before signing.</p>
+      <button id="sign" aria-describedby="sign-note" type="button" disabled>Sign transaction</button>
+    </div>
+  </section>
+
+  <section id="signed-box" aria-labelledby="reply-label" hidden>
+    <h2 id="reply-label">Signed reply</h2>
+    <div class="row actions">
+      <code id="signed" tabindex="0" aria-label="Signed transaction"></code>
+      <button id="copy-signed" type="button" aria-label="Copy signed reply">Copy</button>
+      <button id="save-signed" type="button">Save signed reply</button>
+    </div>
+    <p class="note">Return the signed reply to the light wallet. Anyone with this reply can broadcast the transaction.</p>
+    <span role="alert" class="error" id="save-error" hidden></span>
+  </section>
+</main>
+<script>'use strict';
+const module0 = (() => {
+// hashstash for a web page: make keys, show addresses and sign transactions with nothing
+// but this file. It gives byte for byte what the node's own code gives (src/keys.js,
+// src/bech32.js, src/tx.js, src/util.js); test/web.test.js holds the two side by side.
+//
+// A page served over plain http is not given the browser's crypto.subtle, so SHA-256,
+// SHAKE256 and Ed448 are written out here. The one thing asked of the platform is
+// random numbers for a new seed. The same file runs in Node.
+//
+// Bytes are Uint8Array. Account ids, proposal keys, transaction ids and signed
+// transactions are hex strings, as the node's API reads and writes them.
+//
+// Sending, the way src/cli.js does it:
+//   const key = keyFromSeed(seedHex);
+//   const status = await (await fetch('/status')).json();
+//   const account = await (await fetch(`/account/${encodeAddress(key.id)}`)).json();
+//   // account.exists is false, and account.born is null, for an address that holds nothing
+//   const fields = { type: 'transfer', to: decodeAddress(address), amount: parseAmount('1.5'), // 1.5 EH
+//     nonce: account.nextNonce, born: account.born };
+//   // a transaction pays for its length: at least so much for each of its bytes
+//   const hex = signTx({ ...fields, fee: BigInt(status.minimums.feePerByte) * BigInt(txSize(fields)) }, key, status.chainId);
+//   await fetch('/tx', { method: 'POST', body: JSON.stringify({ hex }) }); // answers { id }, which is txId(hex)
+
+const MAX_U128 = (1n << 128n) - 1n;
+
+// --- Bytes and hex.
+
+function needBytes(value) {
+  if (!(value instanceof Uint8Array)) throw new TypeError('expected bytes (a Uint8Array)');
+  return value;
+}
+
+function concat(...parts) {
+  return joinBytes(parts);
+}
+
+// A proposal can contain more payment fields than a JS call can take arguments.
+function joinBytes(parts) {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + needBytes(part).length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+const HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, '0'));
+
+function toHex(bytes) {
+  needBytes(bytes);
+  // Avoid retaining one string fragment per byte of a large transaction.
+  if (bytes.length < 1024) {
+    let text = '';
+    for (let i = 0; i < bytes.length; i++) text += HEX[bytes[i]];
+    return text;
+  }
+  const chunks = [];
+  for (let at = 0; at < bytes.length; at += 8192) {
+    chunks.push(Array.from(bytes.subarray(at, at + 8192), (byte) => HEX[byte]).join(''));
+  }
+  return chunks.join('');
+}
+
+function fromHex(text, bytes) {
+  if (typeof text !== 'string' || text.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(text)) {
+    throw new Error('invalid hex string');
+  }
+  const out = new Uint8Array(text.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(text.slice(2 * i, 2 * i + 2), 16);
+  if (bytes !== undefined && out.length !== bytes) {
+    throw new Error(`expected ${bytes} bytes of hex, got ${out.length}`);
+  }
+  return out;
+}
+
+/** Interprets bytes as a little-endian unsigned integer. */
+function leToBigInt(bytes) {
+  return bytes.length === 0 ? 0n : BigInt(`0x${toHex(new Uint8Array(bytes).reverse())}`);
+}
+
+/** Encodes an unsigned integer as exactly `size` little-endian bytes. */
+function bigIntToLE(value, size) {
+  if (typeof value !== 'bigint' || value < 0n) throw new RangeError('expected a non-negative integer');
+  const hex = value.toString(16);
+  if (hex.length > size * 2) throw new RangeError(`value does not fit in ${size} bytes`);
+  return fromHex(hex.padStart(size * 2, '0')).reverse();
+}
+
+// --- SHA-256.
+//
+// Its constants are the first 32 bits after the point of the square roots (the starting
+// state) and the cube roots (one per round) of the first primes. They are worked out
+// here, exactly, which keeps 72 long numbers that nobody can check by eye out of this file.
+
+/** Largest whole number whose k-th power is at most n: Newton's method, coming down from above. */
+function wholeRoot(n, k) {
+  let x = 1n << BigInt(Math.ceil(n.toString(2).length / Number(k)));
+  for (;;) {
+    const next = ((k - 1n) * x + n / x ** (k - 1n)) / k;
+    if (next >= x) return x;
+    x = next;
+  }
+}
+
+const PRIMES = [];
+for (let n = 2; PRIMES.length < 64; n++) if (PRIMES.every((p) => n % p !== 0)) PRIMES.push(n);
+
+const rootBits = (n, k) => wholeRoot(BigInt(n) << (64n * k), k) & 0xffffffffffffffffn;
+const highHalves = (words) => Int32Array.from(words, (word) => Number(word >> 32n));
+const START = PRIMES.slice(0, 8).map((p) => rootBits(p, 2n));
+const ROUND = PRIMES.map((p) => rootBits(p, 3n));
+const START_HIGH = highHalves(START);
+const ROUND_HIGH = highHalves(ROUND);
+
+/** A copy of the message with the padding the hash adds: a 1 bit, zeros, then the length in bits. */
+function padded(bytes, blockSize) {
+  needBytes(bytes);
+  const out = new Uint8Array(Math.ceil((bytes.length + 1 + blockSize / 8) / blockSize) * blockSize);
+  out.set(bytes);
+  out[bytes.length] = 0x80;
+  const view = new DataView(out.buffer);
+  // The length in bits takes 64 bits: its high half is bytes / 2^29, and setUint32 keeps the low half of bytes * 8.
+  view.setUint32(out.length - 8, Math.floor(bytes.length / 0x20000000));
+  view.setUint32(out.length - 4, bytes.length * 8);
+  return view;
+}
+
+const rotate = (x, n) => (x >>> n) | (x << (32 - n));
+
+/** Single SHA-256. */
+function sha256(bytes) {
+  const data = padded(bytes, 64);
+  const state = Int32Array.from(START_HIGH);
+  const w = new Int32Array(64);
+  for (let offset = 0; offset < data.byteLength; offset += 64) {
+    for (let i = 0; i < 16; i++) w[i] = data.getInt32(offset + 4 * i);
+    for (let i = 16; i < 64; i++) {
+      const x = w[i - 15];
+      const y = w[i - 2];
+      w[i] = w[i - 16] + (rotate(x, 7) ^ rotate(x, 18) ^ (x >>> 3)) + w[i - 7] + (rotate(y, 17) ^ rotate(y, 19) ^ (y >>> 10));
+    }
+    let [a, b, c, d, e, f, g, h] = state;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (h + (rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)) + ((e & f) ^ (~e & g)) + ROUND_HIGH[i] + w[i]) | 0;
+      const t2 = ((rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + t1) | 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (t1 + t2) | 0;
+    }
+    [a, b, c, d, e, f, g, h].forEach((word, i) => {
+      state[i] += word;
+    });
+  }
+  const out = new DataView(new ArrayBuffer(32));
+  state.forEach((word, i) => out.setInt32(4 * i, word));
+  return new Uint8Array(out.buffer);
+}
+
+/** Double SHA-256: the hash Bitcoin uses for block headers and transaction ids. */
+function sha256d(bytes) {
+  return sha256(sha256(bytes));
+}
+
+// --- SHAKE256 (FIPS 202).
+//
+// The state is 25 words of 64 bits. How far each word is turned, and the constant each of
+// the 24 rounds adds, are worked out here the way the standard defines them, which keeps
+// two more tables nobody can check by eye out of this file.
+
+const WORD = (1n << 64n) - 1n;
+const TURNS = new Array(25).fill(0n);
+const ROUNDS = [];
+{
+  let x = 1;
+  let y = 0;
+  for (let t = 0; t < 24; t++) {
+    TURNS[x + 5 * y] = BigInt((((t + 1) * (t + 2)) / 2) % 64);
+    [x, y] = [y, (2 * x + 3 * y) % 5];
+  }
+  let register = 1;
+  for (let round = 0; round < 24; round++) {
+    let constant = 0n;
+    for (let j = 0; j < 7; j++) {
+      register = ((register << 1) ^ ((register >> 7) * 0x71)) % 256;
+      if (register & 2) constant ^= 1n << ((1n << BigInt(j)) - 1n);
+    }
+    ROUNDS.push(constant);
+  }
+}
+const turn = (word, by) => (by === 0n ? word : ((word << by) | (word >> (64n - by))) & WORD);
+
+/** Keccak-f[1600]: stirs the 25 words in place. A word's place is x + 5y. */
+function stir(a) {
+  const column = new Array(5);
+  const moved = new Array(25);
+  for (let round = 0; round < 24; round++) {
+    for (let x = 0; x < 5; x++) column[x] = a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20];
+    for (let x = 0; x < 5; x++) {
+      const mix = column[(x + 4) % 5] ^ turn(column[(x + 1) % 5], 1n);
+      for (let y = 0; y < 25; y += 5) a[x + y] ^= mix;
+    }
+    for (let x = 0; x < 5; x++) for (let y = 0; y < 5; y++) moved[y + 5 * ((2 * x + 3 * y) % 5)] = turn(a[x + 5 * y], TURNS[x + 5 * y]);
+    for (let y = 0; y < 25; y += 5) for (let x = 0; x < 5; x++) a[x + y] = moved[x + y] ^ (~moved[((x + 1) % 5) + y] & WORD & moved[((x + 2) % 5) + y]);
+    a[0] ^= ROUNDS[round];
+  }
+}
+
+/** SHAKE256 of `bytes`: `length` bytes of it. */
+function shake256(bytes, length) {
+  needBytes(bytes);
+  const rate = 136; // bytes taken in, and given out, between two stirrings
+  const state = new Array(25).fill(0n);
+  const block = new Uint8Array(rate);
+  const takeIn = () => {
+    for (let i = 0; i < rate / 8; i++) state[i] ^= leToBigInt(block.subarray(8 * i, 8 * i + 8));
+    stir(state);
+  };
+  let at = 0;
+  for (; at + rate <= bytes.length; at += rate) {
+    block.set(bytes.subarray(at, at + rate));
+    takeIn();
+  }
+  block.fill(0);
+  block.set(bytes.subarray(at));
+  block[bytes.length - at] ^= 0x1f; // where the message ends, and that this is SHAKE
+  block[rate - 1] ^= 0x80;
+  takeIn();
+  const out = new Uint8Array(length);
+  for (let done = 0; done < length; ) {
+    const part = concat(...state.slice(0, rate / 8).map((word) => bigIntToLE(word, 8)));
+    const take = Math.min(rate, length - done);
+    out.set(part.subarray(0, take), done);
+    done += take;
+    if (done < length) stir(state);
+  }
+  return out;
+}
+
+// --- Ed448 (RFC 8032, section 5.2), on whole numbers.
+
+/** How many bytes a key seed, a public key and a signature take. */
+const SEED_BYTES = 57;
+const PUBLIC_KEY_BYTES = 57;
+const SIGNATURE_BYTES = 114;
+
+const P = 2n ** 448n - 2n ** 224n - 1n; // the field the curve's coordinates live in
+const L = 2n ** 446n - 13818066809895115352007386748515426880336692474882178609894547503885n; // how many points the base point generates
+const D = P - 39081n; // the curve is x^2 + y^2 = 1 + D x^2 y^2, with D = -39081
+
+function mod(x, m = P) {
+  const r = x % m;
+  return r < 0n ? r + m : r;
+}
+
+/** base^exponent in the field. */
+function pow(base, exponent) {
+  let result = 1n;
+  let square = mod(base);
+  for (let e = exponent; e > 0n; e >>= 1n) {
+    if (e & 1n) result = (result * square) % P;
+    square = (square * square) % P;
+  }
+  return result;
+}
+
+const invert = (x) => pow(x, P - 2n);
+
+// A point is [X, Y, Z] with x = X/Z and y = Y/Z, so that adding needs no division. This
+// one formula (RFC 8032, section 5.2.4) adds any two points of the curve, a point to
+// itself included.
+function add(p, q) {
+  const a = mod(p[2] * q[2]);
+  const b = mod(a * a);
+  const c = mod(p[0] * q[0]);
+  const d = mod(p[1] * q[1]);
+  const e = mod(D * c * d);
+  const f = b - e;
+  const g = b + e;
+  const h = (p[0] + p[1]) * (q[0] + q[1]);
+  return [mod(a * f * (h - c - d)), mod(a * g * (d - c)), mod(f * g)];
+}
+
+const NOTHING = [0n, 1n, 1n]; // the point that adds nothing
+
+function multiply(scalar, point) {
+  let sum = NOTHING;
+  let doubled = point;
+  for (let s = scalar; s > 0n; s >>= 1n) {
+    if (s & 1n) sum = add(sum, doubled);
+    doubled = add(doubled, doubled);
+  }
+  return sum;
+}
+
+const negate = (point) => [mod(-point[0]), point[1], point[2]];
+/** True for a point that comes to nothing when taken 4 times: one of the curve's four points of small order. */
+const smallOrder = (point) => {
+  const fourfold = multiply(4n, point);
+  return fourfold[0] === 0n && fourfold[1] === fourfold[2];
+};
+
+/** The x for a y, or null if the curve has no point there. `odd` (0n or 1n) picks one of the two. */
+function recoverX(y, odd) {
+  const xx = mod((y * y - 1n) * invert(D * y * y - 1n));
+  let x = pow(xx, (P + 1n) / 4n);
+  if (mod(x * x - xx) !== 0n) return null;
+  if (x === 0n && odd === 1n) return null;
+  if ((x & 1n) !== odd) x = mod(-x);
+  return x;
+}
+
+const BASE = [
+  224580040295924300187604334099896036246789641632564134246125461686950415467406032909029192869357953282578032075146446173674602635247710n,
+  298819210078481492676017930443930673437544040154080242095928241372331506189835876003536878655418784733982303233503462500531545062832660n,
+  1n,
+];
+
+/** A point as 57 bytes: y in the first 56, and in the top bit of the last whether x is odd. */
+function compress(point) {
+  const zInverse = invert(point[2]);
+  const x = mod(point[0] * zInverse);
+  const y = mod(point[1] * zInverse);
+  const out = bigIntToLE(y, 57);
+  out[56] |= Number(x & 1n) << 7;
+  return out;
+}
+
+// The point 57 bytes stand for, or null. Only the one way of writing a point is read: y
+// below P, and nothing but the sign of x in the last byte. The node asks the same before
+// it hands a signature to OpenSSL (src/keys.js).
+function decompress(bytes) {
+  if (bytes.length !== 57 || (bytes[56] & 0x7f) !== 0) return null;
+  const y = leToBigInt(bytes.subarray(0, 56));
+  if (y >= P) return null;
+  const x = recoverX(y, BigInt(bytes[56] >> 7));
+  return x === null ? null : [x, y, 1n];
+}
+
+/** The secret number and the nonce prefix a seed stands for. */
+function expandSeed(seed) {
+  if (!(seed instanceof Uint8Array) || seed.length !== SEED_BYTES) throw new Error(`a key seed is ${SEED_BYTES} bytes`);
+  const hash = shake256(seed, 114);
+  const half = hash.slice(0, 57);
+  half[0] &= 0xfc;
+  half[55] |= 0x80;
+  half[56] = 0;
+  return { secret: leToBigInt(half), prefix: hash.subarray(57) };
+}
+
+const DOMAIN = Uint8Array.from([...'SigEd448'].map((c) => c.charCodeAt(0)).concat(0, 0)); // plain Ed448, with no context
+const hashToScalar = (...parts) => mod(leToBigInt(shake256(concat(DOMAIN, ...parts), 114)), L);
+
+function generateSeed() {
+  const source = globalThis.crypto;
+  if (!source || typeof source.getRandomValues !== 'function') {
+    throw new Error('no crypto.getRandomValues here, so no safe way to make a new seed');
+  }
+  return source.getRandomValues(new Uint8Array(SEED_BYTES));
+}
+
+/** `seed` is 57 bytes, or the same as 114 hex characters. `id` is the account id in hex. */
+function keyFromSeed(seed) {
+  const bytes = typeof seed === 'string' ? fromHex(seed, SEED_BYTES) : seed;
+  const publicKey = compress(multiply(expandSeed(bytes).secret, BASE));
+  return { seed: new Uint8Array(bytes), publicKey, id: toHex(sha256(publicKey).subarray(0, 20)) };
+}
+
+/**
+ * Signs with the seed alone. The public key that goes into the signature is worked out
+ * from the seed again and `key.publicKey` is not read: signing one message under two
+ * different public keys gives the secret away.
+ */
+function sign(key, message) {
+  needBytes(message);
+  const { secret, prefix } = expandSeed(key.seed);
+  const publicKey = compress(multiply(secret, BASE));
+  const r = hashToScalar(prefix, message);
+  const R = compress(multiply(r, BASE));
+  const k = hashToScalar(R, publicKey, message);
+  return concat(R, bigIntToLE(mod(r + k * secret, L), 57));
+}
+
+/**
+ * True only for a signature the node takes too. Like the node, this reads a public key
+ * and an R in their one spelling only, turns down either if it is of small order, asks
+ * for an s below the order of the group, and then that s*B - k*A - R comes to nothing
+ * once it is taken 4 times, which is how OpenSSL checks Ed448. Anything malformed is
+ * simply not valid.
+ */
+function verify(publicKey, message, signature) {
+  if (![publicKey, message, signature].every((value) => value instanceof Uint8Array)) return false;
+  if (publicKey.length !== PUBLIC_KEY_BYTES || signature.length !== SIGNATURE_BYTES) return false;
+  const A = decompress(publicKey);
+  const R = decompress(signature.subarray(0, 57));
+  const s = leToBigInt(signature.subarray(57));
+  if (A === null || R === null || smallOrder(A) || smallOrder(R) || s >= L) return false;
+  const k = hashToScalar(signature.subarray(0, 57), publicKey, message);
+  return smallOrder(add(add(multiply(s, BASE), multiply(k, negate(A))), negate(R)));
+}
+
+// --- Addresses: bech32 (BIP 173), so that typos are caught by a checksum.
+
+const CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+const GENERATOR = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+
+function polymod(values) {
+  let chk = 1;
+  for (const v of values) {
+    const top = chk >>> 25;
+    chk = ((chk & 0x1ffffff) << 5) ^ v;
+    for (let i = 0; i < 5; i++) if ((top >>> i) & 1) chk ^= GENERATOR[i];
+  }
+  return chk >>> 0;
+}
+
+function hrpExpand(hrp) {
+  const out = [];
+  for (const c of hrp) out.push(c.charCodeAt(0) >>> 5);
+  out.push(0);
+  for (const c of hrp) out.push(c.charCodeAt(0) & 31);
+  return out;
+}
+
+/** Regroups bits, e.g. bytes (8) to bech32 words (5) and back. */
+function convertBits(data, from, to, pad) {
+  let acc = 0;
+  let bits = 0;
+  const out = [];
+  const maxv = (1 << to) - 1;
+  for (const value of data) {
+    if (value < 0 || value >> from) throw new Error('invalid data for bit conversion');
+    acc = (acc << from) | value;
+    bits += from;
+    while (bits >= to) {
+      bits -= to;
+      out.push((acc >> bits) & maxv);
+    }
+    acc &= (1 << bits) - 1;
+  }
+  if (pad) {
+    if (bits > 0) out.push((acc << (to - bits)) & maxv);
+  } else if (bits >= from || (acc << (to - bits)) & maxv) {
+    throw new Error('invalid padding');
+  }
+  return out;
+}
+
+function bech32Encode(hrp, words) {
+  const check = polymod([...hrpExpand(hrp), ...words, 0, 0, 0, 0, 0, 0]) ^ 1;
+  const checksum = [];
+  for (let i = 0; i < 6; i++) checksum.push((check >>> (5 * (5 - i))) & 31);
+  return `${hrp}1${[...words, ...checksum].map((w) => CHARSET[w]).join('')}`;
+}
+
+function bech32Decode(input) {
+  let text = String(input);
+  // Plain characters only. Some others turn into letters when lower-cased (the Kelvin sign into k).
+  if (!/^[\x21-\x7e]*$/.test(text)) throw new Error('address has a character that is not a plain letter or digit');
+  if (text !== text.toLowerCase() && text !== text.toUpperCase()) throw new Error('address mixes upper and lower case');
+  text = text.toLowerCase();
+  const pos = text.lastIndexOf('1');
+  if (pos < 1 || pos + 7 > text.length || text.length > 90) throw new Error('malformed address');
+  const hrp = text.slice(0, pos);
+  const words = [];
+  for (const c of text.slice(pos + 1)) {
+    const v = CHARSET.indexOf(c);
+    if (v === -1) throw new Error('address contains an invalid character');
+    words.push(v);
+  }
+  if (polymod([...hrpExpand(hrp), ...words]) !== 1) throw new Error('address checksum does not match');
+  return { hrp, words: words.slice(0, -6) };
+}
+
+/** `id` is an account id: 40 hex characters, or the 20 bytes themselves. */
+function encodeAddress(id, hrp = 'hash') {
+  const bytes = typeof id === 'string' ? fromHex(id, 20) : id;
+  if (!(bytes instanceof Uint8Array) || bytes.length !== 20) throw new Error('an account id is 20 bytes');
+  return bech32Encode(hrp, convertBits(bytes, 8, 5, true));
+}
+
+/** Returns the account id in hex, or throws if the address is malformed or belongs to some other chain. */
+function decodeAddress(text, hrp = 'hash') {
+  const { hrp: found, words } = bech32Decode(text);
+  if (found !== hrp) throw new Error(`not an address of this chain (expected the "${hrp}1" prefix)`);
+  const bytes = convertBits(words, 5, 8, false);
+  if (bytes.length !== 20) throw new Error('address has the wrong length');
+  return toHex(Uint8Array.from(bytes));
+}
+
+// --- Transactions: the byte layout of src/tx.js.
+
+const AUCTIONS = ['mint', 'nonmint'];
+const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize', 'candidates'];
+const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
+const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, buyback: 6, setmemo: 7, swap: 8 };
+// A curve proposal always carries its own type byte, even with no policy changes.
+const CURVE_PROPOSE = 9;
+const SWAP_SIDES = ['buy', 'sell'];
+const SWAP_MARKETS = ['spot', 'both', 'pass', 'fail'];
+// This library must remain standalone. Keep wire positions in sync with
+// curve-policy.js. The wire tests cross-check every field with the node.
+const POLICY_FIELDS = ['ratio', 'adjustment', 'premium', 'halfLife', 'reverseHalfLife', 'storage', 'fee',
+  'backing', 'lead', 'window', 'miners', 'blocktime', 'blocksize', 'candidates'];
+const SIGNING_DOMAIN = Uint8Array.from('hashstash-tx:', (c) => c.charCodeAt(0));
+
+/** Append-only binary writer. */
+class Writer {
+  constructor() {
+    this.parts = [];
+  }
+  u8(v) {
+    if (!Number.isInteger(v) || v < 0 || v > 0xff) throw new RangeError('u8 out of range');
+    this.parts.push(Uint8Array.of(v));
+    return this;
+  }
+  u32(v) {
+    if (!Number.isInteger(v) || v < 0 || v > 0xffffffff) throw new RangeError('u32 out of range');
+    this.parts.push(bigIntToLE(BigInt(v), 4));
+    return this;
+  }
+  u64(v) {
+    if (!Number.isSafeInteger(v) || v < 0) throw new RangeError('u64 out of range');
+    this.parts.push(bigIntToLE(BigInt(v), 8));
+    return this;
+  }
+  /** An amount. The node's API writes amounts as strings of digits, so those are taken as they come. */
+  u128(v) {
+    this.parts.push(bigIntToLE(typeof v === 'string' && /^\d+$/.test(v) ? BigInt(v) : v, 16));
+    return this;
+  }
+  bytes(b) {
+    this.parts.push(b);
+    return this;
+  }
+  /** Bitcoin's CompactSize integer. */
+  varint(n) {
+    if (!Number.isSafeInteger(n) || n < 0) throw new RangeError('varint out of range');
+    if (n < 0xfd) return this.u8(n);
+    if (n <= 0xffff) return this.u8(0xfd).bytes(bigIntToLE(BigInt(n), 2));
+    if (n <= 0xffffffff) return this.u8(0xfe).bytes(bigIntToLE(BigInt(n), 4));
+    return this.u8(0xff).bytes(bigIntToLE(BigInt(n), 8));
+  }
+  varbytes(b) {
+    return this.varint(b.length).bytes(b);
+  }
+  done() {
+    return joinBytes(this.parts);
+  }
+}
+
+/** A memo as the bytes a transaction carries: none for no memo, otherwise what its hex says. */
+function memoBytes(memo) {
+  if (memo === undefined || memo === null) return new Uint8Array(0);
+  if (typeof memo !== 'string' || memo.length % 2 !== 0 || !/^[0-9a-f]*$/.test(memo)) throw new Error('a memo is written in hex: two characters, 0-9 or a-f, for every byte');
+  return fromHex(memo);
+}
+
+// The mask distinguishes an omitted field from an explicit zero. Write values
+// in protocol order regardless of the order supplied by the caller.
+function writePolicy(w, policy) {
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy) ||
+      ![null, Object.prototype].includes(Object.getPrototypeOf(policy)) ||
+      Reflect.ownKeys(policy).some((k) => !POLICY_FIELDS.includes(k))) throw new Error('invalid curve policy');
+  const mask = POLICY_FIELDS.reduce((n, key, i) => n | (Object.hasOwn(policy, key) ? 1 << i : 0), 0);
+  w.u8(mask & 255).u8(mask >> 8);
+  for (const key of POLICY_FIELDS) {
+    if (!Object.hasOwn(policy, key)) continue;
+    const value = policy[key];
+    if (key === 'storage' || key === 'fee') {
+      if (typeof value !== 'bigint') throw new Error('invalid curve amount');
+      if (key === 'fee' && value * 283n > MAX_U128) throw new Error('fee exceeds the governance trade range');
+      w.u128(value);
+    } else {
+      const min = { premium: 0, reverseHalfLife: 0, backing: 0, lead: 0, miners: 0, blocksize: 686 }[key] ?? 1;
+      const max = { ratio: 999999, miners: 1000000, blocktime: 8191 }[key] ?? 0xffffffff;
+      if (!Number.isInteger(value) || value < min || value > max) throw new Error('invalid curve policy value');
+      w.u32(value);
+    }
+  }
+}
+
+function encodeUnsigned(tx) {
+  const curve = Object.hasOwn(tx, 'policy');
+  if (curve && tx.type !== 'propose') throw new Error('only a proposal can set curve policy');
+  let code = curve ? CURVE_PROPOSE : TYPE_CODES[tx.type];
+  if (Object.hasOwn(tx, 'storageFee')) {
+    if (typeof tx.storageFee !== 'bigint' || tx.storageFee <= 0n) throw new Error('omit a zero storage fee');
+    if (tx.type === 'transfer') code = 10;
+    else if (tx.type === 'setmemo') code = 11;
+    else throw new Error('unexpected storage fee');
+  }
+  if (tx.type !== 'swap' && Object.hasOwn(tx, 'expiry')) {
+    if (tx.type !== 'transfer' || !Number.isSafeInteger(tx.expiry) || tx.expiry < 1) throw new Error('invalid transfer expiry');
+    code = code === 10 ? 13 : 12;
+  }
+  if (typeof tx.type !== 'string' || !Number.isInteger(code)) throw new Error(`unknown transaction type: ${tx.type}`);
+  if (!(tx.publicKey instanceof Uint8Array) || tx.publicKey.length !== PUBLIC_KEY_BYTES) throw new Error(`public key must be ${PUBLIC_KEY_BYTES} bytes`);
+  const w = new Writer().u8(code).bytes(tx.publicKey).u64(tx.nonce).u64(tx.born).u128(tx.fee);
+  if (code === 10 || code === 11 || code === 13) w.u128(tx.storageFee);
+  if (tx.type === 'transfer') {
+    if (tx.asset !== undefined && tx.asset !== 'hashes') throw new Error('only hashes can be transferred');
+    w.bytes(fromHex(tx.to, 20)).u128(tx.amount);
+    if (code === 12 || code === 13) w.u64(tx.expiry);
+  } else if (tx.type === 'propose') {
+    if (curve && Object.hasOwn(tx, 'mint')) throw new Error('curve proposals have no mint field');
+    const steps = tx.steps ?? [];
+    if (steps.length > 255) throw new Error('instruction too long');
+    if (curve) {
+      const total = tx.payments.reduce((sum, p) => sum + BigInt(p.amount), BigInt(tx.burn));
+      if (total > MAX_U128) throw new Error('proposal total exceeds the amount range');
+      if (tx.raise !== undefined && BigInt(tx.raise) !== total) throw new Error('payments plus burn must add up to exactly the raise');
+    } else w.u128(tx.raise).u128(tx.mint);
+    w.u128(tx.burn).u128(tx.backing).varint(tx.payments.length);
+    for (const p of tx.payments) w.bytes(fromHex(p.to, 20)).u128(p.amount);
+    if (curve) {
+      if (!Array.isArray(steps) || steps.length) throw new Error('use exact settings for curve proposals');
+      writePolicy(w, tx.policy);
+    } else {
+      w.u8(steps.length);
+      for (const s of steps) {
+        const param = STEP_PARAMS.indexOf(s.param);
+        const direction = STEP_DIRECTIONS.indexOf(s.direction);
+        if (param < 0) throw new Error(`unknown parameter: ${s.param}`);
+        if (direction < 0) throw new Error(`a step is "halve" or "up", not ${s.direction}`);
+        w.u8(param).u8(direction);
+      }
+    }
+  } else if (tx.type === 'swap') {
+    const side = SWAP_SIDES.indexOf(tx.side);
+    const market = SWAP_MARKETS.indexOf(tx.market);
+    if (side < 0 || market < 0) throw new Error('unknown swap side or market');
+    w.u8(side).u8(market).u128(tx.amount).u128(tx.minOut).u64(tx.expiry);
+    if (tx.market === 'spot') {
+      if ('proposal' in tx || 'key' in tx) throw new Error('spot swaps do not name a proposal');
+    } else {
+      if (!tx.proposal) throw new Error('a conditional swap must specify its proposal');
+      w.u32(tx.proposal).bytes(fromHex(tx.key, 32));
+    }
+  } else if (tx.type === 'back') {
+    w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u128(tx.amount);
+  } else if (tx.type === 'buyback') {
+    w.u128(tx.amount);
+  } else if (tx.type === 'bid' || tx.type === 'offer') {
+    const auction = AUCTIONS.indexOf(tx.auction);
+    if (auction < 0) throw new Error(`unknown auction: ${tx.auction}`);
+    w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u8(auction).u128(tx.stash);
+  }
+  // For setmemo this is the entire payload. Zero bytes clears the sender's account memo.
+  return w.varbytes(memoBytes(tx.memo)).done();
+}
+
+/**
+ * How many bytes the signed transaction with these fields takes. The fee is counted on
+ * this. It does not depend on the fee itself, nor on the nonce or the account's birth
+ * block: each of those takes the same room whatever it is, so they can be left out here.
+ */
+function txSize(fields) {
+  return encodeUnsigned({ fee: 0n, nonce: 0, born: 0, ...fields, publicKey: new Uint8Array(PUBLIC_KEY_BYTES) }).length + SIGNATURE_BYTES;
+}
+
+function signingMessage(chainId, unsigned) {
+  // The API shows the chain id byte-reversed, as it shows block hashes. What is signed is the hash itself.
+  return concat(SIGNING_DOMAIN, fromHex(chainId, 32).reverse(), unsigned);
+}
+
+/**
+ * Builds and signs a transaction, and returns it as hex, ready for POST /tx. `fields` are
+ * those of src/tx.js: addresses go in as account ids (see decodeAddress), amounts as
+ * BigInt or strings of digits. `chainId` is the 64 hex characters GET /status gives.
+ */
+function signTx(fields, key, chainId) {
+  const unsigned = encodeUnsigned({ ...fields, publicKey: key.publicKey });
+  return toHex(concat(unsigned, sign(key, signingMessage(chainId, unsigned))));
+}
+
+/** The id the node knows a signed transaction by. Unlike a block hash it is not shown reversed. */
+function txId(signedHex) {
+  return toHex(sha256d(fromHex(signedHex)));
+}
+
+/**
+ * The account id a signed transaction is from, if it states exactly these fields, and
+ * null if it states anything else. With a chain id, also require a valid signature for it.
+ */
+function senderOf(fields, signedHex, chainId) {
+  const signed = fromHex(signedHex);
+  if (signed.length < 1 + PUBLIC_KEY_BYTES + SIGNATURE_BYTES) return null;
+  const publicKey = signed.slice(1, 1 + PUBLIC_KEY_BYTES);
+  const unsigned = encodeUnsigned({ ...fields, publicKey });
+  if (unsigned.length + SIGNATURE_BYTES !== signed.length) return null;
+  for (let i = 0; i < unsigned.length; i++) if (unsigned[i] !== signed[i]) return null;
+  if (chainId !== undefined && !verify(publicKey, signingMessage(chainId, unsigned), signed.subarray(unsigned.length))) return null;
+  return toHex(sha256(publicKey).subarray(0, 20));
+}
+
+/**
+ * Read the price from the signed proposal an order names. The order commits to its
+ * transaction id, so the page cannot supply a different price for the same order.
+ * This checks the transaction itself. Only the node knows if its markets are open.
+ */
+function proposalTerms(signedHex, key, chainId) {
+  if (typeof signedHex !== 'string' || !signedHex) throw new Error('this order needs the signed proposal. Get a new request from the site');
+  if (signedHex.length % 2 || !/^[0-9a-f]+$/.test(signedHex)) throw new Error('invalid signed proposal hex');
+  const signed = fromHex(signedHex);
+  if (toHex(sha256d(signed)) !== key) throw new Error('the signed proposal does not match the proposal key in this order');
+  if (signed[0] !== TYPE_CODES.propose) throw new Error('the transaction named by this order is not a proposal');
+  const unsigned = signed.subarray(0, -SIGNATURE_BYTES);
+  let at = 1;
+  const take = (n) => {
+    if (at + n > unsigned.length) throw new Error('the signed proposal is cut short');
+    const part = unsigned.subarray(at, at + n);
+    at += n;
+    return part;
+  };
+  const amount = () => leToBigInt(take(16));
+  const byte = () => take(1)[0];
+  // Canonical CompactSize. The entire block has a four-byte length on the wire,
+  // so an eight-byte count either is noncanonical or cannot fit.
+  const compactSize = (field) => {
+    const code = byte();
+    if (code < 0xfd) return code;
+    if (code === 0xff) throw new Error(`invalid proposal ${field}`);
+    const n = Number(leToBigInt(take(code === 0xfd ? 2 : 4)));
+    if (n < (code === 0xfd ? 0xfd : 0x10000)) throw new Error(`invalid proposal ${field}`);
+    return n;
+  };
+  const publicKey = take(PUBLIC_KEY_BYTES);
+  const nonce = leToBigInt(take(8));
+  const born = leToBigInt(take(8));
+  if (nonce > Number.MAX_SAFE_INTEGER || born > Number.MAX_SAFE_INTEGER) throw new Error('invalid proposal account counters');
+  take(16); // fee
+  const raise = amount();
+  const mint = amount();
+  let total = amount(); // burn
+  const backing = amount();
+  if (!raise || !mint || !backing) throw new Error('the proposal needs a positive raise, mint and backing');
+
+  // Check the whole layout from src/tx.js, including the instruction and memo boundary.
+  const payments = compactSize('payment count');
+  // Each payment takes 36 bytes. The step count and memo length still have to fit.
+  if (payments * 36 + 2 > unsigned.length - at) throw new Error('the signed proposal is cut short at its payment list');
+  for (let i = 0; i < payments; i++) {
+    take(20); // recipient
+    const payment = amount();
+    if (!payment) throw new Error('a proposal payment must be positive');
+    total += payment;
+  }
+  if (total !== raise) throw new Error('proposal payments and burn do not match the raise');
+  const steps = byte();
+  const seen = new Set();
+  for (let i = 0; i < steps; i++) {
+    const param = byte();
+    const direction = byte();
+    if (param >= STEP_PARAMS.length || direction >= STEP_DIRECTIONS.length || seen.has(param)) throw new Error('invalid proposal step');
+    seen.add(param);
+  }
+  const n = compactSize('memo length');
+  if (n !== unsigned.length - at) throw new Error('invalid proposal memo length');
+  if (!verify(publicKey, signingMessage(chainId, unsigned), signed.subarray(unsigned.length))) throw new Error('the proposal signature is invalid for this chain');
+  return { raise, mint };
+}
+
+// --- Amounts.
+
+// The chain counts in single hashes, and so does everything a program reads: a
+// transaction, the API, a proof. People read and type amounts in exahashes. One exahash
+// (EH) is 10^18 hashes, the unit hashrate is counted in: a rig doing 100 TH/s for a day
+// has done 8.64 EH, and earns as much. Stash is written at the same scale and has no
+// prefix: one stash is 10^18 of what the chain counts.
+
+/** Decimal places of an amount in exahashes. The last one is a single hash. */
+const EXA_PLACES = 18;
+
+/**
+ * Reads an amount written in exahashes ("1.5", "0.006", ".5") and returns it in single
+ * hashes. Eighteen decimal places reach a single hash, and no amount is finer than that.
+ */
+function parseAmount(text) {
+  // Digits and one point, nothing else. A comma is refused and not guessed at: read as
+  // setting thousands apart, the comma of "0,006" would turn six thousandths into six.
+  const m = /^(?:(\d+)(?:\.(\d*))?|\.(\d+))$/.exec(String(text).trim());
+  if (!m) throw new Error(`invalid amount: ${text}`);
+  const fraction = m[2] ?? m[3] ?? '';
+  if (fraction.length > EXA_PLACES) throw new Error(`an amount has at most ${EXA_PLACES} decimal places: ${text}`);
+  const value = BigInt((m[1] ?? '0') + fraction.padEnd(EXA_PLACES, '0'));
+  if (value > MAX_U128) throw new Error(`amount too large: ${text}`);
+  return value;
+}
+
+/** An amount of single hashes written in exahashes, to the last hash: 1500000000000000000 -> "1.5". */
+function exa(value) {
+  const n = BigInt(value);
+  const digits = (n < 0n ? -n : n).toString().padStart(EXA_PLACES + 1, '0');
+  const fraction = digits.slice(-EXA_PLACES).replace(/0+$/, '');
+  return `${n < 0n ? '-' : ''}${digits.slice(0, -EXA_PLACES)}${fraction ? `.${fraction}` : ''}`;
+}
+
+/**
+ * The same, cut to four significant digits, which is what a page shows at a glance:
+ * "1.386", "0.006046", "0.000000001229". The whole part is never cut, and nothing is
+ * rounded up: an amount never reads as more than it is. With `up` the cut goes the other
+ * way, for the least amount to type somewhere: cut short, it would fall below that.
+ */
+function exaShort(value, up = false) {
+  const n = BigInt(value);
+  const size = n < 0n ? -n : n;
+  const digits = size.toString().padStart(EXA_PLACES + 1, '0');
+  const units = digits.slice(0, -EXA_PLACES);
+  const zeros = /^0*/.exec(digits.slice(-EXA_PLACES))[0].length;
+  const keep = Math.min(EXA_PLACES, units === '0' ? zeros + 4 : Math.max(0, 4 - units.length));
+  const step = 10n ** BigInt(EXA_PLACES - keep);
+  const [whole, fraction] = exa(((size + (up ? step - 1n : 0n)) / step) * step).split('.');
+  return `${n < 0n ? '-' : ''}${whole.replace(/\B(?=(\d{3})+$)/g, ',')}${fraction ? `.${fraction}` : ''}`;
+}
+
+const SUFFIXES = ['', 'k', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y'];
+
+/** Short form of a number that is not an amount (a hashrate, a size in bytes), e.g. 4295032833 -> "4.295G". */
+function human(value) {
+  const n = BigInt(value);
+  const digits = n.toString();
+  if (digits.length <= 4) return digits;
+  let unit = Math.min(Math.floor((digits.length - 1) / 3), SUFFIXES.length - 1);
+  let shown = Number((Number(n / 10n ** BigInt(unit * 3 - 3)) / 1000).toPrecision(4));
+  // Rounded up to a thousand of its unit, it is one of the next: 999,950 is "1M", not "1000k".
+  if (shown >= 1000 && unit < SUFFIXES.length - 1) {
+    shown /= 1000;
+    unit += 1;
+  }
+  return `${shown}${SUFFIXES[unit]}`;
+}
+
+return { toHex, fromHex, sha256, sha256d, shake256, SEED_BYTES, PUBLIC_KEY_BYTES, SIGNATURE_BYTES, generateSeed, keyFromSeed, sign, verify, encodeAddress, decodeAddress, txSize, signTx, txId, senderOf, proposalTerms, parseAmount, exa, exaShort, human };
+})();
+const module1 = (() => {
+// Signing somewhere else. A wallet that only watches an address cannot sign, so it writes
+// a request; a signer that holds the key, the cold wallet, answers with the signed
+// transaction, which any node will take.
+//
+//   request   hashstash:tx:<base64url of JSON>      { chain, from, tx }
+//   order     hashstash:order:<base64url of JSON>   { chain, from, tx, proposalHex }
+//   answer    hashstash:signed:<the signed transaction as hex>
+//
+// A request names addresses and whole-number amounts, never the transaction's bytes ready
+// made. The signer builds those itself from the same fields it shows the person, so what
+// gets signed is what was read. It also puts in its own public key, which is why an
+// address is all a watching wallet needs to know. A bid or offer also carries the signed
+// proposal so that the signer can verify the order's price.
+const { shake256, keyFromSeed, encodeAddress, decodeAddress, signTx, senderOf, proposalTerms, fromHex, exa, SEED_BYTES } = module0;
+
+const REQUEST = 'hashstash:tx:';
+// An older signer must reject an order, since it would silently omit the price.
+const ORDER = 'hashstash:order:';
+const isOrder = (type) => type === 'bid' || type === 'offer';
+const SIGNED = 'hashstash:signed:';
+const AUCTIONS = ['mint', 'nonmint'];
+const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize', 'candidates'];
+const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
+const PARAMETER = { rent: 'rent', fee: 'minimum fee', backing: 'minimum backing', lead: 'lead period', window: 'stability window', miners: "miners' part of fees", stash: 'scheduled stash per governance day', blocktime: 'block time', blocksize: 'block size', candidates: 'competing proposal limit' };
+
+/** The key a passphrase stands for: SHAKE256 of its text exactly as typed, as UTF-8, the 57 bytes a key seed takes. */
+function keyFromPassphrase(passphrase) {
+  if (typeof passphrase !== 'string' || passphrase.length === 0) throw new Error('type a passphrase');
+  return keyFromSeed(shake256(new TextEncoder().encode(passphrase), SEED_BYTES));
+}
+
+// A handoff is one ASCII string in the browser. 64-bit V8's maximum string
+// length is a client constraint, independent of the governed block size.
+const MAX_TEXT = 2 ** 29 - 24;
+const TOO_LARGE = 'This transaction is too large for the browser wallet. Try a smaller transaction or use a wallet that can handle larger files.';
+function toBase64Url(text) {
+  if (4 * Math.ceil(text.length / 3) + ORDER.length > MAX_TEXT) throw new Error(TOO_LARGE);
+  const bytes = new TextEncoder().encode(text);
+  if (4 * Math.ceil(bytes.length / 3) + ORDER.length > MAX_TEXT) throw new Error(TOO_LARGE);
+  // Encode complete triples in bounded groups, with padding only in the last group.
+  const chunks = [];
+  const chunkSize = 3 * 4096;
+  for (let at = 0; at < bytes.length; at += chunkSize) {
+    chunks.push(btoa(String.fromCharCode(...bytes.subarray(at, at + chunkSize))).replace(/\+/g, '-').replace(/\//g, '_'));
+  }
+  return chunks.join('').replace(/=+$/, '');
+}
+
+function fromBase64Url(text) {
+  const binary = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+}
+
+/**
+ * Writes the request for a transaction. `tx` is what signTx takes (account ids for
+ * recipients, amounts as BigInt or decimal strings), `from` the address that is to sign,
+ * `chain` the chain id as GET /status gives it. For a bid or offer, `proposalHex` is
+ * the signed transaction that entered the proposal, in hex.
+ */
+function makeRequest(tx, from, chain, proposalHex) {
+  if (Object.hasOwn(tx, 'expiry')) throw new Error('Expiry requires the curve wallet');
+  // Any kind of transaction can carry a memo: bytes of the sender's choosing, as hex.
+  const out = { type: tx.type, nonce: tx.nonce, born: tx.born, fee: String(tx.fee), memo: tx.memo ?? null };
+  if (tx.type === 'transfer') Object.assign(out, { to: encodeAddress(tx.to), amount: String(tx.amount) });
+  else if (tx.type === 'buyback') Object.assign(out, { amount: String(tx.amount) });
+  else if (tx.type === 'propose') {
+    Object.assign(out, {
+      raise: String(tx.raise),
+      mint: String(tx.mint),
+      burn: String(tx.burn),
+      backing: String(tx.backing),
+      payments: tx.payments.map((p) => ({ to: encodeAddress(p.to), amount: String(p.amount) })),
+      steps: (tx.steps ?? []).map((s) => ({ param: s.param, direction: s.direction })),
+    });
+  } else if (tx.type === 'back') Object.assign(out, { proposal: tx.proposal, key: tx.key, amount: String(tx.amount) });
+  else if (isOrder(tx.type)) Object.assign(out, { proposal: tx.proposal, key: tx.key, auction: tx.auction, stash: String(tx.stash) });
+  else if (tx.type !== 'setmemo') throw new Error(`unknown transaction type: ${tx.type}`);
+  const body = { chain, from, tx: out };
+  if (isOrder(tx.type)) body.proposalHex = proposalHex;
+  const request = (isOrder(tx.type) ? ORDER : REQUEST) + toBase64Url(JSON.stringify(body));
+  readRequest(request); // refuse to hand out a request the signer would not accept
+  return request;
+}
+
+// What a transaction can hold. A request for more could be shown and signed, and then no node would take it.
+const MAX_AMOUNT = (1n << 128n) - 1n;
+const MAX_PROPOSAL = 2 ** 32 - 1; // a transaction names a proposal in four bytes
+
+function amountOf(value, name) {
+  if (typeof value !== 'string' || !/^(0|[1-9]\d{0,38})$/.test(value)) throw new Error(`the request's ${name} is not a whole number`);
+  const amount = BigInt(value);
+  if (amount > MAX_AMOUNT) throw new Error(`the request's ${name} is more than a transaction can state`);
+  return amount;
+}
+
+function countOf(value, name) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`the request's ${name} is not a whole number`);
+  return value;
+}
+
+function proposalOf(value) {
+  if (countOf(value, 'proposal number') > MAX_PROPOSAL) throw new Error("the request's proposal number is more than a transaction can state");
+  return value;
+}
+
+function hexOf(value, name) {
+  if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value)) throw new Error(`the request's ${name} is not 64 hex characters`);
+  return value;
+}
+
+/** A memo: null for none, otherwise hex of any length, two characters for every byte. */
+function memoOf(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' || value.length === 0 || value.length % 2 !== 0 || !/^[0-9a-f]+$/.test(value)) throw new Error("the request's memo is not hex");
+  return value;
+}
+
+function addressOf(value, name) {
+  try {
+    return encodeAddress(decodeAddress(value)); // in its one spelling, however the request wrote it
+  } catch (e) {
+    throw new Error(`the request's ${name} is not an address: ${e.message}`);
+  }
+}
+
+/** Reads a request and checks every field. Amounts come back as BigInt, addresses in their one spelling. */
+function readRequest(text) {
+  const clean = String(text).trim();
+  const prefix = clean.startsWith(ORDER) ? ORDER : REQUEST;
+  if (!clean.startsWith(prefix)) throw new Error(`that is not a signing request: one starts with ${REQUEST} or ${ORDER}`);
+  let body;
+  try {
+    body = JSON.parse(fromBase64Url(clean.slice(prefix.length)));
+  } catch {
+    throw new Error('the request is damaged: copy all of it again');
+  }
+  if (!body || typeof body !== 'object' || !body.tx || typeof body.tx !== 'object') throw new Error('the request is damaged: copy all of it again');
+  const t = body.tx;
+  if (Object.hasOwn(t, 'expiry')) throw new Error('Expiry requires the curve wallet');
+  if (prefix === REQUEST && isOrder(t.type)) throw new Error(`bids and offers need a new ${ORDER} request from the updated site to verify the price`);
+  if (prefix === ORDER && !isOrder(t.type)) throw new Error(`only bids and offers can use ${ORDER}`);
+  const tx = { type: t.type, nonce: countOf(t.nonce, 'transaction number'), born: countOf(t.born, 'account block'), fee: amountOf(t.fee, 'fee'), memo: memoOf(t.memo) };
+  if (t.type === 'transfer') Object.assign(tx, { to: addressOf(t.to, 'recipient'), amount: amountOf(t.amount, 'amount') });
+  else if (t.type === 'buyback') Object.assign(tx, { amount: amountOf(t.amount, 'amount') });
+  else if (t.type === 'propose') {
+    if (!Array.isArray(t.payments) || !Array.isArray(t.steps) || t.steps.length > 255) throw new Error("the request's instruction is damaged, or longer than the chain takes");
+    Object.assign(tx, {
+      raise: amountOf(t.raise, 'raise'),
+      mint: amountOf(t.mint, 'stash to mint'),
+      burn: amountOf(t.burn, 'burn'),
+      backing: amountOf(t.backing, 'backing'),
+      payments: t.payments.map((p) => ({ to: addressOf(p?.to, 'payment address'), amount: amountOf(p?.amount, 'payment') })),
+      steps: t.steps.map((s) => {
+        if (!STEP_PARAMS.includes(s?.param) || !STEP_DIRECTIONS.includes(s?.direction)) throw new Error("the request's parameter step is unknown");
+        return { param: s.param, direction: s.direction };
+      }),
+    });
+  } else if (t.type === 'back') Object.assign(tx, { proposal: proposalOf(t.proposal), key: hexOf(t.key, 'proposal key'), amount: amountOf(t.amount, 'amount') });
+  else if (isOrder(t.type)) {
+    if (!AUCTIONS.includes(t.auction)) throw new Error("the request's market is unknown");
+    Object.assign(tx, { proposal: proposalOf(t.proposal), key: hexOf(t.key, 'proposal key'), auction: t.auction, stash: amountOf(t.stash, 'stash') });
+  } else if (t.type === 'setmemo') {
+    if (t.memo === undefined) throw new Error('an account memo request must include the memo or explicitly clear it');
+  } else throw new Error('the request is for a kind of transaction this signer does not know');
+  const request = { chain: hexOf(body.chain, 'chain'), from: addressOf(body.from, 'sender'), tx };
+  if (isOrder(tx.type)) {
+    if (!tx.stash || !tx.proposal) throw new Error('an order needs a positive stash amount and proposal number');
+    request.terms = proposalTerms(body.proposalHex, tx.key, request.chain);
+  }
+  return request;
+}
+
+const full = (value) => BigInt(value).toLocaleString('en-US');
+
+// What a reader does not see, or cannot tell apart: control and format characters, line and
+// paragraph separators, code points nobody has given a meaning, private ones, and those a
+// screen leaves out by rule (variation selectors, fillers).
+const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+
+/**
+ * The words a memo's bytes spell, or null where the memo is to be shown as hex: where the
+ * bytes are not text, and where the text holds anything a reader would not see. Shown as
+ * words, a memo shows all there is of it. A line feed is a new line and nothing more: it
+ * is the one such character that may be there. The site reads a memo by this too, so the
+ * two never tell it differently.
+ */
+function memoWords(bytes) {
+  let words;
+  try {
+    // ignoreBOM keeps a byte-order mark at the start in the words, where the test below finds it: left to itself the decoder drops it unseen.
+    words = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return null; // not text
+  }
+  return UNSEEN.test(words.replaceAll('\n', '')) ? null : words;
+}
+
+/**
+ * How many bytes at the end of `bytes` are the start of a character that is not all
+ * there: 0 to 3. A list gives the start of a long memo, and the cut can fall inside a
+ * character. Bytes that could never start one are not counted: they are not text.
+ */
+function cutCharacter(bytes) {
+  for (let back = 1; back <= Math.min(3, bytes.length); back++) {
+    const byte = bytes[bytes.length - back];
+    if ((byte & 0xc0) === 0x80) continue; // a byte from inside a character: look for the one that starts it
+    const needs = byte >= 0xf0 && byte <= 0xf4 ? 4 : byte >= 0xe0 && byte <= 0xef ? 3 : byte >= 0xc2 && byte <= 0xdf ? 2 : 1;
+    return needs > back ? back : 0;
+  }
+  return 0;
+}
+
+/**
+ * A memo for a person to read before signing: its words in quotes if its bytes read as
+ * words (see memoWords), otherwise its hex, and its length. All of it, however long it is:
+ * a memo is signed like everything else, so none of it goes unshown.
+ */
+function memoShown(memo) {
+  const bytes = fromHex(memo);
+  const words = memoWords(bytes);
+  return { text: words === null ? memo : `"${words}"`, length: `${full(bytes.length)} ${bytes.length === 1 ? 'byte' : 'bytes'}` };
+}
+
+/** EH per stash. Keep small prices visible, and mark a price whose digits were cut. */
+function price(raise, mint) {
+  if (mint === 0n) return '?';
+  const places = 12 + Math.max(0, mint.toString().length - raise.toString().length);
+  const scale = 10n ** BigInt(places);
+  const scaled = (raise * scale) / mint;
+  const fraction = (scaled % scale).toString().padStart(places, '0').replace(/0+$/, '');
+  const approx = (raise * scale) % mint === 0n ? '' : '≈';
+  return `${approx}${scaled / scale}${fraction ? `.${fraction}` : ''}`;
+}
+
+/**
+ * What a request does, in words: `does` is one line per thing the transaction does,
+ * `facts` the rest as [label, value], and `memo` the memo, whole, or null for none.
+ * Everything here comes from the fields that get signed, and every field that gets signed
+ * is here.
+ *
+ * The lines are the signer's own words around numbers and addresses it has checked. A
+ * memo is the one part its sender words freely, so it never stands in a line: put there,
+ * it could close its own quote and go on as a line the signer never wrote. It is shown
+ * apart, in a box of its own, where whatever it says is plainly the memo.
+ */
+function describeRequest(request) {
+  const { tx } = request;
+  const does = [];
+  // The two markets by the names people read (the transaction itself names its market by a number).
+  const market = (auction) => (auction === 'mint' ? 'pass' : 'fail');
+  if (tx.type === 'transfer') does.push(`Send ${exa(tx.amount)} EH to ${tx.to}`);
+  else if (tx.type === 'buyback') does.push(`Pay ${exa(tx.amount)} EH into the buyback`);
+  else if (tx.type === 'setmemo') {
+    if (tx.memo) does.push('Set your public account memo. Each stored byte costs rent every block.');
+    else does.push('Clear your public account memo. Earlier versions remain in transaction history.');
+  } else if (tx.type === 'propose') {
+    does.push(`If the proposal passes, raise ${exa(tx.raise)} EH by minting ${exa(tx.mint)} extra stash at ${price(tx.raise, tx.mint)} EH per stash`);
+    for (const p of tx.payments) does.push(`If it passes, pay ${exa(p.amount)} EH to ${p.to}`);
+    if (tx.burn > 0n) does.push(`If it passes, burn ${exa(tx.burn)} EH`);
+    for (const s of tx.steps) does.push(s.direction === 'up' ? `If it passes, raise the ${PARAMETER[s.param]} by half` : `If it passes, halve the ${PARAMETER[s.param]}`);
+    does.push(`Back it with ${exa(tx.backing)} EH`);
+  } else if (tx.type === 'back') does.push(`Back proposal ${tx.proposal} with ${exa(tx.amount)} EH`);
+  else {
+    const { raise, mint } = request.terms;
+    const value = tx.stash * raise;
+    const bid = tx.type === 'bid';
+    if (bid) does.push(`Bid for ${exa(tx.stash)} stash in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
+    else does.push(`Offer ${exa(tx.stash)} stash for sale in the ${market(tx.auction)} market of proposal ${tx.proposal}`);
+    does.push(`Price ${price(raise, mint)} EH per stash (${exa(raise)} EH for ${exa(mint)} stash)`);
+    // The ledger combines orders per address in each market before rounding.
+    if (bid) does.push(`If filled in full, pay up to ${exa((value + mint - 1n) / mint)} EH before fees`);
+    else does.push(`If filled in full, receive at least ${exa(value / mint)} EH before fees`);
+    does.push('The two markets share collateral. Existing orders can reduce the extra amount locked.');
+  }
+  let memo = null;
+  if (tx.memo) {
+    const { text, length } = memoShown(tx.memo);
+    memo = text;
+    does.push(tx.type === 'setmemo' ? `New account memo (${length})` : `Attach the memo below (${length})`);
+  }
+  const facts = [
+    ['Fee', `${exa(tx.fee)} EH`],
+    ['From', request.from],
+    ['Transaction number', String(tx.nonce)],
+    // Two things a transaction states so that it counts once and for one thing only: which
+    // life of its account it is from, and for a proposal, the transaction that entered it.
+    ['Account created in block', String(tx.born)],
+  ];
+  if (tx.key) facts.push(['Proposal entered by', tx.key]);
+  facts.push(['Chain', request.chain]);
+  return { does, memo, facts };
+}
+
+/**
+ * The signed transaction as hex, if it is the one `request` asks for: the same fields,
+ * from the same address. An answer to some other request is refused, so that what a page
+ * goes on to say about the transaction it sent is true of it.
+ */
+function readAnswer(text, request) {
+  const hex = readSigned(text);
+  const { from, tx, chain } = readRequest(request);
+  const fields = { ...tx };
+  if (fields.type === 'transfer') fields.to = decodeAddress(fields.to);
+  if (fields.type === 'propose') fields.payments = fields.payments.map((p) => ({ to: decodeAddress(p.to), amount: p.amount }));
+  const sender = senderOf(fields, hex, chain);
+  if (sender === null || encodeAddress(sender) !== from) throw new Error('that signed transaction is not the one this request asks for');
+  return hex;
+}
+
+/** Signs a request with `key` and returns the answer. Refuses a request written for another address. */
+function signRequest(text, key) {
+  const request = readRequest(text);
+  const mine = encodeAddress(key.id);
+  if (request.from !== mine) throw new Error(`this request is for ${request.from}, and this key belongs to ${mine}`);
+  const fields = { ...request.tx };
+  if (fields.type === 'transfer') fields.to = decodeAddress(fields.to);
+  if (fields.type === 'propose') fields.payments = fields.payments.map((p) => ({ to: decodeAddress(p.to), amount: p.amount }));
+  return SIGNED + signTx(fields, key, request.chain);
+}
+
+/** The signed transaction as hex, from an answer or from bare hex. */
+function readSigned(text) {
+  const clean = String(text).trim().toLowerCase();
+  const hex = clean.startsWith(SIGNED) ? clean.slice(SIGNED.length) : clean;
+  if (hex.length % 2 || !/^[0-9a-f]+$/.test(hex)) throw new Error(`that is not a signed transaction: one starts with ${SIGNED}`);
+  return hex;
+}
+
+function checkFileSize(size) {
+  if (!Number.isSafeInteger(size) || size <= 0) throw new Error('The selected file is empty.');
+  if (size > MAX_TEXT) throw new Error(TOO_LARGE);
+}
+
+function checkFileKind(text, kind) {
+  if (kind === 'curve-request' && text.startsWith('hashstash:curve:')) return;
+  if (kind === 'curve-signed' && text.startsWith('hashstash:curve-signed:')) return;
+  if (kind === 'request' && (text.startsWith(REQUEST) || text.startsWith(ORDER))) return;
+  if (kind === 'signed' && text.startsWith(SIGNED)) return;
+  throw new Error(kind === 'request' || kind === 'curve-request' ? 'Choose the request file saved by the site.' : 'Choose the signed reply saved by the wallet.');
+}
+
+/** Check the envelope here. Both pages then use the same checks as for pasted text. */
+async function readHandoffFile(file, kind) {
+  checkFileSize(file.size);
+  async function read(part) {
+    try {
+      return (await part.text()).trim();
+    } catch {
+      throw new Error('Could not read the file. Choose it again or paste the text.');
+    }
+  }
+  // Reject unrelated files before reading their entire contents into memory.
+  if (file.size > 1024) checkFileKind(await read(file.slice(0, 1024)), kind);
+  const text = await read(file);
+  checkFileKind(text, kind);
+  return text;
+}
+
+/** Only the request or the signed reply belongs in a download. */
+function saveHandoffFile(text, kind) {
+  checkFileSize(text.length);
+  checkFileKind(text, kind);
+  try {
+    const link = document.createElement('a');
+    link.download = `hashstash-${kind}.txt`;
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    try {
+      link.href = url;
+      link.click();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+  } catch {
+    throw new Error('Could not save the file. Use Copy to transfer the text.');
+  }
+}
+
+return { keyFromPassphrase, toBase64Url, fromBase64Url, makeRequest, readRequest, memoWords, cutCharacter, memoShown, describeRequest, readAnswer, signRequest, readSigned, readHandoffFile, saveHandoffFile };
+})();
+const module2 = (() => {
+// Amounts used in the online preview. The cold wallet independently verifies the
+// transaction and proposal. Nothing here is used to sign or to change a request.
+const { exa } = module0;
+
+// Only one market can settle. A repeated order adds to that side before the ledger
+// rounds the cost and takes the larger commitment across the two markets.
+function orderLock(tx, terms, locked) {
+  const existing = locked.find((l) => l.proposal === tx.proposal);
+  const bid = tx.type === 'bid';
+  const book = bid ? existing?.bids : existing?.offers;
+  const same = BigInt(book?.[tx.auction] ?? 0) + tx.stash;
+  if (same >= 1n << 128n) throw new Error('The combined order is too large');
+  const other = BigInt(book?.[tx.auction === 'mint' ? 'nonmint' : 'mint'] ?? 0);
+  const required = same > other ? same : other;
+  const mint = BigInt(terms.mint);
+  const cost = (required * BigInt(terms.raise) + mint - 1n) / mint;
+  const hashes = bid ? cost - BigInt(existing?.hashes ?? 0) : 0n;
+  const stash = bid ? 0n : required - BigInt(existing?.stash ?? 0);
+  if (hashes < 0n || stash < 0n) throw new Error('The market changed. Refresh and review the order again');
+  return { hashes, stash };
+}
+
+/** Use the same projection as the node's transaction queue, including the next rent charge. */
+function reviewCost(request, account, status, size) {
+  const { tx, chain, from, terms } = request;
+  const { pending } = account;
+  if (!pending) throw new Error('Update the node to see the balance after pending transactions');
+  if (status.chainId !== chain || account.address !== from) throw new Error('Network or address changed. Start a new request');
+  if (tx.type === 'setmemo') {
+    if (!status.rent?.perByte) throw new Error('Account memos are not active on this network');
+    if (tx.memo === pending.memo) throw new Error('The account memo is unchanged');
+  }
+  if (!pending.exists) throw new Error('No funds will be available in the next block. Add hashes before sending');
+  if (account.born !== tx.born || pending.born !== tx.born || account.nextNonce !== tx.nonce) throw new Error('The account or its transaction number changed. Start a new request');
+  if (size > status.nextBlock.maxTxBytes) throw new Error('This transaction is too large for a block. Try a shorter memo');
+  if (tx.fee < BigInt(status.minimums.feePerByte) * BigInt(size)) throw new Error('The minimum fee increased. Start a new request');
+  if (tx.amount === 0n || tx.raise === 0n || tx.payments?.some((p) => !p.amount)) throw new Error('Enter an amount greater than zero');
+  if (tx.type === 'propose' && tx.backing < BigInt(status.minimums.backing)) throw new Error(`The minimum backing is ${exa(status.minimums.backing)} EH`);
+
+  const lock = terms ? orderLock(tx, terms, pending.locked) : { hashes: 0n, stash: 0n };
+  const backing = tx.type === 'propose' ? tx.backing : tx.type === 'back' ? tx.amount : 0n;
+  const payment = tx.type === 'transfer' || tx.type === 'buyback' ? tx.amount : 0n;
+  const total = payment + backing + lock.hashes + tx.fee;
+  const available = BigInt(pending.hashes);
+  const availableStash = BigInt(pending.stash);
+  if (available < total) throw new Error(`You need ${exa(total)} EH including the fee. You have ${exa(available)} EH available`);
+  if (availableStash < lock.stash) throw new Error(`You need ${exa(lock.stash)} more stash to lock. You have ${exa(availableStash)} stash available`);
+  const self = tx.type === 'transfer' && tx.to === from;
+  return { lock, backing, total, self, remaining: available - total + (self ? payment : 0n), remainingStash: availableStash - lock.stash };
+}
+
+return { orderLock, reviewCost };
+})();
+const module3 = (() => {
+// Mask bits are permanent wire positions. A zero value is distinct from
+// leaving a field out. The standalone signer has an independent encoder.
+const POLICY_FIELDS = Object.freeze([
+  'ratio', 'adjustment', 'premium', 'halfLife', 'reverseHalfLife', 'storage', 'fee',
+  'backing', 'lead', 'window', 'miners', 'blocktime', 'blocksize', 'candidates',
+]);
+
+function isPolicyAmount(name) {
+  return name === 'storage' || name === 'fee';
+}
+
+// Pass starts tied. Preserve at least three target intervals, even when
+// the same proposal changes both the block target and the window.
+function validateTiming(policy, current) {
+  const blocktime = policy.blocktime ?? current.blocktime;
+  const window = policy.window ?? current.window;
+  if (window < 3 * blocktime) throw new Error('Decision window must be at least ' + 3 * blocktime + ' seconds (three target block intervals)');
+}
+
+// The total is implied by the signed instructions. An optional assertion
+// from a caller must agree with them, and the total must still fit u128.
+function proposalTotal({ payments, burn, raise }) {
+  const total = payments.reduce((sum, p) => sum + p.amount, burn);
+  if (total >= 1n << 128n) throw new Error('proposal total exceeds the amount range');
+  if (raise !== undefined && raise !== total) throw new Error('payments plus burn must add up to exactly the raise');
+  return total;
+}
+
+const minimum = { premium: 0, reverseHalfLife: 0, backing: 0, lead: 0, miners: 0, blocksize: 686 };
+const maximum = { ratio: 999999, miners: 1000000, blocktime: 8191 };
+
+// A minimal conditional trade is 283 bytes. Its fee must still fit the
+// signed u128 field or governance could never trade to lower the rate.
+const MAX_TX_BYTE_FEE = ((1n << 128n) - 1n) / 283n;
+
+function validateSetting(name, value) {
+  if (!POLICY_FIELDS.includes(name)) throw new Error('unknown curve policy field ' + name);
+  if (isPolicyAmount(name)) {
+    if (typeof value !== 'bigint' || value < 0n || value >= 1n << 128n) throw new Error('invalid curve policy ' + name);
+    if (name === 'fee' && value > MAX_TX_BYTE_FEE) throw new Error('The fee for a governance trade would exceed the transaction range');
+  } else {
+    const low = minimum[name] ?? 1, high = maximum[name] ?? 0xffffffff;
+    if (!Number.isInteger(value) || value < low || value > high) {
+      throw new Error(name + ' must be a whole number from ' + low + ' to ' + high);
+    }
+  }
+  return value;
+}
+
+return { POLICY_FIELDS, isPolicyAmount, validateTiming, proposalTotal, MAX_TX_BYTE_FEE, validateSetting };
+})();
+const module4 = (() => {
+// Read signed bytes, never the amounts attributed to them by a server. Re-encoding
+// through senderOf also checks canonical lengths, field values and the signature.
+const { PUBLIC_KEY_BYTES, SIGNATURE_BYTES, fromHex, toHex, sha256d, senderOf, encodeAddress } = module0;
+const { orderLock } = module2;
+const { POLICY_FIELDS, isPolicyAmount, validateSetting, proposalTotal } = module3;
+
+const types = [null, 'transfer', 'propose', 'bid', 'offer', 'back', 'buyback', 'setmemo', 'swap', 'propose', 'transfer', 'setmemo', 'transfer', 'transfer'];
+const PARAMETERS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize', 'candidates'];
+const DIRECTIONS = ['halve', 'up'];
+const auctions = ['mint', 'nonmint'];
+
+function signedTransaction(hex, chainId, expectedId) {
+  if (typeof chainId !== 'string') throw new Error('Missing chain ID');
+  const raw = fromHex(hex);
+  const id = toHex(sha256d(raw));
+  if (expectedId !== undefined && id !== expectedId) throw new Error('Unexpected transaction ID');
+  const end = raw.length - SIGNATURE_BYTES;
+  let pos = 0;
+  const take = (n) => {
+    if (pos + n > end) throw new Error('Incomplete transaction');
+    pos += n;
+    return raw.subarray(pos - n, pos);
+  };
+  const integer = (n) => BigInt('0x' + toHex(take(n).slice().reverse()));
+  const number = (n) => Number(integer(n));
+  const count = () => {
+    const tag = number(1);
+    if (tag === 255) throw new Error('Invalid transaction length');
+    return tag < 253 ? tag : number(tag === 253 ? 2 : 4);
+  };
+  const amount = () => integer(16);
+  const code = number(1);
+  const type = types[code];
+  if (!type) throw new Error('Unknown transaction type');
+  take(PUBLIC_KEY_BYTES);
+  const tx = { type, nonce: number(8), born: number(8), fee: amount() };
+  if (code === 10 || code === 11 || code === 13) {
+    tx.storageFee = amount();
+    if (!tx.storageFee) throw new Error('Invalid zero storage fee');
+  }
+  if (type === 'transfer') tx.to = toHex(take(20));
+  if (type === 'transfer' || type === 'buyback') tx.amount = amount();
+  if (code === 12 || code === 13) {
+    tx.expiry = number(8);
+    if (!Number.isSafeInteger(tx.expiry) || tx.expiry < 1) throw new Error('Invalid transfer expiry');
+  }
+  if (type === 'propose') {
+    if (code === 2) {
+      tx.raise = amount();
+      tx.mint = amount();
+    }
+    Object.assign(tx, { burn: amount(), backing: amount(), payments: [] });
+    const n = count();
+    if (n * 36 + 2 > end - pos) throw new Error('Incomplete proposal payments');
+    for (let i = 0; i < n; i++) tx.payments.push({ to: toHex(take(20)), amount: amount() });
+    if (code === 2) {
+      tx.steps = [];
+      for (let i = number(1); i > 0; i--) tx.steps.push({ param: PARAMETERS[number(1)], direction: DIRECTIONS[number(1)] });
+    } else {
+      tx.raise = proposalTotal(tx);
+      const mask = number(2);
+      if (mask >> POLICY_FIELDS.length) throw new Error('Unknown curve policy field');
+      tx.policy = {};
+      for (const [i, key] of POLICY_FIELDS.entries()) {
+        if (mask & (1 << i)) tx.policy[key] = validateSetting(key, isPolicyAmount(key) ? amount() : number(4));
+      }
+    }
+  }
+  if (type === 'swap') {
+    tx.side = ['buy', 'sell'][number(1)];
+    tx.market = ['spot', 'both', 'pass', 'fail'][number(1)];
+    tx.amount = amount();
+    tx.minOut = amount();
+    tx.expiry = number(8);
+    if (tx.market !== 'spot') {
+      tx.proposal = number(4);
+      tx.key = toHex(take(32));
+    }
+  }
+  if (type === 'back' || type === 'bid' || type === 'offer') {
+    tx.proposal = number(4);
+    tx.key = toHex(take(32));
+    if (type === 'back') tx.amount = amount();
+    else {
+      tx.auction = auctions[number(1)];
+      tx.stash = amount();
+    }
+  }
+  tx.memo = toHex(take(count())) || null;
+  const sender = pos === end && senderOf(tx, hex, chainId);
+  if (!sender) throw new Error('Invalid transaction signature or encoding');
+  return { ...tx, id, from: encodeAddress(sender), to: tx.to && encodeAddress(tx.to), size: raw.length, memoBytes: (tx.memo?.length ?? 0) / 2 };
+}
+
+/** Anchor a receipt in our own header chain. Only the transaction identifier
+ * from the activity index is used to look up its contents. */
+function receipt(proof, id, chain, tip) {
+  if (chain.hashAt(tip.height) !== tip.hash) throw new Error('The verified chain changed. Refresh to check the receipt again');
+  const { index, height, branch } = proof;
+  const header = fromHex(proof.header, 80);
+  const hash = toHex(sha256d(header).reverse());
+  if (!Number.isSafeInteger(height) || height < 1 || height > tip.height || hash !== chain.hashAt(height) || hash !== proof.blockHash ||
+      !Number.isSafeInteger(index) || index < 1 || !Array.isArray(branch) || branch.length > 32) {
+    throw new Error('The receipt is outside the verified chain');
+  }
+  let at = index;
+  let node = fromHex(id, 32);
+  for (const sibling of branch) {
+    const other = fromHex(sibling, 32);
+    node = sha256d(at % 2 ? Uint8Array.of(...other, ...node) : Uint8Array.of(...node, ...other));
+    at = Math.floor(at / 2);
+  }
+  if (at || toHex(node) !== toHex(header.subarray(36, 68))) throw new Error('Invalid transaction proof');
+  const tx = signedTransaction(proof.txHex, tip.chainId, id);
+  if (tx.type === 'transfer' && tx.expiry !== undefined && height > tx.expiry) throw new Error('Transfer confirmed after expiry');
+  return { id, tx, height, blockHash: hash, status: 'confirmed', confirmations: tip.height - height + 1,
+    time: new DataView(header.buffer, header.byteOffset, header.byteLength).getUint32(68, true) };
+}
+
+// Estimate funds for the next block from the proven account.
+// Unconfirmed incoming transfers and refunds are never counted as spendable.
+function project(account, status, active, outgoing) {
+  // The curve can settle back to Spot at block start. Credits arrive after
+  // trading and no storage charges accrue while the account is idle.
+  if (Object.hasOwn(status, 'curve')) {
+    const curve = status.nextBlock?.curve;
+    if (status.curve && !curve) throw new Error('Missing verified next-block market');
+    if (outgoing.length) throw new Error('Wait for pending curve transactions to confirm');
+    const { exists, born, hashes, stash, memo, locked } = account;
+    return { ...account, nextNonce: account.nonce, pending: { exists, born, hashes, stash, memo, locked, curve } };
+  }
+  // The public fixed-price chain still collects rent before transactions.
+  const rate = status.rent.perBlock;
+  const rent = rate * BigInt(status.rent.perByte ? account.size : 1);
+  let due = rent;
+  let memo = account.memo;
+  if (memo && account.hashes < rent) {
+    memo = null;
+    due -= rate * BigInt(account.memoBytes);
+  }
+  const locked = account.locked.map((l) => ({ ...l, bids: { ...l.bids }, offers: { ...l.offers } }));
+  const exists = account.exists && (account.hashes >= due || account.stash > 0n || locked.some((l) => l.stash > 0n));
+  const pending = { exists, born: exists ? account.born : null, locked, memo, hashes: account.hashes > due ? account.hashes - due : 0n, stash: account.stash };
+  let nextNonce = account.nonce;
+  for (const hex of outgoing) {
+    const tx = signedTransaction(hex, status.chainId);
+    if (tx.type === 'swap' || tx.policy || tx.storageFee || tx.expiry !== undefined) throw new Error('Unexpected curve transaction');
+    if (!exists || tx.from !== account.address || tx.born !== account.born || tx.nonce !== nextNonce ||
+        tx.fee < status.minimums.feePerByte * BigInt(tx.size)) throw new Error('Waiting transactions disagree with the verified account');
+    pending.hashes -= tx.fee;
+    if (tx.type === 'transfer') {
+      if (pending.hashes < tx.amount) throw new Error('Waiting transfer requires unconfirmed funds. Wait for a block');
+      if (tx.to !== account.address) pending.hashes -= tx.amount;
+    } else if (tx.type === 'back' || tx.type === 'buyback') pending.hashes -= tx.amount;
+    if (tx.type === 'propose') pending.hashes -= tx.backing;
+    if (tx.type === 'setmemo') pending.memo = tx.memo;
+    if (tx.type === 'bid' || tx.type === 'offer') {
+      if (!active || tx.proposal !== active.id || tx.key !== active.key) throw new Error('Waiting order is for a different market');
+      const delta = orderLock(tx, active, locked);
+      const lock = locked[0] ??= { proposal: tx.proposal, bids: { mint: 0n, nonmint: 0n }, offers: { mint: 0n, nonmint: 0n }, hashes: 0n, stash: 0n };
+      lock[tx.type === 'bid' ? 'bids' : 'offers'][tx.auction] += tx.stash;
+      lock.hashes += delta.hashes;
+      lock.stash += delta.stash;
+      pending.hashes -= delta.hashes;
+      pending.stash -= delta.stash;
+    }
+    if (pending.hashes < 0n || pending.stash < 0n) throw new Error('Waiting transactions require unconfirmed funds. Wait for a block');
+    nextNonce++;
+  }
+  return { ...account, pending, nextNonce, rentPerBlock: rent, rentCoversBlocks: rent ? account.hashes / rent : null };
+}
+
+return { PARAMETERS, DIRECTIONS, signedTransaction, receipt, project };
+})();
+const module5 = (() => {
+const CURVE_ID = '8ee135c63834faf94c458ff8149f7f6992231fb4becff88ce339833ff1003a7a';
+const CURVE_NETWORK = Object.freeze({ chainId: CURVE_ID, launch: true, publicCurve: false, curve: true, genesisTime: 1798156326, initialBits: 436343620, easiestBits: 486604799, targetSpacing: 60, asertHalflife: 21600, maxFutureTime: 7200, maxBlockBytes: 16384, byteRentHeight: null, curveStorage: 20000000000000000n, minFee: 5000000000000n, curveBacking: 10000, curveMiners: 500000, curveReverseHalfLife: 0, curveHalfLife: 21600, curveLead: 21600, curveWindow: 86400, maxCandidates: 10 });
+
+return { CURVE_ID, CURVE_NETWORK };
+})();
+const module6 = (() => {
+// This envelope binds a request to the signer’s pinned chain. All amounts, policy
+// changes and constraints shown below come from the fields that get signed.
+const { encodeAddress, signTx, senderOf, txSize, exa } = module0;
+const { toBase64Url, fromBase64Url, memoShown, readHandoffFile, saveHandoffFile } = module1;
+const { signedTransaction } = module4;
+const { POLICY_FIELDS, isPolicyAmount, validateSetting, validateTiming, proposalTotal } = module3;
+const { CURVE_ID } = module5;
+
+const REQUEST = 'hashstash:curve:';
+const SIGNED = 'hashstash:curve-signed:';
+const POLICY_LABEL = {
+  ratio: 'Reserve target', adjustment: 'Ratio adjustment time', premium: 'Pass premium at a 90% reserve ratio',
+  halfLife: 'Buyback half-life', reverseHalfLife: 'Reverse buyback half-life',
+  storage: 'Storage fee per new byte', fee: 'Minimum fee per transaction byte',
+  backing: 'Minimum backing as a share of the block reward', lead: 'Lead period', window: 'Decision duration',
+  miners: 'Miner share of transaction fees', blocktime: 'Target block time', blocksize: 'Maximum block size',
+  candidates: 'Competing proposal limit',
+};
+
+const POLICY_UNIT = {
+  ratio: '%', premium: '%', miners: '%', backing: '%', adjustment: 'seconds', halfLife: 'seconds',
+  reverseHalfLife: 'seconds', storage: 'hashes', fee: 'hashes', lead: 'seconds', window: 'seconds',
+  blocktime: 'seconds', blocksize: 'bytes', candidates: '',
+};
+
+function policyNumber(key, value) {
+  return String(POLICY_UNIT[key] === '%' ? value / 10000 : value);
+}
+
+function policyText(key, value) {
+  if (key === 'reverseHalfLife' && value === 0) return 'Off (0 seconds)';
+  if (isPolicyAmount(key)) return quantity(value);
+  const unit = POLICY_UNIT[key];
+  const number = policyNumber(key, value);
+  if (!unit || unit === '%') return number + unit;
+  const singular = { seconds: 'second', bytes: 'byte' };
+  return number + ' ' + (number === '1' ? singular[unit] ?? unit : unit);
+}
+
+function check(ok, message = 'Invalid signing request') {
+  if (!ok) throw new Error(message);
+}
+function fields(obj, names) {
+  check(obj && typeof obj === 'object' && !Array.isArray(obj) && Object.keys(obj).every((k) => names.includes(k)));
+}
+function integer(n, min = 0, max = 0xffffffff) {
+  check(Number.isSafeInteger(n) && n >= min && n <= max);
+  return n;
+}
+function amount(text, min = 0n) {
+  check(typeof text === 'string' && /^(0|[1-9]\d{0,38})$/.test(text));
+  const n = BigInt(text);
+  check(n < 1n << 128n && n >= min);
+  return n;
+}
+function recipient(to) {
+  check(typeof to === 'string' && /^[0-9a-f]{40}$/.test(to));
+  return to;
+}
+function proposal(t) {
+  check(Array.isArray(t.payments));
+  const payments = t.payments.map((p) => {
+    fields(p, ['to', 'amount']);
+    return { to: recipient(p.to), amount: amount(p.amount, 1n) };
+  });
+  const burn = amount(t.burn);
+  const raise = proposalTotal({ payments, burn });
+  fields(t.policy, POLICY_FIELDS);
+  const policy = {};
+  for (const [k, v] of Object.entries(t.policy)) {
+    policy[k] = validateSetting(k, isPolicyAmount(k) ? amount(v) : integer(v));
+  }
+  // The signer knows both values only when the request sets them together.
+  if (policy.window !== undefined && policy.blocktime !== undefined) validateTiming(policy);
+  check(raise || Object.keys(policy).length, 'Add a payment, a burn or a rule change');
+  return { raise, backing: amount(t.backing, 1n), payments, policy, burn };
+}
+
+function readRequest(text) {
+  const s = String(text).trim();
+  check(s.startsWith(REQUEST), 'Use a curve wallet request');
+  const body = JSON.parse(fromBase64Url(s.slice(REQUEST.length)));
+  fields(body, ['from', 'chain', 'tx', 'proposalHex']);
+  check(body.chain === CURVE_ID, 'Wrong chain for this signer');
+  const t = body.tx;
+  const common = ['type', 'nonce', 'born', 'fee', 'memo'];
+  check(t && Object.hasOwn(t, 'memo') && (t.memo === null || (typeof t.memo === 'string' && /^(?:[a-f0-9]{2})+$/.test(t.memo))));
+  const tx = { type: t.type, nonce: integer(t.nonce, 0, Number.MAX_SAFE_INTEGER),
+    born: integer(t.born, 0, Number.MAX_SAFE_INTEGER), fee: amount(t.fee), memo: t.memo };
+  if (Object.hasOwn(t, 'storageFee')) {
+    check(tx.type === 'transfer' || (tx.type === 'setmemo' && tx.memo));
+    tx.storageFee = amount(t.storageFee, 1n);
+    common.push('storageFee');
+  }
+  const context = tx.type === 'back' || (tx.type === 'swap' && t.market !== 'spot');
+  let terms;
+  if (context) {
+    check(typeof t.key === 'string' && /^[0-9a-f]{64}$/.test(t.key));
+    tx.key = t.key;
+    tx.proposal = integer(t.proposal, 1);
+    terms = signedTransaction(body.proposalHex, CURVE_ID, tx.key);
+    check(terms.type === 'propose' && terms.policy, 'Not a signed curve proposal');
+    common.push('key', 'proposal');
+  } else check(body.proposalHex === undefined);
+  if (tx.type === 'propose') {
+    fields(t, [...common, 'burn', 'payments', 'policy', 'backing']);
+    Object.assign(tx, proposal(t));
+  } else if (tx.type === 'swap') {
+    fields(t, [...common, 'market', 'side', 'amount', 'minOut', 'expiry']);
+    check(['spot', 'both', 'pass', 'fail'].includes(t.market) && ['buy', 'sell'].includes(t.side));
+    Object.assign(tx, { market: t.market, side: t.side, amount: amount(t.amount, 1n),
+      minOut: amount(t.minOut, 1n), expiry: integer(t.expiry, 1, Number.MAX_SAFE_INTEGER) });
+  } else if (['transfer', 'buyback', 'back'].includes(tx.type)) {
+    if (tx.type === 'transfer') {
+      tx.to = recipient(t.to);
+      common.push('to');
+      if (Object.hasOwn(t, 'expiry')) {
+        tx.expiry = integer(t.expiry, 1, Number.MAX_SAFE_INTEGER);
+        common.push('expiry');
+      }
+    }
+    fields(t, [...common, 'amount']);
+    tx.amount = amount(t.amount, 1n);
+  } else {
+    check(tx.type === 'setmemo');
+    fields(t, common);
+  }
+  txSize(tx); // Check every field against the actual wire encoding before review.
+  return { chain: CURVE_ID, from: encodeAddress(recipient(body.from)), tx, terms };
+}
+
+function makeRequest(tx, fromId, proposalHex) {
+  const body = { chain: CURVE_ID, from: fromId, tx: { ...tx, memo: tx.memo ?? null }, proposalHex };
+  if (tx.type === 'propose') delete body.tx.raise;
+  const encoded = REQUEST + toBase64Url(JSON.stringify(body, (_, v) => typeof v === 'bigint' ? String(v) : v));
+  const parsed = readRequest(encoded);
+  if (tx.raise !== undefined) check(tx.raise === parsed.tx.raise, 'Payments and burn do not match the request');
+  return encoded;
+}
+
+function instructions(p) {
+  return [
+    ...p.payments.map((v) => `Pay ${quantity(v.amount)} to ${encodeAddress(v.to)}`),
+    ...(p.burn ? [`Burn ${quantity(p.burn)}`] : []),
+    ...Object.entries(p.policy).map(([k, v]) => `${POLICY_LABEL[k]} → ${policyText(k, v)}`),
+  ];
+}
+
+function grouped(value) {
+  return String(value).replace(/^-?\d+/, whole => whole.replace(/\B(?=(\d{3})+$)/g, ','));
+}
+
+// Only labels use six significant digits. Keep the decimal point separate
+// from the digits so even a one-atom amount survives without a float.
+function compactNumber(decimalString) {
+  const parts = /^(-?)(\d+)(?:\.(\d+))?$/.exec(decimalString);
+  if (!parts) throw new Error('Expected a decimal number');
+  const [, sign, whole, fraction = ''] = parts;
+  const digits = (whole + fraction).replace(/^0+/, '');
+  if (!digits) return '0';
+  let point = digits.length - fraction.length;
+  let kept = digits.slice(0, 6);
+  if (digits[6] >= '5') kept = String(BigInt(kept) + 1n);
+  if (kept.length > 6) point++;
+  kept = kept.replace(/0+$/, '');
+  const prefix = (/[1-9]/.test(digits.slice(6)) ? '≈ ' : '') + sign;
+  if (point < -5) {
+    const exponent = String(1 - point).replace(/\d/g, d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
+    return prefix + kept[0] + (kept.length > 1 ? '.' + kept.slice(1) : '') + ' × 10⁻' + exponent;
+  }
+  if (point <= 0) return prefix + '0.' + '0'.repeat(-point) + kept;
+  const integer = grouped(kept.slice(0, point).padEnd(point, '0'));
+  return prefix + integer + (point < kept.length ? '.' + kept.slice(point) : '');
+}
+
+function formatAmount(n, asset, compact) {
+  if (typeof n === 'number' && !Number.isSafeInteger(n)) throw new Error('Expected an exact integer amount');
+  n = BigInt(n);
+  const format = compact ? compactNumber : grouped;
+  if (asset === 'stash') return format(exa(n)) + ' stash';
+  if (asset !== 'hashes') throw new Error('Unknown asset');
+  const raw = grouped(n) + (n === 1n || n === -1n ? ' hash' : ' hashes');
+  if ((n < 0n ? -n : n) < 10n ** 15n) return raw;
+  return format(exa(n)) + ' EH' + (compact ? '' : ' (' + raw + ')');
+}
+
+// Signing always shows every digit of the amount, including the raw hashes.
+function quantity(n, asset = 'hashes') {
+  return formatAmount(n, asset, false);
+}
+
+function displayAmount(n, asset = 'hashes') {
+  return formatAmount(n, asset, true);
+}
+
+function transferValidity(tx) {
+  return tx.expiry === undefined ? 'No expiry' : 'Valid through block ' + tx.expiry;
+}
+
+function describeRequest({ tx, from, chain, terms }) {
+  const does = [];
+  if (tx.type === 'swap') {
+    const buy = tx.side === 'buy';
+    const input = quantity(tx.amount, buy ? 'hashes' : 'stash');
+    const minimum = quantity(tx.minOut, buy ? 'stash' : 'hashes');
+    const market = { spot: 'Spot', pass: 'If approved', fail: 'If rejected', both: 'Both markets' }[tx.market];
+    does.push(`${market} · ${buy ? 'Buy' : 'Sell'} stash${terms ? ' · proposal ' + tx.proposal : ''}`,
+      `Input ${input}. Minimum output ${minimum}. Valid through block ${tx.expiry}.`);
+    if (tx.market === 'both') does.push('Both markets must meet the minimum. Each uses its own credits first. The rest comes from your spendable balance once.');
+    if (tx.market === 'pass' || tx.market === 'fail') does.push('This trade applies only in the selected outcome. You can trade its proceeds again in that market.');
+    if (tx.market !== 'spot') does.push('Output shared by both outcomes becomes spendable immediately. The winning market’s remaining credits settle at the end.');
+  } else if (tx.type === 'propose') {
+    does.push(`Back this proposal with ${quantity(tx.backing)}.`, tx.raise
+      ? `If approved, release ${quantity(tx.raise)} from escrow.`
+      : 'This proposal only changes rules.', ...instructions(tx));
+  } else if (tx.type === 'back') does.push(`Back proposal ${tx.proposal} with ${quantity(tx.amount)}`);
+  else if (tx.type === 'transfer') does.push(`Send ${quantity(tx.amount)} to ${encodeAddress(tx.to)}`, transferValidity(tx));
+  else if (tx.type === 'buyback') does.push(`Contribute ${quantity(tx.amount)} to the buyback pool. The pool feeds the reserve while stash is outstanding. Any excess stays in the pool for later.`);
+  else does.push(tx.memo ? 'Replace the public account memo' : 'Clear the public account memo');
+  if (tx.type === 'propose' || tx.type === 'back') {
+    does.push('If selected for trading, this backing goes to the buyback even if the proposal fails. Otherwise it is refunded.');
+  }
+  if (terms) does.push(terms.raise ? `If approved, release ${quantity(terms.raise)} from escrow.` : 'Signed proposal instructions if approved', ...instructions(terms));
+  const policy = (terms ?? tx).policy;
+  if (policy?.premium !== undefined) does.push('The effective premium scales with the reserve ratio.');
+  if (policy?.halfLife !== undefined) does.push('Each buyback half-life moves up to half the remaining pool into the reserve while stash is outstanding. Any excess stays in the pool for later.');
+  if (policy?.reverseHalfLife) does.push('Reverse buybacks burn reserve hashes gradually without selling stash. With no other flows, half the reserve burns in one reverse half-life.');
+  const facts = [['Network fee', quantity(tx.fee)]];
+  if (tx.storageFee) {
+    const reason = tx.type === 'transfer' ? 'new account' : 'memo growth';
+    facts.push(['One-time storage fee · ' + reason, quantity(tx.storageFee)], ['Total fees', quantity(tx.fee + tx.storageFee)]);
+  }
+  facts.push(['Automatic sale', 'Fees are fixed in hashes. If hashes run short for fees, the chain sells stash at the execution price. This can use all your remaining spendable stash.'],
+    ['From', from], ['Nonce', String(tx.nonce)], ['Account born at', String(tx.born)]);
+  if (terms) facts.push(['Proposed by', terms.from], ['Proposal key', tx.key]);
+  if (terms?.memo) facts.push(['Proposal memo', memoShown(terms.memo).text]);
+  facts.push(['Chain', chain]);
+  return { does, facts, memo: tx.memo ? memoShown(tx.memo).text : null };
+}
+
+function signRequest(text, key) {
+  const { from, tx, chain } = readRequest(text);
+  check(from === encodeAddress(key.id), 'The request is for a different address');
+  return SIGNED + signTx(tx, key, chain);
+}
+
+function readAnswer(text, request) {
+  const s = String(text).trim();
+  check(s.startsWith(SIGNED), 'Use the signed reply from the matching curve signer');
+  const hex = s.slice(SIGNED.length);
+  const { tx, chain, from } = readRequest(request);
+  const sender = senderOf(tx, hex, chain);
+  check(sender && encodeAddress(sender) === from, 'The reply does not match the reviewed request');
+  return hex;
+}
+
+function openFile(file, kind) {
+  return readHandoffFile(file, 'curve-' + kind);
+}
+function saveFile(text, kind) {
+  return saveHandoffFile(text, 'curve-' + kind);
+}
+
+return { POLICY_LABEL, POLICY_UNIT, policyNumber, policyText, readRequest, makeRequest, instructions, compactNumber, quantity, displayAmount, transferValidity, describeRequest, signRequest, readAnswer, openFile, saveFile };
+})();
+const module7 = (() => {
+const { encodeAddress } = module0;
+const { keyFromPassphrase } = module1;
+const { readRequest, describeRequest, signRequest, openFile, saveFile } = module6;
+const readHandoffFile = openFile, saveHandoffFile = saveFile;
+// The standalone wallet. The functions it uses (keyFromPassphrase, encodeAddress,
+// readRequest, describeRequest, signRequest) come from web/lib, which the build puts in
+// the same file. Only a request or a signed reply travels between the two pages.
+const $ = (id) => document.getElementById(id);
+let key = null;
+let pending = null;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** Works out the key and address for what is typed, a moment after the typing stops. */
+function readPhrase() {
+  clearTimeout(pending);
+  // Invalidate the previous address and reply before waiting for typing to stop.
+  key = null;
+  $('address').textContent = '';
+  $('address-box').hidden = true;
+  clearReply();
+  pending = setTimeout(() => {
+    const phrase = $('phrase').value;
+    key = phrase ? keyFromPassphrase(phrase) : null;
+    $('address').textContent = key ? encodeAddress(key.id) : '';
+    $('address-box').hidden = !key;
+    review();
+  }, 150);
+}
+
+function clearReply() {
+  $('signed-box').hidden = true;
+  $('signed').textContent = '';
+  $('save-error').hidden = true;
+  $('sign').disabled = true;
+}
+
+/** Shows what the pasted or imported request does, or why it cannot be signed. */
+function review() {
+  const box = $('review');
+  const text = $('request').value.trim();
+  box.replaceChildren();
+  clearReply();
+  if (!text) return;
+  let request;
+  try {
+    request = readRequest(text);
+  } catch (e) {
+    box.append(el('div', 'error', e.message));
+    return;
+  }
+  const { does, memo, facts } = describeRequest(request);
+  for (const line of does) box.append(el('div', 'does', line));
+  if (memo) box.append(el('pre', 'memo', memo)); // the memo, all of it, in a box of its own: nothing in it can pass for a line of the signer's
+  for (const [name, value] of facts) {
+    const row = el('div', 'fact');
+    row.append(el('span', '', name), el('span', '', value));
+    box.append(row);
+  }
+  if (!key) return;
+  if (request.from !== encodeAddress(key.id)) {
+    box.append(el('div', 'error', 'This request is for another address than this passphrase gives.'));
+    return;
+  }
+  $('sign').disabled = false;
+}
+
+function sign() {
+  try {
+    $('signed').textContent = signRequest($('request').value, key);
+    $('signed-box').hidden = false;
+    $('signed').focus();
+  } catch (e) {
+    $('review').append(el('div', 'error', e.message));
+  }
+}
+
+async function copy(button, text) {
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    copied = true;
+  } catch {
+    // No clipboard here (a page on plain http is given none). The older way still works:
+    // select the text and have the page copy what is selected.
+    const range = document.createRange();
+    range.selectNodeContents(button.previousElementSibling);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    try {
+      copied = document.execCommand('copy');
+    } catch {
+      // Not that either. The text stays selected, to be copied by hand.
+    }
+    if (copied) getSelection().removeAllRanges();
+  }
+  button.textContent = copied ? 'Copied' : 'Selected';
+  setTimeout(() => (button.textContent = 'Copy'), 1500);
+}
+
+$('phrase').addEventListener('input', readPhrase);
+$('request').addEventListener('input', review);
+$('open-request').addEventListener('click', () => $('request-file').click());
+$('request-file').addEventListener('change', async () => {
+  const file = $('request-file').files[0];
+  if (!file) return;
+  $('request-file').value = '';
+  $('open-request').disabled = $('request').disabled = true;
+  $('request').value = '';
+  review(); // Never leave the previous request ready to sign while another is opening.
+  $('review').append(el('div', 'note', 'Opening request…'));
+  try {
+    $('request').value = await readHandoffFile(file, 'request');
+    review();
+  } catch (e) {
+    $('review').replaceChildren(el('div', 'error', e.message));
+  } finally {
+    $('open-request').disabled = $('request').disabled = false;
+  }
+});
+$('sign').addEventListener('click', sign);
+$('show').addEventListener('click', () => {
+  const hidden = $('phrase').type === 'password';
+  $('phrase').type = hidden ? 'text' : 'password';
+  $('show').textContent = hidden ? 'Hide' : 'Show';
+});
+$('copy-address').addEventListener('click', () => copy($('copy-address'), $('address').textContent));
+$('copy-signed').addEventListener('click', () => copy($('copy-signed'), $('signed').textContent));
+$('save-signed').addEventListener('click', () => {
+  $('save-error').hidden = true;
+  try {
+    saveHandoffFile($('signed').textContent, 'signed');
+  } catch (e) {
+    $('save-error').textContent = e.message;
+    $('save-error').hidden = false;
+  }
+});
+
+// Losing connectivity cannot turn a tab opened from the site into cold storage.
+function connection() {
+  const online = window.location.protocol === 'file:' ? navigator.onLine : true;
+  if (online === true) $('offline').textContent = 'Online test mode. Never enter your cold-storage passphrase here.';
+  else if (online === false) $('offline').textContent = 'Browser reports offline. This does not confirm an air gap.';
+  else $('offline').textContent = 'Connection unknown. The browser cannot verify an air gap.';
+  $('offline').classList.toggle('bad', online === true);
+}
+window.addEventListener('online', connection);
+window.addEventListener('offline', connection);
+connection();
+
+return {  };
+})();</script>
+</body>
+</html>

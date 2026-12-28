@@ -11,6 +11,7 @@ import { keyFromSeed, seedFromPassphrase, encodeAddress, SEED_BYTES } from '../s
 import { signTx, decodeTx, verifyTx } from '../src/tx.js';
 import { sha256, sha256d, toHex } from '../src/util.js';
 import { buildCold, STATED_HASH } from '../scripts/build-cold.js';
+import { buildPublicWallets } from '../scripts/build-curve-wallets.js';
 import { eh } from '../test-support/amounts.js';
 
 const CHAIN_RAW = sha256(Buffer.from('a chain'));
@@ -495,10 +496,8 @@ test('an address has one spelling to the signer, however a request wrote it', ()
   assert.throws(() => readRequest(encode({ chain: CHAIN, from: `${from.slice(0, 10).toUpperCase()}${from.slice(10)}`, tx: { type: 'transfer', nonce: 0, born: 1, fee: '5', to: bob, amount: '10' } })), /sender is not an address/);
 });
 
-test('web/cold.html is the cold wallet the sources build: one file, its own script only, no connections', async () => {
+test('the fixed-price signer fixture is self-contained and signs fixed-price requests', async () => {
   const built = buildCold();
-  const file = fileURLToPath(new URL('../web/cold.html', import.meta.url));
-  assert.equal(fs.readFileSync(file, 'utf8'), built, 'web/cold.html is out of date: run node scripts/build-cold.js');
   assert.match(built, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-[A-Za-z0-9+\/=]+'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">/);
   // Nothing in it is fetched from anywhere: every picture is inside the file, and there is one script, inline.
   assert.equal(/(?:src|href)="(?!data:)[^"]*"/.test(built), false);
@@ -680,10 +679,11 @@ test('web/cold.html is the cold wallet the sources build: one file, its own scri
 
 test('the README matches the cold wallet and the signer directs users to verify signed checksums', () => {
   const kept = fs.readFileSync(fileURLToPath(new URL('../web/cold.html', import.meta.url)));
+  assert.ok(kept.equals(Buffer.from(buildPublicWallets().cold)), 'regenerate with node scripts/build-curve-wallets.js --public');
   const readme = fs.readFileSync(fileURLToPath(new URL('../README.md', import.meta.url)), 'utf8');
   const stated = STATED_HASH.exec(readme);
   assert.ok(stated, 'README.md no longer states the SHA-256 of the cold wallet');
-  assert.equal(stated[2], createHash('sha256').update(kept).digest('hex'), 'README.md states another SHA-256 than web/cold.html has: run node scripts/build-cold.js');
+  assert.equal(stated[2], createHash('sha256').update(kept).digest('hex'), 'README.md states another SHA-256 than web/cold.html has');
   // A checkout that changed the file's line endings would change its hash.
   assert.equal(kept.includes(13), false);
   assert.match(kept.toString('utf8'), /verify the signature on <code>SHA256SUMS<\/code>.*independently confirmed.*hashstash\.org\/verify\.html/);

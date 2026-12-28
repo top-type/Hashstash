@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import struct
 import subprocess
 import tarfile
@@ -24,8 +25,11 @@ SHA256 = {
     LINUX + ".tar.xz": "2f2c0da162318f0de47665410c7c8c2ed3d36c8f3105de4bbc61176c70a7cbf2",
 }
 LAUNCHERS = ["desktop/Hashstash.cs", "desktop/Hashstash"]
-ENTRIES = ["package.json", "src/desktop.js", "src/desktop-main.js", "web/index.html", "web/logo-64.png"]
+CHECKS = runpy.run_path(str(ROOT / "scripts/check-desktop.py"))
+ENTRIES = CHECKS["APP_FILES"]
 EXECUTABLES = {"Hashstash", "Hashstash.exe", "runtime/node", "runtime/node.exe"}
+REHEARSAL = json.loads((ROOT / "package.json").read_bytes())["launchVersion"] + "-rehearsal"
+REHEARSAL_ID = "8ee135c63834faf94c458ff8149f7f6992231fb4becff88ce339833ff1003a7a"
 
 
 def git(*args):
@@ -35,11 +39,10 @@ def git(*args):
 def sources(test):
     # Only these tree entries can enter the archives. Never walk the local
     # filesystem looking for application files, data, credentials or settings.
-    paths = ["package.json", "src", "web", *LAUNCHERS]
+    CHECKS["check_public"](test)
+    paths = [*ENTRIES, *LAUNCHERS]
     if test:
-        names = set(git("ls-files", "-z", "--", *paths).decode().split("\0")) - {""}
-        names.update([*ENTRIES, *LAUNCHERS])
-        files = {name: (ROOT / name).read_bytes() for name in sorted(names)}
+        files = {name: (ROOT / name).read_bytes() for name in paths}
         print("Development build from working files. Do not publish.", flush=True)
     else:
         if git("status", "--porcelain"):
@@ -55,8 +58,10 @@ def sources(test):
                 if not item.isfile():
                     raise SystemExit("Unexpected Git archive entry " + item.name)
                 files[item.name] = source.extractfile(item).read()
-    if set(ENTRIES + LAUNCHERS) - files.keys():
+    if set(files) != set(paths):
         raise SystemExit("The desktop source tree is incomplete.")
+    if files["web/index.html"] != files["web/light.html"]:
+        raise SystemExit("The desktop index must be the same public light wallet.")
     version = json.loads(files["package.json"])["version"]
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise SystemExit("Unexpected version " + version)
@@ -68,6 +73,44 @@ def verified_runtime(directory, name):
     if hashlib.sha256(data).hexdigest() != SHA256[name]:
         raise SystemExit("Node.js SHA-256 mismatch for " + name)
     return io.BytesIO(data)
+
+
+def rehearsal_sources():
+    # Worktree-only rehearsal. Never package arbitrary untracked files or depend
+    # on having a production index, signer, build script or Git on the user's PC.
+    if REHEARSAL != "0.4.0-rehearsal":
+        raise ValueError("Update the rehearsal identity before building another version")
+    paths = [*LAUNCHERS, "web/logo-64.png", *CHECKS["NODE_FILES"]]
+    files = {name: (ROOT / name).read_bytes() for name in paths}
+    manifest = dict(name="hashstash-rehearsal", private=True, type="module", version=REHEARSAL,
+                    scripts={"start": "node src/cli.js --launch node"})
+    files["package.json"] = (json.dumps(manifest, indent=2) + "\n").encode()
+    original = b'exec ./runtime/node src/desktop-main.js "$@"'
+    if files["desktop/Hashstash"].count(original) != 1:
+        raise ValueError("Unexpected Linux launcher")
+    files["desktop/Hashstash"] = files["desktop/Hashstash"].replace(
+        original, b'exec ./runtime/node src/desktop-main.js --launch "$@"')
+    # Render in memory. Never overwrite a tracked public wallet or sign anything.
+    wallets = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", """
+        import { getLaunchParams } from './src/params.js';
+        import { genesis } from './src/block.js';
+        import { displayHash } from './src/pow.js';
+        import { buildLaunchWallets } from './scripts/build-curve-wallets.js';
+        const params = getLaunchParams();
+        if (!params.launch) throw new Error('Expected the launch rehearsal profile');
+        console.log(JSON.stringify({ ...buildLaunchWallets(), id: displayHash(genesis(params).hash) }));
+    """], cwd=ROOT))
+    if wallets["id"] != REHEARSAL_ID:
+        raise ValueError("Unexpected rehearsal chain ID")
+    for key in ("light", "cold"):
+        if REHEARSAL_ID not in wallets[key]:
+            raise ValueError(f"{key} wallet lacks the rehearsal chain ID")
+        files[f"web/launch/{key}.html"] = wallets[key].encode()
+    files["REHEARSAL.txt"] = (f"Hashstash v{REHEARSAL} | UNSIGNED | test funds only\n"
+                               f"Chain ID {REHEARSAL_ID}\n"
+                               "Extract the full app before starting it. Dashboard http://127.0.0.1:8442/\n"
+                               "Keep real wallet passphrases and real funds out of this rehearsal.\n").encode()
+    return files
 
 
 def runtimes(directory):
@@ -82,7 +125,7 @@ def runtimes(directory):
     return win, linux
 
 
-def launcher(source, icon, version, work):
+def launcher(source, icon, version, work, rehearsal=False):
     if icon[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack_from(">II", icon, 16) != (64, 64):
         raise SystemExit("Expected a 64x64 PNG application icon.")
     # A single PNG entry is a valid Windows ICO resource.
@@ -94,6 +137,7 @@ def launcher(source, icon, version, work):
     csc = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     subprocess.run([
         str(csc), "/nologo", "/noconfig", "/target:winexe", "/platform:x64",
+        *(["/define:REHEARSAL"] if rehearsal else []),
         "/optimize+", "/debug-", "/warnaserror+", "/utf8output",
         "/reference:System.dll", "/reference:System.Windows.Forms.dll",
         "/reference:System.Drawing.dll", "/win32icon:Hashstash.ico",
@@ -128,16 +172,26 @@ def write_tar(output, files):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--test", action="store_true", help="build from working files before committing")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--test", action="store_true", help="build from working files before committing")
+    mode.add_argument("--rehearsal", action="store_true", help="build the isolated unsigned launch rehearsal")
     parser.add_argument("--runtime-dir", type=Path, default=BUILD, help="directory of the two upstream Node.js archives")
     parser.add_argument("--out-dir", type=Path, help="output directory for both portable downloads")
     args = parser.parse_args()
-    version, files = sources(args.test)
-    output = args.out_dir or (BUILD / "test" if args.test else BUILD)
-    output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output) as tmp:
+    if args.rehearsal:
+        version, files = REHEARSAL, rehearsal_sources()
+        output = args.out_dir or (ROOT.parent.parent / "outputs" / ("Hashstash-v" + REHEARSAL))
+        output = output.resolve()
+        if output == ROOT or ROOT in output.parents or output.exists():
+            parser.error("Use a new rehearsal output directory outside the checkout")
+        output.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        version, files = sources(args.test)
+        output = args.out_dir or (BUILD / "test" if args.test else BUILD)
+        output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent if args.rehearsal else output) as tmp:
         work = Path(tmp).resolve()
-        app = launcher(files.pop(LAUNCHERS[0]), files["web/logo-64.png"], version, work)
+        app = launcher(files.pop(LAUNCHERS[0]), files["web/logo-64.png"], version.split("-")[0], work, args.rehearsal)
         shell = files.pop(LAUNCHERS[1])
         windows, linux = runtimes(args.runtime_dir)
         stem = "Hashstash-v" + version
@@ -145,6 +199,24 @@ def main():
         nix = work / (stem + "-linux-x64.tar.gz")
         write_zip(win, {**files, **windows, "Hashstash.exe": app})
         write_tar(nix, {**files, **linux, "Hashstash": shell})
+        def hashes(data):
+            return {k: hashlib.sha256(v).hexdigest() for k, v in data.items()}
+        CHECKS["check_app"](win, hashes({**files, **windows, "Hashstash.exe": app}))
+        CHECKS["check_app"](nix, hashes({**files, **linux, "Hashstash": shell}))
+        if args.rehearsal:
+            stage = work / "rehearsal"
+            stage.mkdir()
+            for name in ("light.html", "cold.html"):
+                (stage / name).write_bytes(files["web/launch/" + name])
+            (stage / "REHEARSAL.txt").write_bytes(files["REHEARSAL.txt"])
+            for package in (win, nix):
+                package.rename(stage / package.name)
+            sums = "".join(hashlib.sha256(f.read_bytes()).hexdigest() + "  " + f.name + "\n"
+                           for f in sorted(stage.iterdir(), key=lambda item: item.name))
+            (stage / "SHA256SUMS").write_bytes(sums.encode())
+            stage.rename(output)
+            print("Unsigned launch rehearsal", output, REHEARSAL_ID, sums, sep="\n")
+            return
         for package in (win, nix):
             digest = hashlib.sha256(package.read_bytes()).hexdigest()
             package.replace(output / package.name)

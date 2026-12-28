@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { Script } from 'node:vm';
 import { buildLight } from '../scripts/build-light.js';
+import { buildPublicWallets } from '../scripts/build-curve-wallets.js';
 import { Chain } from '../src/chain.js';
 import { ApiServer } from '../src/api.js';
 import { PARAMS } from '../src/params.js';
@@ -419,8 +420,8 @@ test('wallet nodes accept HTTPS or loopback without credentials, query parameter
   }
 });
 
-test('the saved wallet keeps network views and leaves mining setup, the video and external links on the site', () => {
-  const site = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+test('the fixed-price wallet fixture keeps site-only links and media out of its saved copy', () => {
+  const site = readFileSync(new URL('../test-support/fixed-index.html', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
   const wallet = buildLight();
   const script = wallet.match(/<script>([\s\S]+)<\/script>/)[1];
@@ -445,7 +446,8 @@ test('the saved wallet keeps network views and leaves mining setup, the video an
 test('the standalone wallet is reproducible and carries the exact signer and executable script checksum', () => {
   const file = (name) => readFileSync(new URL('../' + name, import.meta.url), 'utf8');
   const html = file('web/light.html');
-  assert.ok(html === buildLight(), 'regenerate with node scripts/build-light.js');
+  assert.ok(html === buildPublicWallets().light, 'regenerate with node scripts/build-curve-wallets.js --public');
+  assert.ok(html === file('web/index.html'), 'the hosted light wallet must match the public download');
   assert.ok(file('README.md').includes('**Light wallet SHA-256** is `' + createHash('sha256').update(html).digest('hex') + '`'));
   const script = html.match(/<script>([\s\S]+)<\/script>/)[1];
   assert.ok(html.includes("script-src 'sha256-" + createHash('sha256').update(script).digest('base64') + "'"));

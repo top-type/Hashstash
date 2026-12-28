@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { createDesktop } from './desktop.js';
-import { NETWORK_DIR } from './params.js';
+import { NETWORK_DIR, LAUNCH_DIR, getLaunchParams, getPublicParams } from './params.js';
 
 const tray = process.argv.includes('--tray');
 const home = os.homedir();
@@ -19,8 +19,15 @@ function finished(error) {
 }
 
 try {
+  const options = process.argv.slice(2);
+  if (options.some(option => !['--tray', '--no-browser', '--launch'].includes(option))) {
+    throw new Error('Expected --tray, --no-browser or --launch.');
+  }
+  const launch = options.includes('--launch');
   const app = await createDesktop({
-    dataDir: path.join(appDir, NETWORK_DIR),
+    dataDir: path.join(appDir, launch ? LAUNCH_DIR : NETWORK_DIR),
+    params: launch ? getLaunchParams() : getPublicParams(),
+    offline: process.env.HASHSTASH_DESKTOP_OFFLINE === '1',
     log: (line) => console.error(line), onStop: finished,
   });
   const stop = () => app.close().then(() => finished(), finished);

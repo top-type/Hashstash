@@ -6,6 +6,7 @@ import { NETWORK, emptyTotals, walletStatus, proposalView } from './wallet-state
 import { decodeAddress, encodeAddress, txId } from './hashstash.js';
 import { verifyLeaves, TipChanged } from './stateproof.js';
 import { project, receipt, signedTransaction } from './transactions.js';
+import { projectCurve } from './curve-flow.js';
 
 export const PUBLIC_NODES = ['https://hashstash.org', 'https://45.76.33.157'];
 
@@ -98,6 +99,7 @@ class View {
   constructor(chain, tip, params, proofs) {
     this.chain = chain;
     this.tip = { ...tip, chainId: params.chainId, byteRentHeight: params.byteRentHeight };
+    if (params.curve) this.tip.curve = true;
     this.params = params;
     this.peers = tip.peers;
     this.proofs = proofs;
@@ -107,7 +109,7 @@ class View {
     const names = [...new Set(keys)];
     const values = new Map();
     const missing = names.filter((key) => !this.proofs.has(key));
-    // Fetch related evidence together. Do not split account data from its rent meter.
+    // Decode account data with the matching global state.
     if (missing.some((name) => name.startsWith('a'))) {
       const i = missing.indexOf('g');
       if (i !== -1) missing.splice(i, 1);
@@ -118,7 +120,7 @@ class View {
       const { result, proof } = await fromPeers(this.peers, async (peer) => {
         const proof = await peer.request('stateproof?keys=' + page.join(','));
         const verified = verifyLeaves(proof, this.tip, page);
-        if (page.includes('g') && !this.proofs.has('g')) {
+        if (!this.params.curve && page.includes('g') && !this.proofs.has('g')) {
           const totals = verified.get('g');
           const ids = proof.candidateIds;
           if (!Array.isArray(ids) || ids.some((n) => !Number.isSafeInteger(n) || n < 1 || n >= totals.nextProposalId) ||
@@ -130,7 +132,7 @@ class View {
       });
       // Only the winning response can populate this view's cache.
       if (page.includes('g') && !this.proofs.has('g')) {
-        this.proofs.set('index', proof.candidateIds);
+        if (!this.params.curve) this.proofs.set('index', proof.candidateIds);
         this.proofs.set('root', proof.stateRoot);
       }
       for (const [name, value] of result) {
@@ -148,16 +150,20 @@ class View {
     const { tip, params } = this;
     if (tip.height === 0) {
       // No coinbase exists yet. The pinned genesis has no accounts or markets.
-      this.proofs.set('g', emptyTotals());
+      this.proofs.set('g', emptyTotals(params.curve));
       this.proofs.set('p', null);
-      this.proofs.set('index', []);
+      if (!params.curve) this.proofs.set('index', []);
     }
     const leaves = await this.leaves(['g', 'p']);
     this.active = leaves.get('p');
     const totals = leaves.get('g');
-    this.ids = this.proofs.get('index');
+    // Curve totals commit the complete candidate list under this header.
+    this.ids = params.curve ? totals.candidateIds : this.proofs.get('index');
     const leader = totals.lead && await this.candidate(totals.lead.id);
     const verified = walletStatus(params, tip, totals, this.active, leader, this.ids.length);
+    if (params.curve) {
+      verified.nextBlock.curve = projectCurve(totals, this.active, tip.elapsed, verified.governance.longestGap);
+    }
     // These operational figures have no bearing on balances or signing.
     const info = this.peers[0].info;
     this.status = { ...verified, peers: info.peers, mempool: info.mempool, mining: info.mining,
@@ -171,14 +177,18 @@ class View {
     return (await this.leaves([key])).get(key);
   }
 
-  async account(address) {
+  async account(address, recipient) {
     const id = decodeAddress(address);
     if (!this.tip.height) {
-      return project({ address, exists: false, hashes: 0n, stash: 0n, nonce: 0, born: null, size: 0, rentOwed: 0n,
+      return project({ address, exists: false, hashes: 0n, stash: 0n, nonce: 0, born: null, size: 0, ...(!this.params.curve && { rentOwed: 0n }),
         memo: null, memoBytes: 0, locked: [], backing: [] }, this.status, null, []);
     }
     const backingKey = (n) => 'b' + n + ':' + id;
-    const values = await this.leaves(['g', 'a' + id, 'o' + id, ...this.ids.map(backingKey)]);
+    // During transfer review, prove both the sender's identity and the
+    // presence or absence of the destination against the very same header.
+    const keys = ['g', 'a' + id, 'o' + id];
+    if (recipient !== undefined) keys.push('a' + recipient);
+    const values = await this.leaves([...keys, ...this.ids.map(backingKey)]);
     const record = values.get('a' + id);
     const order = values.get('o' + id);
     const locked = order ? [{ ...order, proposal: this.active.id }] : [];
@@ -187,10 +197,17 @@ class View {
       return hashes ? [{ proposal, hashes }] : [];
     });
     const account = { ...record, locked, backing };
+    if (recipient !== undefined) account.recipient = { id: recipient, exists: values.get('a' + recipient).exists };
     if (!record.exists) return project(account, this.status, this.active, []);
     return fromPeers(this.peers, async (peer) => {
       const result = await peer.request('pending/' + address);
       if (!Array.isArray(result.transactions)) throw new Error('Invalid waiting transactions');
+      // Pending swaps depend on the eventual execution order. Keep the proven
+      // balance visible, but never sign a second request against a guessed fill.
+      if (this.params.curve) {
+        const projected = project(account, this.status, this.active, []);
+        return { ...projected, waiting: result.transactions.length };
+      }
       return project(account, this.status, this.active, result.transactions);
     });
   }
@@ -198,13 +215,30 @@ class View {
   // Check status and identity before preparing the request and again immediately
   // before broadcasting. An old, correctly signed proposal can already be closed.
   async signing(address, tx) {
-    const account = await this.account(address);
+    if (tx.type === 'transfer' && Object.hasOwn(tx, 'expiry')) {
+      if (!this.params.curve || !Number.isSafeInteger(tx.expiry) || tx.expiry < 1) throw new Error('Invalid transfer expiry');
+      if (tx.expiry <= this.tip.height) throw new Error('The transfer has expired');
+    }
+    const account = await this.account(address, this.params.curve && tx.type === 'transfer' ? tx.to : undefined);
     let proposalHex;
     if (tx.type === 'back') {
       const c = await this.candidate(tx.proposal);
       if (!c || c.key !== tx.key) throw new Error('This proposal is no longer competing');
+      if (this.params.curve) proposalHex = c.proposalHex;
     }
     if (tx.type === 'propose' && this.active) throw new Error('A proposal is already under consideration');
+    if (this.params.curve) {
+      if (account.waiting) throw new Error('Wait for your pending transaction to confirm');
+      if (tx.type === 'bid' || tx.type === 'offer' || (tx.type === 'propose' && (!tx.policy || 'mint' in tx || 'steps' in tx))) throw new Error('Use a curve transaction');
+      if (tx.type === 'swap') {
+        if (tx.expiry <= this.tip.height) throw new Error('The swap has expired');
+        const decision = this.status.nextBlock.curve?.round ? this.active : null;
+        if (tx.market === 'spot' ? decision : (!decision || decision.id !== tx.proposal || decision.key !== tx.key)) {
+          throw new Error('The market changed. Review a new quote');
+        }
+        proposalHex = decision?.proposalHex;
+      }
+    }
     if (tx.type === 'bid' || tx.type === 'offer') {
       if (!this.active || this.active.id !== tx.proposal || this.active.key !== tx.key) throw new Error('This proposal is no longer open');
       proposalHex = this.active.proposalHex;
@@ -235,9 +269,19 @@ class View {
     if (!this.ids.length) return [];
     const offset = Number(query.get('offset') || 0);
     const limit = Number(query.get('limit') || 50);
+    const leader = this.status.governance.leader.proposal;
+    if (this.params.curve) {
+      // Sort the proven candidates before paging. A server-supplied page
+      // cannot omit a candidate or repeat one across page boundaries.
+      const values = await this.leaves(this.ids.map(id => 'c' + id));
+      const candidates = this.ids.map(id => values.get('c' + id));
+      if (candidates.some(p => !p)) throw new Error('Missing verified candidate');
+      candidates.sort((a, b) => a.backed !== b.backed ? (a.backed > b.backed ? -1 : 1)
+        : a.id === leader ? -1 : b.id === leader ? 1 : a.id - b.id);
+      return candidates.slice(offset, offset + limit).map(p => proposalView(p, this.status.governance));
+    }
     const rows = await this.read('proposals?' + query);
     const ids = rows.map((r) => r.id);
-    const leader = this.status.governance.leader.proposal;
     if (new Set(ids).size !== ids.length || ids.some((id) => !this.ids.includes(id)) ||
         (!offset && ids[0] !== leader) || ids.length !== Math.min(limit, Math.max(0, this.ids.length - offset))) {
       throw new TipChanged('The competition changed. Refresh to see current proposals');
@@ -249,6 +293,7 @@ class View {
   async proposal(id) {
     const active = this.active?.id === id;
     const live = active ? this.active : await this.candidate(id);
+    if (this.params.curve && active) return proposalView(live, this.status.governance, this.status.curve);
     const info = await this.read('proposal/' + id);
     if (!live) {
       if (['open', 'competing'].includes(info.status)) throw new TipChanged('Proposal status disagrees with the ledger');
@@ -344,7 +389,7 @@ class View {
     if (name === 'proposal') return this.proposal(Number(id));
     if (name === 'proposals') {
       const query = new URLSearchParams(search);
-      if (query.get('status') === 'open') return this.active ? [proposalView(this.active, this.status.governance)] : [];
+      if (query.get('status') === 'open') return this.active ? [proposalView(this.active, this.status.governance, this.status.curve)] : [];
       if (query.get('status') === 'competing') return this.competing(query);
       const closed = await this.read(path);
       return closed.filter((p) => p.id !== this.active?.id && !this.ids.includes(p.id) && !['open', 'competing'].includes(p.status));

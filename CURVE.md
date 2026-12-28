@@ -1,8 +1,8 @@
 # Hashstash v0.4.0 bonding curve
 
-Hashstash can run a separate test chain with continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
+Hashstash v0.4.0 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
 
-The CPU test network and [launch rehearsal](LAUNCH.md) both start empty. Each has its own genesis, chain ID, data directory, light wallet and signer. The public chain still runs fixed-price governance. No existing stash, outstanding orders or reserves are imported.
+The CPU test network and [launch rehearsal](LAUNCH.md) both start empty. Each has its own genesis, chain ID, data directory, light wallet and signer. The [public chain](GENESIS.md) starts with its own empty ledger. Public commands use neither test flag.
 
 ## Try a complete round
 
@@ -24,6 +24,8 @@ The demo runs three decisions in memory with the default settings and a simulate
 The provisional escrow balance alone cannot approve a payment. See [Settlement](#settlement). Add `--launch` to rehearse the three decisions with the proposed public fees, block reward and larger trades. That run requests 0.020003 EH per decision.
 
 ## Run a node and wallet
+
+For the public network follow [Run it](README.md#run-it). The examples here use the separate CPU test network.
 
 ```sh
 node src/cli.js --curve node
@@ -72,11 +74,11 @@ The example spends 10,000 hashes on the initial curve and proposes a premium of 
 
 ## Sending hashes
 
-Only hashes can be sent directly. In **Wallet → Send**, enter the recipient and amount, then review them in the signer along with the fee and optional memo. On the CLI, `node src/cli.js --curve send ADDRESS 0.1` sends 0.1 EH.
+Only hashes can be sent directly. In **Wallet → Send**, enter the recipient and amount, then review them in the signer along with the fee and optional memo. On the CLI, `node src/cli.js send ADDRESS 0.1` sends 0.1 EH.
 
 **Last valid block** is optional. Leave it blank for no expiry. Enter a future block height to set a deadline. If the current height is 490, entering 500 means the transfer can be included in blocks 491 through 500. Both wallets show the deadline before you sign. On the CLI, add `--expiry 500` to the send command. The same option works with `--launch`.
 
-The signature covers the deadline. Setting one adds eight transaction bytes and no storage charge. At the proposed launch rate that adds 0.00004 EH to the fee. Once block 500 is mined, an unconfirmed transfer with that deadline drops out of the queue. No funds or fees are taken. To send again, review and sign a new transfer. A transfer already included by its deadline stays confirmed unless a reorganization removes it.
+The signature covers the deadline. Setting one adds eight transaction bytes and no storage charge. At the launch rate that adds 0.00004 EH to the fee. Once block 500 is mined, an unconfirmed transfer with that deadline drops out of the queue. No funds or fees are taken. To send again, review and sign a new transfer. A transfer already included by its deadline stays confirmed unless a reorganization removes it.
 
 Stash stays with the address that bought it until sold or redeemed for charges. If you hold only stash and want to make a payment, sell enough on Spot or Both first. You can reuse a conditional sale’s proceeds in that same market. Only hashes available in both outcomes can be sent.
 
@@ -93,7 +95,7 @@ An inactive account pays nothing. The signer shows the ordinary network fee and 
 
 The account footprint is fixed so changes in the encoded size of balances never trigger a charge. Only `setmemo` stores memo bytes on the account. A transaction memo is covered by the ordinary fee. Text uses UTF-8. Shrinking an account earns no refund, and growing it again pays for the new bytes. Mining rewards, proposal payouts and refunds credit their full amounts, including when they open accounts. Temporary governance records incur only the ordinary transaction fee.
 
-At the proposed launch rate of **0.02 EH per new byte**, opening an account adds **0.86 EH** to the sender’s fees. The disposable CPU network scales both rates down by the same factor. It charges 4,000 hashes per new byte and 1 hash per transaction byte. Sending to a new recipient without a memo costs 172,000 hashes for storage plus 257 hashes for the transaction, or 265 with a deadline. The recipient gets the amount entered.
+At the launch rate of **0.02 EH per new byte**, opening an account adds **0.86 EH** to the sender’s fees. The disposable CPU network scales both rates down by the same factor. It charges 4,000 hashes per new byte and 1 hash per transaction byte. Sending to a new recipient without a memo costs 172,000 hashes for storage plus 257 hashes for the transaction, or 265 with a deadline. The recipient gets the amount entered.
 
 The light wallet verifies the recipient and sender at the same tip. The signature fixes both fees in hashes. If another transaction opens the account first or a rate change alters the required charge, review and sign again. The CLI accepts `--max-storage-fee` in EH on `send` and `setmemo`. Use `--max-storage-fee 0` to refuse storage charges.
 
@@ -238,8 +240,8 @@ For example, `node src/cli.js --curve propose --backing 0.000000000000001 --wind
 
 The transaction and storage rates can both be zero and can later be restored. The fee for a minimal 283-byte conditional trade must fit in the 128-bit fee field. `--fee` pays for the transaction itself. `--tx-fee` proposes a new minimum per byte. Likewise `--backing` commits hashes to one proposal and `--min-backing` sets the future requirement.
 
-## Checks and outstanding design choices
+## Checks
 
 Run `node --test` for the full suite. The curve tests include signed CLI and browser orders, pool deposits, reserve burns, exact policy changes, exact payouts, both sides of the time boundary, checkpoint recovery, two-node synchronization and reversal of a spent payment. An independent calculation checks both flows over 2,500 irregular intervals with changing half-lives.
 
-The [launch plan](LAUNCH.md) separates the CPU test profile and the production-rate rehearsal from the public chain. The final genesis has yet to be selected.
+The [launch plan](LAUNCH.md) separates the CPU test profile and the production-rate rehearsal from the public chain. See [the public genesis](GENESIS.md) for the Bitcoin anchor and derivation.

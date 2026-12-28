@@ -2,7 +2,7 @@
 // its code inside, so it can be saved, carried to a computer that is offline, and opened
 // there from disk.
 //
-//   node scripts/build-cold.js          writes web/cold.html, and its SHA-256 into README.md
+//   This fixture is kept for fixed-price regression tests.
 //
 // The code comes from web/lib (the same key and transaction code the site uses) and
 // cold/. Each module is wrapped in a function of its own, given what it imports and
@@ -63,11 +63,5 @@ export function buildCold() {
 export const STATED_HASH = /(\*\*Its SHA-256\*\* is `)([0-9a-f]{64})(`)/;
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
-  const html = buildCold();
-  fs.writeFileSync(at('web/cold.html'), html);
-  const hash = createHash('sha256').update(fs.readFileSync(at('web/cold.html'))).digest('hex');
-  const readme = fs.readFileSync(at('README.md'), 'utf8');
-  if (!STATED_HASH.test(readme)) throw new Error('README.md does not state the SHA-256 of the cold wallet where this script looks for it');
-  fs.writeFileSync(at('README.md'), readme.replace(STATED_HASH, (_, before, old, after) => `${before}${hash}${after}`));
-  console.log(`web/cold.html written: ${html.length} characters, SHA-256 ${hash} (README.md states it)`);
+  throw new Error('Fixed-price test fixture. Build the public wallets with node scripts/build-curve-wallets.js --public');
 }

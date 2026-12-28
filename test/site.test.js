@@ -7,6 +7,7 @@ import net from 'node:net';
 import { scaled } from '../test-support/scaled.js';
 import { Chain } from '../src/chain.js';
 import { ApiServer } from '../src/api.js';
+import { getPublicParams } from '../src/params.js';
 import { mineBlock } from '../src/mining.js';
 import { keyFromSeed, seedFromPassphrase, encodeAddress } from '../src/keys.js';
 import { signTx } from '../src/tx.js';
@@ -15,9 +16,9 @@ import { sha256, toHex } from '../src/util.js';
 const PARAMS = scaled({ initialBits: 0x2000ffff, rentDivisor: 0 });
 const miner = keyFromSeed(seedFromPassphrase('seed:site'));
 
-async function withSite(run, { params = PARAMS, ...options } = {}) {
+async function withSite(run, { params = PARAMS, height = 5, ...options } = {}) {
   const chain = new Chain({ params });
-  for (let i = 0; i < 5; i++) chain.addBlock(mineBlock(chain, { minerId: miner.id }));
+  for (let i = 0; i < height; i++) chain.addBlock(mineBlock(chain, { minerId: miner.id }));
   const api = new ApiServer({ chain, ...options });
   const port = await api.listen();
   try {
@@ -53,8 +54,10 @@ test('the node serves the site, and the API both at the top and under /api', asy
     const page = await get('/');
     assert.equal(page.status, 200);
     assert.match(page.headers.get('content-type'), /^text\/html/);
-    assert.match(page.headers.get('content-security-policy'), /default-src 'self'/);
-    assert.equal(page.headers.get('cache-control'), 'no-cache');
+    assert.equal(page.headers.get('content-security-policy'), null);
+    assert.equal(page.headers.get('cache-control'), 'no-store');
+    assert.equal(page.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(page.headers.get('x-frame-options'), 'DENY');
     const html = await page.text();
     assert.match(html, /<title>hashstash<\/title>/);
     assert.ok(html.includes('rel="canonical" href="https://hashstash.org/"'));
@@ -76,13 +79,10 @@ test('the node serves the site, and the API both at the top and under /api', asy
       assert.ok(readme.includes(`](${url})`), url);
     }
 
-    const script = await get('/app.js');
-    assert.match(script.headers.get('content-type'), /^text\/javascript/);
-    assert.equal(script.headers.get('x-content-type-options'), 'nosniff');
-    const dashboard = await script.text();
-    assert.ok(dashboard.includes("href: 'verify.html'"));
-    assert.ok(dashboard.includes("videoLink('intro', 'What is Hashstash?', '2:34')"));
-    assert.ok(dashboard.includes("videoLink('wallet-tutorial', 'Wallet tutorial', '1:55')"));
+    assert.ok(html === await (await get('/light.html')).text());
+    assert.match(html, /http-equiv="Content-Security-Policy" content="default-src 'none'/);
+    assert.doesNotMatch(html, /<script[^>]+src=|<video|\.mp4|<input[^>]+type="password"/);
+    const dashboard = fs.readFileSync(new URL('../web/curve/app.js', import.meta.url), 'utf8');
     assert.doesNotMatch(dashboard, /type: 'password'|keyFromPassphrase|signRequest\(|lib\/online\.js/);
     assert.equal((await get('/lib/online.js')).status, 404);
     assert.equal((await get('/lib/hashstash.js')).status, 200);
@@ -107,8 +107,15 @@ test('the node serves the site, and the API both at the top and under /api', asy
 
     for (const path of ['/status', '/api/status', '/api']) {
       const status = await (await get(path)).json();
-      assert.equal(status.height, 5, path);
+      assert.equal(status.height, 0, path);
+      assert.equal(status.profile, 'curve-main');
+      assert.ok(html.includes(status.chainId));
     }
+  }, { params: getPublicParams(), height: 0 });
+});
+
+test('the funded account API is accessible alongside the site', async () => {
+  await withSite(async (get) => {
     const account = await (await get(`/api/account/${encodeAddress(PARAMS.hrp, miner.id)}`)).json();
     assert.equal(account.exists, true);
     assert.equal((await get('/api/nothing')).status, 404);

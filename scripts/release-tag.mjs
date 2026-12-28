@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prepareRelease } from './prepare-release.mjs';
+import { prepareRelease, requireFinalIdentity } from './prepare-release.mjs';
 import { verifyRelease, verifySignature } from './verify-release.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -33,6 +33,7 @@ function build(directory) {
 }
 
 function assemble(directory, returned, pin) {
+  requireFinalIdentity();
   // Rebuild from the reviewed commit. Only the three public files cross back.
   const names = ['SHA256SUMS.sig', 'TAG.sig', 'hashstash-release.pub'];
   if (fs.readdirSync(returned).sort().join('\n') !== names.join('\n')) {

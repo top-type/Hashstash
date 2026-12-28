@@ -7,10 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { ApiServer } from '../src/api.js';
 import { Chain } from '../src/chain.js';
-import { getParams } from '../src/params.js';
+import { getPublicParams } from '../src/params.js';
 import { chainId, checkDirectory, checkIdentity, monitor, thresholds } from '../deploy/monitor.mjs';
 
-const params = getParams();
+const params = getPublicParams();
 const id = chainId();
 const now = params.genesisTime + 3600;
 const status = new ApiServer({ chain: new Chain({ params }), webDir: null }).status();

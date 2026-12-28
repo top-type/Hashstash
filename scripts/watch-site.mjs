@@ -8,11 +8,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chainId, checkIdentity, monitor, thresholds } from '../deploy/monitor.mjs';
 import { publicAddress } from '../src/discovery.js';
-import { getParams } from '../src/params.js';
+import { getPublicParams } from '../src/params.js';
 
 const launch = 'https://hashstash.org/';
 const primaryIP = '144.202.10.107';
-const stratum = { host: new URL(launch).hostname, port: getParams().stratumPort };
+const stratum = { host: new URL(launch).hostname, port: getPublicParams().stratumPort };
 const backupIP = '45.76.33.157';
 const backup = { host: 'ams.hashstash.org', port: stratum.port };
 
@@ -55,7 +55,7 @@ function read(url) {
         res.setEncoding('utf8');
         for await (const chunk of res) {
           body += chunk;
-          if (body.length > 256 * 1024) throw new Error('unexpectedly large response');
+          if (body.length > 2 * 1024 * 1024) throw new Error('unexpectedly large response');
         }
         resolve({ body, expires });
       } catch (err) {
@@ -112,7 +112,9 @@ export async function watchSite({ env = process.env, get = read, subscribe = che
   // suggestion to a different Stratum host.
   const dual = sites[1] === `https://${backupIP}/`;
   const endpoints = dual ? [stratum, backup] : [stratum];
+  const paused = env.HASHSTASH_CHECK_STRATUM === 'paused';
   for (const key of ['HASHSTASH_REQUIRE_BLOCKS', 'HASHSTASH_CHECK_STRATUM']) {
+    if (paused && key === 'HASHSTASH_CHECK_STRATUM') continue;
     if (!['0', '1'].includes(env[key] || '0')) throw new Error(`${key} must be 0 or 1`);
   }
   const id = chainId();
@@ -122,7 +124,7 @@ export async function watchSite({ env = process.env, get = read, subscribe = che
   const requireBlocks = env.HASHSTASH_REQUIRE_BLOCKS === '1' || (marker && fs.existsSync(marker));
   const tasks = sites.map(async (url, index) => {
     const [page, api] = await Promise.all([get(url), get(url + 'api/status')]);
-    if (!page.body.includes('src="app.js"')) throw new Error('missing application on home page');
+    if (!page.body.includes(id) || !page.body.includes('id="transfer-expiry"')) throw new Error('missing application on home page');
     const status = JSON.parse(api.body);
     const limits = thresholds({ HASHSTASH_MIN_PEERS: '1' });
     const waiting = status?.height === 0;
@@ -133,10 +135,11 @@ export async function watchSite({ env = process.env, get = read, subscribe = che
       fs.writeFileSync(marker, String(status.height) + '\n', { mode: 0o600 });
     }
     // After failover either listener can be idle. Check the pair below.
-    if (dual || index || waiting) limits.hashrate = 0;
+    if (dual || index || waiting || paused) limits.hashrate = 0;
     if (waiting) limits.age = 0;
     const alerts = await monitor(id, limits, now, () => status, () => Math.min(page.expires, api.expires));
     if (waiting && requireBlocks) alerts.push('expected a mined chain, found height 0');
+    if (paused && status.mining !== null) alerts.push('expected Stratum to be disabled');
     if (env.HASHSTASH_CHECK_STRATUM === '1') {
       const mining = status.mining;
       // Both launch nodes serve their own miners. Other sites may instead
@@ -170,7 +173,7 @@ export async function watchSite({ env = process.env, get = read, subscribe = che
   if (peer && Math.abs(primary.height - peer.height) >= 6) {
     throw new Error(`nodes are at heights ${primary.height} and ${peer.height}`);
   }
-  if (dual && (primary.height || peer.height) && hashrate(primary) + hashrate(peer) < 1) {
+  if (!paused && dual && (primary.height || peer.height) && hashrate(primary) + hashrate(peer) < 1) {
     throw new Error('combined Stratum hashrate below 1 H/s');
   }
   return sites.map((url, i) => {

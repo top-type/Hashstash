@@ -34,10 +34,18 @@ function check(status, { env = {}, peer = null, page = {}, api = {}, subscribe =
       if (url.endsWith('/api/status')) {
         return { body: JSON.stringify(url.startsWith(peerSite) ? peer : status), expires, ...api };
       }
-      return { body: '<script type="module" src="app.js"></script>', expires, ...page };
+      return { body: chainId() + '<input id="transfer-expiry">', expires, ...page };
     },
   });
 }
+
+test('paused launch requires both Stratum listeners disabled and matching public state', async () => {
+  const env = { HASHSTASH_PEER_URL: amsterdam, HASHSTASH_CHECK_STRATUM: 'paused' };
+  const status = { ...genesis, mining: null };
+  await check(status, { env, peer: status });
+  await assert.rejects(check(status, { env, peer: { ...status, mining: {} } }), /expected Stratum to be disabled/);
+  await assert.rejects(check(status, { env, peer: { ...status, stateRoot: '4'.repeat(64) } }), /disagree/);
+});
 
 test('the public check visits the canonical site and its status endpoint', async () => {
   const urls = [];
@@ -45,7 +53,7 @@ test('the public check visits the canonical site and its status endpoint', async
     env: {}, now,
     get: async (url) => {
       urls.push(url);
-      return { body: url.endsWith('/api/status') ? JSON.stringify(genesis) : '<script src="app.js"></script>', expires };
+      return { body: url.endsWith('/api/status') ? JSON.stringify(genesis) : chainId() + '<input id="transfer-expiry">', expires };
     },
   });
   assert.deepEqual(urls.sort(), ['https://hashstash.org/', 'https://hashstash.org/api/status']);

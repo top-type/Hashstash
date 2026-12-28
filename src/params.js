@@ -1,10 +1,7 @@
-// Public network parameters. The isolated local curve profile is defined below.
-//
-// Ten of them are only starting values, because a proposal can halve them or raise them by
-// half once the chain runs (see "Governed parameters" in consensus.js): stashPerDay,
-// rentDivisor, minFee, minBackingDivisor, leadPeriod, stabilityWindow, feeSplit,
-// targetSpacing, maxBlockBytes and maxCandidates.
+// The public curve network and the two isolated test profiles share the
+// same rule constructor. getParams() retains the old fixed-price replay rules.
 import { isIPv4, isIPv6 } from 'node:net';
+import { PUBLIC_GENESIS, PUBLIC_FINAL } from './public-genesis.js';
 import { MAX_TX_BYTE_FEE, validateTiming } from '../web/lib/curve-policy.js';
 import { INITIAL_STORAGE_FEE } from '../web/lib/storage.js';
 import { MAX_U128 } from './util.js';
@@ -12,7 +9,14 @@ import { bitsToTarget, BLOCK_TIME_MASK, MAX_BLOCK_TIME } from './pow.js';
 import { MIN_BLOCK_BYTES, MIN_CURVE_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
 
 // Isolate chain data and desktop mining settings from previous launches.
-export const NETWORK_DIR = 'launch-981486';
+export const NETWORK_DIR = 'curve-main-v040';
+export const LEGACY_DIR = 'launch-981486';
+export const PUBLIC_WALLET = 'wallet-v040.json';
+export const PUBLIC_PEERS = Object.freeze(['hashstash.org:8443', '45.76.33.157:8443']);
+// Staging builds and both test networks only connect to explicit peers.
+export function defaultPeers(params) {
+  return params.publicCurve && PUBLIC_FINAL ? PUBLIC_PEERS : [];
+}
 export const CURVE_DIR = 'curve-local-v11';
 export const LAUNCH_DIR = 'curve-rehearsal-v040-r2';
 export const SECONDS_PER_DAY = 86_400n;
@@ -127,22 +131,30 @@ export function getParams(overrides = {}) {
 // Separate identity, ports and data for local consensus testing. Low difficulty
 // and atom-sized fees are for disposable local balances only.
 export function getCurveParams(overrides = {}) {
-  return curveParams(false, overrides);
+  return curveParams('local', overrides);
 }
 
 // Production rates and ports, but a separate rehearsal identity. The real
 // genesis must name a future Bitcoin block and use a fresh data directory.
 export function getLaunchParams(overrides = {}) {
-  return curveParams(true, overrides);
+  return curveParams('rehearsal', overrides);
 }
 
-function curveParams(launch, overrides) {
+export function getPublicParams(overrides = {}) {
+  return curveParams('public', overrides);
+}
+
+function curveParams(profile, overrides) {
+  const launch = profile === 'rehearsal';
+  const publicCurve = profile === 'public';
   if ('leadPeriod' in overrides || 'stabilityWindow' in overrides) throw new Error('use curveLead and curveWindow in seconds');
   if ('curveRelease' in overrides) throw new Error('use curveHalfLife for buyback decay');
   if ('stashPerDay' in overrides || 'curveReverse' in overrides) throw new Error('use curveReverseHalfLife for reserve decay');
   const p = getParams({
-    ...(launch ? {
-      genesisMessage: 'hashstash / v0.4.0 / curve launch rehearsal 2 / optional transfer expiry / future Bitcoin anchor pending / test funds only',
+    ...(launch || publicCurve ? {
+      ...(publicCurve ? PUBLIC_GENESIS : {
+        genesisMessage: 'hashstash / v0.4.0 / curve launch rehearsal 2 / optional transfer expiry / future Bitcoin anchor pending / test funds only',
+      }),
       curveStorage: INITIAL_STORAGE_FEE,
     } : {
       genesisMessage: 'hashstash / curve-local-v11 / optional transfer expiry / test funds only',
@@ -154,7 +166,7 @@ function curveParams(launch, overrides) {
     minBackingDivisor: 100, rentDivisor: 0, byteRentHeight: null,
     stashPerDay: 0n, curveReverseHalfLife: 0, curveLead: 21600, curveWindow: 86400,
     curveRatio: 900000, curveAdjustment: 72 * 3600, curvePremium: 2500, curveHalfLife: 21600,
-    ...overrides, curve: true, launch,
+    ...overrides, curve: true, launch, publicCurve,
   });
   for (const key of ['curveRatio', 'curveAdjustment', 'curvePremium', 'curveHalfLife', 'curveReverseHalfLife', 'curveLead', 'curveWindow']) {
     const n = p[key];

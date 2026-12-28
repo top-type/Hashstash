@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { Chain } from '../src/chain.js';
-import { getParams } from '../src/params.js';
+import { getPublicParams } from '../src/params.js';
 import { StratumServer } from '../src/stratum.js';
 import { checkPublicPort, createPortChecker } from '../src/port-check.js';
 
@@ -66,7 +66,7 @@ test('a subscription on a different instance or a challenge from another source 
 });
 
 test('opt-in Stratum check uses the fixed verifier and port, with only a subscription for the return connection', async (t) => {
-  const chain = new Chain({ params: getParams() });
+  const chain = new Chain({ params: getPublicParams() });
   t.after(() => chain.close());
   const options = { chain, host: '0.0.0.0', port: 3333 };
   const saved = process.env.HASHSTASH_CHECK_STRATUM;

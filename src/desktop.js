@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { isIPv4, isIPv6, SocketAddress } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { startNode } from './node.js';
-import { PARAMS, defaultPeers, getPublicParams, privateIPv4, curvePeer } from './params.js';
+import { defaultPeers, getPublicParams, privateIPv4, curvePeer } from './params.js';
 export { privateIPv4 };
 import { publicAddress } from './discovery.js';
 import { checkPublicPort } from './port-check.js';
@@ -43,7 +43,7 @@ function peerAddress(input) {
   const invalid = new ControlError(400, 'Enter a hostname, IPv4 address or [IPv6] address, optionally followed by :port.');
   if (!match) throw invalid;
   let host = match[1].toLowerCase().replace(/\.$/, '');
-  const port = match[2] === undefined ? PARAMS.p2pPort : Number(match[2]);
+  const port = match[2] === undefined ? getPublicParams().p2pPort : Number(match[2]);
   if (port < 1 || port > 65535) throw new ControlError(400, 'Use a port from 1 to 65535.');
   if (host.startsWith('[')) {
     const address = host.slice(1, -1);
@@ -126,12 +126,15 @@ export async function createDesktop({
   peers = defaultPeers(params), offline = false,
   log = () => {}, onStop = () => {}, networkInterfaces = os.networkInterfaces, bind = rebind,
 }) {
+  const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const versionPattern = params.launch ? /^\d+\.\d+\.\d+(?:-rehearsal)?$/ : /^\d+\.\d+\.\d+$/;
+  if (!versionPattern.test(version)) throw new Error('invalid desktop version');
   fs.mkdirSync(settingsDir, { recursive: true, mode: 0o700 });
   const file = path.join(settingsDir, 'mining.json');
   const peerFile = path.join(settingsDir, 'peers.json');
   function checkedPeer(input) {
     const endpoint = peerAddress(input);
-    if (params.curve && !params.publicCurve && !curvePeer(params, endpoint)) throw new ControlError(400,
+    if (!params.publicCurve && !curvePeer(params, endpoint)) throw new ControlError(400,
       params.launch ? 'Enter a loopback or private IP address for a rehearsal peer.' : 'Enter a loopback address.');
     return endpoint;
   }
@@ -215,7 +218,7 @@ export async function createDesktop({
   }
 
   async function apply(body, restore = false) {
-    if (params.curve && !params.publicCurve && body.mode !== 'local' && !(params.launch && body.mode === 'lan')) {
+    if (!params.publicCurve && body.mode !== 'local' && !(params.launch && body.mode === 'lan')) {
       throw new ControlError(400, 'Public mining is disabled on this test network.');
     }
     const next = configuration(body, networkInterfaces());
@@ -292,7 +295,7 @@ export async function createDesktop({
       if (panel) {
         if (req.method !== 'GET' && req.method !== 'HEAD') throw new ControlError(405, 'Method not allowed.');
         const { showPanel } = await import('./desktop-panel.js');
-        return showPanel(req, res, params.publicCurve, node.api.desktopVersion);
+        return showPanel(req, res, params.publicCurve, version);
       }
       if (req.method === 'GET' && !stop && !check) return reply(res, 200, managePeers ? peerInfo() : info());
       if (req.method !== 'POST') throw new ControlError(405, 'Method not allowed.');

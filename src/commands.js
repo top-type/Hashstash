@@ -1,11 +1,10 @@
 // The commands of the command line, which cli.js starts: run a node, keep a wallet, send
 // transactions, take part in governance, and mine with the built-in CPU miner.
 import fs from 'node:fs';
-import { CURVE_DIR, LAUNCH_DIR, LEGACY_DIR, NETWORK_DIR, PUBLIC_WALLET, defaultPeers, getCurveParams, getLaunchParams, getPublicParams, curveHost } from './params.js';
+import { CURVE_DIR, LAUNCH_DIR, NETWORK_DIR, PUBLIC_WALLET, defaultPeers, getCurveParams, getLaunchParams, getPublicParams, curveHost } from './params.js';
 import path from 'node:path';
 import { generateSeed, keyFromSeed, encodeAddress, decodeAddress, SEED_BYTES } from './keys.js';
-import { decodeTx, signTx, txSize, verifyTx, STEP_PARAMS } from './tx.js';
-import { costOf, proceedsOf, priceQuote, feePerByte } from './consensus.js';
+import { decodeTx, signTx, txSize, verifyTx } from './tx.js';
 import { verifyBalanceProof } from './proof.js';
 import { genesis } from './block.js';
 import { displayHash } from './pow.js';
@@ -13,140 +12,22 @@ import { parseAmount, exa, human, fromHex, toHex, MAX_U128 } from './util.js';
 import { storageBytes, storageCost } from '../web/lib/storage.js';
 import { POLICY_FIELDS, isPolicyAmount, validateSetting, validateTiming } from '../web/lib/curve-policy.js';
 
-const HELP = `hashstash - proof-of-work chain with Bitcoin-compatible mining
-
-Usage: node src/cli.js <command> [options]
-       node src/cli.js --curve help   separate local test chain and wallet
-       node src/cli.js --launch help  isolated launch rehearsal, test balances only
-
-Run a node
-  node                          start a node (chain + Stratum mining server + HTTP API)
-      --data DIR                where blocks are stored (default ./data/${LEGACY_DIR})
-      --stratum-host HOST       interface miners connect to (default 127.0.0.1;
-                                use 0.0.0.0 to accept ASICs from your network)
-      --stratum-port N          (default 3333)
-      HASHSTASH_PUBLIC_STRATUM  optional environment variable, public IP:PORT to show on the Mine page
-      --peer HOST:PORT          another node to connect to and stay connected to (repeatable)
-      --seed DNS[:PORT]         discover peers via a trusted DNS name (repeatable)
-      --p2p-host HOST           interface other nodes connect to (default 127.0.0.1;
-                                use 0.0.0.0 to accept nodes from your network)
-      --p2p-port N              (default 8443)
-      --api-host HOST           (default 127.0.0.1)
-      --api-port N              (default 8442)
-      --start-difficulty D      first share difficulty offered to miners
-
-Mine
-  mine                          mine through Stratum with this computer's CPU
-      --address ADDR            payout address (default: your wallet)
-      --host HOST --port N      Stratum server (default: local node)
-      --version-rolling         roll header version bits like ASICBoost hardware
-
-  Miners earn hashes. To buy stash, bid in a proposal's pass or fail auction.
-
-Wallet
-  wallet new                    create a wallet file
-  address                       show your address
-  balance [ADDR]                balances, public memo and rent coverage of an address
-                                (default: yours)
-  proof [ADDR]                  balances with a proof that a block commits to them,
-                                checked here. Shows that block's hash and the work
-                                behind it, to compare with a second source.
-  send ADDR AMOUNT              send hashes. Stash cannot be sent: it changes hands
-                                only in a proposal's two auctions.
-  buyback AMOUNT                pay hashes straight into the buyback. All of the
-                                amount goes there.
-  setmemo --memo-text WORDS     set or replace your public account memo
-  setmemo --clear               remove it from your account. History keeps old memos.
-
-  Memo options for setmemo, send, buyback, propose, back, bid and offer
-      --memo-text WORDS         attach a memo: these words, or
-      --memo HEX                the bytes this hex stands for, or
-      --memo-file FILE          the bytes of this file. Any length that fits in a block.
-                                All transactions pay for the bytes of their memo.
-                                Only setmemo changes the public memo on your account.
-
-  Accounts pay rent in hashes each block for every byte stored. If the balance
-  cannot cover the full account, the memo expires first. If the remaining rent
-  goes unpaid, the account is deleted unless it holds stash. In that case it
-  stays and owes the rent, which the first hashes it receives pay.
-  When the buyback covers the scheduled sale, enough of its stash to cover the
-  debt is offered in the pass auction, where it sells if the proposal passes.
-
-Governance: the competition, open while no proposal is under consideration
-  propose --raise N --price P   P is EH per stash (or give --mint STASH instead of --price)
-      --pay ADDR:AMOUNT         pay raised hashes to an address (repeatable)
-      --burn AMOUNT             burn raised hashes; pay + burn must equal the raise
-      --up NAME                 also raise a parameter by half if the proposal passes (repeatable)
-      --halve NAME              or halve one. NAME is one of:
-                                  rent       rent per account byte per block
-                                  fee        minimum transaction fee
-                                  backing    minimum backing of a new proposal
-                                  lead       how long a proposal must lead to be taken up
-                                  window     how long a leading outcome must hold to lock in
-                                  miners     the miners' part of every transaction fee,
-                                             against the buyback's part
-                                  stash      scheduled stash per day of chain time
-                                  blocktime  seconds between blocks
-                                  blocksize  the most bytes a block may have
-                                  candidates proposals that can compete at once
-      --backing N               what you back it with. If it is taken under
-                                consideration, its backing joins the buyback for good.
-  back ID --hashes N            put more hashes behind a competing proposal
-
-Governance: the proposal under consideration
-  Both auctions offer the same scheduled stash, fixed when trading opens. Only the
-  winning auction mints it. The hashes paid for it are burned. The pass auction
-  also sells the extra stash set by --mint or --price to fund the proposal's raise.
-  The buyback bids in both auctions and burns the stash it buys. Unspent hashes
-  carry forward. If neither fills, all scheduled stash and the entire buyback
-  carry forward to the next proposal.
-
-  bid ID pass|fail              commit to buy in one of its two auctions
-      --stash N | --hashes N    how much stash to buy, or how many hashes to commit
-  offer ID pass|fail            offer stash for sale in one of the two auctions
-      --stash N
-
-  proposals [--all]             the proposal under consideration and the competition
-                                (--all adds past proposals)
-  proposal ID                   one proposal in detail
-
-Inspect
-  status                        chain overview
-  block [N|latest]              a block
-  miners                        connected miners
-  peers                         connected nodes
-
-Common options
-  --api URL                     node API (default http://127.0.0.1:<api-port>). Use a node
-                                you run or trust: it is believed about what a proposal
-                                says and about which of your transactions are waiting.
-  --wallet FILE                 wallet file (default ./wallet.json)
-  --fee N                       transaction fee. Default: the smallest fee the latest
-                                block allows, worked out here from what the chain started
-                                with and the steps that block's ledger totals record, not
-                                taken from the node's word. It is split between the miner
-                                and the buyback.
-
-Hashes are written in exahashes (EH). One exahash is 10^18 hashes, the unit hashrate is
-counted in: 100 TH/s for a day is 8.64 EH. Stash is written in stash, at the same scale.
-Write decimals with a point: 2, 0.5, 0.000001. Eighteen decimal places reach a single hash.`;
-
 function profileOption(params) {
-  return params.launch ? ' --launch' : params.curve && !params.publicCurve ? ' --curve' : '';
+  return params.launch ? ' --launch' : !params.publicCurve ? ' --curve' : '';
 }
 
 function profileFolder(params) {
-  return params.publicCurve ? NETWORK_DIR : params.launch ? LAUNCH_DIR : params.curve ? CURVE_DIR : LEGACY_DIR;
+  return params.publicCurve ? NETWORK_DIR : params.launch ? LAUNCH_DIR : CURVE_DIR;
 }
 
 function profileWallet(params) {
-  return params.publicCurve ? PUBLIC_WALLET : params.launch ? 'wallet-launch.json' : params.curve ? 'wallet-curve.json' : 'wallet.json';
+  return params.publicCurve ? PUBLIC_WALLET : params.launch ? 'wallet-launch.json' : 'wallet-curve.json';
 }
 
 function curveHelp(params) {
   const profile = profileOption(params);
   const title = params.publicCurve ? 'public curve network'
-    : (params.launch ? 'launch rehearsal, Bitcoin anchor pending' : 'local network') + ', test balances only';
+    : (params.launch ? 'launch rehearsal' : 'local network') + ', test balances only';
   const network = params.publicCurve ? `  --peer HOST:PORT            connect to a chosen peer (repeatable)
   --seed DNS[:PORT]           discover peers through a DNS seed (repeatable)
   --no-peers                  start without outbound peers
@@ -225,12 +106,15 @@ set network rules if the proposal passes.`;
 }
 
 const BOOLEAN_FLAGS = new Set(['all', 'version-rolling', 'help', 'clear', 'curve', 'launch', 'no-peers', 'no-stratum']);
-const REPEATABLE = new Set(['peer', 'seed', 'pay', 'up', 'halve']);
+const REPEATABLE = new Set(['peer', 'seed', 'pay']);
 // What each command takes: how many words after its name at most, and which options on
 // top of the common ones. Anything else is refused, so a slip of the keyboard is not
 // quietly left out of what gets signed.
 const COMMON_OPTIONS = ['curve', 'launch', 'api', 'api-port', 'wallet', 'fee', 'help'];
 const MEMO_OPTIONS = ['memo', 'memo-text', 'memo-file']; // on everything that sends a transaction
+const SWAP_OPTIONS = ['market', 'proposal', 'min-out', 'expiry', ...MEMO_OPTIONS];
+const POLICY_FLAGS = { fee: 'tx-fee', backing: 'min-backing', halfLife: 'half-life', reverseHalfLife: 'reverse-half-life' };
+const policyFlag = name => POLICY_FLAGS[name] ?? name;
 const COMMANDS = {
   node: [0, ['data', 'stratum-host', 'stratum-port', 'peer', 'seed', 'p2p-host', 'p2p-port', 'api-host', 'start-difficulty']],
   mine: [0, ['address', 'host', 'port', 'stratum-port', 'worker', 'version-rolling']],
@@ -238,36 +122,22 @@ const COMMANDS = {
   address: [0, []],
   balance: [1, []],
   proof: [1, []],
-  send: [2, ['asset', ...MEMO_OPTIONS]],
+  send: [2, ['asset', ...MEMO_OPTIONS, 'max-storage-fee', 'expiry']],
   buyback: [1, MEMO_OPTIONS],
-  setmemo: [0, ['clear', ...MEMO_OPTIONS]],
-  propose: [0, ['raise', 'price', 'mint', 'pay', 'burn', 'up', 'halve', 'backing', ...MEMO_OPTIONS]],
+  setmemo: [0, ['clear', ...MEMO_OPTIONS, 'max-storage-fee']],
   back: [1, ['hashes', ...MEMO_OPTIONS]],
-  bid: [2, ['stash', 'hashes', ...MEMO_OPTIONS]],
-  offer: [2, ['stash', ...MEMO_OPTIONS]],
   proposals: [0, ['all']],
   proposal: [1, []],
   status: [0, []],
   block: [1, []],
   peers: [0, []],
   miners: [0, []],
-};
-
-const SWAP_OPTIONS = ['market', 'proposal', 'min-out', 'expiry', ...MEMO_OPTIONS];
-const POLICY_FLAGS = { fee: 'tx-fee', backing: 'min-backing', halfLife: 'half-life', reverseHalfLife: 'reverse-half-life' };
-const policyFlag = name => POLICY_FLAGS[name] ?? name;
-const CURVE_COMMANDS = {
-  ...COMMANDS,
-  send: [2, [...COMMANDS.send[1], 'max-storage-fee', 'expiry']],
-  setmemo: [0, [...COMMANDS.setmemo[1], 'max-storage-fee']],
   propose: [0, ['raise', 'pay', 'burn', 'backing', ...POLICY_FIELDS.map(policyFlag), ...MEMO_OPTIONS]],
   buy: [1, SWAP_OPTIONS],
   sell: [1, SWAP_OPTIONS],
   swap: [2, SWAP_OPTIONS],
 };
-delete CURVE_COMMANDS.bid;
-delete CURVE_COMMANDS.offer;
-const PUBLIC_COMMANDS = { ...CURVE_COMMANDS, node: [0, [...COMMANDS.node[1], 'no-peers', 'no-stratum']] };
+const PUBLIC_COMMANDS = { ...COMMANDS, node: [0, [...COMMANDS.node[1], 'no-peers', 'no-stratum']] };
 
 function parseArgs(argv) {
   const positional = [];
@@ -340,10 +210,16 @@ function policyText(name, value) {
 
 // An amount as it is printed: in exahashes, to the last hash. "EH" follows hashes, "stash" follows stash.
 const fmt = (value) => exa(value);
-const perStash = (p) => {
-  const { price, priceApproximate } = priceQuote({ raise: BigInt(p.raise), mint: BigInt(p.mint) });
-  return `${priceApproximate ? '≈' : ''}${price} EH per stash`;
-};
+function perStash(reserve, supply, ratio) {
+  const n = BigInt(reserve) * 1000000n;
+  const d = BigInt(supply) * BigInt(ratio);
+  const places = 12 + Math.max(0, d.toString().length - n.toString().length);
+  const scale = 10n ** BigInt(places);
+  const scaled = n * scale / d;
+  const fraction = (scaled % scale).toString().padStart(places, '0').replace(/0+$/, '');
+  const price = fraction ? `${scaled / scale}.${fraction}` : String(scaled / scale);
+  return `${n * scale % d ? '≈' : ''}${price} EH per stash`;
+}
 /**
  * The fee paid when none is named: the smallest the latest block allows for a transaction
  * of `size` bytes, at `perByte` for each. A rate of more than ten times what the chain
@@ -399,7 +275,7 @@ function cutCharacter(bytes) {
 }
 /**
  * A length of time in words, to its two largest parts: "45 seconds", "6 hours",
- * "2 hours 10 minutes". The lead period and the stability window are lengths of time.
+ * "2 hours 10 minutes". The lead period and the decision window are lengths of time.
  */
 export function span(seconds) {
   let left = Math.round(Number(seconds));
@@ -425,36 +301,14 @@ const num = (value) => {
 // move the cursor, start a new line or reorder what is shown comes out as "?".
 const plain = (text) => String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '?');
 const say = (line = '') => console.log(plain(line));
-const PARAMETER = {
-  rent: 'rent',
-  fee: 'minimum fee',
-  backing: 'minimum backing',
-  lead: 'lead period',
-  window: 'stability window',
-  miners: "miners' part of fees",
-  stash: 'scheduled stash per day',
-  blocktime: 'block time',
-  blocksize: 'block size',
-  candidates: 'competing proposal limit',
-};
-// Fixed-price auctions use mint/nonmint on the wire. Curve markets use pass/fail directly.
-const MARKETS = new Map([['pass', 'mint'], ['fail', 'nonmint']]);
-const marketName = (auction) => (auction === 'mint' ? 'pass' : 'fail');
-const OUTCOME = { minted: 'passed', rejected: 'failed' };
-/** What so many raises by half and so many halvings multiply a number by, to four figures. */
-const stepFactor = ({ up, halve }) => Number((1.5 ** up / 2 ** halve).toPrecision(4));
-
 function main(params) {
   const [command, ...rest] = args.positional;
   if (!command || command === 'help' || opt('help')) {
-    console.log(params.curve ? curveHelp(params) : HELP);
+    console.log(curveHelp(params));
     return undefined;
   }
   const cli = 'node src/cli.js' + profileOption(params);
-  const outcome = (status) => params.curve ? status : OUTCOME[status] ?? status;
-  const labels = params.curve ? { ...PARAMETER, window: 'decision window' } : PARAMETER;
-  const stepText = (step) => step.direction === 'up' ? `raise the ${labels[step.param]} by half` : `halve the ${labels[step.param]}`;
-  const available = params.publicCurve ? PUBLIC_COMMANDS : params.curve ? CURVE_COMMANDS : COMMANDS;
+  const available = params.publicCurve ? PUBLIC_COMMANDS : COMMANDS;
   if (!Object.hasOwn(available, command)) throw new Error(`unknown command "${command}". Run "${cli} help" for the list.`);
   const [mostWords, options] = available[command];
   if (rest.length > mostWords) {
@@ -468,7 +322,7 @@ function main(params) {
   }
   const apiBase = String(opt('api', `http://127.0.0.1:${opt('api-port', params.apiPort)}`)).replace(/\/$/, '');
   const walletFile = path.resolve(opt('wallet', profileWallet(params)));
-  if (params.curve && !params.publicCurve) {
+  if (!params.publicCurve) {
     const api = new URL(apiBase);
     const production = getPublicParams();
     const mainPorts = [production.apiPort, production.p2pPort, production.stratumPort];
@@ -491,7 +345,7 @@ function main(params) {
     let response;
     try {
       response = await fetch(apiBase + pathname, {
-        ...(params.curve && { redirect: 'error' }),
+        redirect: 'error',
         ...(body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
       });
     } catch {
@@ -548,7 +402,7 @@ function main(params) {
       }
       // Pending transactions count toward nextNonce. The proof covers confirmed transactions only.
       const tx = { ...fields, nonce: account.nextNonce, born: account.born };
-      const writes = params.curve && ['transfer', 'setmemo'].includes(fields.type);
+      const writes = ['transfer', 'setmemo'].includes(fields.type);
       let proof, bytes = 0;
       if (writes || tx.policy || opt('fee') === undefined) {
         proof = verifyBalanceProof(await api(`/proof/${address}`), params, address);
@@ -591,7 +445,7 @@ function main(params) {
       }
       if (opt('fee') !== undefined) tx.fee = parseAmount(opt('fee'));
       else {
-        const rate = params.curve ? proof.curve.fee : feePerByte({ steps: proof.steps }, proof.work, params);
+        const rate = proof.curve.fee;
         tx.fee = unaskedFee(rate, size, params);
       }
       return { tx, size, bytes };
@@ -610,8 +464,7 @@ function main(params) {
     const raw = signTx(tx, key, chainId);
     const { fee, storageFee } = tx;
     if (fee > 0n) {
-      const funding = params.curve ? ' (spendable stash covers any hash shortfall)' : '';
-      say(`fee ${fmt(fee)} EH for ${size} bytes${funding}`);
+      say(`fee ${fmt(fee)} EH for ${size} bytes (spendable stash covers any hash shortfall)`);
     }
     if (storageFee) say(`storage ${fmt(storageFee)} EH for ${bytes} new ${bytes === 1 ? 'byte' : 'bytes'}, all to the buyback. Total fees ${fmt(fee + storageFee)} EH`);
     if (fields.memo && !['buyback', 'propose', 'setmemo'].includes(fields.type)) say(`memo ${shownMemo(fields.memo)}`);
@@ -651,23 +504,19 @@ function main(params) {
     // What gets signed names the proposal by the number typed here, whatever was answered.
     if (p.id !== Number(idText)) throw new Error(`asked the node about proposal ${idText} and it answered about another one. Nothing was signed.`);
     if (p.status !== wanted) {
-      const now = { competing: 'still competing for consideration', open: 'under consideration' }[p.status] ?? `closed (${outcome(p.status)})`;
+      const now = { competing: 'still competing for consideration', open: 'under consideration' }[p.status] ?? `closed (${p.status})`;
       const need = wanted === 'open' ? 'under consideration' : 'competing for consideration';
       throw new Error(`proposal ${idText} is ${now}; this needs a proposal that is ${need}`);
     }
-    if (wanted === 'open' || params.curve) {
-      // Bind the order to the original signed transaction. On the fixed-price
-      // network use its amounts for any --hashes conversion.
-      const { proposalHex } = await api(`/proposal/${p.id}/transaction`);
-      const terms = decodeTx(fromHex(proposalHex));
-      if (terms.type !== 'propose' || toHex(terms.id) !== p.key || !verifyTx(terms, genesis(params).hash) ||
-          String(terms.raise) !== p.raise ||
-          (params.curve ? !terms.policy : terms.policy || terms.raise <= 0n || terms.mint <= 0n || String(terms.mint) !== p.mint)) {
-        throw new Error('the signed proposal does not match the quoted terms on this chain. Nothing was signed.');
-      }
-      return { ...p, raise: terms.raise, ...(params.curve ? { policy: terms.policy } : { mint: terms.mint }) };
+    // Bind the order to the original signed transaction.
+    const { proposalHex } = await api(`/proposal/${p.id}/transaction`);
+    const terms = decodeTx(fromHex(proposalHex));
+    if (terms.type !== 'propose' || toHex(terms.id) !== p.key || !verifyTx(terms, genesis(params).hash) ||
+        String(terms.raise) !== p.raise ||
+        !terms.policy) {
+      throw new Error('the signed proposal does not match the quoted terms on this chain. Nothing was signed.');
     }
-    return p;
+    return { ...p, raise: terms.raise, policy: terms.policy };
   }
 
   function unsignedOption(name, min, max) {
@@ -733,10 +582,10 @@ function main(params) {
 
     async node() {
       const { startNode } = await import('./node.js');
-      const { leadSeconds, windowSeconds, stashPerDay } = await import('./consensus.js');
+      const { leadSeconds, windowSeconds } = await import('./consensus.js');
       const folder = profileFolder(params);
       const dataDir = path.resolve(opt('data', path.join('data', folder)));
-      if (params.curve && [NETWORK_DIR, LEGACY_DIR, CURVE_DIR, LAUNCH_DIR].some(other =>
+      if ([NETWORK_DIR, 'launch-981486', CURVE_DIR, LAUNCH_DIR].some(other =>
         folder !== other && path.relative(path.resolve('data', other), dataDir) === '')) throw new Error('choose a separate curve data directory');
       const stamp = () => new Date().toISOString().slice(11, 19);
       const peers = opts('peer').map(String);
@@ -757,7 +606,7 @@ function main(params) {
         stratumHost: opt('stratum-host', '127.0.0.1'),
         stratumPort: Number(opt('stratum-port', params.stratumPort)),
         noStratum,
-        publicStratum: noStratum || (params.curve && !params.publicCurve) ? undefined : process.env.HASHSTASH_PUBLIC_STRATUM,
+        publicStratum: noStratum || !params.publicCurve ? undefined : process.env.HASHSTASH_PUBLIC_STRATUM,
         p2pHost: opt('p2p-host', '127.0.0.1'),
         p2pPort: Number(opt('p2p-port', params.p2pPort)),
         peers, seeds,
@@ -766,44 +615,34 @@ function main(params) {
       });
       const { chain } = node;
       say(params.publicCurve ? 'hashstash public curve node'
-        : params.launch ? 'hashstash launch rehearsal (test balances only, Bitcoin anchor pending)'
-        : params.curve ? 'hashstash curve node (local test balances only)' : 'hashstash node');
+        : params.launch ? 'hashstash launch rehearsal (test balances only)'
+        : 'hashstash curve node (local test balances only)');
       say(`  chain      ${displayHash(chain.chainId)}`);
       if (seeds.length) say(`  seeds      ${seeds.join(', ')}`);
-      if (!params.launch && !peers.length && !seeds.length && (params.publicCurve || !params.curve)) say('  peers      no outbound peers configured. Use --peer or --seed to join other nodes.');
+      if (params.publicCurve && !peers.length && !seeds.length) say('  peers      no outbound peers configured. Use --peer or --seed to join other nodes.');
       say(`  data       ${dataDir}`);
       say(`  height     ${chain.tip.height}`);
       say(`  API        http://${node.api.host}:${node.api.port}`);
       say(noStratum ? '  Stratum    disabled' : `  Stratum    stratum+tcp://${node.stratum.host}:${node.stratum.port}   username = your ${params.hrp}1... address`);
       say(`  nodes      listening on ${node.p2p.host}:${node.p2p.port}${peers.length ? `, connecting to ${peers.join(', ')}` : ''}`);
       say(`  reward     ${fmt(chain.next.reward)} EH to the miner of the next block`);
-      if (!params.curve) say(`  schedule   ${fmt(stashPerDay(chain.state, params))} stash per day of chain time`);
-      const duration = params.curve ? 'up to' : 'at least';
-      say(`  governance one proposal at a time: ${span(leadSeconds(chain.state, params))} in the lead, then ${duration} ${span(windowSeconds(chain.state, params))} of trading`);
-      if (params.curve) say(`  storage    ${chain.state.curve?.storage ?? params.curveStorage} hashes per new account byte, paid once to the buyback`);
-      else say(`  rent       ${chain.rent() > 0n ? `${fmt(chain.rent())} EH per ${chain.rentPerByte() ? 'byte' : 'account'} per block; the buyback holds ${fmt(chain.state.buyback)} EH` : 'off'}`);
+      say(`  governance one proposal at a time: ${span(leadSeconds(chain.state, params))} in the lead, then up to ${span(windowSeconds(chain.state, params))} of trading`);
+      say(`  storage    ${chain.state.curve?.storage ?? params.curveStorage} hashes per new account byte, paid once to the buyback`);
       say(noStratum ? 'Node running. Stop with Ctrl+C.' : 'Waiting for miners. Stop with Ctrl+C.');
       chain.on('block', (b) => {
         const notes = [];
         if (b.txCount) notes.push(`${b.txCount} tx`);
         const active = chain.state.active;
-        if (b.deleted) notes.push(params.curve ? `${b.deleted} empty account(s) removed` : `${b.deleted} account(s) could not pay the rent and were deleted`);
-        if (active?.policy && active.takenUp === b.height) {
+        if (b.deleted) notes.push(`${b.deleted} empty account(s) removed`);
+        if (active?.takenUp === b.height) {
           notes.push('proposal ' + active.id + ' opened Pass and Fail curve trading');
-        } else if (active && active.takenUp === b.height) {
-          notes.push(`${fmt(active.baseMint)} scheduled stash on sale in both auctions`);
-          notes.push(`proposal ${active.id} taken under consideration with a buyback of ${fmt(active.buyback)} EH${active.collected > 0n ? ` (${fmt(active.collected)} EH of it collected before, the rest its backing)` : ''}`);
-          // Nobody can place an order before the proposal is taken up, so every order in its books right now is a forced sale.
-          if (active.locks.size) notes.push(`${fmt(active.totals.offerMint)} stash of ${active.locks.size} account(s) that owe rent offered in the pass auction to cover it, sold if the proposal passes`);
         }
         const dropped = b.resolved.filter((p) => p.status === 'dropped').length;
         if (dropped) notes.push(`${dropped} other proposal(s) refunded`);
         for (const p of b.resolved) {
           if (p.status === 'dropped') continue;
-          notes.push(`proposal ${p.id} ${outcome(p.status)}`);
-          if (p.policy) {
-            if (p.status === 'approved') for (const [name, value] of Object.entries(p.policy)) notes.push(policyText(name, value));
-          } else for (const step of p.result.steps ?? []) if (step.applied) notes.push(`${labels[step.param]} ${step.direction === 'up' ? 'raised by half' : 'halved'}`);
+          notes.push(`proposal ${p.id} ${p.status}`);
+          if (p.status === 'approved') for (const [name, value] of Object.entries(p.policy)) notes.push(policyText(name, value));
         }
         if (notes.length) say(`${stamp()} block ${b.height}: ${notes.join(', ')}`);
       });
@@ -883,27 +722,13 @@ function main(params) {
       say(`stash    ${fmt(a.stash)} stash`);
       if (a.memo) say(`memo     ${shownMemo(a.memo, a.memoBytes)}`);
       if (a.exists && a.size) say(`size     ${num(a.size)} bytes`);
-      if (params.curve && (a.pending.hashes !== a.hashes || a.pending.stash !== a.stash)) {
+      if (a.pending.hashes !== a.hashes || a.pending.stash !== a.stash) {
         say(`pending  ${fmt(a.pending.hashes)} EH and ${fmt(a.pending.stash)} stash after waiting transactions`);
-      }
-      if (!params.curve && a.exists && a.rentCoversBlocks !== null) {
-        if (BigInt(a.rentOwed) > 0n) {
-          say(`rent     ${fmt(a.rentPerBlock)} EH per block: out of hashes, so it adds up. The account owes ${fmt(a.rentOwed)} EH, and the first hashes it receives pay that`);
-          say('         if it still owes when a proposal opens and the buyback covers the scheduled sale, enough of its stash to cover it is offered in the pass auction, and sold if that proposal passes');
-        } else {
-          const holdsStash = BigInt(a.stash) > 0n || a.locked.some((lock) => BigInt(lock.stash) > 0n);
-          const after = a.memo ? 'the memo expires and rent applies to the remaining bytes'
-            : holdsStash ? 'the account stays for its stash and owes its rent' : 'the account is deleted';
-          const blocks = BigInt(a.rentCoversBlocks) === 1n ? 'block' : 'blocks';
-          say(`rent     ${fmt(a.rentPerBlock)} EH per block: covered for ${num(a.rentCoversBlocks)} more ${blocks} at this rate, then ${after}`);
-        }
       }
       for (const b of a.backing) say(`backing proposal ${b.proposal}: ${fmt(b.hashes)} EH`);
       for (const lock of a.locked) {
-        if (params.curve) {
-          say(`proposal ${lock.proposal}:`);
-          printClaims(lock);
-        } else say(`locked in proposal ${lock.proposal}: ${fmt(lock.hashes)} EH, ${fmt(lock.stash)} stash`);
+        say(`proposal ${lock.proposal}:`);
+        printClaims(lock);
       }
     },
 
@@ -920,7 +745,6 @@ function main(params) {
       if (checked.order) printClaims(checked.order);
       if (checked.memo) say(`memo     ${shownMemo(checked.memo)}`);
       if (checked.exists && checked.size) say(`size     ${num(checked.size)} bytes`);
-      if (checked.rentOwed > 0n) say(`owes     ${fmt(checked.rentOwed)} EH of rent`);
       if (!checked.exists) say('the proof shows this account holds nothing');
       say(`checked here: block ${checked.committedInBlock} (${checked.blockHash}) commits to these balances, and its header carries proof of work`);
       say(`              of difficulty ${checked.difficulty}: about ${fmt(checked.work)} EH of work, which is what making this answer up would take`);
@@ -929,11 +753,10 @@ function main(params) {
 
     async send() {
       const [to, amount] = rest;
-      if (!to || !amount) throw new Error('usage: send ADDR AMOUNT' + (params.curve ? ' [--expiry HEIGHT]' : ''));
+      if (!to || !amount) throw new Error('usage: send ADDR AMOUNT [--expiry HEIGHT]');
       const asset = opt('asset', 'hashes');
       if (asset === 'stash') {
-        if (params.curve) throw new Error('stash cannot be sent. Use buy or sell to trade it on the curve.');
-        throw new Error("stash cannot be sent. It changes hands only in a proposal's two auctions: offer it there to sell, bid there to buy.");
+        throw new Error('stash cannot be sent. Use buy or sell to trade it on the curve.');
       }
       if (asset !== 'hashes') throw new Error('only --asset hashes is supported');
       const value = parseAmount(amount);
@@ -959,32 +782,13 @@ function main(params) {
       const memo = memoOption();
       if (clear !== (memo === null)) throw new Error('usage: setmemo --memo-text WORDS | --memo HEX | --memo-file FILE | --clear');
       const status = await api('/status');
-      if (!params.curve && !status.rent?.perByte) {
-        const height = status.rent?.activationHeight;
-        throw new Error(height ? `account memos start at block ${height}` : 'account memos are not active on this node');
-      }
       const id = await submit({ type: 'setmemo', memo }, status);
       say(clear ? 'clearing your public account memo' : `setting your public account memo to ${shownMemo(memo)}`);
       say(`transaction ${id} (waiting for the next block)`);
     },
 
     async propose() {
-      if (!params.curve && opt('raise') === undefined) {
-        throw new Error('usage: propose --raise N --price P --backing N [--pay ADDR:AMOUNT]... [--burn N] [--up NAME]... [--halve NAME]...');
-      }
       const raise = opt('raise') === undefined ? undefined : parseAmount(opt('raise'));
-      let mint;
-      if (opt('mint') !== undefined && opt('price') !== undefined) throw new Error('give the price with --price, or the stash to mint with --mint, not both');
-      if (opt('mint') !== undefined) mint = parseAmount(opt('mint'));
-      else if (opt('price') !== undefined) {
-        const m = /^(\d+)(?:\.(\d+))?$/.exec(String(opt('price')));
-        if (!m) throw new Error('--price must be in EH per stash, like 2 or 0.25');
-        const decimals = (m[2] ?? '').length;
-        const scaled = BigInt(m[1] + (m[2] ?? ''));
-        if (scaled === 0n) throw new Error('--price must be greater than zero');
-        mint = (raise * 10n ** BigInt(decimals)) / scaled;
-      } else if (!params.curve) throw new Error('give the price with --price P (EH per stash), or the stash to mint with --mint N');
-      if (!params.curve && mint < 1n) throw new Error('at that price the raise mints no stash at all');
       const payments = opts('pay').map((entry) => {
         const cut = String(entry).lastIndexOf(':');
         if (cut < 0) throw new Error('--pay takes ADDRESS:AMOUNT');
@@ -992,37 +796,21 @@ function main(params) {
       });
       const burn = parseAmount(opt('burn', '0'));
       const total = payments.reduce((sum, p) => sum + p.amount, burn);
-      // On the curve the instruction alone defines the total. An explicit
-      // --raise in an older command is only a consistency check.
+      // An optional --raise checks the total against the signed instruction.
       if (raise !== undefined && total !== raise) {
         throw new Error(`the instruction must account for the whole raise: --pay and --burn add up to ${fmt(total)} EH, the raise is ${fmt(raise)} EH`);
       }
-      const steps = [];
-      let policy;
-      if (params.curve) {
-        policy = curvePolicy();
-        if (!total && !Object.keys(policy).length) throw new Error('a proposal needs a payment, burn or rule change');
-      } else {
-        for (const direction of ['up', 'halve']) {
-          for (const name of opts(direction).flatMap((value) => String(value).split(','))) {
-            if (!STEP_PARAMS.includes(name)) throw new Error(`--${direction} takes one of: ${STEP_PARAMS.join(', ')}`);
-            if (steps.some((s) => s.param === name)) throw new Error(`a proposal can change "${name}" only once`);
-            steps.push({ param: name, direction });
-          }
-        }
-      }
+      const policy = curvePolicy();
+      if (!total && !Object.keys(policy).length) throw new Error('a proposal needs a payment, burn or rule change');
       const status = await api('/status');
       if (opt('backing') === undefined) {
         throw new Error(`say what you back it with: --backing N (at least ${fmt(status.minimums.backing)} EH right now). The best-backed proposal is the one taken under consideration.`);
       }
       const backing = parseAmount(opt('backing'));
       const memo = memoOption();
-      const id = await submit({ type: 'propose', burn, payments, backing, memo, ...(params.curve ? { policy } : { raise, mint, steps }) }, status);
-      if (params.curve) {
-        say(`curve proposal entered: ${fmt(total)} EH from the reserve if approved, backed with ${fmt(backing)} EH`);
-        for (const [name, value] of Object.entries(policy)) say('  ' + policyText(name, value));
-      } else say(`proposal entered: raise ${fmt(raise)} EH by minting ${fmt(mint)} extra stash if it passes, backed with ${fmt(backing)} EH${memo ? `, with memo ${shownMemo(memo)}` : ''}`);
-      if (steps.length) say(`if it passes it will also: ${steps.map(stepText).join(', ')}`);
+      const id = await submit({ type: 'propose', burn, payments, backing, memo, policy }, status);
+      say(`curve proposal entered: ${fmt(total)} EH from the reserve if approved, backed with ${fmt(backing)} EH`);
+      for (const [name, value] of Object.entries(policy)) say('  ' + policyText(name, value));
       say(`transaction ${id}. It gets its number in the next block: ${cli} proposals`);
     },
 
@@ -1033,38 +821,6 @@ function main(params) {
       const amount = parseAmount(opt('hashes'));
       const id = await submit({ type: 'back', proposal: p.id, key: p.key, amount });
       say(`backed proposal ${idText} with ${fmt(amount)} EH more`);
-      say(`transaction ${id}`);
-    },
-
-    async bid() {
-      const [idText, market] = rest;
-      const auction = MARKETS.get(market);
-      if (!/^\d+$/.test(idText ?? '') || auction === undefined) throw new Error('usage: bid ID pass|fail --stash N | --hashes N');
-      if (opt('stash') !== undefined && opt('hashes') !== undefined) throw new Error('say how much once: --stash N or --hashes N, not both');
-      const p = await proposalIn(idText, 'open');
-      let stash;
-      if (opt('stash') !== undefined) stash = parseAmount(opt('stash'));
-      else if (opt('hashes') !== undefined) {
-        stash = (parseAmount(opt('hashes')) * p.mint) / p.raise;
-        if (stash < 1n) throw new Error(`that buys no stash at all: the price is ${perStash(p)}`);
-      } else throw new Error('say how much: --stash N or --hashes N');
-      say(`price ${perStash(p)}. If filled in full, pay up to ${fmt(costOf(p, stash))} EH before fees.`);
-      const id = await submit({ type: 'bid', proposal: p.id, key: p.key, auction, stash });
-      say(`bid for ${fmt(stash)} stash in the ${market} auction of proposal ${idText}`);
-      say(`transaction ${id}`);
-    },
-
-    async offer() {
-      const [idText, market] = rest;
-      const auction = MARKETS.get(market);
-      if (!/^\d+$/.test(idText ?? '') || auction === undefined || opt('stash') === undefined) {
-        throw new Error('usage: offer ID pass|fail --stash N');
-      }
-      const p = await proposalIn(idText, 'open');
-      const stash = parseAmount(opt('stash'));
-      say(`price ${perStash(p)}. If filled in full, receive at least ${fmt(proceedsOf(p, stash))} EH before fees.`);
-      const id = await submit({ type: 'offer', proposal: p.id, key: p.key, auction, stash });
-      say(`offered ${fmt(stash)} stash in the ${market} auction of proposal ${idText}`);
       say(`transaction ${id}`);
     },
 
@@ -1098,10 +854,6 @@ function main(params) {
       const p = await api(`/proposal/${rest[0]}`);
       printProposal(p);
       for (const b of p.backers ?? []) say(`    backer ${b.address}  ${fmt(b.amount)} EH`);
-      for (const side of ['mint', 'nonmint']) {
-        for (const b of p.bids?.[side] ?? []) say(`    bid   ${marketName(side)}  ${b.address}  ${fmt(b.stash)} stash`);
-        for (const o of p.offers?.[side] ?? []) say(`    offer ${marketName(side)}  ${o.address}  ${fmt(o.stash)} stash`);
-      }
     },
 
     async status() {
@@ -1114,62 +866,41 @@ function main(params) {
       say(`next block  difficulty ${s.nextBlock.difficulty}, reward ${fmt(s.nextBlock.reward)} EH`);
       say(`blocks      one every ${s.nextBlock.blockTime} seconds is the aim; each may have up to ${num(s.nextBlock.maxBytes)} bytes`);
       say(`hashes      ${fmt(s.hashes.circulating)} EH circulating (${fmt(s.hashes.minted)} EH mined, ${fmt(s.hashes.burned)} EH burned)`);
-      if (params.curve) {
-        const c = s.curve;
-        const reverse = c?.reverseHalfLife ?? params.curveReverseHalfLife;
-        say(`buyback     ${fmt(s.buyback)} EH in the pool, half-life ${span(c?.halfLife ?? params.curveHalfLife)}`);
-        say(reverse ? `reverse     reserve burn half-life ${span(reverse)}` : 'reverse     off');
-        if (!c || (c.spot && !BigInt(c.spot.supply))) say('            Both flows pause while stash supply is zero.');
-        if (!c) say('curve       waiting for the first block');
+      const c = s.curve;
+      const reverse = c?.reverseHalfLife ?? params.curveReverseHalfLife;
+      say(`buyback     ${fmt(s.buyback)} EH in the pool, half-life ${span(c?.halfLife ?? params.curveHalfLife)}`);
+      say(reverse ? `reverse     reserve burn half-life ${span(reverse)}` : 'reverse     off');
+      if (!c || (c.spot && !BigInt(c.spot.supply))) say('            Both flows pause while stash supply is zero.');
+      if (!c) say('curve       waiting for the first block');
+      else {
+        say(`committed   reserve ratio ${c.ratio} ppm, target ${c.target} ppm, ${span(c.adjustment)} per doubling or halving`);
+        say(`premium     ${c.premium} ppm at 90% reserve ratio, ${ppm(c.effectivePremium)} effective now`);
+        say(`rules       ${policyText('fee', c.fee)}, ${policyText('backing', c.backing)}`);
+        if (c.round) printRound(c.round, c.ratio);
+        else printBook('spot', c.spot, c.ratio);
+        const next = s.nextBlock.curve;
+        say(`next prices block ${s.height + 1} before other trades`);
+        if (next.market === 'closed') say('  trading closed until settlement');
         else {
-          say(`committed   reserve ratio ${c.ratio} ppm, target ${c.target} ppm, ${span(c.adjustment)} per doubling or halving`);
-          say(`premium     ${c.premium} ppm at 90% reserve ratio, ${ppm(c.effectivePremium)} effective now`);
-          say(`rules       ${policyText('fee', c.fee)}, ${policyText('backing', c.backing)}`);
-          if (c.round) printRound(c.round, c.ratio);
-          else printBook('spot', c.spot, c.ratio);
-          const next = s.nextBlock.curve;
-          say(`next prices block ${s.height + 1} before other trades`);
-          if (next.market === 'closed') say('  trading closed until settlement');
+          say(`  reserve ratio ${next.ratio} ppm, effective premium ${ppm(next.effectivePremium)}`);
+          if (next.round) printRound(next.round, next.ratio);
           else {
-            say(`  reserve ratio ${next.ratio} ppm, effective premium ${ppm(next.effectivePremium)}`);
-            if (next.round) printRound(next.round, next.ratio);
-            else {
-              if (c.round) say(`  proposal ${g.underConsideration} closes in this block. Use spot.`);
-              printBook('spot', next.spot, next.ratio);
-            }
+            if (c.round) say(`  proposal ${g.underConsideration} closes in this block. Use spot.`);
+            printBook('spot', next.spot, next.ratio);
           }
         }
-      } else {
-        say(`stash       ${fmt(s.stash.supply)} stash in existence`);
-        say(`schedule    ${fmt(s.stashPerDay)} stash per day of chain time`);
-        say(`pending     ${fmt(s.pendingStash)} stash for the next proposal taken up`);
       }
       say(`governance  ${g.underConsideration === null ? 'nothing under consideration' : `proposal ${g.underConsideration} under consideration`}, ${g.competing} competing (limit ${g.maxCandidates})`);
       if (g.leader) say(`            proposal ${g.leader.proposal} leads with ${fmt(g.leader.backing)} EH since block ${g.leader.since}, for ${span(g.leader.ledFor)}`);
-      if (params.curve) say(`            lead period ${span(g.leadSeconds)}, decision window ${span(g.windowSeconds)}`);
-      else say(`            lead period ${span(g.leadSeconds)}, stability window ${span(g.windowSeconds)} (${g.leadPeriod} and ${g.stabilityWindow} block times)`);
+      say(`            lead period ${span(g.leadSeconds)}, decision window ${span(g.windowSeconds)}`);
       say(`            both are counted while blocks come: a stop of any length counts as ${span(g.longestGap)}`);
       say(`mempool     ${s.mempool} waiting`);
       say(`nodes       ${s.peers} connected${s.sync.behind ? `; catching up: at block ${s.sync.blocks}, headers up to ${s.sync.headers}` : ''}`);
       say(`minimums    fee ${fmt(s.minimums.feePerByte)} EH for each byte of a transaction, backing ${fmt(s.minimums.backing)} EH for a new proposal`);
       const weights = [BigInt(s.feeSplit.miners), BigInt(s.feeSplit.buyback)];
       const percent = (weight) => `${Number((weight * 1000n) / (weights[0] + weights[1])) / 10}%`;
-      say(`fee split   miners ${weights[0]} : ${weights[1]} buyback (${percent(weights[0])} / ${percent(weights[1])} of every ${params.curve ? 'network' : 'transaction'} fee)`);
-      if (params.curve) {
-        say(`storage     ${s.curve?.storage ?? params.curveStorage} hashes per new account byte, paid once to the buyback`);
-      } else if (BigInt(s.rent.perBlock) > 0n) {
-        const owing = s.rent.owing > 0 ? `, ${s.rent.owing} of them out of hashes and owing it` : '';
-        say(`rent        ${fmt(s.rent.perBlock)} EH per ${s.rent.perByte ? 'byte' : 'account'} per block, ${s.rent.accounts} account(s)${owing}`);
-      }
-      else say('rent        off');
-      if (!params.curve && !s.rent.perByte && s.rent.activationHeight) say(`            per-byte rent and account memos begin at block ${s.rent.activationHeight}`);
-      if (!params.curve) {
-        say(`buyback     ${fmt(s.buyback)} EH available for the next proposal`);
-        const moved = Object.entries(s.steps).filter(([, k]) => k.up !== 0 || k.halve !== 0);
-        if (moved.length) {
-          say(`changed     ${moved.map(([name, k]) => `${labels[name]} x${stepFactor(k)}`).join(', ')} (by proposals, from the starting values)`);
-        }
-      }
+      say(`fee split   miners ${weights[0]} : ${weights[1]} buyback (${percent(weights[0])} / ${percent(weights[1])} of every network fee)`);
+      say(`storage     ${s.curve?.storage ?? params.curveStorage} hashes per new account byte, paid once to the buyback`);
       if (s.mining) say(`mining      ${s.mining.miners} miner(s), about ${human(BigInt(Math.round(s.mining.hashrate)))}H/s, Stratum port ${s.mining.stratumPort}`);
       else if (params.publicCurve) say('mining      Stratum disabled');
       if (s.mining?.publicStratum) say(`advertised  stratum+tcp://${s.mining.publicStratum}`);
@@ -1183,21 +914,20 @@ function main(params) {
       say(`  difficulty  ${b.difficulty} (bits ${b.bits})`);
       say(`  miner       ${b.miner ?? '-'}`);
       say(`  reward      ${fmt(b.reward)} EH, plus ${fmt(b.fees)} EH as the miner's part of the fees`);
-      if (!params.curve && BigInt(b.rent) > 0n) say(`  rent        ${fmt(b.rent)} EH per ${b.rentPerByte ? 'byte' : 'account'}${b.accountsDeleted ? `; ${b.accountsDeleted} account(s) could not pay and were deleted` : ''}`);
       if (b.stateRoot) say(`  state root  ${b.stateRoot}`);
       for (const tx of b.txs) {
         let detail = tx.type === 'buyback' ? `: ${fmt(tx.amount)} EH into the buyback` : '';
-        if (params.curve && tx.type === 'transfer') {
+        if (tx.type === 'transfer') {
           detail = `: ${fmt(tx.amount)} EH to ${tx.to}`;
           if (tx.expiry !== undefined) detail += `, valid through block ${tx.expiry}`;
         }
-        if (params.curve && tx.type === 'propose') detail = `: ${fmt(tx.raise)} EH requested from reserve`;
+        if (tx.type === 'propose') detail = `: ${fmt(tx.raise)} EH requested from reserve`;
         if (tx.type === 'swap') {
           const [input, output] = tx.side === 'buy' ? ['EH', 'stash'] : ['stash', 'EH'];
           detail = `: ${tx.market} ${tx.side} ${fmt(tx.amount)} ${input}, minimum ${fmt(tx.minOut)} ${output}, expiry ${tx.expiry}`;
           if (tx.proposal) detail += `, proposal ${tx.proposal}`;
         }
-        if (params.curve) detail += `, fee ${fmt(tx.fee)} EH`;
+        detail += `, fee ${fmt(tx.fee)} EH`;
         if (tx.storageFee) detail += `, storage ${fmt(tx.storageFee)} EH`;
         if (tx.memo) detail += `, memo ${shownMemo(tx.memo, tx.memoBytes)}`;
         else if (tx.type === 'setmemo') detail += ', account memo cleared';
@@ -1226,7 +956,7 @@ function main(params) {
 
   function printBook(name, book, ratio) {
     const marginal = ratio && BigInt(book.supply)
-      ? ', ' + perStash({ raise: BigInt(book.reserve) * 1000000n, mint: BigInt(book.supply) * BigInt(ratio) })
+      ? ', ' + perStash(book.reserve, book.supply, ratio)
       : '';
     say(`  ${name}  reserve ${fmt(book.reserve)} EH, ${fmt(book.supply)} stash${marginal}`);
   }
@@ -1241,47 +971,25 @@ function main(params) {
     const pays = p.instruction.pay.map((x) => `pay ${fmt(x.amount)} EH to ${x.to}`);
     if (p.instruction.paymentCount) pays.push(`${p.instruction.paymentCount} payments (see proposal ${p.id})`);
     if (BigInt(p.instruction.burn) > 0n) pays.push(`burn ${fmt(p.instruction.burn)} EH`);
-    if (!p.policy) for (const step of p.instruction.steps) pays.push(stepText(step));
-    const label = { competing: 'competing', dropped: 'dropped (backing returned)', open: 'under consideration', unfilled: 'closed, neither market filled' }[p.status] ?? outcome(p.status);
+    const label = { competing: 'competing', dropped: 'dropped (backing returned)', open: 'under consideration' }[p.status] ?? p.status;
     say(`proposal ${p.id}: ${label}`);
-    if (p.policy) {
-      for (const [name, value] of Object.entries(p.policy)) pays.push(policyText(name, value));
-      if (BigInt(p.raise)) say(`  requested ${fmt(p.raise)} EH from reserve`);
-    } else say(`  raise ${fmt(p.raise)} EH at ${perStash(p)} (${fmt(p.mint)} extra stash if it passes)`);
+    for (const [name, value] of Object.entries(p.policy)) pays.push(policyText(name, value));
+    if (BigInt(p.raise)) say(`  requested ${fmt(p.raise)} EH from reserve`);
     say(`  instruction: ${pays.join('; ')}`);
     if (p.memo) say(`  memo ${shownMemo(p.memo, p.memoBytes)}`);
     if (p.status === 'competing' || p.status === 'dropped') {
       say(`  backed with ${fmt(p.backing)} EH${p.leading ? `, leading since block ${p.leadingSince}, for ${span(p.ledFor)}` : ''}`);
       return;
     }
-    if (p.policy) {
-      printRound(p.curve, p.ratio);
-      if (p.status === 'open') {
-        say(`  premium ${p.curve.premium} ppm at 90% reserve ratio, ${ppm(p.effectivePremium)} effective now`);
-        if (p.nextMarket === 'spot') say('  settles in the next block. Use spot.');
-        else if (p.nextMarket === 'closed') say('  trading closed until settlement');
-        else say(`  ${p.leader} leads now, ${span(p.remaining)} remaining`);
-      } else {
-        say(`  resolved at block ${p.resolved}, ${p.result.outcome} settled`);
-        if (BigInt(p.raise)) say(`  paid ${fmt(p.result.paidByInstruction)} EH, burned ${fmt(p.result.burnedByInstruction)} EH by instruction`);
-      }
-      return;
-    }
-    const collected = BigInt(p.collected) > 0n ? ` (${fmt(p.collected)} EH of it collected before this proposal)` : '';
-    say(`  scheduled     ${fmt(p.baseMint)} stash in both auctions, proceeds burned`);
-    say(`  buyback ${fmt(p.buyback)} EH${collected} bids for ${fmt(p.buybackBidsFor)} stash in both auctions. Purchased stash is burned. Unspent hashes carry forward.`);
-    for (const [name, book] of [['pass', p.mintAuction], ['fail', p.nonmintAuction]]) {
-      say(`  ${name} auction  ${fmt(book.bids)} stash bid for ${fmt(book.forSale)} stash on sale (${fmt(book.freshStash)} new, ${fmt(book.offeredByHolders)} from holders): ${book.filled ? 'filled' : 'not filled'}`);
-    }
+    printRound(p.curve, p.ratio);
     if (p.status === 'open') {
-      if (p.leader === 'none') say(`  neither market is filled since block ${p.leaderSince}, for ${span(p.heldFor)}. Closes without trading after ${span(p.locksInAfter)} more unless that changes.`);
-      else say(`  ${marketName(p.leader)} is leading since block ${p.leaderSince}, for ${span(p.heldFor)}; locks in after ${span(p.locksInAfter)} more unless it flips`);
+      say(`  premium ${p.curve.premium} ppm at 90% reserve ratio, ${ppm(p.effectivePremium)} effective now`);
+      if (p.nextMarket === 'spot') say('  settles in the next block. Use spot.');
+      else if (p.nextMarket === 'closed') say('  trading closed until settlement');
+      else say(`  ${p.leader} leads now, ${span(p.remaining)} remaining`);
     } else {
-      say(`  resolved at block ${p.resolved}: ${fmt(p.result.stashSold)} stash sold, ${fmt(p.result.stashMinted)} stash minted, ${fmt(p.result.stashBurned)} stash bought by the buyback and burned`);
-      say(`  buyback spent ${fmt(p.result.buybackSpent)} EH and carried ${fmt(p.result.buybackCarried)} EH forward to the next proposal`);
-      if (p.status === 'unfilled') say('  No stash minted. All scheduled stash carried over to the next proposal.');
-      else say(`  of the stash minted, ${fmt(p.result.baseMinted)} was scheduled and its proceeds of ${fmt(p.result.baseBurned)} EH were burned`);
-      for (const step of p.result.steps) say(`  ${stepText(step)}: ${step.applied ? 'done' : 'not possible, nothing changed'}`);
+      say(`  resolved at block ${p.resolved}, ${p.result.outcome} settled`);
+      if (BigInt(p.raise)) say(`  paid ${fmt(p.result.paidByInstruction)} EH, burned ${fmt(p.result.burnedByInstruction)} EH by instruction`);
     }
   }
 

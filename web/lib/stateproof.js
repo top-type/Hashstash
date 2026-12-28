@@ -2,7 +2,7 @@
 // The tip comes from our own header chain. Only data decoded from authenticated
 // bytes is returned to the caller, even if the server supplies additional fields.
 import { fromHex, toHex, sha256, sha256d, decodeAddress, encodeAddress } from './hashstash.js';
-import { PARAMETERS, DIRECTIONS, signedTransaction } from './transactions.js';
+import { signedTransaction } from './transactions.js';
 import { ACCOUNT_BYTES } from './storage.js';
 import { POLICY_FIELDS } from './curve-policy.js';
 import { readCurve, readOrder, readPolicy, readCandidateIds } from './curve-state.js';
@@ -141,32 +141,18 @@ function verifyLeaf(name, leaf, root) {
 }
 
 function readTotals(r, tip) {
-  if (tip.curve) r.expect('43');
+  r.expect('43');
   const height = r.count(8);
   check(height === tip.height, 'The ledger height differs from the header chain.');
   const totals = {
     height, clock: r.count(8), minted: r.amount(), burned: r.amount(), stashSupply: r.amount(),
-    ...(tip.curve ? {} : { pendingStash: r.amount() }), nextProposalId: r.count(4),
+    nextProposalId: r.count(4),
   };
   const lead = { id: r.count(4), since: r.count(8), at: r.count(8) };
   totals.lead = lead.id === 0 ? null : lead;
-  if (!tip.curve) totals.rentTotal = r.amount();
   totals.buyback = r.amount();
-  if (!tip.curve) totals.steps = {};
-  if (!tip.curve) for (const name of PARAMETERS) {
-    const up = r.count(4), halve = r.count(4);
-    check(up + halve <= height, 'The ledger counts too many parameter steps.');
-    totals.steps[name] = { up, halve };
-  }
-  const { byteRentHeight = 1 } = tip;
-  if (!tip.curve && byteRentHeight !== null && height >= byteRentHeight) {
-    r.expect('42');
-    totals.byteRent = true;
-  }
-  if (tip.curve) {
-    totals.curve = readCurve(r);
-    totals.candidateIds = readCandidateIds(r, totals);
-  }
+  totals.curve = readCurve(r);
+  totals.candidateIds = readCandidateIds(r, totals);
   r.end();
   return totals;
 }
@@ -175,23 +161,14 @@ function readAccount(id, bytes, totals, hrp) {
   check(totals, 'Account balances need a proof of the ledger totals.');
   const address = encodeAddress(id, hrp);
   if (bytes === null) {
-    return { address, exists: false, hashes: 0n, stash: 0n, nonce: 0, born: null, size: 0, ...(!totals.curve && { rentOwed: 0n }), memo: null, memoBytes: 0 };
+    return { address, exists: false, hashes: 0n, stash: 0n, nonce: 0, born: null, size: 0, memo: null, memoBytes: 0 };
   }
   const r = new Reader(bytes);
-  const size = 21 + bytes.length; // key tag, 20-byte account ID and the actual committed value
-  const sign = totals.byteRent ? r.byte() : 0;
-  const level = (sign ? -1n : 1n) * r.amount();
-  const rentAt = totals.byteRent ? r.amount() : 0n;
-  check(sign <= 1 && (totals.curve || rentAt <= totals.rentTotal), 'Invalid rent checkpoint.');
-  const balance = totals.curve ? level : level - (totals.rentTotal - rentAt) * (totals.byteRent ? BigInt(size) : 1n);
-  const stash = r.amount(), nonce = r.count(8), born = r.count(8);
-  const memoBytes = totals.byteRent || totals.curve ? bytes.length - r.at : 0;
+  const hashes = r.amount(), stash = r.amount(), nonce = r.count(8), born = r.count(8);
+  const memoBytes = bytes.length - r.at;
   const memo = memoBytes ? r.hex(memoBytes) : null;
   r.end();
-  return {
-    address, exists: true, size: totals.curve ? ACCOUNT_BYTES + memoBytes : size, nonce, born, stash, memo, memoBytes,
-    hashes: balance > 0n ? balance : 0n, ...(!totals.curve && { rentOwed: balance < 0n ? -balance : 0n }),
-  };
+  return { address, exists: true, size: ACCOUNT_BYTES + memoBytes, nonce, born, stash, memo, memoBytes, hashes };
 }
 
 // The transaction ID in the leaf also binds the memo, which doesn't itself
@@ -199,10 +176,10 @@ function readAccount(id, bytes, totals, hrp) {
 // in the variable-width amount encoding used by src/statetree.js.
 function readInstruction(p, proposalHex, chainId, paymentsHash) {
   const tx = signedTransaction(proposalHex, chainId, p.key);
-  if (p.policy) p.raise = tx.raise;
+  p.raise = tx.raise;
   check(tx.type === 'propose' && decodeAddress(tx.from) === p.proposer &&
-    tx.raise === p.raise && tx.mint === p.mint && tx.burn === p.burn, 'The signed proposal differs from the ledger.');
-  check(Boolean(p.policy) === Boolean(tx.policy) && POLICY_FIELDS.every((name) => p.policy?.[name] === tx.policy?.[name]),
+    tx.burn === p.burn, 'The signed proposal differs from the ledger.');
+  check(POLICY_FIELDS.every((name) => p.policy[name] === tx.policy[name]),
     'The signed policy differs from the ledger.');
   const encoded = new Uint8Array(tx.payments.length * (20 + 1 + 16));
   let pos = 0;
@@ -219,8 +196,6 @@ function readInstruction(p, proposalHex, chainId, paymentsHash) {
     pos += bytes.length;
   }
   check(total === p.raise && toHex(sha256(encoded.subarray(0, pos))) === paymentsHash, 'The payment list differs from the ledger.');
-  if (!p.policy) check(p.steps.length === tx.steps.length && p.steps.every((s, i) =>
-    tx.steps[i].param === s.param && tx.steps[i].direction === s.direction), 'The parameter changes differ from the ledger.');
   p.payments = tx.payments;
   p.memo = tx.memo;
   p.proposalHex = proposalHex;
@@ -230,28 +205,12 @@ function readProposal(r, name, proposalHex, tip) {
   const active = name === 'p';
   const p = {
     id: active ? r.count(4) : Number(name.slice(1)), key: r.hex(32), proposer: r.hex(20),
-    ...(tip.curve ? {} : { raise: r.amount(), mint: r.amount() }), burn: r.amount(), created: r.count(8),
+    burn: r.amount(), created: r.count(8),
   };
-  if (active && tip.curve) {
-    p.takenUp = r.count(8);
-    p.backed = r.amount();
-  } else if (active) {
-    p.takenUp = r.count(8);
-    p.buyback = r.amount();
-    p.collected = r.amount();
-    p.buybackStash = r.amount();
-    p.baseMint = r.amount();
-    p.leader = ['none', 'mint', 'nonmint'][r.byte()];
-    check(p.leader, 'Unknown market leader.');
-    p.leaderSince = r.count(8);
-    p.leaderAt = r.count(8);
-    p.totals = { bidMint: r.amount(), offerMint: r.amount(), bidNonmint: r.amount(), offerNonmint: r.amount() };
-  } else {
-    p.backed = r.amount();
-  }
+  if (active) p.takenUp = r.count(8);
+  p.backed = r.amount();
   const paymentsHash = r.hex(32);
-  if (tip.curve) p.policy = readPolicy(r);
-  else p.steps = Array.from({ length: r.byte() }, () => ({ param: PARAMETERS[r.byte()], direction: DIRECTIONS[r.byte()] }));
+  p.policy = readPolicy(r);
   r.end();
   readInstruction(p, proposalHex, tip.chainId, paymentsHash);
   return p;
@@ -273,7 +232,7 @@ export function verifyLeaves(proof, tip, keys) {
     } else {
       const r = new Reader(value);
       if (name[0] === 'b') found.set(name, r.amount());
-      else if (name[0] === 'o') found.set(name, readOrder(r, tip.curve));
+      else if (name[0] === 'o') found.set(name, readOrder(r));
       else found.set(name, readProposal(r, name, leaf.proposalHex, tip));
       r.end();
     }

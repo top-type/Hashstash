@@ -16,15 +16,11 @@ import { signTx } from '../src/tx.js';
 import { encodeAddress, keyFromSeed, seedFromPassphrase } from '../src/keys.js';
 import { ApiServer } from '../src/api.js';
 import { verifyBalanceProof } from '../src/proof.js';
-import { accountKey, accountValue } from '../src/statetree.js';
 import { sha256, toHex } from '../src/util.js';
 import { LEDGER_EVERY, ledgerHeights, ledgerText, ledgerFromText, toPlain, fromPlain, openOutcomes } from '../src/ledgerfile.js';
 
-// 256 hashes a block, rent of 4 per account per block, and every transaction pays a fee of 2
-// (no minimum: that is so much a byte, too much for blocks this small). A proposal is taken up
-// after leading for 3 block times and its outcome has to hold for 40, so that proposals
-// stay open long enough to be in a ledger that is written to disk.
-const PARAMS = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, leadPeriod: 3, stabilityWindow: 40, rentDivisor: 64, minFee: 0n });
+// 256 hashes per block. Proposals span checkpoints on disk.
+const PARAMS = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, curveLead: 180, curveWindow: 2400, minFee: 0n });
 const FEE = 2n;
 const FAR = () => PARAMS.genesisTime + 100_000_000; // no block is "from the future"
 const key = (name) => keyFromSeed(seedFromPassphrase(`seed:${name}`));
@@ -41,58 +37,54 @@ function send(chain, name, fields) {
   return chain.addTx(signTx({ fee: FEE, nonce: account.nonce, born: account.born, ...fields }, key(name), chain.chainId));
 }
 
-/**
- * Mines the next block of a busy chain. Four people take turns mining, and at some
- * heights people do things, so that the ledger holds every kind of thing it can hold:
- *   13-17    proposal 1 is entered with a memo, beats a rival, and gets orders in both markets
- *   20       an account the rent deletes two blocks later
- *   57       proposal 1's mint locks in, halves the rent and expands the competition
- *   58       Owen keeps his new stash but runs short of rent
- *   100-104  proposal 3 beats a rival and is taken up, with stash of the account that owes
- *            put on sale and orders from others
- *   143      proposal 3 is rejected
- *   144-147  the block after takes proposals again: two compete, and the one that leads is taken up
- */
+function seedReserve(chain) {
+  send(chain, 'alice', { type: 'swap', side: 'buy', market: 'spot', amount: 128n, minOut: 1n, expiry: chain.tip.height + 1 });
+}
+
+// The first round approves a policy change. The second rejects a burn.
+// Checkpoints span competition, conditional claims and both settlements.
 function step(chain) {
   const h = chain.tip.height + 1;
   const keyOf = (n) => chain.proposal(n).key;
   const active = chain.state.active;
+  const trade = (who, market, amount) => send(chain, who, {
+    type: 'swap', side: 'buy', market, amount, minOut: 1n, expiry: h, proposal: active.id, key: active.key,
+  });
+  if (h === 12) seedReserve(chain);
   if (h === 13) send(chain, 'alice', {
-    type: 'propose', raise: 300n, mint: 300n, burn: 300n, payments: [],
-    steps: [{ param: 'rent', direction: 'halve' }, { param: 'candidates', direction: 'up' }],
+    type: 'propose', burn: 10n, payments: [], policy: { candidates: 15 },
     backing: 20n, memo: 'ab'.repeat(32),
   });
   if (h === 14) {
-    send(chain, 'bob', { type: 'propose', raise: 60n, mint: 30n, burn: 20n, payments: [{ to: id('erin'), amount: 40n }], steps: [], backing: 10n });
+    send(chain, 'bob', { type: 'propose', raise: 60n, burn: 20n, payments: [{ to: id('erin'), amount: 40n }], policy: {}, backing: 10n });
     send(chain, 'carol', { type: 'back', proposal: 1, key: keyOf(1), amount: 30n });
   }
   if (h === 17) {
-    send(chain, 'carol', { type: 'bid', proposal: 1, key: active.key, auction: 'mint', stash: 450n });
-    send(chain, 'alice', { type: 'bid', proposal: 1, key: active.key, auction: 'mint', stash: 440n });
-    send(chain, 'owen', { type: 'bid', proposal: 1, key: active.key, auction: 'mint', stash: 10n });
-    send(chain, 'bob', { type: 'bid', proposal: 1, key: active.key, auction: 'nonmint', stash: 1n });
+    trade('carol', 'pass', 450n);
+    trade('alice', 'pass', 440n);
+    trade('owen', 'pass', 100n);
+    trade('bob', 'fail', 10n);
   }
   if (h === 20) {
     send(chain, 'alice', { type: 'transfer', to: id('erin'), amount: 11n });
   }
   if (h === 58) {
-    // Owen bought stash in the first mint. His account stays once he runs out.
     const owen = chain.state.account(id('owen'));
-    send(chain, 'owen', { type: 'transfer', to: id('dave'), amount: owen.hashes - chain.rent() - FEE - 1n });
+    send(chain, 'owen', { type: 'transfer', to: id('dave'), amount: owen.hashes - FEE });
   }
   if (h === 100) {
-    send(chain, 'carol', { type: 'propose', raise: 40n, mint: 320n, burn: 40n, payments: [], steps: [], backing: 25n });
-    send(chain, 'dave', { type: 'propose', raise: 30n, mint: 30n, burn: 30n, payments: [], steps: [], backing: 5n });
+    send(chain, 'carol', { type: 'propose', raise: 40n, burn: 40n, payments: [], policy: {}, backing: 25n });
+    send(chain, 'dave', { type: 'propose', raise: 30n, burn: 30n, payments: [], policy: {}, backing: 5n });
   }
   if (h === 101) send(chain, 'alice', { type: 'back', proposal: 4, key: keyOf(4), amount: 6n });
   if (h === 104) {
-    send(chain, 'carol', { type: 'bid', proposal: 3, key: active.key, auction: 'nonmint', stash: 5n });
-    send(chain, 'alice', { type: 'offer', proposal: 3, key: active.key, auction: 'mint', stash: 7n });
+    trade('carol', 'fail', 500n);
+    trade('alice', 'pass', 10n);
   }
-  if (h === 144) send(chain, 'dave', { type: 'propose', raise: 20n, mint: 20n, burn: 20n, payments: [], steps: [], backing: 8n });
+  if (h === 144) send(chain, 'dave', { type: 'propose', raise: 20n, burn: 20n, payments: [], policy: {}, backing: 8n });
   if (h === 145) {
     send(chain, 'carol', { type: 'back', proposal: 5, key: keyOf(5), amount: 3n });
-    send(chain, 'alice', { type: 'propose', raise: 10n, mint: 10n, burn: 10n, payments: [], steps: [], backing: 9n });
+    send(chain, 'alice', { type: 'propose', raise: 10n, burn: 10n, payments: [], policy: {}, backing: 9n });
   }
   return mine(chain, h === 5 ? 'owen' : ['alice', 'bob', 'carol', 'dave'][h % 4]);
 }
@@ -103,7 +95,16 @@ const until = (chain, height) => {
 };
 
 /** A value as text, amounts and maps included, to compare two of them. */
-const text = (value) => JSON.stringify(value, (name, inner) => (typeof inner === 'bigint' ? `${inner}n` : inner instanceof Map ? [...inner] : inner));
+// Derived proposal amounts can be inserted last on restore. Compare record
+// fields by name, preserving the original order of lists and maps.
+const text = value => JSON.stringify(value, (_, inner) => {
+  if (typeof inner === 'bigint') return inner + 'n';
+  if (inner instanceof Map) return [...inner];
+  if (inner && Object.getPrototypeOf(inner) === Object.prototype) {
+    return Object.fromEntries(Object.keys(inner).sort().map(k => [k, inner[k]]));
+  }
+  return inner;
+});
 
 /** Everything a node holds about its chain that a person or another node can ask it for. */
 const picture = (chain) => ({
@@ -153,8 +154,7 @@ test('a data directory from the previous genesis is rejected without changing it
   inFolder((dir) => {
     const prior = new Chain({ params: scaled({
       ...PARAMS,
-      genesisTime: 1798068980,
-      genesisMessage: 'hashstash: hashes to spend, stash to hold. Not before Bitcoin block 981360, 0000000000000000000013fa47420b123dd099268e7867eafbecd0bd0e36ecea. Governed capacity v6',
+      genesisMessage: 'isolated chain with a different genesis',
     }), dataDir: dir, clock: FAR });
     mine(prior, 'alice');
     prior.close();
@@ -204,9 +204,9 @@ test('amounts and maps are written as text and read back as they were, in the sa
   assert.throws(() => fromPlain({ '#': '007' }), /not written in digits/);
 });
 
-test('account memos and byte rent survive a restart, including debt carried across activation', () => {
+test('account memo, storage footprint and hashes survive a restart, and tampered proofs fail', () => {
   inFolder((dataDir) => {
-    const params = scaled({ ...PARAMS, byteRentHeight: LEDGER_EVERY });
+    const params = PARAMS;
     const start = () => new Chain({ params, dataDir, clock: FAR });
     const chain = start();
     const api = new ApiServer({ chain });
@@ -215,40 +215,35 @@ test('account memos and byte rent survive a restart, including debt carried acro
       return JSON.parse(JSON.stringify(value, (_, x) => typeof x === 'bigint' ? x.toString() : x));
     };
     until(chain, LEDGER_EVERY - 1);
-    assert.ok(chain.state.owed(id('owen')) > 0n);
     const old = proof('alice');
     assert.equal(verifyBalanceProof(old, params).memo, null);
-    assert.throws(() => verifyBalanceProof({ ...old, account: { ...old.account, memo: 'ff' } }, params), /memo/);
+    assert.throws(() => verifyBalanceProof({ ...old, account: { ...old.account, memo: 'ff' } }, params), /balances/);
 
     const memo = '00ff'.repeat(140);
     send(chain, 'alice', { type: 'setmemo', memo });
-    mine(chain, 'alice'); // activation, and a snapshot on disk
-    mine(chain, 'bob'); // advance rent without rewriting Alice's checkpoint
+    mine(chain, 'alice'); // snapshot on disk
+    mine(chain, 'bob');
     const alice = chain.state.accounts.get(id('alice'));
-    const size = accountKey(id('alice')).length + accountValue(alice).length;
-    assert.ok(alice.rentAt < chain.state.rentTotal);
-    assert.ok(chain.state.accounts.get(id('owen')).level < 0n);
+    const size = 43 + memo.length / 2;
     const shown = proof('alice');
     const checked = verifyBalanceProof(shown, params);
     assert.equal(checked.memo, memo);
     assert.equal(checked.size, size);
-    assert.equal(checked.hashes, alice.level - (chain.state.rentTotal - alice.rentAt) * BigInt(size));
-    assert.equal(verifyBalanceProof(proof('owen'), params).rentOwed, chain.state.owed(id('owen')));
+    assert.equal(checked.hashes, alice.level);
     const absent = proof('unknown');
     assert.equal(verifyBalanceProof(absent, params).size, 0);
     assert.throws(() => verifyBalanceProof({ ...absent, account: { ...absent.account, memo } }, params), /memo/);
-    assert.throws(() => verifyBalanceProof(shown, { ...params, byteRentHeight: null }), /wrong rent rules/);
     const changes = [
-      { memo: 'ff' + memo.slice(2) }, // same length and rent, different bytes
+      { memo: 'ff' + memo.slice(2) }, // same length , different bytes
       { memo: null }, { memo: 'F' }, { memo: '' }, { memo: undefined },
-      { rentAt: undefined }, { rentAt: String(chain.state.rentTotal + 1n) }, { level: '-0' },
+      { level: '-0' },
     ];
     for (const change of changes) {
       assert.throws(() => verifyBalanceProof({ ...shown, account: { ...shown.account, ...change } }, params));
     }
 
     const body = ledgerText(chain.state);
-    for (const [column, value] of [[1, '-0'], [5, String(chain.state.rentTotal + 1n)], [6, 'ff0'], [6, 'AA'], [6, '']]) {
+    for (const [column, value] of [[1, '-0'], [5, 3], [5, 'ff0'], [5, 'AA'], [5, '']]) {
       const parsed = JSON.parse(body);
       parsed.accounts.find(([who]) => who === id('alice'))[column] = value;
       assert.throws(() => ledgerFromText(JSON.stringify(parsed)));
@@ -269,11 +264,7 @@ test('account memos and byte rent survive a restart, including debt carried acro
 
 test('a ledger written as text reads back as the same ledger, whatever it holds', () => {
   const chain = open(null);
-  // At these heights the ledger holds, between them: accounts with and without stash, one
-  // that owes rent, a rent that a proposal has halved, proposals competing with several
-  // backers and one of them leading, and a proposal under consideration with orders in
-  // both markets and stash on sale to cover rent owed.
-  const seen = { owing: false, halved: false, competing: false, leading: false, open: false, forced: false };
+  const seen = { stashOnly: false, changed: false, competing: false, leading: false, open: false };
   const written = new Map();
   for (const height of [12, 15, 18, 22, 60, 102, 105, 128, 143, 146, 150]) {
     until(chain, height);
@@ -283,23 +274,18 @@ test('a ledger written as text reads back as the same ledger, whatever it holds'
     assert.equal(digest(back), digest(state), `block ${height}`);
     assert.ok(back.root().equals(state.root()), `block ${height}: the state root`);
     assert.deepEqual([...back.accounts.keys()], [...state.accounts.keys()]);
-    assert.equal(back.outOfHashes, state.outOfHashes);
     audit(back);
-    seen.owing ||= state.outOfHashes > 0;
-    seen.halved ||= state.steps.rent.halve === 1;
+    seen.stashOnly ||= state.account(id('owen')).hashes === 0n && state.account(id('owen')).stash > 0n;
+    seen.changed ||= state.curve.candidates === 15;
     seen.competing ||= [...state.candidates.values()].some((c) => c.backing.size > 1);
     seen.leading ||= state.lead !== null;
-    seen.open ||= state.active !== null && state.active.bids.nonmint.size > 0 && state.active.offers.mint.size > 0;
-    seen.forced ||= state.active !== null && state.active.locks.has(id('owen'));
+    seen.open ||= state.active !== null && state.active.locks.size >= 2;
     if (height === 15) assert.equal(back.candidates.get(1).memo, 'ab'.repeat(32));
-    if (height === 60) assert.deepEqual(back.steps.candidates, { up: 1, halve: 0 });
+    if (height === 60) assert.equal(back.curve.candidates, 15);
   }
-  assert.deepEqual(seen, { owing: true, halved: true, competing: true, leading: true, open: true, forced: true });
+  assert.deepEqual(seen, { stashOnly: true, changed: true, competing: true, leading: true, open: true });
 
-  // And it goes on as the ledger it was written from did. The chain's own next blocks are
-  // run on each one read back: accounts run out of rent, proposals are taken up, decided
-  // and dropped, stash is sold to cover rent owed. A block is refused unless the ledger it
-  // leaves has the state root the block commits to, so every one of these is compared.
+  // Each restored checkpoint must replay the original blocks with identical roots.
   until(chain, 200);
   for (const [height, text] of written) {
     let state = ledgerFromText(text);
@@ -319,7 +305,7 @@ test('a node starts from the newest ledger on disk and runs only the blocks afte
     until(a, 150);
     assert.deepEqual(ledgersIn(dir), [64, 128]);
     const before = picture(a);
-    assert.match(before.history, /"status":"minted"/); // proposal 1, decided long before the ledger that is read
+    assert.match(before.history, /"status":"approved"/); // proposal 1, decided long before the ledger that is read
     assert.match(before.history, /"status":"rejected"/); // proposal 3, decided after it
     a.close();
 
@@ -344,10 +330,10 @@ test('a node starts from the newest ledger on disk and runs only the blocks afte
     audit(b.state);
     assert.equal(b.blockSummary(20).transactions, 1);
     assert.equal(b.blockSummary(58).transactions, 1);
-    assert.equal(b.proposal(1).baseMint, 600n);
-    assert.equal(b.proposal(1).result.baseBurned, 600n);
-    assert.equal(b.proposal(3).result.baseMinted, 5220n);
-    assert.equal(b.blockSummary(23).accountsDeleted, 1);
+    assert.equal(b.proposal(1).result.outcome, 'pass');
+    assert.equal(b.proposal(1).result.burnedByInstruction, 10n);
+    assert.equal(b.proposal(3).result.outcome, 'fail');
+    assert.equal(b.proposal(3).result.burnedByInstruction, 0n);
     assert.equal(b.proposal(1).memo, 'ab'.repeat(32));
 
     // It goes on as the node that never stopped would: the same blocks give the same ledger.
@@ -491,7 +477,7 @@ test('a ledger on disk that is damaged, or is not what its block commits to, is 
     // The ledger of another block under this block's name, one in another format, and one cut short.
     for (const [why, spoil] of [
       [/it is the ledger of another block/, (name) => fs.copyFileSync(file(64), name)],
-      [/it is in format 0, and this node writes format 2/, (name) => fs.writeFileSync(name, fs.readFileSync(name, 'utf8').replace(/^hashstash ledger 2 /, 'hashstash ledger 0 '))],
+      [/it is in format 0, and this node writes format 9/, (name) => fs.writeFileSync(name, fs.readFileSync(name, 'utf8').replace(/^hashstash ledger 9 /, 'hashstash ledger 0 '))],
       [/it is damaged/, (name) => fs.writeFileSync(name, fs.readFileSync(name).subarray(0, 400))],
     ]) {
       copyOf(dir, (copy) => {
@@ -693,7 +679,7 @@ test('of what each block did, a running node holds only where it is written', ()
       assert.equal(did.hash, entry.hex, `block ${entry.height}`);
       assert.deepEqual(did.resolved.map((record) => record.id), entry.decided, `block ${entry.height}`);
     }
-    assert.equal(b.outcomeLog.read(b.index[57].logged).resolved[0].memo, 'ab'.repeat(32)); // proposal 1 closed in block 57, with its memo
+    assert.equal(b.outcomeLog.read(b.index[b.proposal(1).resolved].logged).resolved[0].memo, 'ab'.repeat(32)); // proposal 1 closed, with its memo
     // So has a block that comes while it runs.
     step(b);
     assert.equal(b.outcomeLog.read(b.tip.logged).hash, b.tip.hex);
@@ -826,7 +812,7 @@ test('the start of a line says what a block credited and charged, however long t
   inFolder((dir) => {
     const chainId = 'cd'.repeat(32);
     const hex = (i) => String(i).padStart(64, '0');
-    const did = (n) => ({ minerId: 'ab'.repeat(20), reward: 256n * BigInt(n), stash: 3n, fees: BigInt(n), rent: 4n, deleted: n, txCount: 2 * n });
+    const did = (n) => ({ minerId: 'ab'.repeat(20), reward: 256n * BigInt(n), stash: 3n, fees: BigInt(n), deleted: n, txCount: 2 * n });
     const cases = [
       ['no proposal', did(1), []],
       ['a proposal with a long memo', did(2), [{ id: 7, memo: 'ab'.repeat(50_000), backing: new Map([['x', 5n]]) }]],
@@ -863,18 +849,19 @@ test('after a switch of branches the newest 500 closed proposals are whole again
   // A proposal is taken up in the block that enters it, and the nine it beat close in that
   // block. It is decided two blocks later, and the block after that takes the next ten: ten
   // proposals close in every three blocks.
-  const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, leadPeriod: 0, stabilityWindow: 2, rentDivisor: 0, minFee: 0n });
+  const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, curveLead: 0, curveWindow: 180, minFee: 0n });
   const start = (dataDir) => new Chain({ params, clock: FAR, dataDir });
   const whole = (chain) => [...chain.closed.values()].filter((p) => !p.trimmed).length;
   inFolder((dir) => {
     const a = start(dir);
     for (let i = 0; i < 4; i++) mine(a, 'alice');
+    seedReserve(a);
     let entered = 0;
     const fill = () => {
       // No new proposal is taken while one is under consideration.
       while (!a.pendingState().active && a.pendingState().candidates.size < 10) {
         entered += 1;
-        send(a, 'alice', { type: 'propose', raise: 1n, mint: 1n, burn: 1n, payments: [], steps: [], backing: 1n, memo: Buffer.from(`proposal ${entered}`).toString('hex') });
+        send(a, 'alice', { type: 'propose', raise: 1n, burn: 1n, payments: [], policy: {}, backing: 1n, memo: Buffer.from(`proposal ${entered}`).toString('hex') });
       }
     };
     // Until well over 500 have closed, and the newest block is one that closed several.
@@ -928,18 +915,19 @@ test('after a switch of branches a node remembers the closed proposals any node 
   // As in the test before this one, ten proposals close in every three blocks. These nodes
   // remember 540 closed proposals at most (a node on the network: 100,000), and keep the
   // newest 500 of them whole, as every node does.
-  const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, leadPeriod: 0, stabilityWindow: 2, rentDivisor: 0, minFee: 0n });
+  const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, curveLead: 0, curveWindow: 180, minFee: 0n });
   const lines = [];
   const start = (dataDir) => new Chain({ params, clock: FAR, dataDir, maxHistory: 540, log: (line) => lines.push(line) });
   const closings = (chain) => chain.index.reduce((sum, entry) => sum + (entry.decided ?? []).length, 0);
   inFolder((dir) => {
     const a = start(dir);
     for (let i = 0; i < 4; i++) mine(a, 'alice');
+    seedReserve(a);
     let entered = 0;
     const fill = () => {
       while (!a.pendingState().active && a.pendingState().candidates.size < 10) {
         entered += 1;
-        send(a, 'alice', { type: 'propose', raise: 1n, mint: 1n, burn: 1n, payments: [], steps: [], backing: 1n, memo: Buffer.from(`proposal ${entered}`).toString('hex') });
+        send(a, 'alice', { type: 'propose', raise: 1n, burn: 1n, payments: [], policy: {}, backing: 1n, memo: Buffer.from(`proposal ${entered}`).toString('hex') });
       }
     };
     const grow = (enough) => {
@@ -957,13 +945,13 @@ test('after a switch of branches a node remembers the closed proposals any node 
     const closedIn = (chain) => [...chain.closed.values()].map((p) => p.resolved);
     assert.deepEqual(closedIn(a), [...closedIn(a)].sort((x, y) => x - y)); // held in the order they closed: the oldest are the ones that went
 
-    // Another node has this chain without its last eight blocks, and nine blocks of its own
-    // after that, in which nothing new is proposed: they close far fewer than the eight did.
+    // Another node has this chain without its last nine blocks, and ten blocks of its own
+    // after that, in which nothing new is proposed: they close far fewer than the nine did.
     const c = start(null);
-    for (let h = 1; h <= height - 8; h++) c.receive(a.rawBlock(h));
+    for (let h = 1; h <= height - 9; h++) c.receive(a.rawBlock(h));
     const branch = [];
-    for (let i = 0; i < 9; i++) branch.push(mine(c, 'carol'));
-    const takenBack = a.index.slice(height - 7).reduce((sum, entry) => sum + entry.decided.length, 0);
+    for (let i = 0; i < 10; i++) branch.push(mine(c, 'carol'));
+    const takenBack = a.index.slice(height - 8).reduce((sum, entry) => sum + entry.decided.length, 0);
     const closedInstead = closings(c) - (closings(a) - takenBack);
     assert.ok(takenBack >= 20 && closedInstead > 0 && closedInstead < takenBack - 10, `${takenBack} closings are taken back, ${closedInstead} come in their place`);
     for (const raw of branch) a.receive(raw);
@@ -1026,12 +1014,14 @@ test('a ledger on disk in which a proposal carries another memo than its transac
   inFolder((dir) => {
     const a = open(dir);
     const miners = ['alice', 'bob', 'carol', 'dave'];
+    mine(a, 'alice');
+    seedReserve(a);
     while (a.tip.height < 61) mine(a, miners[a.tip.height % 4]);
     const memos = [null, words('what the first one is for'), words('and the second'), null];
-    send(a, 'alice', { type: 'propose', raise: 30n, mint: 10n, burn: 30n, payments: [], steps: [], backing: 20n, memo: memos[1] });
+    send(a, 'alice', { type: 'propose', raise: 30n, burn: 30n, payments: [], policy: {}, backing: 20n, memo: memos[1] });
     mine(a, 'bob');
-    send(a, 'bob', { type: 'propose', raise: 30n, mint: 10n, burn: 30n, payments: [], steps: [], backing: 10n, memo: memos[2] });
-    send(a, 'carol', { type: 'propose', raise: 30n, mint: 10n, burn: 30n, payments: [], steps: [], backing: 5n });
+    send(a, 'bob', { type: 'propose', raise: 30n, burn: 30n, payments: [], policy: {}, backing: 10n, memo: memos[2] });
+    send(a, 'carol', { type: 'propose', raise: 30n, burn: 30n, payments: [], policy: {}, backing: 5n });
     while (a.tip.height < 70) mine(a, miners[a.tip.height % 4]);
     const before = picture(a);
     a.close();

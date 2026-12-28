@@ -1,9 +1,9 @@
 // Read-only HTTP JSON API plus one write endpoint (POST /tx) for signed transactions.
 // Amounts are JSON strings because they do not fit in a JavaScript number.
 //
-//   GET  /status              chain, supply, rent, the buyback, governance and mining overview
+//   GET  /status              chain, supply, the buyback, governance and mining overview
 //   GET  /mining/<address>    local share activity and active-chain block payouts to this address
-//   GET  /account/<address>   balances, rent, next nonce, amounts backing or locked in proposals
+//   GET  /account/<address>   balances, next nonce, amounts backing or locked in proposals
 //   GET  /activity/<address>  recent transactions signed by or transferred to this address  ?limit=20
 //   GET  /tx/<id>             pending, confirmed or unknown within the reported recent window
 //   GET  /block/<n|latest>    one block (also accepts a block hash), with its transactions and their memos whole
@@ -11,7 +11,7 @@
 //   GET  /proposals           proposals, newest first
 //                             ?status=competing|open|closed|all (default all)  ?limit=50  ?before=<number>
 //                             competing only: ?offset=0 in backing order
-//   GET  /proposal/<number>   one proposal with its backers and order books, and its memo whole
+//   GET  /proposal/<number>   one proposal with backers, market state and full memo
 //   GET  /proposal/<number>/transaction   original signed proposal needed to review an order offline
 //   GET  /proof/<address>     the account's balances (or absence) with a proof against the tip block
 //   GET  /headers             up to 2,000 raw headers, in order, ?from=1&limit=2000
@@ -39,7 +39,7 @@ import { toJson, toHex, fromHex, sha256d } from './util.js';
 import { difficulty, displayHash } from './pow.js';
 import { curveHost } from './params.js';
 import { encodeAddress, decodeAddress } from './keys.js';
-import { standing, priceQuote, compareCandidates, candidateLimit, stashPerDay, stashPerSecond, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
+import { compareCandidates, candidateLimit, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
 import { parseBlock } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { transactionPaths } from './merkle.js';
@@ -56,7 +56,7 @@ const bodyLimit = (chain) => 2 * chain.blockBytes() + 1024;
 const DRAIN_BYTES = 4 * 1024 * 1024;
 const MAX_LIST = 200; // most proposals returned by one request
 const MAX_SCAN = 20_000; // most proposal numbers examined by one request
-const MAX_DETAIL = 1000; // most backers or orders listed for one proposal
+const MAX_DETAIL = 1000; // most backers listed for one proposal
 const MEMO_IN_LIST = 256; // bytes of a memo given where many proposals or transactions are listed at once
 const MAX_BLOCKS = 100; // most block summaries returned by one request
 const MAX_HEADERS = 2000; // as for one headers message over the peer network
@@ -108,13 +108,7 @@ function lockedIn(state, id) {
   if (!lock) return [];
   // Curve balances are additional credits spendable on their respective
   // branches. They already include the refund on the opposite branch.
-  if (p.policy) return [{ proposal: p.id, ...lock }];
-  return [{
-    proposal: p.id,
-    ...lock,
-    bids: { mint: p.bids.mint.get(id) ?? 0n, nonmint: p.bids.nonmint.get(id) ?? 0n },
-    offers: { mint: p.offers.mint.get(id) ?? 0n, nonmint: p.offers.nonmint.get(id) ?? 0n },
-  }];
+  return [{ proposal: p.id, ...lock }];
 }
 
 function curveView(curve) {
@@ -153,8 +147,6 @@ const WEB_TYPES = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
-  '.mp4': 'video/mp4',
-  '.vtt': 'text/vtt; charset=utf-8',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
 };
@@ -178,15 +170,9 @@ export class ApiServer {
   /** `webDir` is the folder of the website to serve next to the API; null serves the API alone. */
   constructor({ chain, stratum = null, publicStratum, desktop, p2p = null, host = '127.0.0.1', port = 0, webDir = WEB_DIR }) {
     if (desktop && host !== '127.0.0.1') throw new Error('desktop controls require a loopback listener');
-    if (chain.params.curve && !chain.params.publicCurve && !curveHost(chain.params, host)) throw new Error(chain.params.launch
+    if (!chain.params.publicCurve && !curveHost(chain.params, host)) throw new Error(chain.params.launch
       ? 'the launch rehearsal API requires a loopback or private listener' : 'the local curve API requires a loopback listener');
     this.desktop = desktop;
-    if (desktop) {
-      const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-      const versionPattern = chain.params.launch ? /^\d+\.\d+\.\d+(?:-rehearsal)?$/ : /^\d+\.\d+\.\d+$/;
-      if (!versionPattern.test(version)) throw new Error('invalid desktop version');
-      this.desktopVersion = version;
-    }
     this.chain = chain;
     this.stratum = stratum;
     this.publicStratum = publicStratum;
@@ -289,7 +275,7 @@ export class ApiServer {
       return plain(400, 'bad request path');
     }
     if (relative.endsWith('/')) relative += 'index.html';
-    if (this.chain.params.curve && !this.chain.params.publicCurve) {
+    if (!this.chain.params.publicCurve) {
       // Both wallets embed their own script hashes. Never fall back to a
       // different network if either of the staged artifacts is missing.
       const launch = this.chain.params.launch;
@@ -340,42 +326,16 @@ export class ApiServer {
       'referrer-policy': 'no-referrer',
     };
     // Each standalone wallet authenticates its own embedded script in a meta policy.
-    const publicWallet = this.chain.params.publicCurve && ['index.html', 'light.html', 'cold.html'].includes(resource);
+    const publicWallet = ['index.html', 'light.html', 'cold.html'].includes(resource);
     if (publicWallet) {
       headers['x-frame-options'] = 'DENY';
       headers['cache-control'] = 'no-store';
       // The signed HTML supplies its script hash. Confine desktop requests to this node.
       if (this.desktop) headers['content-security-policy'] = "connect-src 'self'; frame-ancestors 'none'";
-    } else if (page && !['cold.html', 'light.html'].includes(path.basename(file))) headers['content-security-policy'] = WEB_POLICY;
-    if (this.desktop && !publicWallet && resource === 'index.html') {
-      headers['content-security-policy'] = WEB_POLICY.replace(/connect-src [^;]+/, "connect-src 'self'");
-      const html = await fs.promises.readFile(file, 'utf8');
-      const bytes = Buffer.from(html
-        .replace('<html lang="en">', '<html lang="en" data-desktop>')
-        .replace('<span id="chain"></span>', `<span class="row"><span>Full node v${this.desktopVersion}</span>$&</span>`));
-      res.writeHead(200, { ...headers, 'content-length': bytes.length, 'x-frame-options': 'DENY' });
-      return res.end(req.method === 'HEAD' ? undefined : bytes);
-    }
-    // A browser may probe the first few bytes, then seek straight to a later scene.
-    // Serve one range at a time. For multipart or unknown ranges send the full file.
-    headers['accept-ranges'] = 'bytes';
-    const range = req.method === 'GET' && !req.headers['if-range'] &&
-      /^bytes=(\d*)-(\d*)$/i.exec(req.headers.range ?? '');
-    let slice;
-    if (range && (range[1] || range[2])) {
-      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
-      const end = range[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
-      if (start > end) {
-        res.writeHead(416, { ...headers, 'content-range': 'bytes */' + size, 'content-length': 0 });
-        return res.end();
-      }
-      slice = { start, end };
-      headers['content-range'] = `bytes ${start}-${end}/${size}`;
-      headers['content-length'] = end - start + 1;
-    }
-    res.writeHead(slice ? 206 : 200, headers);
+    } else if (page) headers['content-security-policy'] = WEB_POLICY;
+    res.writeHead(200, headers);
     if (req.method === 'HEAD') return res.end();
-    const stream = fs.createReadStream(file, slice);
+    const stream = fs.createReadStream(file);
     res.on('close', () => stream.destroy());
     stream.on('error', () => res.destroy());
     stream.pipe(res);
@@ -583,50 +543,27 @@ export class ApiServer {
         bits: chain.next.bits.toString(16).padStart(8, '0'),
         difficulty: difficulty(chain.next.target),
         reward: chain.next.reward, // one coin per expected hash
-        ...(params.curve ? { curve: this.nextCurve() } : { stash: chain.stashReward() }),
+        curve: this.nextCurve(),
         blockTime: chain.blockTime(), // seconds between blocks the difficulty aims for
         maxBytes: chain.blockBytes(), // the most bytes it may have
         maxTxBytes: chain.longestTx(), // room for one signed transaction including its memo
       },
       minimums: chain.minimums(), // for the next block: the fee for each byte of a transaction, and the backing of a new proposal
-      ...(params.curve ? { accounts: state.accounts.size } : {
-        rent: {
-          perBlock: chain.rent(), // rate for the next block
-          perByte: chain.rentPerByte(),
-          activationHeight: params.byteRentHeight,
-          accounts: state.accounts.size,
-          owing: state.outOfHashes, // accounts kept for their stash after their hashes run out
-        },
-      }),
+      accounts: state.accounts.size,
       // The ordinary network fee uses these weights. Storage goes entirely to the buyback.
       feeSplit: feeSplit(state, params),
       // The selected proposal's backing joins fee shares, storage charges and direct receipts.
       // The pool flows into the reserve using the buyback half-life. The optional
       // reverse half-life burns reserve hashes separately in each outcome.
-      // Fixed-price auctions use the pool for bids.
       buyback: state.buyback,
-      // Curve policy holds exact settings. Only fixed-price chains count incremental changes.
-      ...(params.curve ? { curve: curveView(state.curve) } : { steps: state.steps }),
+      curve: curveView(state.curve),
       stateRoot: toHex(chain.stateRoot), // commitment to the whole ledger as of the tip; the tip block's coinbase carries it
       hashes: {
         minted: state.minted,
         burned: state.burned,
         circulating: state.minted - state.burned,
       },
-      // The curve reports supply per book. During a decision the two
-      // outcomes can have different supplies, so there is no single total.
-      ...(!params.curve && {
-        stash: { supply: state.stashSupply },
-        stashPerDay: stashPerDay(state, params),
-        stashPerSecond: stashPerSecond(state, params), // rounded down for older clients
-        pendingStash: state.pendingStash,
-      }),
       governance: {
-        // Only fixed-price chains specify these intervals in block times.
-        ...(!params.curve && {
-          leadPeriod: leadPeriod(state, params),
-          stabilityWindow: stabilityWindow(state, params),
-        }),
         leadSeconds: leadSeconds(state, params),
         windowSeconds: windowSeconds(state, params),
         // The clock they are measured on: the seconds that passed while blocks were coming,
@@ -669,15 +606,6 @@ export class ApiServer {
     }
     const record = state.accounts.get(id);
     const size = record ? accountSize(record) : 0;
-    const legacy = !this.chain.params.curve;
-    let rent;
-    if (legacy) {
-      // At the boundary the first charge uses the converted checkpoint.
-      const billable = record && !state.byteRent && this.chain.rentPerByte()
-        ? accountSize({ ...record, level: account.hashes - state.owed(id), rentAt: 0n, memo: null })
-        : size;
-      rent = this.chain.rent() * (this.chain.rentPerByte() ? BigInt(billable) : 1n);
-    }
     const pending = this.chain.pendingState();
     const next = pending.account(id);
     const existsNext = pending.accounts.has(id);
@@ -690,13 +618,6 @@ export class ApiServer {
       born: state.accounts.has(id) ? account.born : null, // the block this account was created in; transactions must name it
       ...memoView(record?.memo, true),
       size,
-      ...(legacy && {
-        rentPerBlock: rent,
-        rentCoversBlocks: rent > 0n ? account.hashes / rent : null,
-        rentOwed: state.owed(id),
-      }),
-      // Counts transactions still waiting. An account that cannot pay the next block's
-      // rent is gone before anything it sends could be mined: its number stays as it is.
       nextNonce: existsNext ? next.nonce : account.nonce,
       // The next block has started and applied the node's waiting transactions.
       // These are projected balances, before any miner reward or market settlement.
@@ -705,7 +626,7 @@ export class ApiServer {
         born: existsNext ? next.born : null,
         hashes: next.hashes,
         stash: next.stash,
-        ...(!legacy || pending.byteRent ? { memo: next.memo ?? null } : {}),
+        memo: next.memo ?? null,
         locked: lockedIn(pending, id),
       },
       backing, // hashes behind proposals still competing (returned if another one is taken up)
@@ -767,7 +688,7 @@ export class ApiServer {
   }
 
   /** A page of proofs against one tip. Curve totals commit to the full list
-   * of candidate IDs. Only the fixed-price wallet needs a separate index. */
+   * of candidate IDs. */
   stateProof(query) {
     const names = (query.get('keys') ?? '').split(',');
     if (query.getAll('keys').length !== 1 || names.length > MAX_LEAVES || new Set(names).size !== names.length || !names.every(validLeaf)) {
@@ -794,7 +715,6 @@ export class ApiServer {
       stateRoot,
       commitment: commitmentView(chain.tipCommitment()),
       leaves,
-      ...(leaves.g && !chain.params.curve ? { candidateIds: [...state.candidates.keys()] } : {}),
     };
   }
 
@@ -813,8 +733,7 @@ export class ApiServer {
         nonce: p.account.nonce,
         born: p.record ? p.record.born : null,
         level: p.record ? p.record.level : null,
-        ...(p.record && this.chain.params.curve ? { memo: p.record.memo } : {}),
-        ...(p.record?.rentAt !== undefined ? { rentAt: p.record.rentAt, memo: p.record.memo } : {}),
+        ...(p.record ? { memo: p.record.memo } : {}),
       },
       stateRoot: toHex(p.stateRoot),
       ...pathView(p),
@@ -842,14 +761,12 @@ export class ApiServer {
     else if (tx.type === 'propose') {
       Object.assign(view, {
         raise: tx.raise,
-        ...(!tx.policy && { mint: tx.mint }),
         pay: tx.payments.map((p) => ({ to: this.address(p.to), amount: p.amount })),
         burn: tx.burn,
-        ...(tx.policy ? { policy: tx.policy } : { steps: tx.steps }),
+        policy: tx.policy,
         backing: tx.backing,
       });
     } else if (tx.type === 'back') Object.assign(view, { proposal: tx.proposal, key: tx.key, amount: tx.amount });
-    else if (tx.type === 'bid' || tx.type === 'offer') Object.assign(view, { proposal: tx.proposal, key: tx.key, auction: tx.auction, stash: tx.stash });
     return view;
   }
 
@@ -890,8 +807,8 @@ export class ApiServer {
 
   /** A curve signer also reviews a competing proposal before adding backing. */
   proposalTransaction(idText) {
-    const { state, params } = this.chain;
-    const p = state.active ?? (params.curve ? state.candidates.get(Number(idText)) : null);
+    const { state } = this.chain;
+    const p = state.active ?? state.candidates.get(Number(idText));
     if (!p || String(p.id) !== idText) throw new HttpError(404, 'this proposal is not open for orders');
     return { proposalHex: this.signedProposal(p) };
   }
@@ -924,24 +841,22 @@ export class ApiServer {
    * status is one of:
    *   competing  in the running for consideration      dropped   lost the competition, backing returned
    *   open       under consideration, markets trading
-   *   decided    approved / rejected on the curve, minted / rejected / unfilled otherwise
+   *   approved / rejected   voting window ended
    */
   proposalView(p, detailed) {
-    const { params, state } = this.chain;
+    const { state } = this.chain;
     const people = (map) => [...map.entries()].slice(0, MAX_DETAIL).map(([id, amount]) => ({ address: this.address(id), amount }));
     const view = {
       id: p.id,
       key: p.key, // creating transaction ID that all backing and conditional trades must name
       status: p.status,
       proposer: this.address(p.proposer),
-      ...(p.policy ? { policy: p.policy } : priceQuote(p)),
+      policy: p.policy,
       raise: p.raise,
-      ...(!p.policy && { mint: p.mint }),
       instruction: {
         pay: p.payments.map((x) => ({ to: this.address(x.to), amount: x.amount })),
         ...(!detailed && p.paymentCount ? { paymentCount: p.paymentCount } : {}),
         burn: p.burn,
-        ...(!p.policy && { steps: p.steps }),
       },
       ...memoView(p.memo, detailed), // what its proposer attached, as hex; the chain does nothing with it
       created: p.created,
@@ -963,73 +878,22 @@ export class ApiServer {
       return view;
     }
 
-    if (p.policy) {
-      view.takenUp = p.takenUp;
-      view.backing = p.backed;
-      view.curve = p.status === 'open' ? state.curve.round : p.result.curve;
-      if (p.status === 'open') {
-        view.leader = curveLeader(state);
-        view.ratio = state.curve.ratio;
-        view.effectivePremium = effectivePremium(view.curve.premium, view.ratio);
-        view.nextMarket = this.nextCurve().market;
-        view.elapsed = Math.min(view.curve.duration, state.clock - view.curve.opened);
-        view.remaining = view.curve.duration - view.elapsed;
-      } else {
-        view.resolved = p.resolved;
-        const { curve, ...result } = p.result;
-        view.result = result;
-      }
-      if (detailed) view.backers = people(p.backing);
-      return view;
-    }
-    const live = standing(p);
     view.takenUp = p.takenUp;
-    // The scheduled sale is fixed when trading opens. The signed price and
-    // proposal raise use only the extra stash issued if the proposal passes.
-    view.baseMint = p.baseMint;
-    // The buyback: what had been collected, and the backing the proposal won with. It bids in
-    // both auctions. It burns the stash it buys and keeps unspent hashes for the next round.
-    view.buyback = p.buyback;
-    view.collected = p.collected; // how much of it was collected before; the rest is the backing
-    view.buybackBidsFor = p.buybackStash; // stash the buyback asks for in each auction
-    view.mintAuction = {
-      freshStash: p.baseMint + p.mint,
-      offeredByHolders: p.totals.offerMint,
-      forSale: p.baseMint + p.mint + p.totals.offerMint,
-      bids: p.totals.bidMint + p.buybackStash,
-      filled: live.mintFilled,
-    };
-    view.nonmintAuction = {
-      freshStash: p.baseMint,
-      offeredByHolders: p.totals.offerNonmint,
-      forSale: p.baseMint + p.totals.offerNonmint,
-      bids: p.totals.bidNonmint + p.buybackStash,
-      filled: live.nonmintFilled,
-    };
+    view.backing = p.backed;
+    view.curve = p.status === 'open' ? state.curve.round : p.result.curve;
     if (p.status === 'open') {
-      view.leader = p.leader;
-      view.leaderSince = p.leaderSince; // the block it took the lead in
-      // What leads now (mint, nonmint, or none = neither auction filled) locks in once it has
-      // led for the stability window, unless it changes. Both in seconds on the ledger's clock:
-      // how long it has led, and how much of the window is still to come.
-      view.heldFor = state.clock - p.leaderAt;
-      view.locksInAfter = Math.max(0, windowSeconds(state, params) - view.heldFor);
+      view.leader = curveLeader(state);
+      view.ratio = state.curve.ratio;
+      view.effectivePremium = effectivePremium(view.curve.premium, view.ratio);
+      view.nextMarket = this.nextCurve().market;
+      view.elapsed = Math.min(view.curve.duration, state.clock - view.curve.opened);
+      view.remaining = view.curve.duration - view.elapsed;
     } else {
       view.resolved = p.resolved;
-      const { allocations, ...totals } = p.result;
-      view.result = totals;
-      if (detailed) {
-        view.result.allocations = Object.entries(allocations)
-          .slice(0, MAX_DETAIL)
-          .map(([id, stash]) => ({ address: this.address(id), stash }));
-      }
+      const { curve, ...result } = p.result;
+      view.result = result;
     }
-    if (detailed) {
-      const book = (map) => [...map.entries()].slice(0, MAX_DETAIL).map(([id, stash]) => ({ address: this.address(id), stash }));
-      view.backers = people(p.backing);
-      view.bids = { mint: book(p.bids.mint), nonmint: book(p.bids.nonmint) };
-      view.offers = { mint: book(p.offers.mint), nonmint: book(p.offers.nonmint) };
-    }
+    if (detailed) view.backers = people(p.backing);
     return view;
   }
 

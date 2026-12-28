@@ -4,7 +4,7 @@ import { genesis } from '../src/block.js';
 import { State, processBlock, startBlock, applyTx, audit } from '../src/consensus.js';
 import { keyFromSeed } from '../src/keys.js';
 import { ledgerFromText, ledgerText } from '../src/ledgerfile.js';
-import { getCurveParams, getParams, PARAMS } from '../src/params.js';
+import { getCurveParams, PARAMS } from '../src/params.js';
 import { bitsToTarget, work } from '../src/pow.js';
 import { accountSize } from '../src/statetree.js';
 import { decodeTx, signTx, txSize } from '../src/tx.js';
@@ -70,8 +70,6 @@ test('launch-scale amounts charge 0.86 EH once and keep storage out of miner fee
   w.restore();
   for (let i = 0; i < 1440; i++) w.block();
   assert.equal(w.account(bob).hashes, 2n);
-  assert.equal(w.state.queue, null);
-  assert.equal(w.state.queued, 0);
 });
 
 test('memo storage bills growth only, including shrink and regrowth within one block', () => {
@@ -161,7 +159,7 @@ test('extreme rates never wrap and storage-bearing transfers cannot enter the pu
   w.reject(w.sign(alice, send), /storage fee/);
   assert.throws(() => getCurveParams({ curveStorage: MAX_U128 + 1n }));
   assert.throws(() => getCurveParams({ curveStorage: -1n }));
-  const p = world(getParams({ minFee: 0n }));
+  const p = world(getCurveParams({ minFee: 0n, curveStorage: 0n }));
   p.block(alice);
   p.reject(p.sign(alice, { ...send, storageFee: 1n }), /storage fee/);
 });

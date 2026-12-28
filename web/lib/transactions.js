@@ -1,13 +1,9 @@
 // Read signed bytes, never the amounts attributed to them by a server. Re-encoding
 // through senderOf also checks canonical lengths, field values and the signature.
 import { PUBLIC_KEY_BYTES, SIGNATURE_BYTES, fromHex, toHex, sha256d, senderOf, encodeAddress } from './hashstash.js';
-import { orderLock } from './review.js';
 import { POLICY_FIELDS, isPolicyAmount, validateSetting, proposalTotal } from './curve-policy.js';
 
-const types = [null, 'transfer', 'propose', 'bid', 'offer', 'back', 'buyback', 'setmemo', 'swap', 'propose', 'transfer', 'setmemo', 'transfer', 'transfer'];
-export const PARAMETERS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize', 'candidates'];
-export const DIRECTIONS = ['halve', 'up'];
-const auctions = ['mint', 'nonmint'];
+const types = [null, 'transfer', null, null, null, 'back', 'buyback', 'setmemo', 'swap', 'propose', 'transfer', 'setmemo', 'transfer', 'transfer'];
 
 export function signedTransaction(hex, chainId, expectedId) {
   if (typeof chainId !== 'string') throw new Error('Missing chain ID');
@@ -45,25 +41,16 @@ export function signedTransaction(hex, chainId, expectedId) {
     if (!Number.isSafeInteger(tx.expiry) || tx.expiry < 1) throw new Error('Invalid transfer expiry');
   }
   if (type === 'propose') {
-    if (code === 2) {
-      tx.raise = amount();
-      tx.mint = amount();
-    }
     Object.assign(tx, { burn: amount(), backing: amount(), payments: [] });
     const n = count();
     if (n * 36 + 2 > end - pos) throw new Error('Incomplete proposal payments');
     for (let i = 0; i < n; i++) tx.payments.push({ to: toHex(take(20)), amount: amount() });
-    if (code === 2) {
-      tx.steps = [];
-      for (let i = number(1); i > 0; i--) tx.steps.push({ param: PARAMETERS[number(1)], direction: DIRECTIONS[number(1)] });
-    } else {
-      tx.raise = proposalTotal(tx);
-      const mask = number(2);
-      if (mask >> POLICY_FIELDS.length) throw new Error('Unknown curve policy field');
-      tx.policy = {};
-      for (const [i, key] of POLICY_FIELDS.entries()) {
-        if (mask & (1 << i)) tx.policy[key] = validateSetting(key, isPolicyAmount(key) ? amount() : number(4));
-      }
+    tx.raise = proposalTotal(tx);
+    const mask = number(2);
+    if (mask >> POLICY_FIELDS.length) throw new Error('Unknown curve policy field');
+    tx.policy = {};
+    for (const [i, key] of POLICY_FIELDS.entries()) {
+      if (mask & (1 << i)) tx.policy[key] = validateSetting(key, isPolicyAmount(key) ? amount() : number(4));
     }
   }
   if (type === 'swap') {
@@ -77,14 +64,10 @@ export function signedTransaction(hex, chainId, expectedId) {
       tx.key = toHex(take(32));
     }
   }
-  if (type === 'back' || type === 'bid' || type === 'offer') {
+  if (type === 'back') {
     tx.proposal = number(4);
     tx.key = toHex(take(32));
-    if (type === 'back') tx.amount = amount();
-    else {
-      tx.auction = auctions[number(1)];
-      tx.stash = amount();
-    }
+    tx.amount = amount();
   }
   tx.memo = toHex(take(count())) || null;
   const sender = pos === end && senderOf(tx, hex, chainId);
@@ -119,53 +102,11 @@ export function receipt(proof, id, chain, tip) {
 
 // Estimate funds for the next block from the proven account.
 // Unconfirmed incoming transfers and refunds are never counted as spendable.
-export function project(account, status, active, outgoing) {
+export function project(account, status) {
   // The curve can settle back to Spot at block start. Credits arrive after
   // trading and no storage charges accrue while the account is idle.
-  if (Object.hasOwn(status, 'curve')) {
-    const curve = status.nextBlock?.curve;
-    if (status.curve && !curve) throw new Error('Missing verified next-block market');
-    if (outgoing.length) throw new Error('Wait for pending curve transactions to confirm');
-    const { exists, born, hashes, stash, memo, locked } = account;
-    return { ...account, nextNonce: account.nonce, pending: { exists, born, hashes, stash, memo, locked, curve } };
-  }
-  // The public fixed-price chain still collects rent before transactions.
-  const rate = status.rent.perBlock;
-  const rent = rate * BigInt(status.rent.perByte ? account.size : 1);
-  let due = rent;
-  let memo = account.memo;
-  if (memo && account.hashes < rent) {
-    memo = null;
-    due -= rate * BigInt(account.memoBytes);
-  }
-  const locked = account.locked.map((l) => ({ ...l, bids: { ...l.bids }, offers: { ...l.offers } }));
-  const exists = account.exists && (account.hashes >= due || account.stash > 0n || locked.some((l) => l.stash > 0n));
-  const pending = { exists, born: exists ? account.born : null, locked, memo, hashes: account.hashes > due ? account.hashes - due : 0n, stash: account.stash };
-  let nextNonce = account.nonce;
-  for (const hex of outgoing) {
-    const tx = signedTransaction(hex, status.chainId);
-    if (tx.type === 'swap' || tx.policy || tx.storageFee || tx.expiry !== undefined) throw new Error('Unexpected curve transaction');
-    if (!exists || tx.from !== account.address || tx.born !== account.born || tx.nonce !== nextNonce ||
-        tx.fee < status.minimums.feePerByte * BigInt(tx.size)) throw new Error('Waiting transactions disagree with the verified account');
-    pending.hashes -= tx.fee;
-    if (tx.type === 'transfer') {
-      if (pending.hashes < tx.amount) throw new Error('Waiting transfer requires unconfirmed funds. Wait for a block');
-      if (tx.to !== account.address) pending.hashes -= tx.amount;
-    } else if (tx.type === 'back' || tx.type === 'buyback') pending.hashes -= tx.amount;
-    if (tx.type === 'propose') pending.hashes -= tx.backing;
-    if (tx.type === 'setmemo') pending.memo = tx.memo;
-    if (tx.type === 'bid' || tx.type === 'offer') {
-      if (!active || tx.proposal !== active.id || tx.key !== active.key) throw new Error('Waiting order is for a different market');
-      const delta = orderLock(tx, active, locked);
-      const lock = locked[0] ??= { proposal: tx.proposal, bids: { mint: 0n, nonmint: 0n }, offers: { mint: 0n, nonmint: 0n }, hashes: 0n, stash: 0n };
-      lock[tx.type === 'bid' ? 'bids' : 'offers'][tx.auction] += tx.stash;
-      lock.hashes += delta.hashes;
-      lock.stash += delta.stash;
-      pending.hashes -= delta.hashes;
-      pending.stash -= delta.stash;
-    }
-    if (pending.hashes < 0n || pending.stash < 0n) throw new Error('Waiting transactions require unconfirmed funds. Wait for a block');
-    nextNonce++;
-  }
-  return { ...account, pending, nextNonce, rentPerBlock: rent, rentCoversBlocks: rent ? account.hashes / rent : null };
+  const curve = status.nextBlock?.curve;
+  if (status.curve && !curve) throw new Error('Missing verified next-block market');
+  const { exists, born, hashes, stash, memo, locked } = account;
+  return { ...account, nextNonce: account.nonce, pending: { exists, born, hashes, stash, memo, locked, curve } };
 }

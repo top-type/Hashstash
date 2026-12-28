@@ -22,6 +22,8 @@ test('offline plan derives initial work and explains coverage through settlement
   assert.match(text, /72 hours at 578\.7 TH\/s.*50\.00 EH/);
   assert.match(text, /60\.0 seconds/);
   assert.match(text, /30 governance hours/);
+  assert.match(text, /6 hours in the lead, followed by a 24-hour decision window/);
+  assert.doesNotMatch(text, /NaN|resets the timer/);
   assert.match(text, /replacement hashrate before expiry/);
   assert.match(plan(['--hours', '24', '--th', '600']), /no margin/);
   assert.throws(() => plan(['--hours', '0']), /--hours/);

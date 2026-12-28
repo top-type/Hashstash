@@ -4,7 +4,7 @@ import { Chain } from '../src/chain.js';
 import { audit } from '../src/consensus.js';
 import { keyFromSeed } from '../src/keys.js';
 import { mineBlock } from '../src/mining.js';
-import { getCurveParams, getLaunchParams, getParams } from '../src/params.js';
+import { getCurveParams, getLaunchParams } from '../src/params.js';
 import { decodeTx, signTx, txSize } from '../src/tx.js';
 import { toHex } from '../src/util.js';
 
@@ -67,20 +67,6 @@ for (const params of [curve, getLaunchParams({ ...easy, curveStorage: 1n })]) {
     audit(chain.state);
   });
 }
-
-test('the fixed-price chain still accepts an ordinary transfer but rejects both expiring forms', t => {
-  const chain = node(t, getParams({ ...easy, rentDivisor: 0 }));
-  for (const user of [alice, alice, bob]) mine(chain, user);
-  for (const raw of [payment(chain, bob, { expiry: 9 }), payment(chain, fresh, { expiry: 9, storageFee: 43n })]) {
-    assert.throws(() => chain.addTx(raw), /transfer expiry is disabled/);
-    assert.throws(() => chain.stateRootAfter([raw], miner.id), /transfer expiry is disabled/);
-  }
-  assert.equal(chain.mempoolBytes, 0);
-  chain.addTx(payment(chain, bob));
-  mine(chain);
-  assert.equal(chain.state.account(id(alice)).nonce, 1);
-  audit(chain.state);
-});
 
 test('an intervening block evicts an expired transfer and its dependent nonce, preserving independent transfers', t => {
   const local = node(t), peer = node(t);

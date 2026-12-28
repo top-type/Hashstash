@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { genesis } from '../src/block.js';
 import { keyFromSeed, SEED_BYTES, PUBLIC_KEY_BYTES } from '../src/keys.js';
-import { getCurveParams, getParams } from '../src/params.js';
+import { getCurveParams, getPublicParams } from '../src/params.js';
 import { displayHash } from '../src/pow.js';
 import { signTx, decodeTx, verifyTx, txSize } from '../src/tx.js';
 import { MAX_BLOCK_TIME } from '../src/pow.js';
@@ -11,12 +11,11 @@ import { MIN_CURVE_BLOCK_BYTES } from '../src/block.js';
 import { MAX_U128, toHex } from '../src/util.js';
 import * as web from '../web/lib/hashstash.js';
 import { signedTransaction, project, receipt } from '../web/lib/transactions.js';
-import { makeRequest, readRequest, toBase64Url } from '../web/lib/offline.js';
 
 const key = keyFromSeed(Buffer.alloc(SEED_BYTES, 37));
 const browserKey = web.keyFromSeed(new Uint8Array(key.seed));
 const local = genesis(getCurveParams()).hash;
-const main = genesis(getParams()).hash;
+const main = genesis(getPublicParams()).hash;
 const common = { born: 1, nonce: 2, fee: 320n, memo: 'ab00' };
 const swap = { ...common, type: 'swap', side: 'buy', market: 'spot', amount: MAX_U128, minOut: 123n, expiry: 2 ** 32 + 1 };
 const conditional = { ...swap, market: 'pass', proposal: 3, key: 'fb'.repeat(32) };
@@ -44,14 +43,12 @@ function roundTrip(fields, code) {
   return raw;
 }
 
-test('a pending curve claim keeps the same account without any rent projection', () => {
-  const account = { exists: true, size: 64, nonce: 4, born: 8, hashes: 0n, stash: 0n, locked: [{ hashes: 500n, stash: 0n }] };
-  const status = { rent: { perBlock: 1n, perByte: true } };
-  assert.equal(project(account, status, null, []).pending.exists, false);
+test('a pending curve claim keeps the same account', () => {
+  const account = { exists: true, size: 43, nonce: 4, born: 8, hashes: 0n, stash: 0n };
   const curve = { round: { pass: {}, fail: {} } };
   const holder = { ...account, locked: [{ proposal: 1, passHashes: 500n, failHashes: 0n, passStash: 0n, failStash: 0n }] };
-  assert.throws(() => project(holder, { ...status, curve }, { id: 1 }, []), /Missing verified next-block market/);
-  const projected = project(holder, { ...status, curve, nextBlock: { curve } }, { id: 1 }, []);
+  assert.throws(() => project(holder, { curve }), /Missing verified next-block market/);
+  const projected = project(holder, { curve, nextBlock: { curve } });
   assert.equal(projected.pending.born, 8);
   assert.equal('rentOwed' in projected.pending, false);
   assert.equal(projected.pending.hashes, 0n);
@@ -115,9 +112,6 @@ test('the transfer deadline is signed after the amount, with or without storage'
     assert.throws(() => txSize({ ...common, type, expiry: 1 }), /expiry/);
     assert.throws(() => web.txSize({ ...common, type, expiry: 1 }), /expiry/);
   }
-  assert.throws(() => makeRequest({ ...base, expiry: 1 }), /curve wallet/);
-  const body = { tx: { type: 'transfer', expiry: 1 } };
-  assert.throws(() => readRequest('hashstash:tx:' + toBase64Url(JSON.stringify(body))), /curve wallet/);
 });
 
 test('a receipt checks the transfer deadline against its inclusion block even far past expiry', () => {
@@ -165,7 +159,7 @@ test('curve swaps commit to direction, book, limits, expiry and exact proposal w
   assert.equal(txSize(conditional) - txSize(swap), 4 + 32);
 });
 
-test('curve policy has fixed field order and distinguishes zero from absent and from legacy', () => {
+test('curve policy has fixed field order and distinguishes zero from absent and rejects retired type codes', () => {
   const raw = roundTrip(proposed, 9);
   const reverseOrder = Object.fromEntries(Object.entries(policy).reverse());
   assert.deepEqual(signTx({ ...proposed, policy: reverseOrder }, key, local), raw);
@@ -173,12 +167,15 @@ test('curve policy has fixed field order and distinguishes zero from absent and 
   assert.equal(Object.hasOwn(decodeTx(raw), 'steps'), false);
   for (const [name, value] of Object.entries(policy)) roundTrip({ ...proposed, policy: { [name]: value } }, 9);
   const payment = { ...proposed, raise: 12n, burn: 2n, payments: [{ to: toHex(key.id), amount: 10n }] };
-  const { policy: ignored, ...legacy } = payment;
   const plain = roundTrip({ ...payment, policy: {} }, 9);
   const zero = roundTrip({ ...payment, policy: { storage: 0n, reverseHalfLife: 0, premium: 0 } }, 9);
   assert.equal(zero.length, plain.length + 24);
-  const fixed = roundTrip({ ...legacy, mint: 10n, steps: [] }, 2);
-  assert.equal(fixed.length, plain.length + 31);
+  for (const code of [2, 3, 4]) {
+    const retired = Buffer.from(plain);
+    retired[0] = code;
+    assert.throws(() => decodeTx(retired), /unknown transaction type/);
+    assert.throws(() => signedTransaction(toHex(retired), displayHash(local)));
+  }
 });
 
 test('the signed instructions alone define the curve total, including a burn and multiple recipients', () => {

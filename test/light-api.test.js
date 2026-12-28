@@ -13,7 +13,7 @@ import { signTx } from '../src/tx.js';
 import { fromHex, sha256, sha256d, toHex } from '../src/util.js';
 import { scaled } from '../test-support/scaled.js';
 
-const params = scaled({ byteRentHeight: 1, initialBits: 0x2000ffff, leadPeriod: 2, stabilityWindow: 20, minFee: 0n, rentDivisor: 0 });
+const params = scaled({ initialBits: 0x2000ffff, curveLead: 10, curveWindow: 100, minFee: 0n });
 const alice = keyFromSeed(Buffer.alloc(57, 4));
 const bob = keyFromSeed(Buffer.alloc(57, 5));
 const address = (key) => encodeAddress(params.hrp, key.id);
@@ -64,9 +64,11 @@ test('header pages include genesis only on request and never include unused buff
 test('state proof pages cover all leaf types and share one authenticated block', async (t) => {
   const { chain, json, request } = await fixture(t);
   step(chain);
+  chain.addTx(sign(chain, { type: 'swap', market: 'spot', side: 'buy', amount: 100n, minOut: 1n, expiry: 50 }));
+  step(chain);
   const proposal = sign(chain, {
-    type: 'propose', raise: 7n, mint: 3n, burn: 5n,
-    payments: [{ to: toHex(bob.id), amount: 2n }], steps: [{ param: 'candidates', direction: 'up' }],
+    type: 'propose', raise: 7n, burn: 5n,
+    payments: [{ to: toHex(bob.id), amount: 2n }], policy: { candidates: 11 },
     backing: 4n, memo: 'ab'.repeat(510),
   });
   const txid = chain.addTx(proposal);
@@ -97,7 +99,7 @@ test('state proof pages cover all leaf types and share one authenticated block',
     return { leaves, candidateIds };
   }
   const competition = await check();
-  assert.deepEqual(competition.candidateIds, [1]);
+  assert.equal(competition.candidateIds, undefined, 'no unsigned proposal list');
   assert.equal(competition.leaves.c1.proposalHex, toHex(proposal));
   assert.ok(competition.leaves['b1:' + id].value);
   const firstReads = reads.mock.callCount();
@@ -105,10 +107,10 @@ test('state proof pages cover all leaf types and share one authenticated block',
   assert.equal(reads.mock.callCount(), firstReads, 'the same tip and proposal need no new block reads');
   for (let i = 0; !chain.state.active && i < 10; i++) step(chain);
   assert.ok(chain.state.active);
-  chain.addTx(sign(chain, { type: 'bid', proposal: 1, key: txid, auction: 'mint', stash: 5n }));
+  chain.addTx(sign(chain, { type: 'swap', proposal: 1, key: txid, market: 'pass', side: 'buy', amount: 5n, minOut: 1n, expiry: 50 }));
   step(chain);
   const trading = await check();
-  assert.deepEqual(trading.candidateIds, []);
+  assert.equal(trading.candidateIds, undefined);
   assert.equal(trading.leaves.p.proposalHex, toHex(proposal));
   assert.ok(trading.leaves['o' + id].value);
   assert.equal(trading.leaves['b1:' + id].value, null);
@@ -225,6 +227,8 @@ test('standalone and hosted wallets can read public data and relay signed bytes 
   assert.equal(tx.headers.get('access-control-allow-origin'), '*');
   assert.deepEqual(await tx.json(), { id: toHex(sha256d(raw)) });
   const page = await request('/');
-  assert.match(page.headers.get('content-security-policy'), /connect-src 'self' https: http:\/\/localhost:\*/);
-  await page.text();
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.ok(html.includes('connect-src ' + new URL(page.url).origin));
+  assert.ok(!html.includes('connect-src https:'));
 });

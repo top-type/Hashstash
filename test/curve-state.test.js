@@ -41,16 +41,14 @@ function books() {
   };
 }
 
-test('legacy roots stay fixed, curve totals commit every field of both books, the fractions and the policy', () => {
+test('genesis root stays fixed, curve totals commit every field of both books, the fractions and the policy', () => {
   const s = new State();
   assert.equal(toHex(s.root()), 'e8ab18904140f8302981ec4cc2943d263fe65a25814ccdf6b762c5cd3998bea9');
-  s.byteRent = true;
-  assert.equal(toHex(referenceRoot(s)), 'c2d72ee08a9d7f626c613d1bf5b04d9fe2f0e3eb1fb5c6674dfc9b86f704ee9e');
+  assert.equal(toHex(referenceRoot(s)), toHex(s.root()));
   assert.equal(Object.hasOwn(JSON.parse(ledgerText(s)), 'curve'), false);
   assert.equal(Object.hasOwn(JSON.parse(ledgerText(s)), 'releases'), false);
-  s.byteRent = false;
+  s.height = 1;
   s.curve = books();
-  delete s.steps;
   const bytes = encodeTotals(s), root = referenceRoot(s);
   assert.deepEqual(decodeTotals(bytes).curve, s.curve);
   function checkFields(record) {
@@ -76,7 +74,7 @@ test('legacy roots stay fixed, curve totals commit every field of both books, th
 test('one totals proof binds the whole pool and both fractional balances across checkpoints', () => {
   const s = new State();
   s.curve = books();
-  delete s.steps;
+  s.height = 1;
   s.curve.round = null;
   s.clock = 2 ** 34;
   s.buyback = 17n;
@@ -116,7 +114,7 @@ function mine(chain) {
 
 function fixture(t, dataDir, curveHalfLife = 21600) {
   const params = getCurveParams({ initialBits: 0x2000ffff, easiestBits: 0x2000ffff,
-    minFee: 0n, minBackingDivisor: 0, curveLead: 60, curveWindow: 600, curveHalfLife, curveReverseHalfLife: 500000 });
+    minFee: 0n, curveBacking: 0, curveLead: 60, curveWindow: 600, curveHalfLife, curveReverseHalfLife: 500000 });
   const clock = () => params.genesisTime + 1_000_000;
   const chain = new Chain({ params, clock, dataDir });
   t.after(() => chain.close());
@@ -273,7 +271,7 @@ test('curve proofs bind policy, spendable matches and remaining branch credits t
   const empty = structuredClone(data);
   empty.leaves['o' + id].terminal = empty.leaves['o' + id].value = null;
   assert.throws(() => verifyLeaves(empty, tip, names), /committed state/);
-  assert.throws(() => verifyLeaves(data, { ...tip, curve: false }, names));
+  assert.throws(() => verifyLeaves(data, { ...tip, height: tip.height + 1 }, names));
   const deadline = curve.round.opened + curve.round.duration;
   while (chain.state.clock < deadline) step();
   assert.equal(chain.state.active, null);
@@ -424,7 +422,13 @@ test('curve checkpoints round-trip active claims, reject malformed positions and
   const state = chain.state;
   const block = { chainId: toHex(chain.chainId), height: chain.tip.height, hex: chain.tip.hex };
   const file = writeLedger(dir, block, state);
-  assert.match(fs.readFileSync(file, 'utf8'), /^hashstash ledger 9 /);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.match(text, /^hashstash ledger 9 /);
+  for (const retired of [2, 3]) {
+    const changed = path.join(dir, 'old-format-' + retired);
+    fs.writeFileSync(changed, text.replace(/^hashstash ledger 9 /, 'hashstash ledger ' + retired + ' '));
+    assert.throws(() => readLedger(changed, block), /format/);
+  }
   const restored = readLedger(file, block);
   assert.deepEqual(restored.root(), state.root());
   assert.deepEqual(restored.active, state.active);
@@ -435,7 +439,7 @@ test('curve checkpoints round-trip active claims, reject malformed positions and
   assert.ok(!('steps' in plain.active) && !('releases' in plain));
   assert.ok(!('stream' in plain.curve) && !('period' in plain.curve) && !('periodEnd' in plain.curve));
   assert.ok(!('capacity' in plain.curve.spot) && !('net' in plain.curve.spot) && !('unspent' in plain.curve.spot));
-  assert.throws(() => ledgerFromText(JSON.stringify({ ...plain, rentTotal: '1' })), /rent data/);
+  assert.throws(() => ledgerFromText(JSON.stringify({ ...plain, rentTotal: '1' })), /obsolete/);
   for (const stale of [{ steps: {} }, { releases: [] }, { active: { ...plain.active, steps: [] } }]) {
     assert.throws(() => ledgerFromText(JSON.stringify({ ...plain, ...stale })), /obsolete|unexpected/);
   }
@@ -488,7 +492,7 @@ test('curve checkpoints round-trip active claims, reject malformed positions and
   }
   restored.active.locks.set(id, lock);
   restored.active.offers = new Map([[other, 1n]]);
-  assert.throws(() => ledgerFromText(ledgerText(restored)), /invalid curve positions/);
+  assert.throws(() => ledgerFromText(ledgerText(restored)), /unexpected curve proposal fields/);
   delete restored.active.offers;
   const largeBurns = books().round;
   restored.curve.round = largeBurns;

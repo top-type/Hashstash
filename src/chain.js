@@ -33,7 +33,7 @@ import { parseCoinbase } from './coinbase.js';
 import { merkleRoot, coinbaseBranch } from './merkle.js';
 import { smtUpdate, smtProve, hashOf, keyPath, accountKey, accountValue, totalsPath, encodeTotals, orderProof } from './statetree.js';
 import { decodeTx, MIN_TX_BYTES } from './tx.js';
-import { State, processBlock, startBlock, finishBlock, rewardEffect, applyTx, feePerByte, minimumBacking, rentPerBlock, blockTime, blockBytes, audit, TxError } from './consensus.js';
+import { State, processBlock, startBlock, finishBlock, rewardEffect, applyTx, feePerByte, minimumBacking, blockTime, blockBytes, audit, TxError } from './consensus.js';
 import { LEDGER_EVERY, ledgerHeights, listLedgers, writeLedger, readLedger, openOutcomes } from './ledgerfile.js';
 
 /** A block that breaks a rule. `code` is a short machine-readable reason. */
@@ -50,7 +50,7 @@ export class BlockError extends Error {
 const BASE_MEMPOOL = 5000;
 const BASE_MEMPOOL_BYTES = 16 * 1024 * 1024;
 const MEDIAN_SPAN = 11;
-const FULL_HISTORY = 500; // closed proposals kept with their full order books and backers
+const FULL_HISTORY = 500; // closed proposals retained with full settlement details
 const MAX_HISTORY = 100_000; // closed proposals remembered at all; older ones are forgotten
 // Ledger states of recently checked blocks kept in memory. A block that builds on one of
 // them can be checked at once; anything older needs a replay (see receive).
@@ -98,11 +98,6 @@ function cutDown(record) {
   if (record.payments.length) {
     less.paymentCount = record.payments.length;
     less.payments = [];
-  }
-  if (record.result && !record.policy) {
-    less.bids = { mint: new Map(), nonmint: new Map() };
-    less.offers = { mint: new Map(), nonmint: new Map() };
-    less.result = { ...record.result, allocations: {} };
   }
   return less;
 }
@@ -252,10 +247,9 @@ function summaryOf(step) {
   return {
     minerId: step.minerId,
     reward: step.outcome.reward,
-    stash: step.outcome.stash, // legacy miner stash field, always zero
+    stash: step.outcome.stash, // Miners earn only hashes.
     fees: step.outcome.fees, // what the miner received on top of the reward
-    rent: step.outcome.rent?.perByte ?? step.outcome.rent?.perAccount ?? 0n,
-    deleted: step.outcome.deleted ?? step.outcome.rent.deleted,
+    deleted: step.outcome.deleted,
     txCount: step.txs.length,
   };
 }
@@ -531,7 +525,6 @@ export class Chain extends EventEmitter {
     if (known === undefined) return null;
     try {
       const state = readLedger(known.file, { chainId: toHex(this.chainId), height: entry.height, hex: entry.hex });
-      if (state.byteRent !== this.rentPerByte(entry.height)) throw new Error('ledger uses different rent rules');
       const committed = parseCoinbase(parseBlock(this.rawOf(entry)).coinbase).stateRoot;
       if (!state.root().equals(committed)) throw new Error('it does not have the state root its block commits to');
       audit(state, { tree: false }); // its tree was built from this very data a moment ago
@@ -1317,7 +1310,7 @@ export class Chain extends EventEmitter {
         hash: e.hash,
         time: e.time,
         bits: e.bits,
-        ...summaryOf(step), // minerId, reward, stash, fees, rent, deleted, txCount
+        ...summaryOf(step), // minerId, reward, stash, fees, deleted, txCount
         resolved: step.outcome.resolved,
         reorg: dropped.length > 0,
       });
@@ -1613,21 +1606,7 @@ export class Chain extends EventEmitter {
     return blockBytes(this.state, this.params);
   }
 
-  /** Kept for callers that display both reward fields. Mining only awards hashes. */
-  stashReward() {
-    return 0n;
-  }
-
-  rentPerByte(height = this.tip.height + 1) {
-    return this.params.byteRentHeight !== null && height >= this.params.byteRentHeight;
-  }
-
-  /** Hashes per rent unit in the next block. */
-  rent() {
-    return rentPerBlock(this.state, this.next.reward, this.params);
-  }
-
-  /** The tip state with the next block begun: its rent charged, and the accounts that cannot pay it gone. */
+  /** Project the tip forward to the start of the next block. */
   nextState() {
     const scratch = this.state.clone();
     startBlock(scratch, { height: this.tip.height + 1, target: this.next.target, elapsed: this.elapsedBefore(this.tip) }, this.params);
@@ -1808,12 +1787,6 @@ export class Chain extends EventEmitter {
     if (tx.size > longest) throw new TxError(`the transaction is ${tx.size} bytes, and a block has room for one of ${longest} at most`);
     if (this.mempoolBytes + tx.size > this.waitingRoom()) throw new TxError('the node has too many bytes of waiting transactions');
     const pending = this.pendingState();
-    // The next block charges rent before it takes transactions. An account that cannot pay
-    // that is gone by then, and saying "holds nothing" of an account that shows a balance
-    // would only puzzle its owner.
-    if (!pending.accounts.has(tx.sender) && this.state.accounts.has(tx.sender)) {
-      throw new TxError("the sending address cannot pay the next block's rent, so it will be gone before this could be mined");
-    }
     applyTx(pending, tx, this.txContext());
     const entry = { raw: tx.raw, tx, idHex };
     if (this.pendingFile && !restoring) {
@@ -1864,7 +1837,7 @@ export class Chain extends EventEmitter {
     }
     // Finish the block for nobody in particular: this is the state every miner's block
     // shares. A given miner's block adds the reward to that miner's account, which moves
-    // a single leaf of the state tree (and the totals leaf too, if the miner owed rent).
+    // a single leaf of the state tree.
     const { pending } = finishBlock(scratch, { height, minerId: null, target, fees }, this.params);
     scratch.root();
     return {
@@ -1926,8 +1899,7 @@ export class Chain extends EventEmitter {
   /**
    * Everything needed to check an account against the tip block: its record as of the
    * tip (or the fact that the address has no account) with the Merkle proof to the state
-   * root, the ledger totals with their own proof (an account stores a level, and the
-   * rent total in the totals turns it into a balance), and the tip block's header,
+   * root, the ledger totals with their own proof, and the tip block's header,
    * coinbase (which holds the root) and coinbase merkle branch.
    * Returns null before the first block.
    */
@@ -1944,7 +1916,7 @@ export class Chain extends EventEmitter {
       siblings: proof.siblings,
       terminal: proof.terminal,
       totals: { value: encodeTotals(this.state), siblings: smtProve(this.state.tree, totalsPath()).siblings },
-      ...(this.state.curve ? { order: orderProof(this.state, id) } : {}),
+      order: orderProof(this.state, id),
       commitment: this.tipCommitment(),
     };
   }
@@ -1976,9 +1948,8 @@ export class Chain extends EventEmitter {
       expectedHashes: height === 0 ? 0n : work(target),
       miner: did ? did.minerId : null,
       reward: did ? did.reward : 0n,
-      stash: did ? did.stash : 0n, // legacy miner stash field, always zero
+      stash: did ? did.stash : 0n, // Miners earn only hashes.
       fees: did ? did.fees : 0n,
-      ...(!this.params.curve && { rent: did ? did.rent : 0n, rentPerByte: this.rentPerByte(height) }),
       accountsDeleted: did ? did.deleted : 0,
       transactions: did ? did.txCount : 0,
     };
@@ -1989,9 +1960,7 @@ export class Chain extends EventEmitter {
  * Root of the state tree once the pending hashes are credited to one miner on top of the state all miners share.
  */
 function minerRoot(base, pending, id) {
-  const { record, repaid } = rewardEffect(base, id, pending);
-  let tree = smtUpdate(base.tree, keyPath(accountKey(id)), sha256(accountValue(record)));
-  // A miner who owed rent pays it out of the reward, and that part is in the buyback.
-  if (repaid > 0n) tree = smtUpdate(tree, totalsPath(), sha256(encodeTotals({ ...base, buyback: base.buyback + repaid })));
+  const { record } = rewardEffect(base, id, pending);
+  const tree = smtUpdate(base.tree, keyPath(accountKey(id)), sha256(accountValue(record)));
   return hashOf(tree);
 }

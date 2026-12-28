@@ -16,17 +16,12 @@ import { signTx } from '../src/tx.js';
 import { keyFromSeed, seedFromPassphrase } from '../src/keys.js';
 import { sha256, sha256d, toHex, leToBigInt } from '../src/util.js';
 
-// 256 expected hashes per block. Rent is 4 hashes per account per block and every
-// transaction here pays a fee of 2, so every branch moves the buyback and the rent total as
-// well as balances. (There is no minimum fee: it is so much a byte, and at a hash a byte a
-// transfer would cost this whole reward.)
+// 256 expected hashes per block. Each transaction pays a fee of 2.
 const PARAMS = scaled({
   initialBits: 0x2000ffff,
   targetSpacing: 60,
   asertHalflife: 600,
-  leadPeriod: 1,
-  stabilityWindow: 2,
-  rentDivisor: 64,
+  curveLead: 60, curveWindow: 180,
   minFee: 0n,
 });
 const FAR = () => PARAMS.genesisTime + 10_000_000; // a clock far enough ahead that no block is "from the future"
@@ -102,19 +97,21 @@ test('a reorganisation replaces everything the dropped blocks decided, proposal 
   const b = newChain();
   // Eleven blocks first. From here on the median date
   // of the last eleven blocks, which the periods are counted by, moves on with every block.
-  for (let i = 0; i < 11; i++) b.receive(mine(a, i < 2 ? 'alice' : 'bob'));
+  for (let i = 0; i < 11; i++) {
+    if (i === 10) send(a, 'alice', { type: 'swap', side: 'buy', market: 'spot', amount: 150n, minOut: 1n, expiry: 20 });
+    b.receive(mine(a, i < 2 ? 'alice' : 'bob'));
+  }
 
-  // On a the buyback cannot cover the scheduled issuance in either auction.
-  send(a, 'alice', { type: 'propose', raise: 100n, mint: 100n, burn: 100n, payments: [], steps: [], backing: 20n });
-  for (let i = 0; i < 4; i++) mine(a, 'alice'); // 12: it leads. 13: taken up. 15: decided.
-  assert.equal(a.proposal(1).status, 'unfilled');
-  const carried = a.proposal(1).result.buybackCarried;
-  assert.equal(carried, a.proposal(1).buyback);
-  assert.equal(a.state.pendingStash, BigInt(a.state.clock));
+  // No one trades on this proposal. The Fail branch settles.
+  send(a, 'alice', { type: 'propose', burn: 100n, payments: [], policy: {}, backing: 20n });
+  for (let i = 0; i < 5; i++) mine(a, 'alice');
+  assert.equal(a.proposal(1).status, 'rejected');
+  assert.equal(a.proposal(1).result.curve.escrow, 100n);
+  assert.equal(a.state.burned, 0n);
   assert.equal(a.proposal(1).proposer, id('alice'));
 
   // On b, a different proposal runs, on a branch that ends up longer.
-  send(b, 'bob', { type: 'propose', raise: 60n, mint: 30n, burn: 60n, payments: [], steps: [], backing: 30n });
+  send(b, 'bob', { type: 'propose', burn: 60n, payments: [], policy: {}, backing: 30n });
   const branch = [];
   for (let i = 0; i < 6; i++) branch.push(mine(b, 'carol')); // heights 12 to 17
   assert.equal(b.proposal(1).proposer, id('bob'));
@@ -127,10 +124,10 @@ test('a reorganisation replaces everything the dropped blocks decided, proposal 
   // Proposal 1 is now bob's, with what happened to it on this branch.
   assert.equal(history(a), history(b));
   assert.equal(a.proposal(1).proposer, id('bob'));
-  assert.notEqual(a.proposal(1).result.buybackCarried, carried);
-  assert.equal(a.proposal(1).result.buybackCarried, b.proposal(1).result.buybackCarried);
+  assert.equal(a.proposal(1).result.curve.escrow, 60n);
+  assert.deepEqual(a.proposal(1).result, b.proposal(1).result);
   assert.equal(a.state.buyback, b.state.buyback);
-  assert.equal(a.state.rentTotal, b.state.rentTotal);
+  assert.deepEqual(a.state.curve, b.state.curve);
 
   // Alice's proposal is not lost: her transaction waits again and becomes proposal 2 here.
   assert.equal(a.mempool.length, 1);
@@ -217,7 +214,7 @@ test('the block file keeps the blocks of other branches, and a restart comes bac
     assert.equal(a.tip.height, 8);
     assert.equal(toHex(a.tip.hash), toHex(c.tip.hash));
     assert.equal(digest(a.state), digest(c.state));
-    assert.equal(a.state.account(id('bob')).hashes, 50n - 2n * 4n); // the transfer of a6 is back, less two blocks of rent
+    assert.equal(a.state.account(id('bob')).hashes, 50n);
     audit(a.state);
     a.close();
 
@@ -362,13 +359,12 @@ test('a block record spelled inside a transaction does not keep a cut-off block 
     stream.fill(0, 128);
     stream[128] = 1;
     const payments = [];
-    let raise = 0n;
     for (let i = 0; i < 4; i++) {
       const amount = leToBigInt(stream.subarray(i * 36 + 20, i * 36 + 36));
       payments.push({ to: toHex(stream.subarray(i * 36, i * 36 + 20)), amount });
-      raise += amount;
     }
-    send(a, 'alice', { type: 'propose', raise, mint: 1n, burn: 0n, payments, steps: [], backing: 5n });
+    send(a, 'alice', { type: 'swap', side: 'buy', market: 'spot', amount: 150n, minOut: 1n, expiry: 20 });
+    send(a, 'alice', { type: 'propose', burn: 0n, payments, policy: {}, backing: 5n });
     const before = toHex(a.tip.hash);
     mine(a, 'alice'); // block 6 carries it, and is a block like any other
     const last = a.index[6];

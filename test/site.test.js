@@ -13,7 +13,7 @@ import { keyFromSeed, seedFromPassphrase, encodeAddress } from '../src/keys.js';
 import { signTx } from '../src/tx.js';
 import { sha256, toHex } from '../src/util.js';
 
-const PARAMS = scaled({ initialBits: 0x2000ffff, rentDivisor: 0 });
+const PARAMS = scaled({ initialBits: 0x2000ffff });
 const miner = keyFromSeed(seedFromPassphrase('seed:site'));
 
 async function withSite(run, { params = PARAMS, height = 5, ...options } = {}) {
@@ -36,8 +36,8 @@ test('a large competition cannot hide older closed proposals or change their ID 
     chain.state.nextProposalId = 22_000;
     for (const id of [2, 3, 1]) {
       chain.closed.set(id, {
-        id, status: 'dropped', proposer: toHex(miner.id), raise: 300n, mint: 1n,
-        payments: [], paymentCount: 300, trimmed: true, steps: [], burn: 0n, backed: 1n,
+        id, status: 'dropped', proposer: toHex(miner.id), raise: 300n,
+        payments: [], paymentCount: 300, trimmed: true, policy: {}, burn: 0n, backed: 1n,
       });
     }
     const page = (before) => api.proposals(new URLSearchParams({ status: 'closed', limit: '2', before }));
@@ -91,7 +91,9 @@ test('the node serves the site, and the API both at the top and under /api', asy
       assert.equal(response.headers.get('content-type'), 'font/woff2');
       assert.equal(Buffer.from(await response.arrayBuffer()).subarray(0, 4).toString(), 'wOF2');
     }
-    assert.equal((await get('/metrics.css')).status, 200);
+    for (const removed of ['/app.js', '/metrics.css', '/intro.mp4', '/wallet-tutorial.mp4', '/intro.vtt', '/wallet-tutorial.vtt']) {
+      assert.equal((await get(removed)).status, 404, removed);
+    }
     const favicon = await get('/logo-64.png');
     assert.equal(favicon.headers.get('content-type'), 'image/png');
     assert.match(favicon.headers.get('cache-control'), /max-age=86400/);
@@ -136,37 +138,6 @@ test('recent blocks come newest first, a page at a time', async () => {
     assert.deepEqual(await (await get('/api/blocks?before=0')).json(), []);
   });
 });
-
-for (const name of ['intro', 'wallet-tutorial']) {
-  test(`${name} streams with captions and supports seeking without loading the whole movie`, async () => {
-    await withSite(async (get) => {
-      const bytes = fs.readFileSync(new URL(`../web/${name}.mp4`, import.meta.url));
-      const info = await get(`/${name}.mp4`, { method: 'HEAD' });
-      assert.equal(info.headers.get('content-type'), 'video/mp4');
-      assert.equal(info.headers.get('accept-ranges'), 'bytes');
-      assert.equal(Number(info.headers.get('content-length')), bytes.length);
-      assert.equal((await info.arrayBuffer()).byteLength, 0);
-
-      const part = (range) => get(`/${name}.mp4`, { headers: { range } });
-      for (const [range, start, end] of [
-        ['bytes=0-15', 0, 15],
-        ['bytes=-10', bytes.length - 10, bytes.length - 1],
-        [`bytes=${bytes.length - 30}-`, bytes.length - 30, bytes.length - 1],
-      ]) {
-        const response = await part(range);
-        assert.equal(response.status, 206);
-        assert.equal(response.headers.get('content-range'), `bytes ${start}-${end}/${bytes.length}`);
-        assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes.subarray(start, end + 1));
-      }
-      const outside = await part(`bytes=${bytes.length}-`);
-      assert.equal(outside.status, 416);
-      assert.equal(outside.headers.get('content-range'), 'bytes */' + bytes.length);
-      const captions = await get(`/${name}.vtt`);
-      assert.match(captions.headers.get('content-type'), /^text\/vtt/);
-      assert.match(await captions.text(), /^WEBVTT[\s\S]+Hashstash/);
-    });
-  });
-}
 
 test('only files of the site are served: nothing outside the web folder, nothing of another kind', async () => {
   await withSite(async (get) => {
@@ -265,6 +236,6 @@ test('a posted transaction too long for a block is refused with the length that 
       assert.equal(chain.mempool.length, 1);
       assert.equal((await (await get('/api/status')).json()).height, 5);
     },
-    { params: scaled({ initialBits: 0x2000ffff, rentDivisor: 0, minFee: 0n }), webDir: null }, // no fee and no rent: this is about lengths alone
+    { params: scaled({ initialBits: 0x2000ffff, minFee: 0n }), webDir: null }, // no fees: this is about lengths alone
   );
 });

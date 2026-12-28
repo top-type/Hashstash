@@ -8,11 +8,11 @@ import { scaled } from '../test-support/scaled.js';
 import { eh, said } from '../test-support/amounts.js';
 import { Chain, BlockError, BLOCK_VERSION } from '../src/chain.js';
 import { mineBlock, solve } from '../src/mining.js';
-import { parseBlock, serializeBlock, listedBytes, BLOCK_OVERHEAD_BYTES, MIN_BLOCK_BYTES } from '../src/block.js';
+import { parseBlock, serializeBlock, listedBytes, BLOCK_OVERHEAD_BYTES, MIN_CURVE_BLOCK_BYTES } from '../src/block.js';
 import { parseCoinbase } from '../src/coinbase.js';
 import { smtRootFromProof, accountLeaf, referenceRoot, totalsPath, decodeTotals } from '../src/statetree.js';
 import { bitsToTarget, targetToBits, work, difficulty, displayHash, hashHeader, meetsTarget, parentLink, parseHeader, headerBlockTime, DIFF1_TARGET } from '../src/pow.js';
-import { getParams } from '../src/params.js';
+import { getPublicParams } from '../src/params.js';
 import { audit, digest, TxError } from '../src/consensus.js';
 import { signTx, decodeTx, txSize, MIN_TX_BYTES } from '../src/tx.js';
 import { keyFromSeed, seedFromPassphrase } from '../src/keys.js';
@@ -22,15 +22,13 @@ const PARAMS = scaled({
   initialBits: 0x2000ffff, // 256 expected hashes per block
   targetSpacing: 60,
   asertHalflife: 600,
-  leadPeriod: 0, // a proposal is taken under consideration in the block that creates it
-  stabilityWindow: 2,
-  rentDivisor: 0, // no rent and no minimum fee, unless a test is about them
+  curveLead: 0, curveWindow: 180,
   minFee: 0n,
 });
-// Out of the 256-hash reward: 16 hashes of rent per account per block. (A minimum fee is so
-// much a byte, and at a hash a byte one transfer would cost this whole reward: the tests
-// about it run on bigger blocks.)
-const RENTED = scaled({ ...PARAMS, rentDivisor: 16 });
+const buy = (amount, p) => ({
+  type: 'swap', market: p ? 'pass' : 'spot', side: 'buy', amount, minOut: 1n, expiry: 1000,
+  ...(p && { key: p.key, proposal: p.id }),
+});
 const key = (name) => keyFromSeed(seedFromPassphrase(`seed:${name}`));
 const id = (name) => toHex(key(name).id);
 
@@ -70,18 +68,14 @@ test('blocks extend the chain and mint their expected hashes', () => {
     assert.equal(out.reward, 256n);
     assert.equal(out.stash, 0n);
     assert.equal(out.height, i + 1);
-    // The first block sets the clock. Every second counted since then adds one unit.
-    assert.equal(chain.state.pendingStash, [0n, 600n, 600n, 660n, 660n, 720n][i]);
   }
   assert.equal(chain.tip.height, 6);
   assert.equal(chain.state.minted, 6n * 256n);
   assert.equal(chain.state.account(id('alice')).hashes, 6n * 256n);
   assert.equal(chain.state.account(id('alice')).stash, 0n);
   assert.equal(chain.state.stashSupply, 0n);
-  assert.equal(chain.state.pendingStash, BigInt(chain.state.clock));
   assert.equal(chain.blockSummary(3).stash, 0n);
   assert.equal(chain.blockSummary(0).stash, 0n);
-  assert.equal(chain.stashReward(), 0n);
   // Blocks arriving exactly on schedule leave the difficulty where it started.
   assert.equal(chain.nextBits(), PARAMS.initialBits);
 });
@@ -145,7 +139,7 @@ test('a block names the one before it by the lower 192 bits of its hash, the gen
 
 test('every header states the block time it was mined for, and the ledger decides what that must be', () => {
   // A block a minute to begin with here. A proposal halves that; from the block after it locks in, headers must say 30.
-  const { chain, mine, send, t } = setup({ params: scaled({ ...PARAMS, minBackingDivisor: 0 }) });
+  const { chain, mine, send, t } = setup();
   const minerId = key('miner').id;
   const stated = (height) => headerBlockTime(parseBlock(chain.rawBlock(height)).header.version);
   mine('alice');
@@ -172,18 +166,17 @@ test('every header states the block time it was mined for, and the ledger decide
   for (let i = 0; i < 3; i++) mine('alice');
   assert.equal(chain.nextBits(), PARAMS.initialBits);
 
-  // A proposal that halves the block time: taken up, minted, locked in.
-  send('alice', { type: 'propose', raise: 10n, mint: 100n, burn: 10n, payments: [], steps: [{ param: 'blocktime', direction: 'halve' }], backing: 20n });
-  mine(); // taken up at once (no lead period here); backing covers only part of the scheduled sale
-  const { key: proposalKey, id: number, baseMint, mint } = chain.state.active;
-  send('alice', { type: 'bid', proposal: number, key: proposalKey, auction: 'mint', stash: baseMint + mint });
-  mine(); // Pass covers the scheduled and extra stash, Fail is short
-  assert.equal(chain.proposal(number).leader, 'mint');
+  send('alice', buy(100n));
+  send('alice', { type: 'propose', burn: 0n, payments: [], policy: { blocktime: 30 }, backing: 20n });
+  mine();
+  const number = chain.state.active.id;
+  send('alice', buy(250n, chain.state.active));
+  mine();
   while (chain.state.active) {
     assert.equal(chain.template().version & 0x1fff, 60); // still a minute until it locks in
     mine();
   }
-  assert.equal(chain.proposal(number).status, 'minted');
+  assert.equal(chain.proposal(number).status, 'approved');
   const lockedAt = chain.tip.height;
   assert.equal(stated(lockedAt), 60); // the block it locked in at was still mined for a minute
   assert.equal(chain.blockTime(), 30);
@@ -212,11 +205,11 @@ test('every header states the block time it was mined for, and the ledger decide
 
 test('a block may be as big as the block size governance has set, and no bigger', () => {
   // The smallest block size there is.
-  const { chain, mine, t } = setup({ params: scaled({ ...PARAMS, maxBlockBytes: MIN_BLOCK_BYTES }) });
+  const { chain, mine, t } = setup({ params: scaled({ ...PARAMS, maxBlockBytes: MIN_CURVE_BLOCK_BYTES }) });
   mine('alice');
   mine('alice');
-  assert.equal(chain.blockBytes(), 676);
-  assert.equal(chain.blockBytes(), MIN_BLOCK_BYTES);
+  assert.equal(chain.blockBytes(), 686);
+  assert.equal(chain.blockBytes(), MIN_CURVE_BLOCK_BYTES);
   // Forty plain transfers are waiting: 241 bytes each, almost 10,000 bytes of them.
   const txs = [];
   for (let nonce = 0; nonce < 40; nonce++) {
@@ -227,16 +220,16 @@ test('a block may be as big as the block size governance has set, and no bigger'
   // The block the node builds stays inside the limit and takes the rest later.
   const x = chain.template();
   // What a block has room for after its header and coinbase, in transfers and the byte that counts each one's length.
-  assert.equal(x.txs.length, Math.floor((MIN_BLOCK_BYTES - BLOCK_OVERHEAD_BYTES) / listedBytes(241)));
+  assert.equal(x.txs.length, Math.floor((MIN_CURVE_BLOCK_BYTES - BLOCK_OVERHEAD_BYTES) / listedBytes(241)));
   assert.equal(x.txs.length, 1);
   const minerId = key('miner').id;
   // One built by hand with all forty is over it, and refused.
   const all = solve({ version: x.version, prevHash: x.prevHash, bits: x.bits, time: t.now + 60, height: x.height, minerId, stateRoot: chain.stateRootAfter(txs, minerId), txids: txs.map((tx) => sha256d(tx)) });
   const tooBig = serializeBlock(all.header, all.coinbase, txs);
-  assert.ok(tooBig.length > MIN_BLOCK_BYTES);
+  assert.ok(tooBig.length > MIN_CURVE_BLOCK_BYTES);
   rejects(chain, tooBig, 'too-large');
   const out = mine('alice');
-  assert.ok(chain.rawBlock(out.height).length <= MIN_BLOCK_BYTES);
+  assert.ok(chain.rawBlock(out.height).length <= MIN_CURVE_BLOCK_BYTES);
   assert.equal(chain.blockSummary(out.height).transactions, x.txs.length);
   for (let i = 1; i < txs.length; i++) mine('alice');
   assert.equal(chain.mempool.length, 0);
@@ -297,27 +290,24 @@ test('the chain can start harder than the easiest block: slow blocks bring the d
 });
 
 test('a block a minute: the network starts at 50 EH per day, and can fall to Bitcoin difficulty 1', () => {
-  const params = getParams();
+  const params = getPublicParams();
   const first = bitsToTarget(params.initialBits);
   assert.equal(params.targetSpacing, 60);
   assert.equal(params.initialBits, targetToBits((1n << 256n) / (50n * 10n ** 18n / 1440n) - 1n));
   assert.equal(bitsToTarget(params.easiestBits), DIFF1_TARGET);
   const chain = new Chain({ params });
-  assert.equal(displayHash(chain.chainId), 'f81fe7ad16d30b38221a8e4023036718444309cd7116f24ebd026cadc38fbeaf');
+  assert.equal(displayHash(chain.chainId), '83f9cab9f07aa6831a648b19fd80c0f3ec2e25296dc01d70f6728260eb2444f8');
   assert.equal(chain.nextBits(), params.initialBits);
   assert.equal(chain.next.reward, work(first)); // what block 1 pays: one hash for each it is expected to take
   assert.equal(chain.next.reward, 34_722_261_719_285_059n);
-  assert.deepEqual(chain.minimums(), { feePerByte: 5_000_000_000_000n, backing: chain.next.reward });
+  assert.deepEqual(chain.minimums(), { feePerByte: 5_000_000_000_000n, backing: chain.next.reward / 100n });
   assert.equal(chain.blockBytes(), 16_384);
   assert.equal(chain.longestTx(), 15_981);
   assert.equal(params.asertHalflife, 6 * 3600);
-  assert.equal(params.leadPeriod * params.targetSpacing, 6 * 3600);
-  assert.equal(params.stabilityWindow * params.targetSpacing, 24 * 3600);
-  assert.deepEqual(params.feeSplit, { miners: 1, buyback: 1 });
-  assert.equal(params.rentDivisor, 2 ** 36);
-  assert.equal(params.byteRentHeight, 1);
-  assert.equal(chain.rentPerByte(), true);
-  assert.equal(chain.stashReward(), 0n);
+  assert.equal(params.curveLead, 6 * 3600);
+  assert.equal(params.curveWindow, 24 * 3600);
+  assert.equal(params.curveMiners, 500000);
+  assert.equal(params.curveStorage, 20_000_000_000_000_000n);
   assert.ok(Math.abs(difficulty(first) - 8_084_283) < 1, String(difficulty(first)));
   chain.close();
 });
@@ -443,68 +433,28 @@ test('the mempool feeds blocks, splits their fees between the miner and the buyb
   assert.equal(toHex(decodeTx(parseBlock(chain.rawBlock(3)).txs[0]).id), first);
 });
 
-test('a proposal runs to a mint through real blocks', () => {
-  const { chain, mine, send } = setup();
-  mine('alice');
-  mine('alice');
-  mine('bob'); // height 3
-  assert.equal(chain.state.stashSupply, 0n);
-  mine('carol');
-  mine('carol'); // carol has 512 hashes
-  send('alice', { type: 'propose', raise: 300n, mint: 3000n, burn: 100n, payments: [{ to: id('dave'), amount: 200n }], backing: 2n });
-  mine(); // Height 6. At 1 hash per 10 stash, the buyback covers 20 of the 3720 for sale.
-  assert.equal(chain.state.active.id, 1);
-  const { key } = chain.proposal(1);
-  send('carol', { type: 'bid', proposal: 1, key, auction: 'mint', stash: 3700n });
-  send('bob', { type: 'bid', proposal: 1, key, auction: 'nonmint', stash: 20n });
-  mine(); // height 7: mint leads
-  assert.equal(chain.proposal(1).leader, 'mint');
-  // It has to lead for the stability window: two block times, 120 seconds on the ledger's
-  // clock. The clock goes by the median date of the last eleven blocks, and on a chain as
-  // short as this one that median moves on only with every other block: 60 seconds with
-  // block 8, none with block 9, 60 with block 10.
+test('an approved payment settles after the decision window and survives replay', () => {
+  const { chain, mine, send, t } = setup();
+  for (let i = 0; i < 12; i++) mine(i < 4 ? 'alice' : 'bob');
+  send('alice', buy(500n));
+  send('alice', { type: 'propose', policy: {}, burn: 10n, payments: [{ to: id('dave'), amount: 20n }], backing: 2n });
   mine();
+  send('bob', buy(1000n, chain.state.active));
   mine();
-  assert.equal(chain.proposal(1).status, 'open');
-  mine(); // height 10
-  const p = chain.proposal(1);
-  assert.equal(chain.state.active, null); // a decided proposal leaves the ledger state and becomes history
-  assert.equal(p.status, 'minted');
-  assert.deepEqual(chain.state.account(id('carol')), { hashes: 512n - 370n, stash: 3700n, nonce: 1, born: 4 });
-  assert.equal(chain.state.account(id('dave')).hashes, 200n);
-  assert.equal(p.baseMint, 720n);
-  assert.equal(p.result.baseBurned, 72n);
-  assert.equal(p.result.stashBurned, 20n);
-  assert.equal(chain.state.burned, 100n + 72n);
-  assert.equal(chain.state.stashSupply, 3700n);
-});
-
-test('ten days of scheduled stash sell in full on Fail at the price set by the proposal', () => {
-  const hour = 3600;
-  const params = scaled({ ...PARAMS, targetSpacing: hour, stashPerDay: getParams().stashPerDay });
-  const { chain, t, mine, send } = setup({ params });
-  t.now = params.genesisTime;
-  // With hourly blocks the median of the previous eleven reaches hour 240 at block 246.
-  for (let i = 0; i < 245; i++) mine('alice');
-  const perHash = 10n ** 18n; // 1 stash per hash on this small chain
-  send('alice', { type: 'propose', raise: 1n, mint: perHash, burn: 1n, payments: [], backing: 1n });
-  mine('alice');
-  const p = chain.state.active;
-  assert.equal(chain.state.clock, 10 * 86_400);
-  assert.equal(eh(p.baseMint), '10000');
-  assert.equal(chain.state.pendingStash, 0n);
-  assert.equal(chain.state.stashSupply, 0n);
-  // The backing covers the first stash and the bidder buys the rest.
-  send('alice', { type: 'bid', proposal: p.id, key: p.key, auction: 'nonmint', stash: p.baseMint - perHash });
-  mine('alice');
-  mine('alice');
-  mine('alice');
-  const closed = chain.proposal(p.id);
-  assert.equal(closed.status, 'rejected');
-  assert.equal(closed.result.baseMinted, p.baseMint);
-  assert.equal(closed.result.baseBurned, 10_000n);
-  assert.equal(eh(chain.state.account(id('alice')).stash), '9999');
-  assert.equal(eh(chain.state.pendingStash), '125'); // three more hours
+  assert.equal(chain.state.curve.round.escrow, 10n);
+  mine();
+  assert.equal(chain.state.curve.round.escrow, 20n);
+  assert.equal(chain.state.account(id('dave')).hashes, 0n);
+  assert.equal(chain.state.account(id('bob')).stash, 0n);
+  mine();
+  assert.equal(chain.proposal(1).status, 'approved');
+  assert.equal(chain.proposal(1).result.curve.ahead, 120);
+  assert.equal(chain.state.burned, 10n);
+  assert.equal(chain.state.account(id('dave')).hashes, 20n);
+  assert.ok(chain.state.account(id('bob')).stash > 0n);
+  const replay = new Chain({ params: PARAMS, clock: () => t.now });
+  for (let h = 1; h <= chain.tip.height; h++) replay.receive(chain.rawBlock(h));
+  assert.equal(digest(replay.state), digest(chain.state));
 });
 
 /** A chain whose blocks are dated as the test says. `at(date)` mines one and returns the seconds it added to the clock of governance. */
@@ -538,21 +488,20 @@ test('the clock the periods are counted on goes by the median date of the last e
   assert.deepEqual([...run(1, 3 * 86_400), ...run(12, 4)], [60, 60, 60, 60, 60, 60, 600, 4, 4, 4, 4, 4, 4]);
 });
 
-test('after mining has stood still, the blocks that are owed do not carry a proposal through its stability window', () => {
-  // A stability window of 30 block times: half an hour.
-  const { chain, mine, send } = setup({ params: scaled({ ...PARAMS, stabilityWindow: 30 }) });
+test('after mining has stood still, the blocks that are owed do not carry a proposal through its decision window', () => {
+  // A decision window of 30 block times: half an hour.
+  const { chain, mine, send } = setup({ params: scaled({ ...PARAMS, curveWindow: 1800 }) });
   mine('alice');
   mine('bob');
   mine('carol');
   mine('carol');
   for (let i = 0; i < 16; i++) mine(); // height 20
-  send('alice', { type: 'propose', raise: 300n, mint: 3000n, burn: 100n, payments: [{ to: id('dave'), amount: 200n }], backing: 2n });
+  send('alice', buy(100n));
+  send('alice', { type: 'propose', burn: 0n, payments: [], policy: { premium: 1000 }, backing: 20n });
   mine(); // 21: taken up
-  const proposal = chain.proposal(1);
-  send('carol', { type: 'bid', proposal: 1, key: proposal.key, auction: 'mint', stash: proposal.baseMint + proposal.mint });
-  send('bob', { type: 'bid', proposal: 1, key: proposal.key, auction: 'nonmint', stash: 20n });
-  mine(); // 22: mint leads
-  assert.equal(chain.proposal(1).leader, 'mint');
+  const opened = chain.state.clock;
+  send('carol', buy(350n, chain.state.active));
+  mine();
   const since = chain.state.clock;
 
   // Mining stops for three days. When it is back the difficulty is as low as it goes and
@@ -566,11 +515,11 @@ test('after mining has stood still, the blocks that are owed do not carry a prop
   assert.equal(chain.state.clock - since, 6 * 60 + 600 + 33 * 4);
 
   // It locks in when the clock has counted the half hour, and not a block sooner.
-  while (chain.state.clock - since < 1800 - 4) mine('miner', 4);
+  while (chain.state.clock - opened < 1800 - 4) mine('miner', 4);
   assert.equal(chain.proposal(1).status, 'open');
   mine('miner', 4);
-  assert.equal(chain.state.clock - since, 1800);
-  assert.equal(chain.proposal(1).status, 'minted');
+  assert.equal(chain.state.clock - opened, 1800);
+  assert.equal(chain.proposal(1).status, 'approved');
 });
 
 test('dates set ahead only borrow time on the clock, a few blocks dated wrongly hardly move it, and holding it back costs difficulty', () => {
@@ -641,9 +590,10 @@ test('the chain reloads from disk into exactly the same state', () => {
     a.mine('alice');
     a.mine('bob');
     a.send('alice', { type: 'transfer', to: id('dave'), amount: 12n, fee: 2n });
-    a.send('alice', { type: 'propose', raise: 300n, mint: 100n, burn: 300n, payments: [], backing: 2n });
+    a.send('alice', buy(150n));
+    a.send('alice', { type: 'propose', policy: {}, burn: 30n, payments: [], backing: 2n });
     a.mine('carol', 7);
-    a.send('bob', { type: 'bid', proposal: 1, key: a.chain.proposal(1).key, auction: 'mint', stash: 30n });
+    a.send('bob', buy(200n, a.chain.state.active));
     a.mine('carol', 300);
     const expected = { height: a.chain.tip.height, hash: toHex(a.chain.tip.hash), state: digest(a.chain.state), bits: a.chain.nextBits(), block4: toHex(a.chain.rawBlock(4)) };
     a.chain.close();
@@ -822,7 +772,7 @@ test('ambiguous record boundaries and checksum errors leave the entire block fil
 
 test('the minimum fee does not move with difficulty: a waiting transaction that pays it stays good when blocks come faster', () => {
   // Blocks of 65,537 hashes here, and a minimum fee of 2 hashes a byte.
-  const params = scaled({ initialBits: 0x1f00ffff, targetSpacing: 60, asertHalflife: 600, minFee: 2n, minBackingDivisor: 4, rentDivisor: 0 });
+  const params = scaled({ initialBits: 0x1f00ffff, targetSpacing: 60, asertHalflife: 600, minFee: 2n, curveBacking: 250000 });
   assert.equal(new Chain({ params }).minimums().backing, 16384n); // a quarter of the reward
   const { chain, mine, t } = setup({ params });
   mine('alice');
@@ -873,10 +823,9 @@ test('each block commits to the state it produces, and balances can be proven fr
   assert.equal(proof.account.hashes, 100n);
   assert.equal(toHex(proof.stateRoot), roots[3]);
   assert.equal(toHex(parseCoinbase(proof.commitment.coinbase).stateRoot), roots[3]);
-  // He was sent the hashes and mined nothing, so he holds no stash. No rent has been charged, so the level is the balance.
-  assert.deepEqual(proof.record, { level: 100n, stash: 0n, nonce: 0, born: 3 });
+  assert.deepEqual(proof.record, { level: 100n, stash: 0n, nonce: 0, born: 3, memo: null });
   // Alice mined two blocks and sent 100 hashes. Neither action creates stash.
-  assert.deepEqual(chain.balanceProof(id('alice')).record, { level: 412n, stash: 0n, nonce: 1, born: 1 });
+  assert.deepEqual(chain.balanceProof(id('alice')).record, { level: 412n, stash: 0n, nonce: 1, born: 1, memo: null });
   const leaf = accountLeaf(id('bob'), proof.record);
   assert.equal(toHex(smtRootFromProof(leaf.path, proof)), roots[3]);
   assert.equal(toHex(proof.terminal.valueHash), toHex(leaf.valueHash));
@@ -934,89 +883,25 @@ test('the state tree is updated in place of being rebuilt, and old versions stay
   assert.notEqual(chain.state.tree, kept);
 });
 
-test('rent through real blocks: the mempool, the block template and every miner\'s state root agree on who is gone', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-test-'));
-  try {
-    const { chain, mine, send, t } = setup({ params: RENTED, dataDir: dir });
-    assert.equal(chain.rent(), 16n);
-    assert.equal(chain.minimums().feePerByte, 0n); // no minimum fee here: what is paid is what the sender chose
-    mine('alice');
-    mine('dave');
-    assert.equal(chain.state.account(id('alice')).hashes, 256n - 16n);
-    // Dave buys scheduled stash in a rejecting market. Only Alice and Dave have
-    // accounts so far. His stash will keep his account alive when rent runs out.
-    send('alice', { type: 'propose', raise: 10n, mint: 100n, burn: 10n, backing: 1n, payments: [] });
-    mine('alice');
-    send('dave', { type: 'bid', proposal: 1, key: chain.state.active.key, auction: 'nonmint', stash: chain.state.active.baseMint });
-    while (chain.state.active) mine('alice');
-    assert.equal(chain.proposal(1).status, 'rejected');
-    const dave = chain.state.account(id('dave'));
-    assert.ok(dave.stash > 0n);
-    const initialBuyback = chain.state.buyback;
-    send('dave', { type: 'transfer', to: id('alice'), amount: dave.hashes - 16n - 4n - 40n, fee: 4n });
-    mine('bob');
-    assert.deepEqual(chain.state.account(id('dave')), { hashes: 40n, stash: dave.stash, nonce: 2, born: 2 });
-    assert.equal(chain.state.buyback, initialBuyback + 16n * 2n + 2n);
-    send('alice', { type: 'transfer', to: id('erin'), amount: 20n, fee: 4n });
-    mine('bob'); // Dave has 24 left and Erin has 20 hashes but no stash.
-    assert.deepEqual(chain.state.account(id('erin')), { hashes: 20n, stash: 0n, nonce: 0, born: chain.tip.height });
-
-    // dave signs a transaction that is fine for the next block: 8 hashes left after the rent, 5 needed...
-    send('dave', { type: 'transfer', to: id('alice'), amount: 1n, fee: 4n });
-    assert.equal(chain.mempool.length, 1);
-    // ...but the block arrives from elsewhere without it.
-    const x = chain.template();
-    t.now += 60;
-    const outsider = key('carol').id;
-    const s = solve({ version: x.version, prevHash: x.prevHash, bits: x.bits, time: t.now, height: x.height, minerId: outsider, stateRoot: chain.stateRootAfter([], outsider) });
-    chain.addBlock(serializeBlock(s.header, s.coinbase, []));
-    audit(chain.state);
-    assert.equal(chain.state.account(id('dave')).hashes, 8n);
-    assert.equal(chain.state.account(id('erin')).hashes, 4n);
-    // At the next height neither can pay the rent of 16. Dave holds stash, so he stays, with no
-    // hashes and owing the 8 he is short: his transaction can no longer be paid for. Erin
-    // holds no stash and will be gone.
-    assert.equal(chain.mempool.length, 0);
-    assert.deepEqual(chain.pendingState().account(id('dave')), { hashes: 0n, stash: dave.stash, nonce: 2, born: 2 });
-    assert.equal(chain.pendingState().owed(id('dave')), 8n);
-    assert.equal(chain.pendingState().accounts.has(id('erin')), false);
-    assert.throws(() => send('dave', { type: 'transfer', to: id('alice'), amount: 1n, fee: 4n }), said(`not enough hashes: the account owes ${eh(8)} EH of rent`));
-    assert.throws(() => send('erin', { type: 'transfer', to: id('alice'), amount: 1n, fee: 4n }), /cannot pay the next block's rent, so it will be gone/); // erin still shows a balance in the block before
-
-    // A miner's root is the state all miners share plus that miner's reward. It has to be
-    // right for an account that exists, one that does not, one deleted in this very
-    // block, and one that is out of hashes, kept for its stash, and owes rent (the part
-    // of the reward that pays what it owes moves the buyback as well).
-    const template = chain.template();
-    for (const who of ['alice', 'frank', 'erin', 'dave']) {
-      assert.equal(toHex(template.stateRootFor(key(who).id)), toHex(chain.stateRootAfter([], key(who).id)), who);
-    }
-    const supply = chain.state.stashSupply;
-    const buyback = chain.state.buyback;
-    const out = mine('dave');
-    assert.deepEqual(out.rent, { perAccount: 16n, collected: 8n + 4n + 16n * 3n, deleted: 1 });
-    // The same account as before, never deleted. The reward first pays the 8 he owed; the stash is his whole.
-    assert.deepEqual(chain.state.account(id('dave')), { hashes: 256n - 8n, stash: dave.stash, nonce: 2, born: 2 });
-    assert.equal(chain.state.owed(id('dave')), 0n);
-    assert.equal(chain.state.buyback, buyback + out.rent.collected + 8n);
-    assert.equal(chain.state.accounts.has(id('erin')), false);
-    assert.equal(chain.state.stashSupply, supply); // the block reward left his stash untouched
-    assert.equal(chain.blockSummary(out.height).accountsDeleted, 1);
-    assert.equal(chain.blockSummary(out.height).rent, 16n);
-
-    // All of it comes back from disk: levels, the rent total, the buyback.
-    const expected = { state: digest(chain.state), root: toHex(chain.stateRoot), buyback: chain.state.buyback, total: chain.state.rentTotal };
-    assert.equal(expected.total, BigInt(out.height) * 16n);
-    chain.close();
-    const again = new Chain({ params: RENTED, dataDir: dir });
-    assert.equal(digest(again.state), expected.state);
-    assert.equal(toHex(again.stateRoot), expected.root);
-    assert.equal(again.state.buyback, expected.buyback);
-    audit(again.state);
-    again.close();
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+test('a transfer emptying an account agrees with the miner-specific state root after replay', (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-empty-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const { chain, send, mine } = setup({ dataDir });
+  mine('alice');
+  send('alice', { type: 'transfer', to: id('bob'), amount: 252n, fee: 4n });
+  const template = chain.template();
+  const expected = template.stateRootFor(key('alice').id);
+  assert.notDeepEqual(expected, template.stateRootFor(key('bob').id));
+  mine('alice');
+  assert.deepEqual(chain.stateRoot, expected);
+  assert.equal(chain.state.account(id('alice')).hashes, 258n);
+  assert.equal(chain.state.buyback, 2n);
+  const after = digest(chain.state);
+  chain.close();
+  const replay = new Chain({ params: PARAMS, dataDir });
+  assert.equal(digest(replay.state), after);
+  assert.deepEqual(replay.stateRoot, expected);
+  replay.close();
 });
 
 test('bytes in a transaction that read like a stored block do not get a cut-off block file refused', () => {
@@ -1052,7 +937,7 @@ test('bytes in a transaction that read like a stored block do not get a cut-off 
 
 test('the queue can restore and build a full template with more than 5,000 transactions', (t) => {
   const size = BLOCK_OVERHEAD_BYTES + 5001 * listedBytes(MIN_TX_BYTES);
-  const params = scaled({ ...PARAMS, maxBlockBytes: size, byteRentHeight: 1 });
+  const params = scaled({ ...PARAMS, maxBlockBytes: size });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-queue-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const { chain, mine } = setup({ params, dataDir: dir });
@@ -1184,26 +1069,25 @@ test('no transaction is shorter than the shortest one a block will take', () => 
     buyback: { type: 'buyback', amount: 1n, memo: null },
     transfer: { type: 'transfer', to: id('bob'), amount: 1n },
     back: { type: 'back', proposal: 1, key: proposal, amount: 1n },
-    bid: { type: 'bid', proposal: 1, key: proposal, auction: 'mint', stash: 1n },
-    offer: { type: 'offer', proposal: 1, key: proposal, auction: 'mint', stash: 1n },
-    propose: { type: 'propose', raise: 1n, mint: 1n, burn: 1n, backing: 1n, payments: [], steps: [] },
+    spot: buy(1n),
+    conditional: buy(1n, { id: 1, key: proposal }),
+    propose: { type: 'propose', burn: 1n, backing: 1n, payments: [], policy: {} },
   };
   const sizes = Object.fromEntries(Object.entries(smallest).map(([type, fields]) => [type, signTx({ ...head, ...fields }, key('alice'), chainId).length]));
   assert.equal(sizes.setmemo, MIN_TX_BYTES);
   for (const [type, size] of Object.entries(sizes)) assert.ok(size >= MIN_TX_BYTES, `${type}: ${size}`);
   // A public key is 57 bytes and a signature 114: 171 of every transaction's bytes.
-  assert.deepEqual(sizes, { setmemo: 205, buyback: 221, transfer: 241, back: 257, bid: 258, offer: 258, propose: 271 });
+  assert.deepEqual(sizes, { setmemo: 205, buyback: 221, transfer: 241, back: 257, spot: 247, conditional: 283, propose: 240 });
   // What is worked out before signing is what the signed transaction comes to.
   for (const [type, fields] of Object.entries(smallest)) assert.equal(txSize(fields), sizes[type], type);
-  // A one-step proposal to grow the block always fits. Recipient counts
-  // beyond 252 use a three-byte CompactSize in the signed message.
-  const grow = { ...smallest.propose, steps: [{ param: 'blocksize', direction: 'up' }] };
-  assert.equal(BLOCK_OVERHEAD_BYTES + listedBytes(txSize(grow)), MIN_BLOCK_BYTES);
-  const steps = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize', 'candidates'].map((param) => ({ param, direction: 'up' }));
+  // A proposal to grow the block and a conditional trade each fit on their own.
+  const policy = { blocksize: 8192 };
+  assert.ok(BLOCK_OVERHEAD_BYTES + listedBytes(txSize({ ...smallest.propose, policy })) <= MIN_CURVE_BLOCK_BYTES);
+  assert.equal(BLOCK_OVERHEAD_BYTES + listedBytes(sizes.conditional), MIN_CURVE_BLOCK_BYTES);
   for (const count of [32, 252, 253, 256]) {
     const payments = Array(count).fill({ to: id('bob'), amount: 1n });
-    const fields = { ...smallest.propose, payments, steps };
-    assert.equal(txSize(fields), sizes.propose + steps.length * 2 + count * 36 + (count >= 253 ? 2 : 0));
+    const fields = { ...smallest.propose, payments, policy };
+    assert.equal(txSize(fields), sizes.propose + 4 + count * 36 + (count >= 253 ? 2 : 0));
     const signed = signTx({ ...head, ...fields }, key('alice'), chainId);
     assert.equal(signed.length, txSize(fields));
     assert.equal(decodeTx(signed).payments.length, count);
@@ -1211,7 +1095,7 @@ test('no transaction is shorter than the shortest one a block will take', () => 
 });
 
 test('an account memo fits up to the block limit, survives a fresh peer replay, and clears with a signed empty payload', () => {
-  const params = scaled({ ...PARAMS, byteRentHeight: 1 });
+  const params = PARAMS;
   const { chain, mine, send, t } = setup({ params });
   mine('alice');
   const memo = 'ab'.repeat(chain.longestTx() - 209); // a 5-byte length above 65,535 bytes
@@ -1254,29 +1138,28 @@ test('a transaction can be as long as a block has room for, and one no block has
   assert.equal(decodeTx(parseBlock(chain.rawBlock(out.height)).txs[0]).memo, 'ab'.repeat(99350));
   assert.equal(chain.state.account(id('carol')).hashes, 1n);
 
-  // Six transactions of 60,243 bytes wait: a block has room for one of them at a time.
+  // Only one transaction this long fits per block. Keep enough waiting through settlement.
   assert.equal(txSize(long(60000)), 60243);
-  for (let i = 0; i < 6; i++) send('alice', long(60000));
-  // Meanwhile a proposal that halves the block size is entered, taken up, and wins its mint.
-  send('bob', { type: 'propose', raise: 10n, mint: 100n, burn: 10n, payments: [], steps: [{ param: 'blocksize', direction: 'halve' }], backing: 20n });
-  out = mine(); // taken up at once (no lead period here)
-  assert.equal(chain.blockSummary(out.height).transactions, 2); // the proposal, and the first of the six
-  const { key: proposalKey, id: number, baseMint, mint } = chain.state.active;
-  send('bob', { type: 'bid', proposal: number, key: proposalKey, auction: 'mint', stash: baseMint + mint });
-  mine(); // Pass covers the scheduled and extra stash, Fail is short
-  assert.equal(chain.proposal(number).leader, 'mint');
+  for (let i = 0; i < 10; i++) send('alice', long(60000));
+  send('bob', buy(100n));
+  send('bob', { type: 'propose', burn: 0n, payments: [], policy: { blocksize: 50000 }, backing: 20n });
+  out = mine();
+  assert.equal(chain.blockSummary(out.height).transactions, 3);
+  const number = chain.state.active.id;
+  send('bob', buy(200n, chain.state.active));
+  mine();
   while (chain.state.active) {
     assert.equal(chain.blockBytes(), 100000); // until it locks in
     assert.ok(chain.mempool.length > 0);
     mine();
   }
-  assert.equal(chain.proposal(number).status, 'minted');
+  assert.equal(chain.proposal(number).status, 'approved');
   assert.equal(chain.blockBytes(), 50000);
   assert.equal(chain.longestTx(), 49597); // of 49,600 left, three count the length of a transaction this long
-  // Each block took one of the six. What is left is longer than any block from here on
+  // Each block took one long transaction. What is left is longer than any block from here on
   // has room for, and is not kept waiting for a block that cannot come.
   const mined = chain.state.account(id('alice')).nonce - 1;
-  assert.ok(mined >= 2 && mined < 6, `${mined} of the six were mined`);
+  assert.ok(mined >= 2 && mined < 10, `${mined} of the ten were mined`);
   assert.equal(chain.state.account(id('carol')).hashes, BigInt(1 + mined));
   assert.equal(chain.mempool.length, 0);
   assert.equal(chain.pendingState().account(id('alice')).nonce, 1 + mined);
@@ -1411,18 +1294,18 @@ test('a waiting transaction that no block has room for any more takes no room fr
   for (let i = 0; i < 5; i++) a.send('carol', { type: 'transfer', to: id('dave'), amount: 1n });
   assert.deepEqual(sizes(), [MIB16 + 1, 241, 241, 241, 241, 241]);
 
-  // On b a proposal that halves the block size is entered, taken up, and wins its mint.
-  b.send('bob', { type: 'propose', raise: 10n, mint: 100n, burn: 10n, payments: [], steps: [{ param: 'blocksize', direction: 'halve' }], backing: 20n });
+  b.send('bob', buy(100n));
+  b.send('bob', { type: 'propose', burn: 0n, payments: [], policy: { blocksize: MIB16 }, backing: 20n });
   mine();
-  const { key: proposalKey, id: number, baseMint, mint } = b.chain.state.active;
-  b.send('bob', { type: 'bid', proposal: number, key: proposalKey, auction: 'mint', stash: baseMint + mint });
+  const number = b.chain.state.active.id;
+  b.send('bob', buy(200n, b.chain.state.active));
   mine();
   while (b.chain.state.active) {
     assert.equal(a.chain.blockBytes(), 2 * MIB16); // until it locks in
     assert.deepEqual(sizes(), [MIB16 + 1, 241, 241, 241, 241, 241]);
     mine();
   }
-  assert.equal(a.chain.proposal(number).status, 'minted');
+  assert.equal(a.chain.proposal(number).status, 'approved');
   assert.equal(a.chain.blockBytes(), MIB16);
   assert.equal(a.chain.longestTx(), MIB16 - 405);
   // No block has room for the long one from here on, so it stops waiting. The five behind it
@@ -1501,18 +1384,17 @@ test('a node keeps the memo of the newest 500 closed proposals; an older one is 
   let entered = 0;
   const enter = (memo = null) => {
     entered += 1;
-    send('alice', { type: 'propose', raise: 1n, mint: 1n, burn: 1n, payments: [], steps: [], backing: 1n, memo: memo ?? words(`proposal ${entered}`) });
+    send('alice', { type: 'propose', burn: 1n, payments: [], policy: {}, backing: 1n, memo: memo ?? words(`proposal ${entered}`) });
   };
-  // The first proposal, with a memo of 3,000 bytes. It is taken up at once, and non-mint locks in.
+  send('alice', buy(500n));
   const first = words('evidence '.repeat(333) + 'end');
   entered += 1;
   const payments = Array.from({ length: 300 }, (_, n) => ({ to: id(`payee${n}`), amount: 1n }));
-  send('alice', { type: 'propose', raise: 300n, mint: 1n, burn: 0n, payments, steps: [], backing: 1n, memo: first });
+  send('alice', { type: 'propose', burn: 0n, payments, policy: {}, backing: 1n, memo: first });
   const createdAt = mine('alice').height;
   assert.equal(chain.state.active.id, 1);
   assert.equal(chain.proposal(1).memo, first);
-  // Ten compete at a time. Each time one is taken up the other nine are dropped, and it is decided two
-  // blocks later. No new proposal is taken meanwhile: the block after that takes the next ten.
+  // Ten compete each time. Nine lose the competition, one proceeds to trading.
   let kept = true;
   while (chain.closed.size <= 505) {
     while (!chain.pendingState().active && chain.pendingState().candidates.size < 10) enter();

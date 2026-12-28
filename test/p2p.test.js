@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { scaled } from '../test-support/scaled.js';
-import { getParams } from '../src/params.js';
 import { Chain } from '../src/chain.js';
 import { PeerNetwork, MESSAGE, frame } from '../src/p2p.js';
 import { parseSeeds, resolveSeeds } from '../src/discovery.js';
@@ -19,9 +18,7 @@ const OVERRIDES = {
   initialBits: 0x2000ffff, // 256 expected hashes per block
   targetSpacing: 60,
   asertHalflife: 600,
-  leadPeriod: 1,
-  stabilityWindow: 2,
-  rentDivisor: 64,
+  curveLead: 60, curveWindow: 180,
   minFee: 0n, // a minimum is so much a byte, too much for blocks this small: every transaction here pays a fee of 2
 };
 const PARAMS = scaled(OVERRIDES);
@@ -172,14 +169,14 @@ test('discovery uses both address families, caps pending and active dials, and k
     async resolve4() { calls++; return answers; },
     async resolve6() { return ['2606:4700::1111']; },
     cancel() {},
-  }, { peers: ['127.0.0.1:8443', '8.8.8.1:8443'] });
+  }, { peers: ['127.0.0.1:' + PARAMS.p2pPort, '8.8.8.1:' + PARAMS.p2pPort] });
   await network.listen();
   await until(() => !network.seedDeadline, 'seed discovery');
   assert.equal(calls, 1);
   assert.equal(network.targets.length, 2);
   assert.equal(attempts.length, 10);
   assert.equal(new Set(attempts.map((t) => t.name)).size, 10);
-  assert.ok(attempts.some((t) => t.host === '2606:4700::1111' && t.port === 8443));
+  assert.ok(attempts.some((t) => t.host === '2606:4700::1111' && t.port === PARAMS.p2pPort));
   network.tick();
   assert.equal(calls, 1, 'a normal tick must respect the refresh interval');
   await network.discover();
@@ -347,16 +344,11 @@ test('a wallet catching up relays only payments still pending on the new tip, on
   });
 });
 
-test('three simulated days of launch issuance, an offline miner and a sale that settles on Fail', async () => {
-  // Use a separate genesis and CPU-sized work and fees. Keep the actual
-  // 60-second spacing, 6-hour competition, 24-hour window and daily rate.
-  const params = getParams({
+test('three simulated days of trading, an offline miner and a decision that settles on Fail', async () => {
+  const params = scaled({
     genesisMessage: 'three-node rehearsal',
-    // Each account pays at least one hash per byte per block on this small chain.
-    // Give each miner enough to bid above the accumulated rent in the buyback.
-    initialBits: 0x20005555, easiestBits: 0x20005555, minFee: 1n,
+    initialBits: 0x20005555, targetSpacing: 60, curveLead: 21600, curveWindow: 86400,
   });
-  const unit = 10n ** 18n;
   const [a, b, c] = [newChain(params), newChain(params), newChain(params)];
   const miners = ['alice', 'bob', 'carol'].map((name) => key(name).id);
   const advance = async (chain, count) => {
@@ -374,36 +366,38 @@ test('three simulated days of launch issuance, an offline miner and a sale that 
     await until(() => [netA, netB, netC].every((net) => net.peers().length === 2), 'all nodes connected');
     await advance(a, 1085);
     await until(() => sameTip(a, b, c), 'the block before hour 18');
-    const proposal = { type: 'propose', raise: 250n, mint: unit, burn: 250n, payments: [], backing: a.next.reward };
+    const buy = { type: 'swap', side: 'buy', market: 'spot', amount: 10000n, minOut: 1n, expiry: 2000 };
+    send(c, 'carol', { ...buy, fee: BigInt(txSize(buy)) });
+    const proposal = { type: 'propose', policy: {}, burn: 250n, payments: [], backing: a.next.reward };
     send(c, 'carol', { ...proposal, fee: BigInt(txSize(proposal)) });
-    await until(() => a.mempool.length === 1, 'proposal relay');
+    await until(() => a.mempool.length === 2, 'spot purchase and proposal relay');
     await advance(a, 361);
     await until(() => sameTip(a, b, c), 'market opening');
     const p = a.state.active;
     assert.equal(a.state.clock, 86_400);
-    assert.equal(p.baseMint, 1_000n * unit);
-    assert.ok(p.buybackStash < p.baseMint, 'both markets still need outside bids');
+    assert.deepEqual(a.state.curve.round.pass, a.state.curve.round.fail);
     await netA.close();
     await until(() => netB.peers().length === 1 && netC.peers().length === 1, 'the first miner to disconnect');
-    for (const [name, auction, stash] of [['alice', 'nonmint', p.baseMint], ['bob', 'mint', p.baseMint + p.mint]]) {
-      const order = { type: 'bid', proposal: p.id, key: p.key, auction, stash };
+    for (const [name, market, amount] of [['alice', 'fail', 5000n], ['bob', 'pass', 1000n]]) {
+      const order = { ...buy, market, amount, proposal: p.id, key: p.key };
       send(c, name, { ...order, fee: BigInt(txSize(order)) });
     }
-    await until(() => b.mempool.length === 2, 'both bids');
-    await advance(b, 1440);
+    await until(() => b.mempool.length === 2, 'both conditional trades');
+    await advance(b, 1439);
     await until(() => sameTip(b, c), 'the final minute');
-    assert.equal(c.state.active.leader, 'nonmint');
+    assert.equal(c.state.curve.round.ahead, 0);
     await advance(c, 1);
     await until(() => sameTip(b, c), 'settlement');
     await start(a, { peers });
-    await until(() => sameTip(a, b, c), 'the returning node to replay the auction');
-    await advance(a, 1439);
+    await until(() => sameTip(a, b, c), 'the returning node to replay the decision');
+    await advance(a, 1440);
     await until(() => sameTip(a, b, c), 'hour 72');
     for (const chain of [a, b, c]) {
       assert.equal(chain.state.clock, 3 * 86_400);
       assert.equal(chain.proposal(1).status, 'rejected');
-      assert.equal(chain.proposal(1).result.baseMinted, 1_000n * unit);
-      assert.equal(chain.state.pendingStash, 2_000n * unit);
+      assert.equal(chain.proposal(1).result.outcome, 'fail');
+      assert.ok(chain.state.account(id('alice')).stash > 0n);
+      assert.equal(chain.state.account(id('bob')).stash, 0n);
       assert.deepEqual(chain.stateRoot, a.stateRoot);
       audit(chain.state);
     }
@@ -415,10 +409,11 @@ test('a node that starts late catches up: headers first, then the blocks a few a
     const a = newChain();
     for (let i = 0; i < 4; i++) mine(a, i < 2 ? 'alice' : 'bob');
     send(a, 'alice', { type: 'transfer', to: id('dave'), amount: 300n });
-    send(a, 'alice', { type: 'propose', raise: 100n, mint: 100n, burn: 100n, payments: [], steps: [{ param: 'rent', direction: 'halve' }], backing: 20n });
-    for (let i = 0; i < 41; i++) mine(a, 'alice'); // 45 blocks: a transfer, a decided proposal, rent charged throughout
-    assert.equal(a.proposal(1).status, 'unfilled');
-    assert.equal(a.proposal(1).result.baseMinted, 0n);
+    send(a, 'bob', { type: 'swap', side: 'buy', market: 'spot', amount: 150n, minOut: 1n, expiry: 20 });
+    send(a, 'alice', { type: 'propose', burn: 100n, payments: [], policy: { fee: 1n }, backing: 20n });
+    for (let i = 0; i < 41; i++) mine(a, 'alice'); // 45 blocks: a transfer, a decided proposal
+    assert.equal(a.proposal(1).status, 'rejected');
+    assert.equal(a.proposal(1).result.burnedByInstruction, 0n);
 
     // Small batches on both sides, so the sync takes several rounds of each kind.
     const netA = await start(a, { headersPerMessage: 10 });
@@ -448,15 +443,18 @@ test('two nodes that mined apart end up on the branch with more work, with the s
     const b = newChain();
     // Eleven blocks together first: from there the median date of the last eleven blocks,
     // which the periods are counted by, moves on with every block.
-    for (let i = 0; i < 11; i++) b.receive(mine(a, i < 2 ? 'alice' : 'bob'));
+    for (let i = 0; i < 11; i++) {
+      if (i === 10) send(a, 'alice', { type: 'swap', side: 'buy', market: 'spot', amount: 150n, minOut: 1n, expiry: 20 });
+      b.receive(mine(a, i < 2 ? 'alice' : 'bob'));
+    }
 
     // Apart: a decides a proposal and makes a transfer; b mines a longer branch with a proposal of its own.
-    send(a, 'alice', { type: 'propose', raise: 100n, mint: 100n, burn: 100n, payments: [], steps: [], backing: 20n });
+    send(a, 'alice', { type: 'propose', burn: 100n, payments: [], policy: {}, backing: 20n });
     send(a, 'alice', { type: 'transfer', to: id('erin'), amount: 70n });
-    for (let i = 0; i < 4; i++) mine(a, 'alice'); // heights 12 to 15
-    assert.equal(a.proposal(1).status, 'unfilled');
-    assert.equal(a.proposal(1).result.baseMinted, 0n);
-    send(b, 'bob', { type: 'propose', raise: 60n, mint: 30n, burn: 60n, payments: [], steps: [], backing: 30n });
+    for (let i = 0; i < 5; i++) mine(a, 'alice'); // heights 12 to 16
+    assert.equal(a.proposal(1).status, 'rejected');
+    assert.equal(a.proposal(1).result.burnedByInstruction, 0n);
+    send(b, 'bob', { type: 'propose', burn: 60n, payments: [], policy: {}, backing: 30n });
     for (let i = 0; i < 6; i++) mine(b, 'carol'); // heights 12 to 17
     const reorgs = [];
     a.on('reorg', (r) => reorgs.push([r.fork, r.dropped, r.added]));
@@ -467,7 +465,7 @@ test('two nodes that mined apart end up on the branch with more work, with the s
     await until(() => sameTip(a, b), 'the two to agree');
     assert.equal(a.tip.height, 17);
     assert.equal(reorgs.length, 1);
-    assert.deepEqual(reorgs[0].slice(0, 2), [11, 4]); // back to block 11, four blocks dropped
+    assert.deepEqual(reorgs[0].slice(0, 2), [11, 5]); // back to block 11, five blocks dropped
     assert.equal(digest(a.state), digest(b.state));
     audit(a.state);
     assert.equal(history(a), history(b));
@@ -548,15 +546,16 @@ function rawPeer(port, chain) {
 }
 
 test('requested blocks are bounded by the branch and its checked parent, even on a deep fork', async () => {
-  const params = scaled({ ...OVERRIDES, leadPeriod: 0, rentDivisor: 0, maxBlockBytes: 8192 });
+  const params = scaled({ ...OVERRIDES, curveLead: 0, maxBlockBytes: 8192 });
   const local = newChain(params);
   const source = newChain(params);
   for (let i = 0; i < 4; i++) source.receive(mine(local, 'alice'));
   const shared = local.tip;
-  send(local, 'alice', { type: 'propose', raise: 10n, mint: 1n, burn: 10n, payments: [], steps: [{ param: 'blocksize', direction: 'halve' }], backing: 20n });
+  send(local, 'alice', { type: 'swap', side: 'buy', market: 'spot', amount: 150n, minOut: 1n, expiry: 20 });
+  send(local, 'alice', { type: 'propose', burn: 0n, payments: [], policy: { blocksize: 4096 }, backing: 20n });
   mine(local, 'alice');
   const p = local.state.active;
-  send(local, 'alice', { type: 'bid', proposal: p.id, key: p.key, auction: 'mint', stash: p.baseMint + p.mint });
+  send(local, 'alice', { type: 'swap', market: 'pass', side: 'buy', proposal: p.id, key: p.key, amount: 100n, minOut: 1n, expiry: 20 });
   for (let i = 0; i < 24; i++) mine(local, 'alice');
   assert.equal(local.blockBytes(), 4096);
   assert.equal(local.stateOf(shared), null); // the parent must be recovered from history

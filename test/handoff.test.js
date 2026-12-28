@@ -1,232 +1,81 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { buildLight } from '../scripts/build-light.js';
-import { buildCold } from '../scripts/build-cold.js';
-import { encodeAddress, keyFromSeed, txSize, signTx, txId } from '../web/lib/hashstash.js';
-import { makeRequest, readRequest, signRequest, readHandoffFile, readAnswer, readSigned } from '../web/lib/offline.js';
-import { reviewCost } from '../web/lib/review.js';
+import { buildPublicWallets } from '../scripts/build-curve-wallets.js';
+import { encodeAddress, keyFromSeed, signTx, txId } from '../web/lib/hashstash.js';
+import { makeRequest, readRequest, signRequest, openFile, readAnswer } from '../web/curve/handoff.js';
+import { signingContext, validate } from '../web/curve/wallet.js';
+import { CURVE_ID, CURVE_NETWORK } from '../web/curve/network.js';
 import { LightWallet } from '../web/lib/light.js';
 import { TipChanged } from '../web/lib/stateproof.js';
-import { NETWORK } from '../web/lib/wallet-state.js';
 
 const key = keyFromSeed('04'.repeat(57));
 const from = encodeAddress(key.id);
-const requestFor = (amount) => makeRequest({ type: 'buyback', amount, nonce: 0, born: 2, fee: 10n }, from, '01'.repeat(32));
+const fields = { type: 'buyback', amount: 100n, nonce: 0, born: 2, fee: 221n, memo: null };
+const requestFor = amount => makeRequest({ ...fields, amount }, key.id);
+const page = fs.readFileSync(new URL('../web/curve/app.js', import.meta.url), 'utf8');
 
 test('handoff files reject the wrong kind, unreadable files and oversized files before decoding', async () => {
   const request = requestFor(100n);
   const signed = signRequest(request, key);
-  assert.equal(await readHandoffFile(new Blob([request, '\r\n']), 'request'), request);
-  assert.equal(await readHandoffFile(new Blob([signed]), 'signed'), signed);
-  await assert.rejects(readHandoffFile(new Blob([request]), 'signed'), /Choose the signed reply/);
-  await assert.rejects(readHandoffFile(new Blob([signed]), 'request'), /Choose the request file/);
-  await assert.rejects(readHandoffFile(new Blob(), 'request'), /empty/);
-  await assert.rejects(readHandoffFile({ size: 1, text: async () => { throw new Error('removed'); } }, 'request'), /Could not read/);
+  assert.equal(await openFile(new Blob([request, '\r\n']), 'request'), request);
+  assert.equal(await openFile(new Blob([signed]), 'signed'), signed);
+  await assert.rejects(openFile(new Blob([request]), 'signed'), /Choose the signed reply/);
+  await assert.rejects(openFile(new Blob([signed]), 'request'), /Choose the request file/);
+  await assert.rejects(openFile(new Blob(), 'request'), /empty/);
+  await assert.rejects(openFile({ size: 1, text: async () => { throw new Error('removed'); } }, 'request'), /Could not read/);
   let reads = 0;
   for (const kind of ['request', 'signed']) {
-    await assert.rejects(readHandoffFile({ size: 2 ** 29, text: () => { reads++; } }, kind), /too large for the browser wallet/);
+    await assert.rejects(openFile({ size: 2 ** 29, text: () => { reads++; } }, kind), /too large for the browser wallet/);
     const wrongKind = { size: 70 * 1024 * 1024, slice: () => new Blob(['unrelated file']), text: () => { reads++; } };
-    await assert.rejects(readHandoffFile(wrongKind, kind), /Choose the/);
+    await assert.rejects(openFile(wrongKind, kind), /Choose the/);
   }
   assert.equal(reads, 0);
 });
 
-test('the online dialog checks the imported reply, requires Broadcast and rechecks pasted edits before posting', async () => {
-  // Exercise the page's dialog without an actual browser, file system or node.
-  const source = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-  const dialogCode = /^function signElsewhere\([\s\S]*?^}/m.exec(source)[0];
-  const elements = [];
-  const h = (tag, props, text) => {
-    const element = {
-      tag, ...props, text, value: '', listeners: {},
-      addEventListener(name, fn) { this.listeners[name] = fn; },
-      append() {}, showModal() {}, remove() {}, close() { this.listeners.close(); },
-    };
-    elements.push(element);
-    return element;
-  };
-  const find = (tag, text) => elements.find((el) => el.tag === tag && el.text === text);
-  const calls = [];
-  const env = {
-    document: { body: { append() {} } },
-    h, label: String, copyBox() {},
-    walletLinks(view) {
-      assert.equal(view, 'sign', 'the signing dialog should only offer the signer');
-    },
-    fill(el, text) { el.content = text; },
-    sentence: String, message: (_, text) => text,
-    saveHandoffFile: (text, kind) => calls.push([kind, text]),
-    readHandoffFile, readAnswer,
-  };
-  const open = new Function(...Object.keys(env), dialogCode + '\nreturn signElsewhere;')(...Object.values(env));
-  const request = requestFor(100n);
-  const signed = signRequest(request, key);
-  const result = open(request, false, async (answer) => {
-    const hex = readAnswer(answer, request);
-    calls.push('checked', ['tx', hex]);
-    return { id: 'accepted', fee: 10n };
-  });
-  const button = (text) => find('button', text);
-  const file = find('input');
-  const answer = find('textarea');
-  const load = (text) => {
-    file.files = [new Blob([text])];
-    return file.listeners.change();
-  };
-  button('Save request').listeners.click();
-  assert.deepEqual(calls, [['request', request]]);
-  await load(signRequest(requestFor(101n), key));
-  assert.equal(answer.value, '');
-  assert.equal(button('Broadcast').disabled, true);
-  await load(signed);
-  assert.equal(answer.value, signed);
-  assert.equal(button('Broadcast').disabled, false);
-  assert.equal(calls.length, 1); // Import never broadcasts.
-  answer.value = signRequest(requestFor(102n), key);
-  answer.listeners.input();
-  await button('Broadcast').listeners.click();
-  assert.equal(calls.length, 1);
-  assert.equal(button('Cancel').disabled, false);
-  answer.value = signed;
-  answer.listeners.input();
-  const submitting = button('Broadcast').listeners.click();
-  assert.equal(button('Cancel').disabled, true);
-  let blocked = false;
-  find('dialog').listeners.cancel({ preventDefault() { blocked = true; } });
-  assert.equal(blocked, true);
-  await submitting;
-  assert.deepEqual(await result, { id: 'accepted', fee: 10n });
-  assert.deepEqual(calls.slice(1), ['checked', ['tx', readSigned(signed)]]);
+test('the hosted wallet leads with cold setup and a saved wallet exports the exact same signer', () => {
+  const { light, cold } = buildPublicWallets();
+  const setup = light.match(/<section [^>]*aria-label="Watch address">([\s\S]*?)<\/section>/)[1];
+  assert.match(setup, /Create an address in the cold wallet.*public address.*Sign in the cold wallet/);
+  assert.match(setup, /id="download-cold"[\s\S]*id="watch-existing"[\s\S]*id="create-wallet"/);
+  assert.doesNotMatch(light, /<input[^>]+type="password"/);
+  const content = light.match(/<template id="signer">([^<]+)<\/template>/)[1];
+  let saved;
+  const link = { click() { saved = this; } };
+  const elements = { signer: { content: { textContent: content } }, 'save-signer': {} };
+  const save = /^\$\('save-signer'\)\.onclick = [\s\S]+?^};/m.exec(page)[0];
+  new Function('$', 'el', 'signerName', save)(id => elements[id], () => link, 'cold.html');
+  elements['save-signer'].onclick();
+  assert.equal(saved.download, 'cold.html');
+  assert.ok(saved.href.startsWith('data:text/html;base64,'));
+  assert.ok(Buffer.from(saved.href.split(',')[1], 'base64').toString('utf8') === cold);
 });
 
-const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-function walletViews(t, standalone) {
-  // Exercise the saved app after the build has removed the site-only controls.
-  const source = standalone ? buildLight() : page;
-  const code = [
-    /^const signer = [\s\S]*?^function walletHint\([\s\S]*?^}/m.exec(source)[0],
-    /^function walletSetup\([\s\S]*?^}/m.exec(source)[0],
-    'return { signer, walletLinks, walletSetup };',
-  ].join('\n');
-  if (standalone) assert.doesNotMatch(code, /Save app locally|Open signer in browser/);
-  const env = {
-    h: (tag, props, ...children) => ({ tag, ...props, children: children.flat().filter(Boolean) }),
-    icon: String, banner: String, field: (_, input) => input, lightControls() {}, standalone,
-    document: {
-      getElementById(name) {
-        assert.equal(name, 'signer');
-        return { content: { textContent: source.match(/<template id="signer">([^<]+)<\/template>/)[1] } };
-      },
-    },
-  };
-  const views = new Function(...Object.keys(env), code)(...Object.values(env));
-  if (standalone) t.after(() => URL.revokeObjectURL(views.signer));
-  return views;
-}
-
-test('wallet setup orders the two address steps before the optional site download', (t) => {
-  const flatten = (node) => node.children ? [node, ...node.children.flatMap(flatten)] : [node];
-  const byClass = (nodes, name) => nodes.find((el) => el.class?.split(' ').includes(name));
-  for (const standalone of [false, true]) {
-    const { walletSetup, walletLinks } = walletViews(t, standalone);
-    const root = { children: [], append(child) { this.children.push(child); } };
-    walletSetup(root);
-    const nodes = flatten(root);
-    const setup = byClass(nodes, 'setup');
-    const steps = setup.children.map(flatten);
-    assert.deepEqual(steps.map((step) => byClass(step, 'action-symbol').children[0]), ['1', '2']);
-    assert.deepEqual(steps.map((step) => step.find((el) => el.tag === 'h2').children[0]),
-      ['Create your address', 'Watch your address']);
-    const [create, watch] = steps;
-    assert.deepEqual(byClass(create, 'cold-links'), walletLinks('setup'));
-    const form = watch.find((el) => el.tag === 'form');
-    assert.equal(typeof form.onsubmit, 'function');
-    assert.ok(watch.some((el) => el.tag === 'input' && el.required));
-    assert.ok(watch.some((el) => el.type === 'submit'));
-
-    const saves = nodes.filter((el) => el.download === 'light.html');
-    assert.equal(saves.length, standalone ? 0 : 1);
-    if (standalone) continue;
-    const [save] = saves;
-    assert.ok(!flatten(setup).includes(save));
-    assert.ok(nodes.indexOf(save) > nodes.indexOf(form));
-    assert.equal(save.tag, 'a');
-    assert.equal(save.href, 'light.html');
-    assert.ok(save.children.includes('Save app locally'));
-  }
-});
-
-test('the saved fixed-price wallet fixture exports only its embedded signer', async (t) => {
-  const cold = Buffer.from(buildCold());
-  for (const standalone of [false, true]) {
-    const { walletLinks: links } = walletViews(t, standalone);
-    const href = links('sign').children[0].href;
-    if (standalone) {
-      assert.match(href, /^blob:/);
-      assert.deepEqual(Buffer.from(await (await fetch(href)).arrayBuffer()), cold);
-    } else assert.equal(href, 'cold.html');
-    for (const view of ['setup', 'watch', 'sign']) {
-      const group = links(view);
-      assert.match(group.class, /\bcold-links\b/);
-      const showLight = !standalone && view === 'watch';
-      assert.equal(group.children.length, standalone ? 1 : showLight ? 3 : 2);
-      if (showLight) {
-        const light = group.children[0];
-        assert.equal(light.tag, 'a');
-        assert.ok(light.children.includes('Save app locally'));
-        assert.match(light.class, /\bbutton\b/);
-        assert.match(light.class, /\bstash\b/);
-        assert.equal(light.href, 'light.html');
-        assert.equal(light.download, 'light.html');
-      }
-      const [download, open] = group.children.slice(showLight ? 1 : 0);
-      assert.ok(download.children.includes('Download cold wallet'));
-      assert.match(download.class, /\bhash\b/);
-      assert.equal(download.href, href);
-      assert.equal(download.download, 'hashstash-cold-wallet.html');
-      if (standalone) continue;
-      assert.ok(open.children.includes('Open signer in browser'));
-      assert.doesNotMatch(open.class, /\bhash\b/);
-      assert.equal(open.href, 'cold.html');
-      assert.equal(open.target, '_blank');
-      assert.match(open.rel, /noopener/);
-    }
-  }
-});
-
-const chain = '11'.repeat(32);
-const proposalHex = signTx({ type: 'propose', raise: 10n, mint: 5n, burn: 10n, payments: [], backing: 2n,
-  fee: 0n, born: 1, nonce: 0 }, key, chain);
-const order = { type: 'bid', auction: 'mint', proposal: 1, key: txId(proposalHex), stash: 4n };
-function signingFlow(change = () => {}) {
+// Exercise the real submit handler and snapshot checks. Substitute display
+// elements and the account that the node would prove after the offline step.
+function dialogFixture() {
   const state = {
-    mounted: 1, watch: from,
-    status: { chainId: chain, minimums: { feePerByte: '1', backing: '1' }, nextBlock: { maxTxBytes: 5000 } },
-    account: { address: from, exists: true, nextNonce: 1, born: 1, pending: { exists: true, born: 1, hashes: '10000', stash: '400', locked: [] } },
-    market: { id: 1, key: order.key },
+    status: { chainId: CURVE_ID, governance: {}, curve: { storage: 0n }, minimums: { feePerByte: 1n },
+      nextBlock: { maxTxBytes: 5000 } },
+    account: { address: from, exists: true, nextNonce: 0,
+      pending: { exists: true, born: 2, hashes: 10000n, stash: 0n, locked: [] } },
   };
   const posts = [];
-  let reviewed;
-  // Exercise the real snapshot's proposal checks and outbound signature check.
-  // Substitute only the verified account and market data, including changes
-  // that occur while the request is off the computer.
   const light = new LightWallet({
-    origins: ['test'], params: { ...NETWORK, chainId: chain }, cache: false,
+    origins: ['test'], params: CURVE_NETWORK, cache: false,
     async transport(origin, path, body) {
-      if (path === 'status') return { height: 0, tip: chain, chainId: chain };
+      if (path === 'status') return { height: 0, tip: CURVE_ID, chainId: CURVE_ID };
       assert.equal(path, 'tx');
-      posts.push([path, body]);
+      posts.push(body.hex);
       return { id: txId(body.hex) };
     },
   });
-  const client = {
+  const wallet = {
     signing: LightWallet.prototype.signing,
     async sync() {
       const snapshot = await light.sync();
       snapshot.status = state.status;
-      snapshot.active = state.market && { ...state.market, proposalHex };
-      snapshot.account = async (address) => {
+      snapshot.account = async address => {
         assert.equal(address, from);
         if (state.advance) {
           state.advance = false;
@@ -237,46 +86,69 @@ function signingFlow(change = () => {}) {
       return snapshot;
     },
   };
-  const env = {
-    app: state, client, me: () => state.watch, txSize, makeRequest, readRequest, readAnswer, reviewCost,
-    confirmReview(request, cost) {
-      reviewed = request;
-      assert.equal(cost.lock.hashes, 8n);
-      change(state);
-    },
-    signElsewhere(text, isOrder, submit) {
-      assert.ok(isOrder);
-      assert.deepEqual(reviewed, readRequest(text));
-      return submit(signRequest(text, key));
-    },
+  const text = requestFor(fields.amount);
+  const review = { request: readRequest(text), text, clear() {} };
+  const elements = new Map();
+  const $ = id => {
+    if (!elements.has(id)) elements.set(id, { value: '', querySelector: () => $('error') });
+    return elements.get(id);
   };
-  const code = /^async function send\([\s\S]*?^}/m.exec(page)[0];
-  const send = new Function(...Object.keys(env), code + '\nreturn send;')(...Object.values(env));
-  return { send, posts };
+  const dialog = { open: true, close() { this.open = false; this.onclose(); } };
+  const env = {
+    $, dialog, wallet, address: from, review, openFile, readAnswer, signingContext, validate,
+    saveFile: (data, kind) => { assert.equal(data, text); assert.equal(kind, 'request'); },
+    errorText: e => e.message ?? e, refresh() {}, receiptId: null,
+  };
+  const handlers = page.slice(page.indexOf('dialog.onclose ='), page.indexOf('async function poll()'));
+  new Function(...Object.keys(env), handlers)(...Object.values(env));
+  return { $, state, dialog, posts, text, signed: signRequest(text, key),
+    submit: () => $('handoff').onsubmit({ preventDefault() {} }) };
 }
 
-test('offline signing rechecks the market and submits just the reviewed bytes once', async () => {
-  const { send, posts } = signingFlow();
-  const { id, fee } = await send(order);
-  const hex = signTx({ ...order, fee, nonce: 1, born: 1 }, key, chain);
-  assert.equal(id, txId(hex));
-  assert.deepEqual(posts, [['tx', { hex }]]);
-  const raced = signingFlow((s) => { s.advance = true; });
-  await raced.send(order);
-  assert.deepEqual(raced.posts, [['tx', { hex }]]);
-  for (const [change, error] of [
-    [(s) => { s.advance = true; s.account.nextNonce++; }, /transaction number/],
-    [(s) => s.mounted++, /page or address/],
-    [(s) => s.watch = null, /page or address/],
-    [(s) => s.account.nextNonce++, /transaction number/],
-    [(s) => s.status.chainId = 'new', /Network/],
-    [(s) => s.status.minimums.feePerByte = '5', /fee increased/],
-    [(s) => s.market.key = 'another proposal', /no longer open/],
-    [(s) => s.market = null, /no longer open/],
-    [(s) => s.account.pending.locked.push({ proposal: 1, bids: { nonmint: 8n }, hashes: 16n }), /locked funds changed/],
+test('import never broadcasts and the dialog checks pasted edits against the original request', async () => {
+  const { $, posts, signed, dialog, submit } = dialogFixture();
+  $('save').onclick();
+  $('file').files = [new Blob([signed])];
+  await $('file').onchange();
+  assert.equal($('reply').value, signed);
+  assert.equal(posts.length, 0);
+  $('reply').value = signRequest(requestFor(101n), key);
+  await submit();
+  assert.match($('error').textContent, /does not match/);
+  assert.equal(dialog.open, true);
+  assert.equal(posts.length, 0);
+  $('reply').value = signed;
+  await submit();
+  assert.equal(dialog.open, false);
+  assert.deepEqual(posts, [signTx(fields, key, CURVE_ID)]);
+  assert.equal($('reply').value, '');
+});
+
+test('a new tip permits a fresh read, but no stale or cancelled review is broadcast', async () => {
+  for (const [change, expected] of [
+    [s => { s.advance = true; }, null],
+    [s => { s.advance = true; s.account.nextNonce++; }, /updated account/],
+    [s => { s.account.pending.born++; }, /updated account/],
+    [s => { s.account.waiting = 1; }, /pending transaction/],
+    [s => { s.status.chainId = 'new'; }, /Network/],
+    [s => { s.status.minimums.feePerByte = 5n; }, /fee increased/],
+    [s => { s.status.nextBlock.maxTxBytes = 100; }, /block size/],
   ]) {
-    const stale = signingFlow(change);
-    await assert.rejects(stale.send(order), error);
-    assert.deepEqual(stale.posts, []);
+    const { $, state, posts, signed, submit } = dialogFixture();
+    change(state);
+    $('reply').value = signed;
+    await submit();
+    if (expected) {
+      assert.match($('error').textContent, expected);
+      assert.deepEqual(posts, []);
+    } else {
+      assert.deepEqual(posts, [signTx(fields, key, CURVE_ID)]);
+    }
   }
+  const { $, posts, signed, submit } = dialogFixture();
+  $('reply').value = signed;
+  const pending = submit();
+  $('cancel').onclick();
+  await pending;
+  assert.deepEqual(posts, []);
 });

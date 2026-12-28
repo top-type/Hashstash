@@ -1,4 +1,4 @@
-// Local curve network. One ledger, with two contingent sets of reserves during
+// One ledger, with two contingent sets of reserves during
 // a decision. Each branch can reuse its own credits. Payments use common funds.
 import { quote, changeReserve, abovePremium, chargeQuote, applyChargeToBooks, tradePosition, settleCharge } from '../web/lib/curve.js';
 import { advanceMonetary, adoptBook, cloneCurve, decide } from '../web/lib/curve-flow.js';
@@ -26,8 +26,7 @@ export function initialCurve(params) {
 }
 
 export function validatePolicy(tx, current) {
-  if (!tx.policy || 'mint' in tx) throw new TxError('expected a curve proposal without a fixed mint');
-  if (tx.steps?.length) throw new TxError('curve proposals require exact settings');
+  if (!tx.policy) throw new TxError('missing proposal policy');
   if (!tx.raise && !Object.keys(tx.policy).length) throw new TxError('empty proposal');
   try {
     for (const [k, value] of Object.entries(tx.policy)) validateSetting(k, value);
@@ -226,7 +225,7 @@ export function auditCurve(state, hashes, stash) {
   validateFractions(c);
   validateTiming(c);
   checkBook(c.spot, c.reverseHalfLife);
-  if (c.spot.supply !== state.stashSupply || c.spot.destroyed || state.pendingStash ||
+  if (c.spot.supply !== state.stashSupply || c.spot.destroyed ||
       !!p !== !!r || c.settling ||
       (!state.buyback && c.buybackFraction) ||
       c.origin <= 0 || c.origin >= 1000000 || c.target <= 0 || c.target >= 1000000 ||

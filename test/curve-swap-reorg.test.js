@@ -19,7 +19,7 @@ import { verifyLeaves } from '../web/lib/stateproof.js';
 
 const params = getCurveParams({
   initialBits: 0x2000ffff, easiestBits: 0x2000ffff,
-  minBackingDivisor: 0, curveLead: 0, curveWindow: 600, curveStorage: 3n,
+  curveBacking: 0, curveLead: 0, curveWindow: 600, curveStorage: 3n,
 });
 const clock = () => params.genesisTime + 1_000_000;
 const [alice, bob, carol] = [17, 18, 19].map(n => keyFromSeed(Buffer.alloc(57, n)));

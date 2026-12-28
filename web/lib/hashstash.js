@@ -494,12 +494,8 @@ export function decodeAddress(text, hrp = 'hash') {
 
 // --- Transactions: the byte layout of src/tx.js.
 
-const AUCTIONS = ['mint', 'nonmint'];
-const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize', 'candidates'];
-const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
-const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, buyback: 6, setmemo: 7, swap: 8 };
-// A curve proposal always carries its own type byte, even with no policy changes.
-const CURVE_PROPOSE = 9;
+// Preserve the wire numbers. Types 2 through 4 are reserved.
+const TYPE_CODES = { transfer: 1, back: 5, buyback: 6, setmemo: 7, swap: 8, propose: 9 };
 const SWAP_SIDES = ['buy', 'sell'];
 const SWAP_MARKETS = ['spot', 'both', 'pass', 'fail'];
 // This library must remain standalone. Keep wire positions in sync with
@@ -585,9 +581,8 @@ function writePolicy(w, policy) {
 }
 
 function encodeUnsigned(tx) {
-  const curve = Object.hasOwn(tx, 'policy');
-  if (curve && tx.type !== 'propose') throw new Error('only a proposal can set curve policy');
-  let code = curve ? CURVE_PROPOSE : TYPE_CODES[tx.type];
+  if (Object.hasOwn(tx, 'policy') && tx.type !== 'propose') throw new Error('only a proposal can set curve policy');
+  let code = TYPE_CODES[tx.type];
   if (Object.hasOwn(tx, 'storageFee')) {
     if (typeof tx.storageFee !== 'bigint' || tx.storageFee <= 0n) throw new Error('omit a zero storage fee');
     if (tx.type === 'transfer') code = 10;
@@ -607,29 +602,14 @@ function encodeUnsigned(tx) {
     w.bytes(fromHex(tx.to, 20)).u128(tx.amount);
     if (code === 12 || code === 13) w.u64(tx.expiry);
   } else if (tx.type === 'propose') {
-    if (curve && Object.hasOwn(tx, 'mint')) throw new Error('curve proposals have no mint field');
-    const steps = tx.steps ?? [];
-    if (steps.length > 255) throw new Error('instruction too long');
-    if (curve) {
-      const total = tx.payments.reduce((sum, p) => sum + BigInt(p.amount), BigInt(tx.burn));
-      if (total > MAX_U128) throw new Error('proposal total exceeds the amount range');
-      if (tx.raise !== undefined && BigInt(tx.raise) !== total) throw new Error('payments plus burn must add up to exactly the raise');
-    } else w.u128(tx.raise).u128(tx.mint);
+    if (Object.hasOwn(tx, 'mint')) throw new Error('curve proposals have no mint field');
+    if (Object.hasOwn(tx, 'steps')) throw new Error('use exact settings for curve proposals');
+    const total = tx.payments.reduce((sum, p) => sum + BigInt(p.amount), BigInt(tx.burn));
+    if (total > MAX_U128) throw new Error('proposal total exceeds the amount range');
+    if (tx.raise !== undefined && BigInt(tx.raise) !== total) throw new Error('payments plus burn must add up to exactly the raise');
     w.u128(tx.burn).u128(tx.backing).varint(tx.payments.length);
     for (const p of tx.payments) w.bytes(fromHex(p.to, 20)).u128(p.amount);
-    if (curve) {
-      if (!Array.isArray(steps) || steps.length) throw new Error('use exact settings for curve proposals');
-      writePolicy(w, tx.policy);
-    } else {
-      w.u8(steps.length);
-      for (const s of steps) {
-        const param = STEP_PARAMS.indexOf(s.param);
-        const direction = STEP_DIRECTIONS.indexOf(s.direction);
-        if (param < 0) throw new Error(`unknown parameter: ${s.param}`);
-        if (direction < 0) throw new Error(`a step is "halve" or "up", not ${s.direction}`);
-        w.u8(param).u8(direction);
-      }
-    }
+    writePolicy(w, tx.policy);
   } else if (tx.type === 'swap') {
     const side = SWAP_SIDES.indexOf(tx.side);
     const market = SWAP_MARKETS.indexOf(tx.market);
@@ -645,10 +625,6 @@ function encodeUnsigned(tx) {
     w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u128(tx.amount);
   } else if (tx.type === 'buyback') {
     w.u128(tx.amount);
-  } else if (tx.type === 'bid' || tx.type === 'offer') {
-    const auction = AUCTIONS.indexOf(tx.auction);
-    if (auction < 0) throw new Error(`unknown auction: ${tx.auction}`);
-    w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u8(auction).u128(tx.stash);
   }
   // For setmemo this is the entire payload. Zero bytes clears the sender's account memo.
   return w.varbytes(memoBytes(tx.memo)).done();
@@ -698,73 +674,6 @@ export function senderOf(fields, signedHex, chainId) {
   return toHex(sha256(publicKey).subarray(0, 20));
 }
 
-/**
- * Read the price from the signed proposal an order names. The order commits to its
- * transaction id, so the page cannot supply a different price for the same order.
- * This checks the transaction itself. Only the node knows if its markets are open.
- */
-export function proposalTerms(signedHex, key, chainId) {
-  if (typeof signedHex !== 'string' || !signedHex) throw new Error('this order needs the signed proposal. Get a new request from the site');
-  if (signedHex.length % 2 || !/^[0-9a-f]+$/.test(signedHex)) throw new Error('invalid signed proposal hex');
-  const signed = fromHex(signedHex);
-  if (toHex(sha256d(signed)) !== key) throw new Error('the signed proposal does not match the proposal key in this order');
-  if (signed[0] !== TYPE_CODES.propose) throw new Error('the transaction named by this order is not a proposal');
-  const unsigned = signed.subarray(0, -SIGNATURE_BYTES);
-  let at = 1;
-  const take = (n) => {
-    if (at + n > unsigned.length) throw new Error('the signed proposal is cut short');
-    const part = unsigned.subarray(at, at + n);
-    at += n;
-    return part;
-  };
-  const amount = () => leToBigInt(take(16));
-  const byte = () => take(1)[0];
-  // Canonical CompactSize. The entire block has a four-byte length on the wire,
-  // so an eight-byte count either is noncanonical or cannot fit.
-  const compactSize = (field) => {
-    const code = byte();
-    if (code < 0xfd) return code;
-    if (code === 0xff) throw new Error(`invalid proposal ${field}`);
-    const n = Number(leToBigInt(take(code === 0xfd ? 2 : 4)));
-    if (n < (code === 0xfd ? 0xfd : 0x10000)) throw new Error(`invalid proposal ${field}`);
-    return n;
-  };
-  const publicKey = take(PUBLIC_KEY_BYTES);
-  const nonce = leToBigInt(take(8));
-  const born = leToBigInt(take(8));
-  if (nonce > Number.MAX_SAFE_INTEGER || born > Number.MAX_SAFE_INTEGER) throw new Error('invalid proposal account counters');
-  take(16); // fee
-  const raise = amount();
-  const mint = amount();
-  let total = amount(); // burn
-  const backing = amount();
-  if (!raise || !mint || !backing) throw new Error('the proposal needs a positive raise, mint and backing');
-
-  // Check the whole layout from src/tx.js, including the instruction and memo boundary.
-  const payments = compactSize('payment count');
-  // Each payment takes 36 bytes. The step count and memo length still have to fit.
-  if (payments * 36 + 2 > unsigned.length - at) throw new Error('the signed proposal is cut short at its payment list');
-  for (let i = 0; i < payments; i++) {
-    take(20); // recipient
-    const payment = amount();
-    if (!payment) throw new Error('a proposal payment must be positive');
-    total += payment;
-  }
-  if (total !== raise) throw new Error('proposal payments and burn do not match the raise');
-  const steps = byte();
-  const seen = new Set();
-  for (let i = 0; i < steps; i++) {
-    const param = byte();
-    const direction = byte();
-    if (param >= STEP_PARAMS.length || direction >= STEP_DIRECTIONS.length || seen.has(param)) throw new Error('invalid proposal step');
-    seen.add(param);
-  }
-  const n = compactSize('memo length');
-  if (n !== unsigned.length - at) throw new Error('invalid proposal memo length');
-  if (!verify(publicKey, signingMessage(chainId, unsigned), signed.subarray(unsigned.length))) throw new Error('the proposal signature is invalid for this chain');
-  return { raise, mint };
-}
-
 // --- Amounts.
 
 // The chain counts in single hashes, and so does everything a program reads: a
@@ -798,39 +707,4 @@ export function exa(value) {
   const digits = (n < 0n ? -n : n).toString().padStart(EXA_PLACES + 1, '0');
   const fraction = digits.slice(-EXA_PLACES).replace(/0+$/, '');
   return `${n < 0n ? '-' : ''}${digits.slice(0, -EXA_PLACES)}${fraction ? `.${fraction}` : ''}`;
-}
-
-/**
- * The same, cut to four significant digits, which is what a page shows at a glance:
- * "1.386", "0.006046", "0.000000001229". The whole part is never cut, and nothing is
- * rounded up: an amount never reads as more than it is. With `up` the cut goes the other
- * way, for the least amount to type somewhere: cut short, it would fall below that.
- */
-export function exaShort(value, up = false) {
-  const n = BigInt(value);
-  const size = n < 0n ? -n : n;
-  const digits = size.toString().padStart(EXA_PLACES + 1, '0');
-  const units = digits.slice(0, -EXA_PLACES);
-  const zeros = /^0*/.exec(digits.slice(-EXA_PLACES))[0].length;
-  const keep = Math.min(EXA_PLACES, units === '0' ? zeros + 4 : Math.max(0, 4 - units.length));
-  const step = 10n ** BigInt(EXA_PLACES - keep);
-  const [whole, fraction] = exa(((size + (up ? step - 1n : 0n)) / step) * step).split('.');
-  return `${n < 0n ? '-' : ''}${whole.replace(/\B(?=(\d{3})+$)/g, ',')}${fraction ? `.${fraction}` : ''}`;
-}
-
-const SUFFIXES = ['', 'k', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y'];
-
-/** Short form of a number that is not an amount (a hashrate, a size in bytes), e.g. 4295032833 -> "4.295G". */
-export function human(value) {
-  const n = BigInt(value);
-  const digits = n.toString();
-  if (digits.length <= 4) return digits;
-  let unit = Math.min(Math.floor((digits.length - 1) / 3), SUFFIXES.length - 1);
-  let shown = Number((Number(n / 10n ** BigInt(unit * 3 - 3)) / 1000).toPrecision(4));
-  // Rounded up to a thousand of its unit, it is one of the next: 999,950 is "1M", not "1000k".
-  if (shown >= 1000 && unit < SUFFIXES.length - 1) {
-    shown /= 1000;
-    unit += 1;
-  }
-  return `${shown}${SUFFIXES[unit]}`;
 }

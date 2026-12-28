@@ -66,7 +66,7 @@ test('public mining activity sums only current connections for one payout addres
 });
 
 // Tiny local test chains with 256 hashes per block on schedule.
-const rules = scaled({ initialBits: 0x2000ffff, minFee: 0n, rentDivisor: 64 });
+const rules = scaled({ initialBits: 0x2000ffff, minFee: 0n });
 const fresh = (options) => new Chain({ params: rules, clock: () => rules.genesisTime + 100000, ...options });
 function block(chain, minerId) {
   const bytes = mineBlock(chain, { minerId, time: chain.tip.time + rules.targetSpacing });

@@ -11,11 +11,11 @@ import { encodeAddress, keyFromSeed } from '../src/keys.js';
 import { merkleRoot } from '../src/merkle.js';
 import { displayHash, serializeHeader } from '../src/pow.js';
 import { decodeTotals, encodeTotals, accountSize } from '../src/statetree.js';
-import { signTx, decodeTx, STEP_PARAMS, STEP_DIRECTIONS } from '../src/tx.js';
+import { signTx, decodeTx } from '../src/tx.js';
 import { sha256d, toHex } from '../src/util.js';
 import { scaled } from '../test-support/scaled.js';
 import { verifyLeaves } from '../web/lib/stateproof.js';
-import { signedTransaction, receipt, project, PARAMETERS, DIRECTIONS } from '../web/lib/transactions.js';
+import { signedTransaction, receipt } from '../web/lib/transactions.js';
 
 const alice = keyFromSeed(Buffer.alloc(57, 1)), bob = keyFromSeed(Buffer.alloc(57, 2));
 const id = toHex(alice.id), other = toHex(bob.id);
@@ -23,7 +23,7 @@ const address = encodeAddress('hash', alice.id);
 const corrupt = (s) => (s[0] === '0' ? '1' : '0') + s.slice(1);
 
 function fixture() {
-  const params = scaled({ byteRentHeight: 1, leadPeriod: 2, minFee: 0n });
+  const params = scaled({ curveLead: 10, minFee: 0n });
   const chain = new Chain({ params });
   const { chainId, state } = chain;
   const api = new ApiServer({ chain });
@@ -55,7 +55,7 @@ function fixture() {
   return { state, api, headers, prove, sign, step };
 }
 
-test('a browser reconstructs the current account from the signed balance checkpoint, byte size and proved rent meter', () => {
+test('a browser reconstructs the stored account from the balance, byte size and memo', () => {
   const { prove, sign, step, state } = fixture();
   const memo = 'af2349'.repeat(110);
   step([sign(alice, { type: 'setmemo', memo })], bob);
@@ -65,14 +65,13 @@ test('a browser reconstructs the current account from the signed balance checkpo
   const record = state.accounts.get(id);
   const size = accountSize(record);
   assert.deepEqual(checked.get('a' + id), {
-    address, exists: true, hashes: record.level - BigInt(size), stash: 0n, size, rentOwed: 0n,
+    address, exists: true, hashes: record.level, stash: 0n, size,
     born: 1, nonce: 1, memo, memoBytes: 330,
   });
   assert.deepEqual(checked.get('g'), decodeTotals(encodeTotals(state)));
   assert.equal(checked.get('p'), null);
   assert.equal(checked.get('o' + id), null);
   assert.throws(() => verifyLeaves(proof, tip, ['a' + id]), /ledger totals/);
-  assert.throws(() => verifyLeaves(proof, { ...tip, byteRentHeight: null }, ['g']), /trailing/);
 });
 
 test('account absence requires a proof for that exact path at the locally selected header', () => {
@@ -109,10 +108,11 @@ test('account absence requires a proof for that exact path at the locally select
 test('a proposal, its backing, its signed payment list and the two order books share one root', () => {
   const { prove, sign, step, state } = fixture();
   step([sign(alice, { type: 'transfer', to: other, amount: 6000n })]);
+  step([sign(alice, { type: 'swap', market: 'spot', side: 'buy', amount: 60000n, minOut: 1n, expiry: 50 })]);
   const payments = Array.from({ length: 256 }, (_, i) => ({ to: i % 2 ? id : other, amount: BigInt(i + 1) }));
-  const steps = [{ param: 'candidates', direction: 'up' }, { param: 'rent', direction: 'halve' }];
+  const policy = { candidates: 11, premium: 4000 };
   const memo = 'be'.repeat(258);
-  const proposal = sign(alice, { type: 'propose', raise: 33000n, mint: 11000n, backing: 321n, burn: 104n, payments, steps, memo });
+  const proposal = sign(alice, { type: 'propose', raise: 33000n, backing: 321n, burn: 104n, payments, policy, memo });
   const first = step([proposal]);
   const key = toHex(sha256d(proposal));
   const names = ['g', 'p', 'c1', 'c2', 'a' + id, 'o' + id, 'b1:' + id, 'b2:' + id];
@@ -122,7 +122,7 @@ test('a proposal, its backing, its signed payment list and the two order books s
   assert.equal(view.get('b1:' + id), 321n);
   assert.equal(view.get('b2:' + id), null);
   assert.deepEqual(view.get('c1'), {
-    id: 1, key, proposer: id, raise: 33000n, mint: 11000n, burn: 104n, payments, steps,
+    id: 1, key, proposer: id, raise: 33000n, burn: 104n, payments, policy,
     memo, created: first.height, backed: 321n, proposalHex: toHex(proposal),
   });
   assert.throws(() => verifyLeaves(initial, { ...first, chainId: corrupt(first.chainId) }, names), /signature/);
@@ -131,22 +131,22 @@ test('a proposal, its backing, its signed payment list and the two order books s
 
   step([sign(bob, { type: 'back', proposal: 1, key, amount: 60n })]);
   step();
-  const order = { type: 'bid', proposal: 1, key };
+  const order = { type: 'swap', proposal: 1, key, side: 'buy', amount: 100n, minOut: 1n, expiry: 50 };
   const last = step([
-    sign(alice, { ...order, auction: 'mint', stash: 2n }),
-    sign(bob, { ...order, auction: 'nonmint', stash: 7n }),
+    sign(alice, { ...order, market: 'pass' }),
+    sign(bob, { ...order, market: 'fail' }),
   ]);
   const proof = prove('g', 'p', 'a' + id, 'o' + id, 'o' + other);
   const verified = verifyLeaves(proof, last, ['g', 'p', 'a' + id, 'o' + id]);
   const active = verified.get('p'), lock = verified.get('o' + id);
-  assert.equal(active.buyback - active.collected, 381n);
-  assert.equal(active.leader, state.active.leader);
-  assert.equal(active.leaderAt, state.active.leaderAt);
-  assert.deepEqual(active.totals, state.active.totals);
+  assert.equal(active.backed, 381n);
+  assert.deepEqual(verified.get('g').curve.round, state.curve.round);
   assert.deepEqual(active.payments, payments);
-  assert.deepEqual(lock, { bids: { mint: 2n, nonmint: 0n }, offers: { mint: 0n, nonmint: 0n }, hashes: 6n, stash: 0n });
+  assert.deepEqual(lock, state.active.locks.get(id));
+  assert.ok(lock.passStash > 0n);
+  assert.equal(lock.failHashes, 100n);
   const orders = verifyLeaves(proof, last, ['o' + id, 'o' + other]);
-  assert.equal(orders.get('o' + other).bids.nonmint, 7n);
+  assert.ok(orders.get('o' + other).failStash > 0n);
   proof.leaves['o' + other] = proof.leaves['o' + id];
   assert.throws(() => verifyLeaves(proof, last, ['o' + other]));
 });
@@ -176,22 +176,10 @@ test('receipts require the requested transaction and its inclusion in the local 
   }
 });
 
-test('only signed, sequential outgoing transactions reserve pending funds', () => {
-  assert.deepEqual(PARAMETERS, STEP_PARAMS);
-  assert.deepEqual(DIRECTIONS, STEP_DIRECTIONS);
-  const { sign, prove, step } = fixture();
+test('transaction identity requires the right chain and a valid signature', () => {
+  const { sign, step } = fixture();
   const tip = step();
-  const proof = prove('g', 'p', 'a' + id, 'o' + id);
-  const account = verifyLeaves(proof, tip, ['g', 'a' + id]).get('a' + id);
-  const status = { chainId: tip.chainId, rent: { perByte: true, perBlock: 1n }, minimums: { feePerByte: 0n } };
-  const base = { ...account, locked: [] };
   const transfer = toHex(sign(alice, { type: 'transfer', fee: 1n, to: other, amount: 500n }));
-  const memo = toHex(sign(alice, { type: 'setmemo', nonce: 1, memo: 'ff' }));
-  const current = project(base, status, null, [transfer, memo]);
-  assert.equal(current.pending.hashes, account.hashes - BigInt(account.size) - 501n);
-  assert.equal(current.nextNonce, 2);
-  assert.equal(current.pending.memo, 'ff');
-  assert.throws(() => project(base, status, null, [memo]), /disagree/);
   assert.throws(() => signedTransaction(transfer), /chain ID/);
   assert.throws(() => signedTransaction(transfer, corrupt(tip.chainId)), /signature/);
   assert.throws(() => signedTransaction(transfer.slice(0, -2) + corrupt(transfer.slice(-2)), tip.chainId), /signature/);

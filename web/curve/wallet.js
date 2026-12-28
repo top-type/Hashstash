@@ -157,7 +157,7 @@ export function swapBalances(pending, curve, tx, estimate, sale) {
 
 // Quote the automatic sale against the books after the requested swap.
 // The same immutable snapshot also backs the review and the other forms.
-function afterSwap(curve, estimate) {
+export function afterSwap(curve, estimate) {
   if (!estimate) return curve;
   const next = { ...curve, round: curve.round && { ...curve.round } };
   const books = next.round ?? next;

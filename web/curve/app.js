@@ -3,7 +3,7 @@
 import { LightWallet } from '../lib/light.js';
 import { decodeAddress, encodeAddress, parseAmount, exa, txSize } from '../lib/hashstash.js';
 import { memoShown } from '../lib/offline.js';
-import { abovePremium } from '../lib/curve.js';
+import { showImpact, decisionProgress } from './plot.js';
 import { ACCOUNT_BYTES, storageBytes } from '../lib/storage.js';
 import { CURVE_NETWORK } from './network.js';
 import { setup } from './profile.js';
@@ -162,6 +162,7 @@ const proposalId = p => p.id + '-' + p.key;
 
 function marketView(status, active) {
   const c = account?.pending.curve ?? status.nextBlock.curve;
+  decisionProgress($('trade-progress'), c?.round ? status : {}, duration);
   $('markets').replaceChildren();
   $('ratio').textContent = c ? 'Next block · reserve ratio ' + policyText('ratio', c.ratio) : '';
   $('policy').replaceChildren();
@@ -319,24 +320,29 @@ function preview(edit = 'refresh') {
     : 'The trade counts only if the proposal is ' + (market === 'pass' ? 'approved' : 'rejected') + '. You pay the fee either way.';
   $('minimum').placeholder = market === 'both' ? 'Lower quote' : 'Exact quote';
   $('allow').textContent = market === 'both' ? 'Set minimum 0.5% below lower quote' : 'Set minimum 0.5% below quote';
-  $('pricing').replaceChildren();
   $('allow').disabled = true;
   $('expiry').placeholder = snapshot ? String(snapshot.tip.height + 10) : '';
+  const showCurrent = () => {
+    if (!snapshot) return;
+    const c = account?.pending.curve ?? snapshot.status.nextBlock.curve;
+    showImpact($('impact'), c ?? { ratio: CURVE_NETWORK.curveRatio, spot: { reserve: 0n, supply: 0n } });
+  };
   let draft;
   try {
     if ($('amount').value.trim()) draft = swapQuote();
   } catch (err) {
+    showCurrent();
     panel.textContent = errorText(err);
     return;
   } finally {
     updateSwapLimit($('minimum'), edit, draft?.estimate, $('minimum-unit').value);
   }
   if (!draft) {
+    showCurrent();
     panel.replaceChildren(label('Enter an amount to see what you’ll receive and the network fee.'));
     return;
   }
   const { curve, estimate } = draft;
-  $('pricing').append(facts(estimate.legs.map(leg => [names[leg.name] + ' · average price', price(leg.hashes, leg.stash)])));
   $('allow').disabled = relaxedMinimum(estimate.minimum) === estimate.minimum;
   try {
     const tx = draftSwap(draft);
@@ -351,7 +357,11 @@ function preview(edit = 'refresh') {
     }
     panel.replaceChildren(resultPanel(estimate, tx.fee, sale, balances, tx.minOut, tx.expiry));
     if (warning) panel.append(label(warning));
-  } catch (err) { panel.textContent = errorText(err); }
+    showImpact($('impact'), curve, estimate, sale);
+  } catch (err) {
+    showCurrent();
+    panel.textContent = errorText(err);
+  }
 }
 $('allow').onclick = () => preview('allow');
 $('swap').oninput = (event) => {
@@ -475,16 +485,19 @@ function governance({ status, active }, candidates) {
   if (active) {
     const closing = !status.nextBlock.curve.round;
     const remaining = Math.max(0, r.duration + r.opened - g.clock);
-    const ratio = status.curve.ratio;
-    const rows = [['Time left', closing ? 'Closes next block' : duration(remaining)], ['Time above threshold', duration(r.ahead) + ' of ' + duration(r.duration)],
-      ['Effective Pass premium', effectivePremiumText(r.premium, ratio)],
-      ['Current Pass price', abovePremium(r, ratio) ? 'Above threshold' : 'Below or tied']];
+    const rows = [['Time left', closing ? 'Closes next block' : duration(remaining)],
+      ...markets.map(k => [k === 'pass' ? 'Pass price' : 'Fail price', price(r[k].reserve, r[k].supply, status.curve.ratio)])];
     if (active.raise) rows.push(['In escrow', `${displayAmount(r.escrow)} of ${displayAmount(active.raise)}`]);
     const trade = el('a', '', closing ? 'Trade on Spot →' : 'Trade these outcomes →');
     trade.href = '#trade';
-    $('decision').append(el('div', 'card stack', proposalDetails(active), facts(rows),
-      label('For approval, the price if approved (Pass) must beat the price if rejected (Fail) plus the premium for more than half the trading window.' +
-        (active.raise ? ' The Pass reserve must also cover each installment into escrow.' : '')), trade));
+    const chart = el('div', 'impact separated'), progress = el('div', 'progress-view stack tight');
+    chart.id = 'decision-impact';
+    progress.id = 'decision-progress';
+    $('decision').append(el('div', 'card stack', proposalDetails(active), facts(rows), chart, progress,
+      label('Pass is the market for approval. Fail is the market for rejection.' +
+        (active.raise ? ' Approval also requires the full payment in escrow.' : '')), trade));
+    decisionProgress(progress, status, duration);
+    showImpact(chart, status.curve);
   } else {
     const rule = g.leadSeconds ? `The proposal with the most backing for ${duration(g.leadSeconds)} enters trading.`
       : 'The proposal with the most backing enters trading at block end.';

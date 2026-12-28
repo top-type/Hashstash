@@ -40,13 +40,17 @@ The light wallet checks block headers, account proofs and the [proposal list](CU
 
 **Swaps** expire after ten blocks by default. A blank minimum uses the quote at review. For **Both markets**, the lower quote sets one minimum for both sides. The higher quote can fall to that level. The 0.5% shortcut also uses the lower quote. Each market must meet the signed minimum before fees. See [trading orders](CURVE.md#trading-orders).
 
-### Wallet files for v0.4.2
+On **Trade**, enter an amount to see the price before your swap, the average price you get and the estimated price afterward. The graph shows EH per stash against total stash outstanding. Before the first purchase it shows the opening rule. Move across the curve to inspect prices at other supplies.
 
-[Light wallet](https://hashstash.org/releases/v0.4.2/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.2/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+During a decision, **Pass** and **Fail** share the same axes. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-**Light wallet SHA-256** is `49df565fc25b6a78e3efa7fb842cc867c0f71efc4dc5601bae8911598913e8a9`.
+### Wallet files for v0.4.3
 
-[Cold wallet source](cold/). **Its SHA-256** is `0fe950c8cda5e5ee4b0f75ff4e30776966e4199ecaa66c693bba54668d51ee40`.
+[Light wallet](https://hashstash.org/releases/v0.4.3/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.3/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+
+**Light wallet SHA-256** is `af15a20b6c771ecf561490cce1f747468fbd27c562cadfc85fd7bcb247b33046`.
+
+[Cold wallet source](cold/). **Its SHA-256** is `6696a725cd8be89ad779e0ded30ad19fdb78836f71c0b21f7bf0f20220940c5a`.
 
 Use the independently trusted [release key](RELEASING.md) to authenticate the checksums. Run `node scripts/build-curve-wallets.js --public` to reproduce both files.
 
@@ -58,7 +62,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.2 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.2). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.3 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.3). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

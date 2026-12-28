@@ -45,6 +45,43 @@
     .curve #trade-limits .hint { max-width: 72ch; }
     .curve #trade-proposal h2 { font-size: 17px; }
     .curve #trade-proposal p { font-size: 14px; }
+    .curve .impact { min-width: 0; display: grid; gap: 9px; container-type: inline-size; }
+    .curve .impact:empty, .curve .progress-view:empty { display: none; }
+    .curve .impact h3 { font-size: 16px; }
+    .curve .curve-plot { position: relative; min-width: 0; }
+    .curve .curve-plot svg { display: block; width: 100%; height: 210px; touch-action: pan-y; cursor: crosshair; }
+    .curve .curve-plot text { font: 12px var(--sans); fill: var(--muted); }
+    .curve .curve-plot .axis-title { font-weight: 500; }
+    .curve .curve-plot .guide { stroke: var(--line); }
+    .curve .readout { position: absolute; white-space: nowrap; pointer-events: none; top: 24px; background: var(--bg);
+      padding: 8px 11px; font-size: 12px; line-height: 1.7; border-radius: var(--radius); border: 1px solid var(--line-strong); }
+    .curve .readout span { display: block; }
+    .curve .curve-key { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; color: var(--muted); font-size: 13px; }
+    .curve .key-pass, .curve .key-spot { color: var(--stash-light); }
+    .curve .key-fail { color: var(--hash-light); }
+    .curve :is(.curve-key span,strong):is(.key-pass,.key-fail)::before { content: ''; display: inline-block; width: 22px; height: 2px; margin-right: 7px; vertical-align: middle; background: currentColor; }
+    .curve :is(.curve-key span,strong).key-fail::before { background: repeating-linear-gradient(to right, currentColor 0 6px, transparent 6px 9px); }
+    .curve .impact-row { display: grid; gap: 7px 12px; align-items: baseline; grid-template-columns: auto repeat(3,minmax(0,1fr)) minmax(0,.9fr); font-size: 14px; }
+    .curve .impact-row .impact-stat { text-align: right; }
+    .curve .impact-stat span { display: block; }
+    .curve .impact-stat .caption { font-size: 12px; }
+    .curve .impact-row + .impact-row { padding-top: 8px; border-top: 1px solid var(--line); }
+    .curve .time-bar { display: flex; height: 8px; background: var(--line-strong); border-radius: 3px; position: relative; }
+    .curve .time-bar::after { content: ''; position: absolute; width: 2px; height: 14px; background: var(--text); left: 50%; top: -3px; }
+    .curve .time-bar span { background: var(--stash); border-radius: 3px; }
+    .curve .progress-view { font-size: 14px; }
+    @container (max-width: 560px) {
+      .curve .impact-row { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px 7px; font-size: 13px; }
+      .curve .impact-row > :last-child { grid-column: 2 / 4; grid-row: 1; }
+      .curve .impact-row > :last-child .caption { display: inline; margin-right: 5px; }
+      .curve .impact-row > :nth-child(2) { text-align: left; }
+      .curve .impact-row > :nth-child(3) { text-align: center; }
+      .curve .curve-plot svg { height: 180px; }
+    }
+    @container (max-width: 350px) {
+      .curve .impact-stat { font-size: 12px; }
+      .curve .impact-stat:has(.long-price) { font-size: 11px; }
+    }
     .curve .balance-projection { font-variant-numeric: tabular-nums; }
     .curve .balance-projection dd { white-space: pre-line; }
     .curve .swap-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 24px; }
@@ -187,6 +224,8 @@
         </div>
         <div id="quote" class="stack tight" role="status"></div>
       </div>
+      <div id="impact" class="impact separated"></div>
+      <div id="trade-progress" class="progress-view stack tight separated"></div>
       <details id="trade-limits" class="separated">
         <summary>Advanced · minimum and expiry</summary>
         <div class="stack tight">
@@ -198,7 +237,6 @@
             <label>Last valid block<input id="expiry" inputmode="numeric" autocomplete="off"></label>
           </div>
           <div class="row"><button id="allow" type="button" class="small" disabled>Set minimum 0.5% below quote</button></div>
-          <div id="pricing" class="stack tight"></div>
           <p id="minimum-hint" class="hint">The minimum applies before fees. The 0.5% shortcut recalculates when you edit the amount. Leave expiry blank for ten blocks.</p>
         </div>
       </details>

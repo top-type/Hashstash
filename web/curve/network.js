@@ -6,5 +6,5 @@ export const CURVE_NETWORK = Object.freeze({
   easiestBits: 0x1f00ffff, targetSpacing: 60, asertHalflife: 21600, maxFutureTime: 7200,
   maxBlockBytes: 16384, curveStorage: 4000n, minFee: 1n,
   curveBacking: 10000, curveMiners: 500000, curveReverseHalfLife: 0, curveHalfLife: 21600,
-  curveLead: 21600, curveWindow: 86400, maxCandidates: 10,
+  curveRatio: 900000, curveLead: 21600, curveWindow: 86400, maxCandidates: 10,
 });

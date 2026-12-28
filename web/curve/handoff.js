@@ -180,7 +180,9 @@ function formatAmount(n, asset, compact) {
   if (asset === 'stash') return format(exa(n)) + ' stash';
   if (asset !== 'hashes') throw new Error('Unknown asset');
   const raw = grouped(n) + (n === 1n || n === -1n ? ' hash' : ' hashes');
-  if ((n < 0n ? -n : n) < 10n ** 15n) return raw;
+  // Only small integer counts are easier to scan in raw hashes. Reviews
+  // retain the raw count as well as the exact decimal amount above this.
+  if ((n < 0n ? -n : n) < 1_000_000n) return raw;
   return format(exa(n)) + ' EH' + (compact ? '' : ' (' + raw + ')');
 }
 
@@ -206,7 +208,7 @@ export function describeRequest({ tx, from, chain, terms }) {
     const market = { spot: 'Spot', pass: 'If approved', fail: 'If rejected', both: 'Both markets' }[tx.market];
     does.push(`${market} · ${buy ? 'Buy' : 'Sell'} stash${terms ? ' · proposal ' + tx.proposal : ''}`,
       `Input ${input}. Minimum output ${minimum}. Valid through block ${tx.expiry}.`);
-    if (tx.market === 'both') does.push('Both markets must meet the minimum. Each uses its own credits first. The rest comes from your spendable balance once.');
+    if (tx.market === 'both') does.push('Both markets must meet the same minimum before fees. Either can fall to that amount. Each uses its own credits first. The rest comes from your spendable balance once.');
     if (tx.market === 'pass' || tx.market === 'fail') does.push('This trade applies only in the selected outcome. You can trade its proceeds again in that market.');
     if (tx.market !== 'spot') does.push('Output shared by both outcomes becomes spendable immediately. The winning market’s remaining credits settle at the end.');
   } else if (tx.type === 'propose') {

@@ -31,11 +31,16 @@
     .curve #swap .fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); }
     .curve .amount-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: end; }
     .curve .amount-entry select { width: auto; }
+    .curve .backing-floor { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; justify-content: space-between; }
+    .curve .backing-floor button { font-size: 14px; background: none; border: 0; color: var(--stash); padding: 6px 0; }
+    .curve #proposal-fields { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+    .curve #proposal-fields:disabled :is(select, input, textarea, button) { opacity: .55; cursor: not-allowed; }
     .curve #amount { font-size: 20px; padding-block: 9px; font-variant-numeric: tabular-nums; }
     .curve #quote { align-content: center; background: var(--bg); border-radius: 10px; padding: 16px; }
     .curve #quote dl { grid-template-columns: minmax(85px, auto) minmax(0, 1fr); gap: 10px; }
     .curve .receive { font: 600 18px/1.35 var(--display); }
     .curve #trade-limits summary { margin: 0; }
+    .curve #swap #trade-limits .fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); }
     .curve #trade-limits[open] summary { margin-bottom: 12px; }
     .curve #trade-limits .hint { max-width: 72ch; }
     .curve #trade-proposal h2 { font-size: 17px; }
@@ -186,12 +191,15 @@
         <summary>Advanced · minimum and expiry</summary>
         <div class="stack tight">
           <div class="fields">
-            <label><span id="out-unit">Minimum stash out</span><input id="minimum" inputmode="decimal" autocomplete="off"></label>
+            <div class="amount-entry">
+              <label><span id="out-unit">Minimum stash out</span><input id="minimum" inputmode="decimal" autocomplete="off" aria-describedby="minimum-hint"></label>
+              <select id="minimum-unit" aria-label="Minimum output unit" autocomplete="off" hidden><option value="hashes">hashes</option><option value="eh">EH</option></select>
+            </div>
             <label>Last valid block<input id="expiry" inputmode="numeric" autocomplete="off"></label>
           </div>
           <div class="row"><button id="allow" type="button" class="small" disabled>Set minimum 0.5% below quote</button></div>
           <div id="pricing" class="stack tight"></div>
-          <p class="hint">Blank limits use the exact quote and expire after ten blocks. A price change while you sign can prevent the swap. The 0.5% shortcut recalculates when you edit the amount.</p>
+          <p id="minimum-hint" class="hint">The minimum applies before fees. The 0.5% shortcut recalculates when you edit the amount. Leave expiry blank for ten blocks.</p>
         </div>
       </details>
       <button class="hash">Review swap</button>
@@ -209,26 +217,35 @@
     <div id="candidates" class="stack"></div>
     <form id="propose" class="card">
       <div class="field-head"><h2>New proposal</h2><span id="requested" class="mono"></span></div>
-      <p class="muted">The Pass reserve sets aside hashes during trading. Payments go out at settlement if approved. Leave payments blank to change a rule alone.</p>
-      <div id="payments" class="stack tight"></div>
-      <div class="row"><button type="button" id="another" class="small">Another payment</button></div>
-      <label>Your backing<input id="backing" inputmode="decimal" autocomplete="off" required></label>
-      <p id="backing-hint" class="hint" hidden></p>
-      <label>Proposal memo<textarea id="memo" rows="2" placeholder="Optional" spellcheck="false"></textarea></label>
-      <details>
-        <summary id="advanced">Advanced</summary>
-        <div class="stack">
-          <label>Burn in hashes<input id="burn" inputmode="numeric" placeholder="0" autocomplete="off"></label>
-          <h3>Curve and storage settings</h3>
-          <p class="hint">Enter the exact new values. Leave other fields blank. Adjustment time applies to a doubling or halving of the reserve ratio.</p>
-          <p class="hint">The buyback half-life sets how fast hashes enter the reserve. Anything the reserve cannot accept stays in the pool for later. The reverse half-life sets how fast reserve hashes burn. Enter 0 to turn reverse buybacks off.</p>
-          <div class="fields" id="policy-inputs"></div>
-          <h3>Network parameters</h3>
-          <p class="hint">The decision must last at least three target block intervals. Enter 0 for the lead period to select at block end.</p>
-          <div class="fields" id="network-inputs"></div>
+      <p id="proposal-gate" role="status">Checking the reserve…</p>
+      <fieldset id="proposal-fields" disabled>
+        <p class="muted">The Pass reserve sets aside hashes during trading. Payments go out at settlement if approved. Leave payments blank to change a rule alone.</p>
+        <div id="payments" class="stack tight"></div>
+        <div class="row"><button type="button" id="another" class="small">Another payment</button></div>
+        <div class="stack tight">
+          <label>Your backing<input id="backing" inputmode="decimal" placeholder="0" autocomplete="off" aria-describedby="backing-minimum backing-hint" required></label>
+          <div class="backing-floor" hidden id="backing-floor">
+            <span class="hint" id="backing-minimum"></span>
+            <button type="button" id="use-minimum">Use minimum</button>
+          </div>
+          <p id="backing-hint" class="hint" hidden></p>
         </div>
-      </details>
-      <button class="hash">Review proposal</button>
+        <label>Proposal memo<textarea id="memo" rows="2" placeholder="Optional" spellcheck="false"></textarea></label>
+        <details>
+          <summary id="advanced">Advanced</summary>
+          <div class="stack">
+            <label>Burn<input id="burn" inputmode="decimal" placeholder="0" autocomplete="off"></label>
+            <h3>Curve and storage settings</h3>
+            <p class="hint">Enter the exact new values. Leave other fields blank. Adjustment time applies to a doubling or halving of the reserve ratio.</p>
+            <p class="hint">The buyback half-life sets how fast hashes enter the reserve. Anything the reserve cannot accept stays in the pool for later. The reverse half-life sets how fast reserve hashes burn. Enter 0 to turn reverse buybacks off.</p>
+            <div class="fields" id="policy-inputs"></div>
+            <h3>Network parameters</h3>
+            <p class="hint">The decision must last at least three target block intervals. Enter 0 for the lead period to select at block end.</p>
+            <div class="fields" id="network-inputs"></div>
+          </div>
+        </details>
+        <button class="hash">Review proposal</button>
+      </fieldset>
       <p role="alert"></p>
     </form>
     <div id="history" class="stack tight"></div>

@@ -3,7 +3,7 @@ import { quote, chargeQuote, settleCharge, tradePosition, effectivePremium, chan
 import { storageBytes, storageCost } from '../lib/storage.js';
 import { isPolicyAmount, validateSetting, validateTiming } from '../lib/curve-policy.js';
 import { makeRequest, readRequest, policyText, POLICY_UNIT, displayAmount, quantity, transferValidity } from './handoff.js';
-import { CURVE_ID } from './network.js';
+import { CURVE_ID, CURVE_NETWORK } from './network.js';
 
 export function hashes(input, optional = false) {
   const text = input.trim();
@@ -12,6 +12,30 @@ export function hashes(input, optional = false) {
   const value = BigInt(text);
   if (!optional && !value) throw new Error('Enter a positive amount');
   return value;
+}
+
+// Preserve the exact amount when changing units, including a single hash.
+export function hashUnits(input, selector, allowZero = false, network = CURVE_NETWORK) {
+  if (network.publicCurve) selector.value = 'eh';
+  let unit = selector.value;
+  const read = () => unit === 'eh' ? parseAmount(input.value) : hashes(input.value, true);
+  selector.oninput = () => {
+    try {
+      if (input.value.trim()) {
+        const amount = read();
+        input.value = selector.value === 'eh' ? exa(amount) : String(amount);
+      }
+      unit = selector.value;
+    } catch {
+      selector.value = unit;
+      input.focus();
+    }
+  };
+  return () => {
+    const value = read();
+    if (!allowZero && !value) throw new Error('Enter a positive amount');
+    return value;
+  };
 }
 
 export function policyValue(key, text) {
@@ -68,14 +92,14 @@ export function relaxedMinimum(quote) {
 
 // An explicit edit may reprice a shortcut, a new block never may. A manually
 // typed floor belongs to the user until they change the market or direction.
-export function updateSwapLimit(field, edit, estimate) {
+export function updateSwapLimit(field, edit, estimate, unit = 'hashes') {
   if (edit === 'market' || edit === 'side') field.value = '';
   if (edit === 'minimum' || edit === 'market' || edit === 'side') delete field.dataset.auto;
   if (edit === 'allow') field.dataset.auto = '1';
   if (!field.dataset.auto || (edit !== 'allow' && edit !== 'amount')) return;
   if (!estimate) { field.value = ''; return; }
   const floor = relaxedMinimum(estimate.minimum);
-  field.value = estimate.output === 'stash' ? exa(floor) : String(floor);
+  field.value = estimate.output === 'stash' || unit === 'eh' ? exa(floor) : String(floor);
 }
 
 // At execution both legs must independently meet the signed minimum.
@@ -113,7 +137,11 @@ export function swapBalances(pending, curve, tx, estimate, sale) {
   spendable[estimate.input] -= estimate.debit;
   spendable[estimate.output] += estimate.immediate;
   const result = { spendable };
-  if (tx.market === 'spot') return result;
+  if (tx.market === 'spot') {
+    // Include automatic fee sales and any surplus hashes from rounding.
+    result.net = { hashes: spendable.hashes - pending.hashes, stash: spendable.stash - pending.stash };
+    return result;
+  }
   let empty = false;
   for (const name of ['pass', 'fail']) {
     const credit = settlement(sale?.lock ?? estimate.lock, name);

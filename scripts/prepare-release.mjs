@@ -71,7 +71,7 @@ export function inspectRelease(git = runGit, desktopDir = process.env.HASHSTASH_
     files.set(name, fs.readFileSync(file));
   }
   const sums = Array.from(files, ([name, bytes]) => sha256(bytes) + '  ' + name + '\n').join('');
-  files.set('SHA256SUMS', sums);
+  files.set('SHA256SUMS', Buffer.from(sums, 'utf8'));
   return { version, commit, chainId: id, files };
 }
 

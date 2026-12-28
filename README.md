@@ -36,15 +36,17 @@ The light wallet checks block headers, account proofs and the [proposal list](CU
 
 **Transfers** have no expiry by default. Under **Wallet → Send**, set **Last valid block** to limit inclusion. A transfer valid through block 500 can be included in block 500. If still unconfirmed after that block, it expires without a charge. The signature covers the optional deadline. It adds eight transaction bytes.
 
-**Swaps** require a minimum output and a last valid block. The wallet suggests ten blocks by default. Review the quote before signing. During a decision, a trade on both sides must meet the minimum on each side. See [trading orders](CURVE.md#trading-orders).
+**Amounts** default to EH in the public wallet. Switch to hashes to see or enter the exact integer count. **Use minimum** fills the current proposal backing to the last hash. Changing the watched address clears unfinished transactions.
 
-### Wallet files for v0.4.0
+**Swaps** expire after ten blocks by default. A blank minimum uses the quote at review. For **Both markets**, the lower quote sets one minimum for both sides. The higher quote can fall to that level. The 0.5% shortcut also uses the lower quote. Each market must meet the signed minimum before fees. See [trading orders](CURVE.md#trading-orders).
 
-[Light wallet](https://hashstash.org/releases/v0.4.0/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.0/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+### Wallet files for v0.4.1
 
-**Light wallet SHA-256** is `f703a11270a34c0dfa95413107a7d5bb36403a9b1352db78779e4c8c53310be7`.
+[Light wallet](https://hashstash.org/releases/v0.4.1/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.1/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-[Cold wallet source](cold/). **Its SHA-256** is `37ba9b27c6a4424cb2eb26716213807eec2af0e653be26db5956cc4a7e830cc8`.
+**Light wallet SHA-256** is `2b561e58aefb4a4ffc7ce3f24181132bb2be9d45e27657df6c56bb4d1d87cc7d`.
+
+[Cold wallet source](cold/). **Its SHA-256** is `9e3b5d202f0c8f601353789fea0e0f6d0b5fc82855ee0b19297817fedf1a9231`.
 
 Use the independently trusted [release key](RELEASING.md) to authenticate the checksums. Run `node scripts/build-curve-wallets.js --public` to reproduce both files.
 
@@ -56,7 +58,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.0 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.0). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.1 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.1). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

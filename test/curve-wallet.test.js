@@ -170,6 +170,7 @@ test('curve signer pins its chain, validates the signed proposal and binds each 
   const lines = describeRequest(readRequest(request)).does.join(' ');
   assert.match(lines, /Both markets.*32,000 hashes.*Minimum output.*block 40.*85%.*90 seconds.*0%.*5400 seconds.*Reverse buyback half-life → Off/);
   assert.match(lines, /credits first.*spendable immediately/);
+  assert.match(lines, /Both markets must meet the same minimum before fees/);
   const pass = describeRequest(readRequest(edit(request, (b) => b.tx.market = 'pass')));
   assert.match(pass.does.join(' '), /trade its proceeds again in that market/);
   assert.equal(readAnswer(signed, request), signTx(tx, key, CURVE_ID));
@@ -409,7 +410,10 @@ test('curve wallet follows verified books, rejects stale terms and signs spot an
   const onClose = await prepare(wallet, address, { ...swap, minOut: price.minimum });
   assert.ok(!('proposal' in onClose.request.tx) && !('key' in onClose.request.tx));
   assert.equal(onClose.request.terms, undefined);
-  assert.deepEqual(Object.keys(onClose.balances), ['spendable']);
+  assert.deepEqual(Object.keys(onClose.balances), ['spendable', 'net']);
+  // The closing trade is spot. Its net excludes the credits that settle later.
+  assert.equal(onClose.balances.net.stash, onClose.estimate.immediate);
+  assert.equal(onClose.balances.net.hashes, -swap.amount - onClose.request.tx.fee);
   assert.equal(onClose.estimate.debit, swap.amount);
   const closingTx = await closing.broadcast(readAnswer(signRequest(onClose.text, key), onClose.text));
   step();

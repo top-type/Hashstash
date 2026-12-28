@@ -7,8 +7,8 @@ import { abovePremium } from '../lib/curve.js';
 import { ACCOUNT_BYTES, storageBytes } from '../lib/storage.js';
 import { CURVE_NETWORK } from './network.js';
 import { setup } from './profile.js';
-import { POLICY_LABEL, POLICY_UNIT, policyNumber, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } from './handoff.js';
-import { hashes, policyValue, effectivePremiumText, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } from './wallet.js';
+import { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } from './handoff.js';
+import { hashes, hashUnits, policyValue, effectivePremiumText, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } from './wallet.js';
 
 const $ = (id) => document.getElementById(id);
 const signerName = document.body.dataset.signer;
@@ -102,15 +102,27 @@ $('save-signer').onclick = () => {
 $('watch').onsubmit = (event) => {
   event.preventDefault();
   try {
-    address = encodeAddress(decodeAddress($('address').value.trim()));
+    const next = encodeAddress(decodeAddress($('address').value.trim()));
+    if (next === address) return showAddress();
+    const switching = !!address;
+    address = next;
     try { localStorage.setItem(storageKey, address); } catch { /* Private browsing. */ }
     showAddress();
+    account = null;
+    if (switching) {
+      $('route').value = 'transfer';
+      $('side').value = 'buy';
+      $('market').selectedIndex = 0;
+      for (const form of document.querySelectorAll('#send, #profile, #swap, #propose, #candidates form')) clearDraft(form);
+    }
+    receiptId = null;
+    $('receipt').textContent = '';
+    lastHistory = '';
     $('balance').replaceChildren('Verifying address…');
     $('activity').replaceChildren();
     $('obligations').replaceChildren();
-    $('transfer-expiry').value = '';
-    account = null;
-    preview();
+    $('current-memo').replaceChildren();
+    if (!switching) preview();
     refresh();
   } catch (error) { $('watch-error').textContent = errorText(error); }
 };
@@ -172,9 +184,7 @@ function marketView(status, active) {
   if ($('market').dataset.mode !== mode) {
     $('market').dataset.mode = mode;
     $('market').replaceChildren(...(r ? ['both', 'pass', 'fail'] : ['spot']).map((k) => option(names[k], k)));
-    $('amount').value = $('expiry').value = '';
-    updateSwapLimit($('minimum'), 'market');
-    $('swap').querySelector('[role=alert]').textContent = '';
+    clearDraft($('swap'));
   }
   if (!c) {
     $('markets').append(label('Waiting for the first block.'));
@@ -188,43 +198,27 @@ function marketView(status, active) {
     $('policy').append(facts([[title + ' · reserve', quantity(b.reserve)], ['Outstanding', quantity(b.supply, 'stash')]]));
   }
   const keys = Object.keys(POLICY_LABEL);
+  const setting = k => k === 'ratio' ? c.target : c[k];
+  const current = k => {
+    const n = setting(k);
+    if (POLICY_UNIT[k] === 'hashes') return displayAmount(n);
+    if (POLICY_UNIT[k] === 'seconds' && n) return duration(n);
+    return policyText(k, n);
+  };
   $('policy').append(label('Revenue enters the buyback pool immediately. Each half-life, up to half the remaining pool enters the reserve. Any excess stays in the pool for later. Reverse buybacks burn reserve hashes without selling stash. Both pause when no stash is outstanding.'), facts([
-    ['Buyback pool at block ' + status.height, quantity(status.buyback)],
+    ['Buyback pool at block ' + status.height, displayAmount(status.buyback)],
     ['Effective Pass premium next block', effectivePremiumText(c.premium, c.ratio)],
-    ...keys.map((k) => [POLICY_LABEL[k], policyText(k, k === 'ratio' ? c.target : c[k])]),
+    ...keys.map((k) => [POLICY_LABEL[k], current(k)]),
   ]));
   for (const k of keys) {
-    const n = k === 'ratio' ? c.target : c[k];
-    $(k + '-setting').placeholder = policyNumber(k, n);
+    $(k + '-current').textContent = 'Current · ' + current(k);
+    $(k + '-current').title = policyText(k, setting(k));
   }
 }
 
-// Preserve the exact amount when changing units, including a single hash.
-function hashUnits(input, selector) {
-  let unit = selector.value;
-  const read = () => unit === 'eh' ? parseAmount(input.value) : hashes(input.value, true);
-  selector.oninput = () => {
-    try {
-      if (input.value.trim()) {
-        const amount = read();
-        input.value = selector.value === 'eh' ? exa(amount) : String(amount);
-      }
-      unit = selector.value;
-      if (input.id === 'backing') showBackingMinimum();
-    } catch {
-      selector.value = unit;
-      input.focus();
-    }
-  };
-  return () => {
-    const value = read();
-    if (!value) throw new Error('Enter a positive amount');
-    return value;
-  };
-}
 const buyAmount = hashUnits($('amount'), $('swap-unit'));
 
-function amountField(input, name) {
+function amountField(input, name, { allowZero = false } = {}) {
   const label = input.parentElement, row = el('div', 'amount-entry');
   const selector = el('select', '', option('hashes', 'hashes'), option('EH', 'eh'));
   selector.setAttribute('aria-label', name + ' unit');
@@ -232,7 +226,7 @@ function amountField(input, name) {
   input.inputMode = 'decimal';
   label.replaceWith(row);
   row.append(label, selector);
-  return hashUnits(input, selector);
+  return hashUnits(input, selector, allowZero);
 }
 const backingAmount = amountField($('backing'), 'Backing');
 const sendAmount = amountField($('transfer-amount'), 'Transfer');
@@ -247,16 +241,30 @@ function feeRows(sale) {
 function resultPanel(est, fee, sale, balances, minimum, expiry) {
   const conditional = est.legs[0].name !== 'spot';
   const rows = est.legs.map(leg => [
-    conditional ? names[leg.name] : 'You receive', displayAmount(leg.result, est.output),
+    conditional ? names[leg.name] : 'Before fees', displayAmount(leg.result, est.output),
   ]);
   if (conditional) rows.push(['From balance', displayAmount(est.debit, est.input)]);
   rows.push(['Network fee', displayAmount(fee)]);
-  if (sale) rows.push(['Stash for fee', displayAmount(sale.stash, 'stash')]);
+  if (sale) rows.push(['Stash sold for fee', displayAmount(sale.stash, 'stash')]);
+  // A sell that covers its fee needs no account data to quote the net.
+  // A buy can pay the fee from existing hashes or by selling some stash.
+  const net = balances?.net;
+  const netOut = net?.[est.output] ?? (!conditional && est.output === 'hashes' && est.minimum >= fee
+    ? est.minimum - fee : undefined);
+  if (net) {
+    const cost = -net[est.input];
+    rows.push(cost >= 0n ? ['Total spent', displayAmount(cost, est.input)] : ['Surplus', displayAmount(-cost, est.input)]);
+  }
+  if (netOut !== undefined) rows.push(['Net after fees', displayAmount(netOut, est.output)]);
   const amounts = facts(rows);
-  for (const node of [...amounts.querySelectorAll('dd')].slice(0, est.legs.length)) {
+  const values = [...amounts.querySelectorAll('dd')];
+  for (const node of netOut === undefined ? values.slice(0, est.legs.length) : values.slice(-1)) {
     node.className = 'receive ' + (est.output === 'stash' ? 'stash' : 'hash');
   }
   const panel = el('div', 'stack tight', label(conditional ? 'Estimated output before fees' : 'Estimate'), amounts);
+  if (!conditional && netOut === undefined && !account?.pending.exists) {
+    panel.append(label('Watch a funded address to see the net amount after fees.'));
+  }
   if (conditional && balances) {
     const show = b => displayAmount(b.hashes) + '\n' + displayAmount(b.stash, 'stash');
     const same = balances.pass && balances.pass.hashes === balances.fail.hashes && balances.pass.stash === balances.fail.stash;
@@ -271,8 +279,9 @@ function resultPanel(est, fee, sale, balances, minimum, expiry) {
     if (!balances.pass) panel.append(label('This trade would empty a market and reject the proposal.'));
   }
   if (minimum !== undefined) {
-    const exact = minimum === est.minimum && est.legs.length === 1 ? 'Exact quote' : 'Minimum ' + displayAmount(minimum, est.output);
-    panel.append(label(exact + (est.legs.length === 2 ? ' on both sides' : '') + ' · valid through block ' + expiry));
+    const floor = est.legs.length === 2 ? 'Minimum per market ' + displayAmount(minimum, est.output)
+      : minimum === est.minimum ? 'Exact quote' : 'Minimum ' + displayAmount(minimum, est.output);
+    panel.append(label(floor + ' · valid through block ' + expiry));
   }
   return panel;
 }
@@ -286,11 +295,15 @@ function swapQuote() {
   const curve = account?.pending.curve ?? snapshot.status.nextBlock.curve;
   return { tx, curve, estimate: quoteSwap(curve, account?.pending.locked[0], tx) };
 }
+const sellMinimum = hashUnits($('minimum'), $('minimum-unit'));
 function draftSwap({ tx, estimate } = swapQuote()) {
   const min = $('minimum').value.trim();
-  tx.minOut = min ? (tx.side === 'buy' ? parseAmount(min) : hashes(min)) : estimate.minimum;
+  tx.minOut = min ? (tx.side === 'buy' ? parseAmount(min) : sellMinimum()) : estimate.minimum;
   tx.expiry = Number(hashes($('expiry').value || String(snapshot.tip.height + 10)));
-  if (!tx.minOut || tx.minOut > estimate.minimum) throw new Error('Check Advanced. The minimum must be positive and no higher than the current quote.');
+  if (!tx.minOut || tx.minOut > estimate.minimum) {
+    const quote = tx.market === 'both' ? 'lower quote' : 'current quote';
+    throw new Error('Check Advanced. The minimum must be positive and no higher than the ' + quote + '.');
+  }
   if (!Number.isSafeInteger(tx.expiry) || tx.expiry <= snapshot.tip.height) throw new Error('Choose a future block under Advanced.');
   return tx;
 }
@@ -298,12 +311,14 @@ function preview(edit = 'refresh') {
   const panel = $('quote'), buy = $('side').value === 'buy';
   $('pay-unit').textContent = buy ? 'You pay' : 'You sell · stash';
   $('swap-unit').hidden = !buy;
-  $('out-unit').textContent = buy ? 'Minimum stash out' : 'Minimum hashes out';
+  $('out-unit').textContent = buy ? 'Minimum stash out' : 'Minimum output';
+  $('minimum-unit').hidden = buy;
   const market = $('market').value;
   $('market-hint').textContent = market === 'both'
-    ? 'Trade the same amount in each market. You pay once. Both must meet your minimum.'
+    ? 'You pay once to trade the same amount in both markets. Both must meet one minimum. By default it’s the lower quote, so the higher quote can fall to that level.'
     : 'The trade counts only if the proposal is ' + (market === 'pass' ? 'approved' : 'rejected') + '. You pay the fee either way.';
-  $('minimum').placeholder = 'Quoted output';
+  $('minimum').placeholder = market === 'both' ? 'Lower quote' : 'Exact quote';
+  $('allow').textContent = market === 'both' ? 'Set minimum 0.5% below lower quote' : 'Set minimum 0.5% below quote';
   $('pricing').replaceChildren();
   $('allow').disabled = true;
   $('expiry').placeholder = snapshot ? String(snapshot.tip.height + 10) : '';
@@ -314,7 +329,7 @@ function preview(edit = 'refresh') {
     panel.textContent = errorText(err);
     return;
   } finally {
-    updateSwapLimit($('minimum'), edit, draft?.estimate);
+    updateSwapLimit($('minimum'), edit, draft?.estimate, $('minimum-unit').value);
   }
   if (!draft) {
     panel.replaceChildren(label('Enter an amount to see what you’ll receive and the network fee.'));
@@ -322,7 +337,6 @@ function preview(edit = 'refresh') {
   }
   const { curve, estimate } = draft;
   $('pricing').append(facts(estimate.legs.map(leg => [names[leg.name] + ' · average price', price(leg.hashes, leg.stash)])));
-  $('minimum').placeholder = buy ? exa(estimate.minimum) : String(estimate.minimum);
   $('allow').disabled = relaxedMinimum(estimate.minimum) === estimate.minimum;
   try {
     const tx = draftSwap(draft);
@@ -361,6 +375,8 @@ function addPayment() {
 }
 $('another').onclick = addPayment;
 addPayment();
+const burnAmount = amountField($('burn'), 'Burn', { allowZero: true });
+const policyAmounts = new Map();
 for (const [k, text] of Object.entries(POLICY_LABEL)) {
   const box = el('input');
   box.id = k + '-setting';
@@ -368,13 +384,20 @@ for (const [k, text] of Object.entries(POLICY_LABEL)) {
   const unit = POLICY_UNIT[k];
   box.inputMode = unit === '%' ? 'decimal' : 'numeric';
   const target = ['ratio', 'adjustment', 'premium', 'halfLife', 'reverseHalfLife', 'storage'].includes(k) ? 'policy-inputs' : 'network-inputs';
-  $(target).append(el('label', '', unit ? text + ' (' + unit + ')' : text, box));
+  box.placeholder = 'Unchanged';
+  const current = el('span', 'caption');
+  current.id = k + '-current';
+  box.setAttribute('aria-describedby', current.id);
+  const heading = unit && unit !== 'hashes' ? text + ' (' + unit + ')' : text;
+  $(target).append(el('div', 'stack tight', el('label', '', heading, box), current));
+  if (unit === 'hashes') policyAmounts.set(k, amountField(box, text, { allowZero: true }));
 }
+const readBurn = () => $('burn').value.trim() ? burnAmount() : 0n;
 $('propose').oninput = () => {
   const edited = [...$('propose').querySelectorAll('details input')].filter((e) => e.value.trim());
   $('advanced').textContent = edited.length ? `Advanced · ${edited.length} change${edited.length === 1 ? '' : 's'}` : 'Advanced';
   try {
-    const burn = hashes($('burn').value, true);
+    const burn = readBurn();
     let total = burn;
     for (const row of $('payments').children) {
       if (row.querySelector('[name=payAmount]').value.trim()) total += paymentAmounts.get(row)();
@@ -392,9 +415,9 @@ function draftProposal() {
   const policy = {};
   for (const k of Object.keys(POLICY_LABEL)) {
     const text = $(k + '-setting').value.trim();
-    if (text) policy[k] = policyValue(k, text);
+    if (text) policy[k] = policyValue(k, policyAmounts.has(k) ? String(policyAmounts.get(k)()) : text);
   }
-  const burn = hashes($('burn').value, true);
+  const burn = readBurn();
   return { type: 'propose', backing: backingAmount(), payments, burn, policy, memo: memoBytes($('memo').value) };
 }
 
@@ -418,24 +441,37 @@ function candidateCard(p) {
   body.dataset.key = proposalId(p);
   return body;
 }
-function showBackingMinimum() {
+$('use-minimum').onclick = () => {
   const input = $('backing');
-  if (!input.dataset.minimum) return;
+  if (!input.dataset.minimum || $('backing-floor').hidden) return;
   const inEH = input.closest('.amount-entry').querySelector('select').value === 'eh';
-  input.placeholder = 'Minimum ' + (inEH ? exa(input.dataset.minimum) : input.dataset.minimum);
-}
+  input.value = inEH ? exa(input.dataset.minimum) : input.dataset.minimum;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+};
 function governance({ status, active }, candidates) {
   const g = status.governance;
   const r = status.curve?.round;
   const minimum = minimumBacking(status, candidates);
   $('backing').dataset.minimum = String(minimum);
-  showBackingMinimum();
+  $('backing-floor').hidden = minimum >= 1n << 128n;
+  $('backing-minimum').textContent = $('backing-floor').hidden ? '' : 'Minimum ' + displayAmount(minimum);
+  $('backing-minimum').title = quantity(minimum);
   $('backing-hint').hidden = g.competing < g.maxCandidates;
   $('backing-hint').textContent = minimum >= 1n << 128n
     ? 'The current competition cannot be outbid.'
-    : `The competition is full. Enter at least ${quantity(minimum)} to replace the least-backed proposal.`;
+    : 'The minimum includes the amount needed to replace the least-backed proposal.';
   $('decision').replaceChildren();
   $('propose').hidden = !!active;
+  const open = !!status.nextBlock.curve?.spot?.supply;
+  $('proposal-fields').disabled = !open || minimum >= 1n << 128n;
+  $('proposal-gate').hidden = open;
+  if (!open) {
+    $('proposal-gate').replaceChildren('Proposals open after the first stash purchase. ');
+    const link = el('a', '', 'Trade stash →');
+    link.href = '#trade';
+    if (status.nextBlock.curve) $('proposal-gate').append(link);
+    else $('proposal-gate').append('Trading starts after the first block.');
+  }
   if (active) {
     const closing = !status.nextBlock.curve.round;
     const remaining = Math.max(0, r.duration + r.opened - g.clock);
@@ -481,7 +517,7 @@ async function history(view, id) {
   if (closed.status === 'fulfilled' && closed.value.length) {
     $('history').append(el('h2', '', 'Past decisions'), label('Reported by the node · historical outcomes are unverified'));
     for (const p of closed.value.slice(0, 8)) {
-      const outcome = { approved: 'Approved', rejected: 'Rejected', dropped: 'Outbacked' }[p.status] || 'Closed';
+      const outcome = { approved: 'Approved', rejected: 'Rejected', dropped: 'Backing refunded' }[p.status] || 'Closed';
       $('history').append(el('p', '', `Proposal ${p.id} · ${outcome} · block ${p.resolved}`));
     }
   }
@@ -531,30 +567,47 @@ async function refresh() {
   }
 }
 
+// An edit or reset invalidates an outstanding review for that form.
+const pendingReviews = new WeakMap();
+
+// Reset the entire draft, including hidden and disabled fields. Native form
+// reset would also change the visible units without updating their parsers.
+function clearDraft(form) {
+  pendingReviews.delete(form);
+  for (const field of form.querySelectorAll('input, textarea')) field.value = '';
+  for (const details of form.querySelectorAll('details[open]')) details.open = false;
+  form.querySelector('[role=alert]').textContent = '';
+  if (form.id === 'propose') {
+    while ($('payments').childElementCount > 1) $('payments').lastElementChild.remove();
+    $('requested').textContent = '';
+    $('advanced').textContent = 'Advanced';
+  } else if (form.id === 'swap') {
+    updateSwapLimit($('minimum'), 'market');
+    preview();
+  } else if (form.id === 'send') {
+    const buyback = $('route').value === 'buyback';
+    $('recipient-field').hidden = $('recipient').disabled = buyback;
+    $('transfer-validity').hidden = $('transfer-expiry').disabled = buyback;
+    storagePreview();
+  } else if (form.id === 'profile') storagePreview();
+}
 function action(form, draft) {
   const note = form.querySelector('[role=alert]');
   const button = form.querySelector('button:not([type=button])');
-  form.addEventListener('input', () => { note.textContent = ''; });
+  form.addEventListener('input', () => { pendingReviews.delete(form); note.textContent = ''; });
   form.onsubmit = async (event) => {
     event.preventDefault();
     note.textContent = '';
     button.disabled = true;
+    const sender = address;
+    const current = () => sender === address && pendingReviews.get(form) === current && form.isConnected;
+    pendingReviews.set(form, current);
     try {
-      const sender = address;
       const next = await prepare(wallet, sender, draft());
-      if (sender !== address || !form.isConnected) throw new Error('Account or market changed');
-      showReview(next);
-    } catch (error) { note.textContent = errorText(error); }
+      if (current()) showReview({ ...next, clear: () => { if (current()) clearDraft(form); } });
+    } catch (error) { if (current()) note.textContent = errorText(error); }
     finally { button.disabled = false; }
   };
-}
-function paymentFields() {
-  $('recipient-field').hidden = $('recipient').disabled = $('route').value !== 'transfer';
-  $('transfer-validity').hidden = $('transfer-expiry').disabled = $('route').value !== 'transfer';
-  $('transfer-expiry').value = '';
-  $('transfer-amount').value = '';
-  $('send').querySelector('[role=alert]').textContent = '';
-  storagePreview();
 }
 function storagePreview() {
   const rate = snapshot?.status.curve?.storage;
@@ -568,8 +621,8 @@ function storagePreview() {
   else memoCost.textContent = `One-time storage fee · ${bytes} new ${bytes === 1 ? 'byte' : 'bytes'} × ${displayAmount(rate)} = ${displayAmount(BigInt(bytes) * rate)}`;
 }
 $('profile-memo').oninput = storagePreview;
-$('route').onchange = paymentFields;
-paymentFields();
+$('route').onchange = () => clearDraft($('send'));
+clearDraft($('send'));
 action($('swap'), () => draftSwap());
 action($('propose'), draftProposal);
 action($('send'), () => draftPayment($('route').value, $('recipient').value,
@@ -638,12 +691,11 @@ $('handoff').onsubmit = async (event) => {
     validate(request, context);
     if (!dialog.open || sending !== review || request.from !== address) throw new Error('Review cancelled');
     const { id } = await context.snapshot.broadcast(hex);
+    if (request.from !== address) return;
     receiptId = id;
     $('receipt').textContent = 'Submitted · ' + id;
-    if (review === sending) {
-      if (request.tx.type === 'transfer') $('transfer-expiry').value = '';
-      dialog.close();
-    }
+    sending.clear();
+    if (review === sending) dialog.close();
     refresh();
   } catch (error) { if (review === sending) handoffError(error); }
   finally { $('broadcast').disabled = false; }

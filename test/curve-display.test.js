@@ -4,9 +4,39 @@ import { buildCurveWallets } from '../scripts/build-curve-wallets.js';
 import { encodeAddress, signTx, txId } from '../web/lib/hashstash.js';
 import { keyFromPassphrase } from '../web/lib/offline.js';
 import { CURVE_ID } from '../web/curve/network.js';
+import { hashUnits } from '../web/curve/wallet.js';
 import { compactNumber, displayAmount, quantity, describeRequest, makeRequest, readRequest } from '../web/curve/handoff.js';
 
 const E = 10n ** 18n;
+
+test('public inputs default to EH and convert every digit, including the proposal floor and one hash', () => {
+  const input = { value: '', focus() {} }, selector = { value: 'hashes' };
+  const amount = hashUnits(input, selector, false, { publicCurve: true });
+  assert.equal(selector.value, 'eh');
+  assert.equal(input.value, '');
+  for (const [eh, exact] of [['0.00034722261719285', 347222617192850n], ['1', E], ['0.000000000000000001', 1n]]) {
+    input.value = eh;
+    assert.equal(amount(), exact);
+    selector.value = 'hashes';
+    selector.oninput();
+    assert.equal(input.value, String(exact));
+    assert.equal(amount(), exact);
+    selector.value = 'eh';
+    selector.oninput();
+    assert.equal(input.value, eh);
+  }
+  input.value = '0,1';
+  selector.value = 'hashes';
+  selector.oninput();
+  assert.equal(selector.value, 'eh');
+  assert.throws(amount);
+  input.value = '0';
+  assert.throws(amount, /positive/);
+  const fee = hashUnits(input, selector, true, { publicCurve: true });
+  assert.equal(fee(), 0n);
+  input.value = '0.000005';
+  assert.equal(fee(), 5000000000000n);
+});
 
 test('compact decimals round once, carry across display boundaries and flag only lost precision', () => {
   for (const [input, expected] of [
@@ -23,7 +53,14 @@ test('read-only labels distinguish one hash, one stash atom and the exact EH bou
   assert.equal(displayAmount(1n), '1 hash');
   assert.equal(displayAmount(0n), '0 hashes');
   assert.equal(displayAmount(1n, 'stash'), '1 × 10⁻¹⁸ stash');
-  assert.equal(displayAmount(E / 1000n - 1n), '999,999,999,999,999 hashes');
+  assert.equal(displayAmount(E / 1000n - 1n), '≈ 0.001 EH');
+  assert.equal(displayAmount(E / 1000000n), '0.000001 EH');
+  assert.equal(displayAmount(999999n), '999,999 hashes');
+  assert.equal(displayAmount(1000000n), '1 × 10⁻¹² EH');
+  assert.equal(quantity(1000000n), '0.000000000001 EH (1,000,000 hashes)');
+  assert.equal(displayAmount(5000000000000n), '0.000005 EH');
+  assert.equal(displayAmount(347222617192850n), '≈ 0.000347223 EH');
+  assert.equal(quantity(347222617192850n), '0.00034722261719285 EH (347,222,617,192,850 hashes)');
   assert.equal(displayAmount(E / 1000n), '0.001 EH');
   assert.equal(displayAmount(-E / 1000n), '-0.001 EH');
   assert.equal(displayAmount(E + 1n), '≈ 1 EH');

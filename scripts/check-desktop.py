@@ -17,6 +17,31 @@ ROOT = Path(__file__).resolve().parents[1]
 SITES = ("hashstash.org", "45.76.33.157")
 RELEASE_KEY = "SHA256:4IO9EJf1IXh2OdySjyrK/y5hRz7q2ITdmrXoOzXOmiM"
 
+# The app serves the standalone public wallet. Its bundled JS already contains
+# the UI modules. Only the consensus modules below are also needed by Node.
+NODE_MODULES = """activity api bech32 block chain cli coinbase commands consensus curve-market
+    desktop-main desktop-panel desktop discovery keys ledgerfile merkle miner mining node
+    p2p params places port-check pow proof public-genesis statetree stratum tx-error tx util""".split()
+NODE_FILES = tuple("src/" + name + ".js" for name in NODE_MODULES) + tuple(
+    "web/lib/" + name + ".js" for name in ("curve", "curve-flow", "curve-state", "curve-policy", "storage"))
+WEB_FILES = tuple("web/" + name for name in (
+    "index.html", "light.html", "cold.html", "node.html", "verify.html", "logo-64.png",
+    "style.css", "verify.css", "fonts/inter.woff2", "fonts/inter-LICENSE.txt",
+    "fonts/space-grotesk.woff2", "fonts/space-grotesk-LICENSE.txt",
+))
+WEB_FILES += tuple("web/" + name for name in ("logo.svg", "favicon.ico", "apple-touch-icon.png")
+                   if (ROOT / "web" / name).is_file())
+APP_FILES = ("package.json", *NODE_FILES, *WEB_FILES)
+
+
+def check_public(test=False):
+    # Rebuild in memory. Reject stale generated files and provisional identity
+    # before publishing or signing either platform's app.
+    script = "import { requireFinalIdentity, checkPublicBuild } from './scripts/prepare-release.mjs';"
+    if not test:
+        script += "requireFinalIdentity();"
+    subprocess.run(["node", "--input-type=module", "-e", script + "checkPublicBuild();"], cwd=ROOT, check=True)
+
 
 def digest(stream):
     h = hashlib.sha256()
@@ -82,12 +107,12 @@ def check_url(host, path, expected):
 
 
 def check(directory, unsigned, live):
+    check_public()
     version = "v" + json.loads((ROOT / "package.json").read_bytes())["version"]
     if not unsigned:
         subprocess.run(["node", "scripts/verify-release.mjs", str(directory), version, RELEASE_KEY],
                        cwd=ROOT, check=True)
-    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "web", "src", "package.json"], cwd=ROOT)
-    expected = {k: file_hash(ROOT / k) for k in tracked.decode().split("\0") if k}
+    expected = {name: file_hash(ROOT / name) for name in APP_FILES}
     for wallet in ("light.html", "cold.html"):
         if file_hash(directory / wallet) != expected["web/" + wallet]:
             raise ValueError(f"Standalone {wallet} differs from the checkout")
@@ -96,9 +121,8 @@ def check(directory, unsigned, live):
               {**expected, "Hashstash": file_hash(ROOT / "desktop/Hashstash")})
 
     if live:
-        # Check entire files, including videos, both wallet entry points and the
-        # archives actually served to visitors. Leave the minute health probe small.
-        urls = {"/" + k[4:]: v for k, v in expected.items() if k.startswith("web/")}
+        # Runtime-only modules under web/lib do not belong to the public site.
+        urls = {"/" + k[4:]: expected[k] for k in WEB_FILES}
         urls["/"] = expected["web/index.html"]
         files = [line.split("  ")[1] for line in (directory / "SHA256SUMS").read_text().splitlines()]
         for name in files + ["SHA256SUMS", "SHA256SUMS.sig", "hashstash-release.pub"]:

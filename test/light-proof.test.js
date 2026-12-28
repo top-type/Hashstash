@@ -71,7 +71,7 @@ test('a browser reconstructs the current account from the signed balance checkpo
   assert.deepEqual(checked.get('g'), decodeTotals(encodeTotals(state)));
   assert.equal(checked.get('p'), null);
   assert.equal(checked.get('o' + id), null);
-  assert.throws(() => verifyLeaves(proof, tip, ['a' + id]), /rent meter/);
+  assert.throws(() => verifyLeaves(proof, tip, ['a' + id]), /ledger totals/);
   assert.throws(() => verifyLeaves(proof, { ...tip, byteRentHeight: null }, ['g']), /trailing/);
 });
 

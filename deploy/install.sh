@@ -4,7 +4,7 @@
 #
 # What it leaves behind:
 #   - Node.js from nodejs.org in /usr/local
-#   - the node as the service "hashstash", with launch data in /var/lib/hashstash-launch
+#   - the node as the service "hashstash", with launch data in /var/lib/hashstash-curve-v040
 #   - a local health check every minute, configured in /etc/default/hashstash
 #   - nginx serving the site and passing /api/ to the node: over plain http on port 80, or
 #     over https once https.sh has got the server a certificate
@@ -13,7 +13,7 @@
 set -euo pipefail
 
 APP=/opt/hashstash
-DATA=/var/lib/hashstash-launch
+DATA=/var/lib/hashstash-curve-v040
 MONITOR="$APP/deploy/monitor.mjs"
 test -f "$APP/scripts/watch-site.mjs" || { echo "missing scripts/watch-site.mjs" >&2; exit 1; }
 NODE=/usr/local/bin/node
@@ -81,7 +81,8 @@ HASHSTASH_PEERS=""
 # Minimum peers defaults to 1 with peers configured, 0 for a solo node.
 # HASHSTASH_MIN_PEERS=1
 HASHSTASH_MAX_TIP_AGE=900
-HASHSTASH_MIN_HPS=1
+HASHSTASH_MIN_HPS=0
+HASHSTASH_WAIT_FOR_FIRST_BLOCK=1
 HASHSTASH_TLS_HOURS=24
 # To also check the project's public pair of nodes and both mining servers:
 # HASHSTASH_PEER_URL=https://45.76.33.157/
@@ -90,6 +91,8 @@ HASHSTASH_TLS_HOURS=24
 # check watches the combined rate so either server can be idle.
 # Only on a separate relay that directs miners elsewhere:
 # HASHSTASH_PUBLIC_STRATUM=144.202.10.107:3333
+# To enable incoming mining connections set HASHSTASH_MINING="--stratum-host 0.0.0.0"
+HASHSTASH_MINING=--no-stratum
 EOF
 fi
 chown -R root:root "$APP"

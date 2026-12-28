@@ -101,7 +101,7 @@ test('require both signed full node downloads in order starting with v0.2.5', { 
     write('SHA256SUMS', text);
     write('SHA256SUMS.sig', sign(Buffer.from(text), 'hashstash-release'));
   }
-  for (const version of ['v0.2.4', 'v0.2.5', 'v0.2.10', 'v0.3.0', 'v1.0.0']) {
+  for (const version of ['v0.2.4', 'v0.2.5', 'v0.2.10', 'v0.3.0', 'v0.4.0', 'v1.0.0']) {
     const verify = () => verifyRelease(dir, version, pin);
     const base = line('cold.html') + line('light.html') + line(`Hashstash-${version}-${commit}.tar`);
     const win = `Hashstash-${version}-windows-x64.zip`;
@@ -114,7 +114,7 @@ test('require both signed full node downloads in order starting with v0.2.5', { 
     assert.throws(verify, /unexpected SHA256SUMS/);
     publish(legacy ? base : full);
     assert.deepEqual(verify(), { version, commit });
-    if (version !== 'v0.2.5') continue;
+    if (version !== 'v0.2.5' && version !== 'v0.4.0') continue;
     for (const name of [win, nix]) {
       write(name, 'corrupt');
       assert.throws(verify, /SHA-256 mismatch/);

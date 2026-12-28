@@ -130,7 +130,7 @@ foreach ($key in 'SystemRoot','USERPROFILE','TEMP','TMP','PATH') {
 }
 $start.EnvironmentVariables['HASHSTASH_PEER_URL'] = 'https://45.76.33.157/'
 $start.EnvironmentVariables['HASHSTASH_REQUIRE_BLOCKS'] = '0'
-$start.EnvironmentVariables['HASHSTASH_CHECK_STRATUM'] = '1'
+$start.EnvironmentVariables['HASHSTASH_CHECK_STRATUM'] = if (Test-Path -LiteralPath (Join-Path $watchDir 'stratum.paused')) { 'paused' } else { '1' }
 $start.EnvironmentVariables['HASHSTASH_WATCH_DIR'] = $watchDir
 try {
     $process.Start() | Out-Null

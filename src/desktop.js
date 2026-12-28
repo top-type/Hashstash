@@ -7,17 +7,13 @@ import { once } from 'node:events';
 import { isIPv4, isIPv6, SocketAddress } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { startNode } from './node.js';
-import { PARAMS } from './params.js';
+import { PARAMS, defaultPeers, getPublicParams, privateIPv4, curvePeer } from './params.js';
+export { privateIPv4 };
 import { publicAddress } from './discovery.js';
 import { checkPublicPort } from './port-check.js';
 
 const LOCAL = '127.0.0.1';
-const PEERS = ['hashstash.org', '45.76.33.157'];
 const virtual = /virtual|vEthernet|vmware|virtualbox|hyper-v|docker|^veth|wsl|vpn|utun|^tun|^tap|^br-|^wg\d|tailscale|zerotier/i;
-
-export function privateIPv4(ip) {
-  return isIPv4(ip) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
-}
 
 // Prefer ordinary Ethernet and Wi-Fi adapters. Keep other private interfaces
 // selectable for hosts where a virtual adapter really is the intended LAN.
@@ -126,13 +122,21 @@ function reply(res, status, data) {
 }
 
 export async function createDesktop({
-  dataDir, settingsDir = dataDir, params, apiPort, p2pPort, stratumPort, peers = PEERS,
+  dataDir, settingsDir = dataDir, params = getPublicParams(), apiPort, p2pPort, stratumPort,
+  peers = defaultPeers(params), offline = false,
   log = () => {}, onStop = () => {}, networkInterfaces = os.networkInterfaces, bind = rebind,
 }) {
   fs.mkdirSync(settingsDir, { recursive: true, mode: 0o700 });
   const file = path.join(settingsDir, 'mining.json');
   const peerFile = path.join(settingsDir, 'peers.json');
-  const defaults = [...new Set(peers.map(peerAddress))];
+  function checkedPeer(input) {
+    const endpoint = peerAddress(input);
+    if (params.curve && !params.publicCurve && !curvePeer(params, endpoint)) throw new ControlError(400,
+      params.launch ? 'Enter a loopback or private IP address for a rehearsal peer.' : 'Enter a loopback address.');
+    return endpoint;
+  }
+  // Packaged smoke tests must not dial peers or restore a saved public listener.
+  const defaults = offline ? [] : [...new Set(peers.map(checkedPeer))];
   const token = randomBytes(32).toString('hex');
   let node, pending, closing;
   let stopping = false;
@@ -141,10 +145,11 @@ export async function createDesktop({
   let config = { mode: 'local' };
 
   function loadPeers() {
+    if (offline) return [];
     try {
       const saved = JSON.parse(fs.readFileSync(peerFile, 'utf8'));
       if (!Array.isArray(saved)) throw new Error('Expected a peer list.');
-      return [...new Set(saved.map(peerAddress))];
+      return [...new Set(saved.map(checkedPeer))];
     } catch (err) {
       if (err.code === 'ENOENT') return defaults;
       // A broken file must not quietly re-enable peers the operator removed.
@@ -164,11 +169,11 @@ export async function createDesktop({
     if (action === 'restore') {
       for (const peer of defaults) next.add(peer);
     } else if (action === 'add') {
-      const peer = peerAddress(address);
+      const peer = checkedPeer(address);
       if (current.has(peer)) throw new ControlError(409, 'This peer is already on the list.');
       next.add(peer);
     } else if (action === 'remove') {
-      if (!next.delete(peerAddress(address))) throw new ControlError(409, 'This peer is no longer on the list.');
+      if (!next.delete(checkedPeer(address))) throw new ControlError(409, 'This peer is no longer on the list.');
       if (!next.size && allowEmpty !== true) throw new ControlError(409, 'Confirm removing the last peer to stop syncing.');
     } else {
       throw new ControlError(400, 'Unknown peer action.');
@@ -210,6 +215,9 @@ export async function createDesktop({
   }
 
   async function apply(body, restore = false) {
+    if (params.curve && !params.publicCurve && body.mode !== 'local' && !(params.launch && body.mode === 'lan')) {
+      throw new ControlError(400, 'Public mining is disabled on this test network.');
+    }
     const next = configuration(body, networkInterfaces());
     if (restore && JSON.stringify(next) !== JSON.stringify(body)) {
       throw new ControlError(400, 'Network interfaces changed. Confirm your mining settings.');
@@ -269,15 +277,22 @@ export async function createDesktop({
       const stop = req.url === '/api/desktop/stop';
       const check = req.url === '/api/desktop/check';
       const managePeers = req.url === '/api/desktop/peers';
+      const panel = (params.launch || params.publicCurve) && req.url === '/node';
       const host = LOCAL + ':' + node.api.port;
       const origin = 'http://' + host;
       const headers = req.headers;
       const forwarded = Object.keys(headers).some((k) => /^(forwarded$|via$|x-real-ip$|x-forwarded-)/.test(k));
-      if ((!stop && !check && !managePeers && req.url !== '/api/desktop') || forwarded || headers.host !== host ||
+      if ((!panel && !stop && !check && !managePeers && req.url !== '/api/desktop') || forwarded || headers.host !== host ||
           req.socket.localAddress !== LOCAL || req.socket.remoteAddress !== LOCAL ||
           (headers.origin !== undefined && headers.origin !== origin) ||
-          (headers['sec-fetch-site'] && headers['sec-fetch-site'] !== 'same-origin')) {
+          (headers['sec-fetch-site'] && headers['sec-fetch-site'] !== 'same-origin' &&
+            !(panel && headers['sec-fetch-site'] === 'none'))) {
         throw new ControlError(404, 'Not found.');
+      }
+      if (panel) {
+        if (req.method !== 'GET' && req.method !== 'HEAD') throw new ControlError(405, 'Method not allowed.');
+        const { showPanel } = await import('./desktop-panel.js');
+        return showPanel(req, res, params.publicCurve, node.api.desktopVersion);
       }
       if (req.method === 'GET' && !stop && !check) return reply(res, 200, managePeers ? peerInfo() : info());
       if (req.method !== 'POST') throw new ControlError(405, 'Method not allowed.');
@@ -286,6 +301,7 @@ export async function createDesktop({
       }
       const body = await readBody(req);
       if (stopping || pending) throw new ControlError(409, 'Another change is in progress.');
+      if (offline && !stop) throw new ControlError(409, 'Desktop changes are disabled in offline mode.');
       if (managePeers) return reply(res, 200, changePeers(body));
       if (check) {
         if (Object.keys(body).length) throw new ControlError(400, 'Unexpected check parameters.');
@@ -315,7 +331,7 @@ export async function createDesktop({
 
   node = await startNode({ params, dataDir, apiPort, p2pPort, stratumPort, peers: loadPeers(), log, desktop });
   try {
-    if (fs.existsSync(file)) {
+    if (!offline && fs.existsSync(file)) {
       const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
       pending = apply(saved, true);
       await pending;

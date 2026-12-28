@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildCurveWallets } from '../scripts/build-curve-wallets.js';
+import { encodeAddress, signTx, txId } from '../web/lib/hashstash.js';
+import { keyFromPassphrase } from '../web/lib/offline.js';
+import { CURVE_ID } from '../web/curve/network.js';
+import { compactNumber, displayAmount, quantity, describeRequest, makeRequest, readRequest } from '../web/curve/handoff.js';
+
+const E = 10n ** 18n;
+
+test('compact decimals round once, carry across display boundaries and flag only lost precision', () => {
+  for (const [input, expected] of [
+    ['0.0000', '0'], ['-0.04000100', '-0.040001'], ['999.9995', '≈ 1,000'],
+    ['12345600', '12,345,600'], ['12345601', '≈ 12,345,600'],
+    ['0.0000009999995', '≈ 0.000001'], ['0.0000000000426329', '4.26329 × 10⁻¹¹'],
+    ['0.00000000004263299', '≈ 4.2633 × 10⁻¹¹'], ['-0.0000001', '-1 × 10⁻⁷'],
+    ['10000049999999999999999', '≈ 10,000,000,000,000,000,000,000'],
+    ['10000050000000000000000', '≈ 10,000,100,000,000,000,000,000'],
+  ]) assert.equal(compactNumber(input), expected, input);
+});
+
+test('read-only labels distinguish one hash, one stash atom and the exact EH boundary', () => {
+  assert.equal(displayAmount(1n), '1 hash');
+  assert.equal(displayAmount(0n), '0 hashes');
+  assert.equal(displayAmount(1n, 'stash'), '1 × 10⁻¹⁸ stash');
+  assert.equal(displayAmount(E / 1000n - 1n), '999,999,999,999,999 hashes');
+  assert.equal(displayAmount(E / 1000n), '0.001 EH');
+  assert.equal(displayAmount(-E / 1000n), '-0.001 EH');
+  assert.equal(displayAmount(E + 1n), '≈ 1 EH');
+  assert.equal(quantity(E + 1n), '1.000000000000000001 EH (1,000,000,000,000,000,001 hashes)');
+  assert.equal(quantity(1n, 'stash'), '0.000000000000000001 stash');
+  assert.equal(quantity((1n << 128n) - 1n, 'stash'), '340,282,366,920,938,463,463.374607431768211455 stash');
+  assert.throws(() => quantity(Number.MAX_SAFE_INTEGER + 1), /exact integer/);
+});
+
+test('conditional reviews preserve exact limits, signed proposal terms and both addresses', () => {
+  const trader = keyFromPassphrase('test trader'), maker = keyFromPassphrase('test maker');
+  const base = { fee: 1n, nonce: 0, born: 3, memo: null };
+  const hex = signTx({ ...base, type: 'propose', policy: {}, backing: 5n, burn: 1n,
+    payments: [{ amount: E + 1n, to: trader.id }], memo: '6869' }, maker, CURVE_ID);
+  for (const market of ['pass', 'fail']) {
+    const tx = { ...base, type: 'swap', market, side: 'sell', proposal: 3, key: txId(hex),
+      amount: 1n, minOut: E - 1n, expiry: 123 };
+    const review = describeRequest(readRequest(makeRequest(tx, trader.id, hex)));
+    const lines = review.does.join('\n'), facts = Object.fromEntries(review.facts);
+    assert.ok(lines.startsWith(market === 'pass' ? 'If approved' : 'If rejected'));
+    assert.ok(lines.includes('Input 0.000000000000000001 stash'));
+    assert.ok(lines.includes('Minimum output 0.999999999999999999 EH (999,999,999,999,999,999 hashes)'));
+    assert.ok(lines.includes('1.000000000000000002 EH (1,000,000,000,000,000,002 hashes) from escrow'));
+    assert.ok(lines.includes('Pay ' + quantity(E + 1n) + ' to ' + encodeAddress(trader.id)));
+    assert.ok(lines.includes('Burn 1 hash'));
+    assert.doesNotMatch(lines, /≈|×/);
+    assert.equal(facts['Network fee'], '1 hash');
+    assert.equal(facts.From, encodeAddress(trader.id));
+    assert.equal(facts['Proposed by'], encodeAddress(maker.id));
+    assert.equal(facts['Proposal memo'], '"hi"');
+    assert.equal(facts['Proposal key'], tx.key);
+  }
+});
+
+test('local signer explains the public-address handoff and keeps its network restrictions', () => {
+  const { cold } = buildCurveWallets();
+  assert.match(cold, /Create wallet[\s\S]*Your public address[\s\S]*Watch existing address/);
+  assert.match(cold, /Never enter your cold-storage passphrase here/);
+  assert.match(cold, /default-src 'none'/);
+  assert.doesNotMatch(cold, /connect-src/);
+});

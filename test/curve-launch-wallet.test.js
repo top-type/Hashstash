@@ -1,0 +1,164 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { Script, runInNewContext } from 'node:vm';
+import { buildCurveWallets, buildLaunchWallets, buildPublicWallets } from '../scripts/build-curve-wallets.js';
+import { genesis } from '../src/block.js';
+import { getLaunchParams, getPublicParams } from '../src/params.js';
+import { walletNodes } from '../web/curve/public.js';
+import { PUBLIC_NODES } from '../web/lib/light.js';
+import { displayHash } from '../src/pow.js';
+import { keyFromPassphrase, toBase64Url } from '../web/lib/offline.js';
+import { signTx, txSize } from '../web/lib/hashstash.js';
+import { CURVE_ID, CURVE_NETWORK } from '../web/curve/network.js';
+
+const params = getLaunchParams();
+const launchId = displayHash(genesis(params).hash);
+const launch = buildLaunchWallets();
+const publicWallet = buildPublicWallets();
+const publicId = displayHash(genesis(getPublicParams()).hash);
+const script = html => html.match(/<script>([\s\S]*?)<\/script>/)[1];
+
+test('launch rehearsal wallets pin the launch genesis and rates without public fallback peers', () => {
+  const { light, cold } = launch;
+  assert.notEqual(launchId, CURVE_ID);
+  assert.ok(light.includes("connect-src 'self' http://127.0.0.1:" + params.apiPort));
+  assert.ok(light.includes('data-origin="http://127.0.0.1:' + params.apiPort + '" data-signer="cold.html"'));
+  assert.ok(light.includes('href="/light.html" download="light.html"'));
+  assert.ok(light.includes('id="create-wallet" href="/cold.html"'));
+  assert.ok(light.includes('id="transfer-expiry"'));
+  assert.equal(Buffer.from(light.match(/<template id="signer">([^<]+)<\/template>/)[1], 'base64').toString(), cold);
+  assert.ok(!cold.includes('connect-src'));
+  for (const html of [light, cold]) {
+    assert.ok(html.includes('Launch rehearsal · test funds only'));
+    assert.ok(html.includes('Any excess stays in the pool for later.'));
+    assert.ok(!html.includes(CURVE_ID));
+    assert.ok(!/https:\/\/(?:hashstash\.org|45\.76\.33\.157)|\{\{[A-Z]+\}\}/.test(html));
+    const source = script(html);
+    new Script(source);
+    const digest = createHash('sha256').update(source).digest('base64');
+    assert.ok(html.includes("script-src 'sha256-" + digest + "'"));
+    const pins = source.match(/const CURVE_ID = [^;]+;\s*const CURVE_NETWORK = [^;]+;/)[0];
+    const network = runInNewContext(pins + '\nCURVE_NETWORK');
+    assert.equal(network.launch, true);
+    assert.equal(network.chainId, launchId);
+    for (const field of Object.keys(CURVE_NETWORK)) {
+      if (field !== 'chainId') assert.equal(network[field], params[field], field);
+    }
+  }
+});
+
+test('public files share a verified network and contain no rehearsal pins or data dependencies', () => {
+  const { light, cold } = publicWallet;
+  assert.equal(Buffer.from(light.match(/<template id="signer">([^<]+)<\/template>/)[1], 'base64').toString(), cold);
+  assert.ok(light.includes('id="download-cold"'));
+  assert.ok(light.includes('id="node-list"'));
+  assert.ok(light.includes('Both public mining endpoints are offline.'));
+  assert.ok(light.includes('id="transfer-expiry"'));
+  for (const origin of PUBLIC_NODES) assert.ok(light.includes(origin));
+  assert.match(light, /connect-src 'self' https: http:\/\/localhost:\* http:\/\/127\.0\.0\.1:\*/);
+  assert.doesNotMatch(cold, /connect-src|(?:src|href)="(?!data:)/);
+  const signerCode = script(cold).replace(/^\s*\/\/.*$/gm, '');
+  assert.doesNotMatch(signerCode, /\bfetch\(|XMLHttpRequest|WebSocket|\bimport\(/);
+  assert.match(cold, /dedicated computer that never connects to any network/);
+  assert.match(cold, /Online mode — Use only small amounts/);
+  for (const html of [light, cold]) {
+    assert.ok(html.includes(publicId));
+    assert.ok(!html.includes(CURVE_ID) && !html.includes(launchId));
+    assert.ok(!/rehearsal|test funds|test passphrase|send test hashes|\.mp4|\{\{[A-Z]+\}\}/i.test(html));
+    const source = script(html);
+    new Script(source);
+    assert.ok(html.includes("script-src 'sha256-" + createHash('sha256').update(source).digest('base64') + "'"));
+    const pins = source.match(/const CURVE_ID = [^;]+;\s*const CURVE_NETWORK = [^;]+;/)[0];
+    const network = runInNewContext(pins + '\nCURVE_NETWORK');
+    assert.equal(network.publicCurve, true);
+    assert.equal(network.launch, false);
+    assert.equal(network.chainId, publicId);
+    const params = getPublicParams();
+    for (const field of Object.keys(CURVE_NETWORK)) if (field !== 'chainId') assert.equal(network[field], params[field], field);
+  }
+});
+
+test('public wallets use both peers, custom endpoints persist, and desktop traffic stays local', () => {
+  const saved = new URL('file:///test/light.html');
+  const [primary, secondary] = PUBLIC_NODES;
+  assert.deepEqual(walletNodes(saved).origins, PUBLIC_NODES);
+  assert.deepEqual(walletNodes(new URL(primary)).origins, PUBLIC_NODES);
+  assert.deepEqual(walletNodes(new URL(secondary)).origins, [secondary, primary]);
+  assert.deepEqual(walletNodes(new URL('https://www.hashstash.org')).origins, ['https://www.hashstash.org', secondary]);
+  const custom = 'https://private.example/api\nhttp://127.0.0.1:8442';
+  assert.deepEqual(walletNodes(saved, custom).origins, ['https://private.example', 'http://127.0.0.1:8442']);
+  assert.deepEqual(walletNodes(saved, 'http://example.org').origins, PUBLIC_NODES);
+  assert.deepEqual(walletNodes(new URL('https://private.example/')).origins, ['https://private.example']);
+  for (const endpoint of ['http://127.0.0.1:8442', 'http://localhost:9444', 'http://[::1]:8442']) {
+    assert.deepEqual(walletNodes(new URL(endpoint), primary).origins, [endpoint]);
+  }
+});
+
+// Exercise the signer from each built HTML page, with only its UI stubbed.
+function signer(html) {
+  const fields = new Map();
+  const element = () => ({
+    value: '', children: [], classList: { toggle() {} },
+    focus() {}, replaceChildren() { this.children = []; },
+    append(...items) { this.children.push(...items); },
+    addEventListener(event, handle) { this[event] = handle; },
+  });
+  function get(id) {
+    if (!fields.has(id)) fields.set(id, element());
+    return fields.get(id);
+  }
+  runInNewContext(script(html), {
+    TextEncoder, TextDecoder, Uint8Array, atob, btoa, clearTimeout() {}, setTimeout(fn) { fn(); },
+    document: { getElementById: get, createElement: element },
+    window: { location: { protocol: 'file:' }, addEventListener() {} }, navigator: { onLine: false },
+  });
+  return get;
+}
+
+test('launch signer explicitly reviews the transfer deadline on both ordinary and storage-paid transfers', () => {
+  const phrase = 'disposable launch transfer test fixture';
+  const key = keyFromPassphrase(phrase);
+  const get = signer(launch.cold);
+  get('phrase').value = phrase;
+  get('phrase').input();
+  for (const storage of [{}, { storageFee: params.curveStorage * 43n }]) {
+    for (const limit of [{}, { expiry: 1234567 }]) {
+      const tx = { type: 'transfer', amount: 123n, nonce: 0, born: 1, memo: null, to: '24'.repeat(20), ...storage, ...limit };
+      tx.fee = params.minFee * BigInt(txSize(tx));
+      const body = { chain: launchId, from: key.id, tx };
+      get('request').value = 'hashstash:curve:' + toBase64Url(JSON.stringify(body, (_, n) => typeof n === 'bigint' ? String(n) : n));
+      get('request').input();
+      assert.equal(get('sign').disabled, false);
+      assert.equal(get('review').children[1].textContent, limit.expiry ? 'Valid through block 1234567' : 'No expiry');
+      get('sign').click();
+      assert.equal(get('signed').textContent, 'hashstash:curve-signed:' + signTx(tx, key, launchId));
+    }
+  }
+});
+
+test('each saved signer accepts its own requests and clears its signature on another network', () => {
+  const phrase = 'disposable wallet test fixture';
+  const key = keyFromPassphrase(phrase);
+  const tx = { type: 'buyback', amount: 200n, nonce: 0, born: 1, memo: null, fee: 221n * params.minFee };
+  function envelope(chain) {
+    const request = { chain, from: key.id, tx };
+    return 'hashstash:curve:' + toBase64Url(JSON.stringify(request, (_, n) => typeof n === 'bigint' ? String(n) : n));
+  }
+  for (const [html, own, other] of [[launch.cold, launchId, CURVE_ID], [buildCurveWallets().cold, CURVE_ID, launchId],
+    [publicWallet.cold, publicId, launchId], [launch.cold, launchId, publicId], [publicWallet.cold, publicId, CURVE_ID]]) {
+    const get = signer(html);
+    get('phrase').value = phrase;
+    get('phrase').input();
+    get('request').value = envelope(own);
+    get('request').input();
+    assert.equal(get('sign').disabled, false);
+    get('sign').click();
+    assert.equal(get('signed').textContent, 'hashstash:curve-signed:' + signTx(tx, key, own));
+    get('request').value = envelope(other);
+    get('request').input();
+    assert.equal(get('sign').disabled, true);
+    assert.match(get('review').children[0].textContent, /Wrong chain/);
+    assert.equal(get('signed').textContent, '');
+  }
+});

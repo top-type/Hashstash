@@ -7,12 +7,13 @@ Wants=network-online.target
 User=hashstash
 Group=hashstash
 WorkingDirectory=/opt/hashstash
+Environment="HASHSTASH_MINING=--no-stratum"
 EnvironmentFile=-/etc/default/hashstash
-# Miners (3333) and other nodes (8443) connect from anywhere. The site and API stay on
+# Stratum stays off until enabled explicitly. Peers use 8443. Site and API stay on
 # this machine (8442) and are published by nginx. systemd splits $HASHSTASH_PEERS
 # into arguments. The pre-start check permits only --peer and --seed pairs.
-ExecStartPre=/usr/local/bin/node deploy/monitor.mjs data /var/lib/hashstash-launch
-ExecStart=/usr/local/bin/node src/cli.js node --data /var/lib/hashstash-launch --stratum-host 0.0.0.0 --p2p-host 0.0.0.0 $HASHSTASH_PEERS
+ExecStartPre=/usr/local/bin/node deploy/monitor.mjs data /var/lib/hashstash-curve-v040
+ExecStart=/usr/local/bin/node src/cli.js node --data /var/lib/hashstash-curve-v040 $HASHSTASH_MINING --p2p-host 0.0.0.0 $HASHSTASH_PEERS
 Restart=always
 RestartSec=2
 LimitNOFILE=65536
@@ -25,7 +26,7 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
-ReadWritePaths=/var/lib/hashstash-launch
+ReadWritePaths=/var/lib/hashstash-curve-v040
 
 [Install]
 WantedBy=multi-user.target

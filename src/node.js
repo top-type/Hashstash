@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { getParams } from './params.js';
+import { getPublicParams, curveHost, curvePeer } from './params.js';
 import { Chain } from './chain.js';
 import { PeerNetwork } from './p2p.js';
 import { publicAddress } from './discovery.js';
@@ -88,12 +88,13 @@ async function holdFolder(dataDir) {
  * `seeds` lists trusted DNS names for periodic discovery.
  */
 export async function startNode({
-  params = getParams(),
+  params = getPublicParams(),
   dataDir = null,
   apiHost = '127.0.0.1',
   apiPort = params.apiPort,
   stratumHost = '127.0.0.1',
   stratumPort = params.stratumPort,
+  noStratum = false,
   publicStratum,
   desktop,
   p2pHost = '127.0.0.1',
@@ -103,6 +104,15 @@ export async function startNode({
   startDifficulty,
   log = () => {},
 } = {}) {
+  if (noStratum && (desktop || publicStratum)) throw new Error('disabled Stratum cannot run desktop controls or advertise a mining address');
+  if (params.curve && !params.publicCurve) {
+    if (![apiHost, stratumHost, p2pHost].every(host => curveHost(params, host)) || seeds.length || publicStratum ||
+        peers.some(entry => !curvePeer(params, entry))) {
+      throw new Error(params.launch
+        ? 'the launch rehearsal accepts only loopback or private IP listeners and peers. DNS seeds are disabled'
+        : 'the local curve network accepts only loopback listeners and peers');
+    }
+  }
   // A web peer can advertise a different mining server. The address is
   // public, so accept only a numeric endpoint with no credentials or path.
   if (publicStratum !== undefined) {
@@ -123,9 +133,9 @@ export async function startNode({
   try {
     chain = new Chain({ params, dataDir, log });
     p2p = new PeerNetwork({ chain, host: p2pHost, port: p2pPort, peers, seeds, log });
-    stratum = new StratumServer({ chain, host: stratumHost, port: stratumPort, startDifficulty, log });
+    stratum = noStratum ? null : new StratumServer({ chain, host: stratumHost, port: stratumPort, startDifficulty, log });
     api = new ApiServer({ chain, stratum, publicStratum, desktop, p2p, host: apiHost, port: apiPort });
-    await stratum.listen();
+    if (stratum) await stratum.listen();
     await api.listen();
     await p2p.listen();
   } catch (e) {
@@ -144,7 +154,7 @@ export async function startNode({
     api,
     async close() {
       await api.close();
-      await stratum.close();
+      if (stratum) await stratum.close();
       await p2p.close();
       chain.close();
       await letGo();

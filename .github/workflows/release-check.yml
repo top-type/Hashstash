@@ -23,10 +23,18 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Download latest GitHub release
+      - name: Download matching GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download --repo "$GITHUB_REPOSITORY" --pattern '*' --dir "$RUNNER_TEMP/release"
+          PUBLISHED_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          tag="v$(node -p "require('./package.json').version")"
+          if [[ -n "$PUBLISHED_TAG" && "$PUBLISHED_TAG" != "$tag" ]]; then
+            echo "Release tag differs from package.json" >&2
+            exit 1
+          fi
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*' --dir "$RUNNER_TEMP/release"
       # The two public sites are deployed after GitHub publication.
       - name: Compare signed apps and wallets with the checkout
         if: github.event_name == 'release'

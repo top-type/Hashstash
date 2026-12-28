@@ -25,6 +25,9 @@
 import { createHash } from 'node:crypto';
 import { sha256, fromHex } from './util.js';
 import { STEP_PARAMS, STEP_DIRECTIONS } from './tx.js';
+import { ACCOUNT_BYTES } from '../web/lib/storage.js';
+import { POLICY_FIELDS, validateSetting, isPolicyAmount } from '../web/lib/curve-policy.js';
+import { CLAIM_FIELDS, readCurve, readOrder, validateFractions, readCandidateIds } from '../web/lib/curve-state.js';
 
 export const EMPTY_HASH = Buffer.alloc(32);
 const LEAF_PREFIX = Buffer.from([0]);
@@ -179,6 +182,7 @@ function stepsBytes(steps) {
 export const keyPath = (key) => sha256(key);
 
 export const accountKey = (id) => Buffer.concat([tag('a'), fromHex(id, 20)]);
+export const orderKey = (id) => Buffer.concat([tag('o'), fromHex(id, 20)]);
 
 // Before byte rent a level included the running total. With byte rent we record
 // the signed balance and the rent meter when it last changed. Using that pair
@@ -193,7 +197,7 @@ function accountHeader(record) {
 
 export function accountValue(record) {
   const header = accountHeader(record);
-  if (record.rentAt === undefined || record.memo === null) return header;
+  if (record.memo === null || (record.memo === undefined && record.rentAt === undefined)) return header;
   const { memo } = record;
   if (typeof memo !== 'string' || !memo.length || memo.length % 2 || !/^[0-9a-f]+$/.test(memo)) {
     throw new Error('invalid account memo');
@@ -202,11 +206,12 @@ export function accountValue(record) {
   return Buffer.concat([header, Buffer.from(memo, 'hex')]);
 }
 
-// Authoritative size is exactly the state-tree key and value, including their
-// tags and length bytes. Cache it by immutable record, never trust a supplied size.
+// Fixed-price accounts pay for the encoded key and value. The curve charges
+// only the fixed account footprint and actual memo growth, regardless of balance.
 const sizes = new WeakMap();
 const keyBytes = accountKey('00'.repeat(20)).length;
 export function accountSize(record) {
+  if (record.rentAt === undefined && 'memo' in record) return ACCOUNT_BYTES + (record.memo?.length ?? 0) / 2;
   if (!sizes.has(record)) {
     // Avoid copying a large memo again each time its owner gets paid.
     const payload = record.rentAt === undefined || !record.memo ? 0 : record.memo.length / 2;
@@ -216,72 +221,156 @@ export function accountSize(record) {
 }
 
 export function accountBalance(record, rentTotal) {
-  if (record.rentAt === undefined) return record.level - rentTotal;
+  if (record.rentAt === undefined) return 'memo' in record ? record.level : record.level - rentTotal;
   return record.level - (rentTotal - record.rentAt) * BigInt(accountSize(record));
 }
 
 /** Position of the totals leaf. A balance proof needs it to turn a level into a balance. */
 export const totalsPath = () => keyPath(tag('g'));
 
+// Keep every pre-curve leaf byte-for-byte unchanged. On the curve network an
+// extension starts with 'C' and its version. Each number has one representation,
+// independent of object key order.
+const CURVE_V7 = Buffer.from([0x43, 7]);
+const flag = (present) => Buffer.from([present ? 1 : 0]);
+function counter(n, width = 8) {
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error('invalid curve counter');
+  return width === 4 ? u32(n) : u64(n);
+}
+function amount(n) {
+  if (typeof n !== 'bigint') throw new Error('invalid curve amount');
+  return big(n);
+}
+
+function bookBytes(book) {
+  const { reserve, supply, destroyed, burnFraction } = book;
+  return Buffer.concat([
+    amount(reserve), amount(supply), amount(destroyed), amount(burnFraction),
+  ]);
+}
+
+function settingBytes(name, value) {
+  validateSetting(name, value);
+  return isPolicyAmount(name) ? amount(value) : counter(value, 4);
+}
+
+function curveBytes(c) {
+  validateFractions(c);
+  const { round } = c;
+  return Buffer.concat([
+    CURVE_V7, ...POLICY_FIELDS.map(name => settingBytes(name, c[name])),
+    counter(c.target, 4), counter(c.origin, 4), counter(c.since),
+    bookBytes(c.spot), flag(round !== null),
+    ...(round === null ? [] : [
+      bookBytes(round.pass), bookBytes(round.fail), counter(round.opened), counter(round.duration),
+      counter(round.ahead), amount(round.escrow), counter(round.premium, 4),
+    ]),
+    amount(c.buybackFraction),
+  ]);
+}
+
+function policyBytes(policy) {
+  if (!policy || Object.getPrototypeOf(policy) !== Object.prototype ||
+      Object.keys(policy).some((name) => !POLICY_FIELDS.includes(name))) throw new Error('invalid curve policy');
+  let mask = 0;
+  const fields = [];
+  for (const [i, name] of POLICY_FIELDS.entries()) {
+    if (!Object.hasOwn(policy, name)) continue;
+    mask |= 1 << i;
+    fields.push(settingBytes(name, policy[name]));
+  }
+  return Buffer.concat([CURVE_V7, Buffer.from([mask >> 8, mask & 255]), ...fields]);
+}
+
 /** The totals leaf: supply, counters, who leads the competition, rent, the buyback, and the governed parameters. */
 export function encodeTotals(state) {
   return Buffer.concat([
+    ...(state.curve ? [tag('C')] : []),
     u64(state.height),
     u64(state.clock),
     big(state.minted),
     big(state.burned),
     big(state.stashSupply),
-    big(state.pendingStash),
+    ...(state.curve ? [] : [big(state.pendingStash)]),
     u32(state.nextProposalId),
     u32(state.lead ? state.lead.id : 0),
     u64(state.lead ? state.lead.since : 0),
     u64(state.lead ? state.lead.at : 0),
-    big(state.rentTotal),
+    ...(state.curve ? [] : [big(state.rentTotal)]),
     big(state.buyback),
-    ...STEP_PARAMS.flatMap((name) => [u32(state.steps[name].up), u32(state.steps[name].halve)]),
+    ...(state.curve ? [] : STEP_PARAMS.flatMap((name) => [u32(state.steps[name].up), u32(state.steps[name].halve)])),
     ...(state.byteRent ? [tag('B')] : []),
+    ...(state.curve ? [
+      curveBytes(state.curve), u32(state.candidates.size),
+      ...[...state.candidates.keys()].sort((a, b) => a - b).map(id => u32(id)),
+    ] : []),
   ]);
 }
 
-/** Reads a totals leaf back. Throws if it is not exactly one. */
-export function decodeTotals(bytes) {
+function leafReader(bytes, kind) {
   let pos = 0;
   const take = (n) => {
-    if (pos + n > bytes.length) throw new Error('the ledger totals are cut short');
+    if (pos + n > bytes.length) throw new Error('the ledger ' + kind + ' are cut short');
     pos += n;
     return bytes.subarray(pos - n, pos);
   };
   const number = (n) => {
     const v = BigInt('0x' + take(n).toString('hex'));
-    if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('integer too large in the ledger totals');
+    if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('integer too large in the ledger ' + kind);
     return Number(v);
   };
   const amount = () => {
     const length = take(1)[0];
-    return length === 0 ? 0n : BigInt('0x' + take(length).toString('hex'));
+    if (length === 0) return 0n;
+    const data = take(length);
+    if (data[0] === 0) throw new Error('noncanonical amount in the ledger ' + kind);
+    return BigInt('0x' + data.toString('hex'));
   };
+  return {
+    count: number, amount, byte: () => take(1)[0], peek: () => bytes[pos],
+    end() { if (pos !== bytes.length) throw new Error('the ledger ' + kind + ' have trailing data'); },
+  };
+}
+
+/** Reads a totals leaf back. Throws if it is not exactly one. */
+export function decodeTotals(bytes) {
+  const r = leafReader(bytes, 'totals');
+  const { count: number, amount } = r;
+  const curve = r.peek() === 0x43;
+  if (curve) r.byte();
   const totals = {
     height: number(8),
     clock: number(8),
     minted: amount(),
     burned: amount(),
     stashSupply: amount(),
-    pendingStash: amount(),
+    ...(curve ? {} : { pendingStash: amount() }),
     nextProposalId: number(4),
   };
   const leadId = number(4);
   const leadSince = number(8);
   const leadAt = number(8);
   totals.lead = leadId === 0 ? null : { id: leadId, since: leadSince, at: leadAt };
-  totals.rentTotal = amount();
+  if (!curve) totals.rentTotal = amount();
   totals.buyback = amount();
-  totals.steps = Object.fromEntries(STEP_PARAMS.map((name) => [name, { up: number(4), halve: number(4) }]));
-  if (pos + 1 === bytes.length && bytes[pos] === 0x42) {
+  if (!curve) totals.steps = Object.fromEntries(STEP_PARAMS.map((name) => [name, { up: number(4), halve: number(4) }]));
+  if (!curve && r.peek() === 0x42) {
     totals.byteRent = true;
-    pos += 1;
+    r.byte();
   }
-  if (pos !== bytes.length) throw new Error('the ledger totals have trailing data');
+  if (curve) {
+    totals.curve = readCurve(r);
+    totals.candidateIds = readCandidateIds(r, totals);
+  }
+  r.end();
   return totals;
+}
+
+export function decodeCurveOrder(bytes) {
+  const r = leafReader(bytes, 'orders');
+  const order = readOrder(r, true);
+  r.end();
+  return order;
 }
 
 const LEADER_CODE = { none: 0, mint: 1, nonmint: 2 };
@@ -292,8 +381,8 @@ const LEADER_CODE = { none: 0, mint: 1, nonmint: 2 };
  *   b<proposal>:<account>   hashes an account put behind a competing proposal
  *   c<proposal>             a competing proposal: its terms and total backing
  *   g                       the totals: supply, counters, who leads the competition, the rent
- *                           charged so far, the buyback, the governed parameters
- *   o<account>              an account's orders and locks in the proposal under consideration
+ *                           charged so far, the buyback, the governed parameters and any curve books
+ *   o<account>              an account's orders, locks and any conditional outputs
  *   p                       the proposal under consideration: terms, buyback, leader, book totals
  */
 export const leafName = {
@@ -332,13 +421,12 @@ export function leafOf(state, name) {
           ? Buffer.concat([
               fromHex(c.key, 32),
               fromHex(c.proposer, 20),
-              big(c.raise),
-              big(c.mint),
+              ...(state.curve ? [] : [big(c.raise), big(c.mint)]),
               big(c.burn),
               u64(c.created),
               big(c.backed),
               paymentsHash(c.payments),
-              stepsBytes(c.steps),
+              state.curve ? policyBytes(c.policy) : stepsBytes(c.steps),
             ])
           : null,
       };
@@ -349,8 +437,12 @@ export function leafOf(state, name) {
       const who = name.slice(1);
       const p = state.active;
       const lock = p ? p.locks.get(who) : undefined;
+      if (state.curve) return {
+        key: orderKey(who),
+        value: lock ? Buffer.concat([CURVE_V7, ...CLAIM_FIELDS.map(field => amount(lock[field]))]) : null,
+      };
       return {
-        key: Buffer.concat([tag('o'), fromHex(who, 20)]),
+        key: orderKey(who),
         value: lock
           ? Buffer.concat([
               big(p.bids.mint.get(who) ?? 0n),
@@ -365,6 +457,14 @@ export function leafOf(state, name) {
     }
     case 'p': {
       const p = state.active;
+      if (p && state.curve) return {
+        key: tag('p'),
+        value: Buffer.concat([
+          u32(p.id), fromHex(p.key, 32), fromHex(p.proposer, 20), big(p.burn),
+          u64(p.created), u64(p.takenUp), big(p.backed), paymentsHash(p.payments),
+          policyBytes(p.policy),
+        ]),
+      };
       return {
         key: tag('p'),
         value: p
@@ -397,6 +497,13 @@ export function leafOf(state, name) {
     default:
       throw new Error(`unknown leaf name: ${name}`);
   }
+}
+
+/** A balance proof on the curve network must also prove any conditional
+ * claims, or prove that there is no claim for the address at this root. */
+export function orderProof(state, id) {
+  const { key, value } = leafOf(state, leafName.order(id));
+  return { value, ...smtProve(state.tree, keyPath(key)) };
 }
 
 /** Brings a tree up to date with `state` for the leaves named in `changed`. */

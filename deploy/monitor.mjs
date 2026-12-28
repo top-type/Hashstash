@@ -6,10 +6,10 @@ import tls from 'node:tls';
 import { pathToFileURL } from 'node:url';
 import { Chain } from '../src/chain.js';
 import { parseSeeds } from '../src/discovery.js';
-import { getParams } from '../src/params.js';
+import { getLaunchParams, getPublicParams } from '../src/params.js';
 import { displayHash } from '../src/pow.js';
 
-export function chainId(params = getParams()) {
+export function chainId(params = getPublicParams()) {
   return displayHash(new Chain({ params }).chainId);
 }
 
@@ -44,7 +44,7 @@ export function peerCount(text = '') {
     throw new Error('HASHSTASH_PEERS accepts --peer HOST:PORT or --seed HOST[:PORT] pairs');
   }
   try {
-    parseSeeds(seeds, getParams().p2pPort);
+    parseSeeds(seeds, getPublicParams().p2pPort);
   } catch (err) {
     throw new Error(`HASHSTASH_PEERS: ${err.message}`);
   }
@@ -93,8 +93,8 @@ export function healthAlerts(status, limits, now) {
   return alerts;
 }
 
-async function nodeStatus() {
-  const url = `http://127.0.0.1:${getParams().apiPort}/status`;
+async function nodeStatus(params = getPublicParams()) {
+  const url = `http://127.0.0.1:${params.apiPort}/status`;
   const result = await fetch(url, { signal: AbortSignal.timeout(5000), redirect: 'error' });
   if (!result.ok) throw new Error(`HTTP ${result.status}`);
   return result.json();
@@ -137,18 +137,30 @@ export async function monitor(id, limits, now, readStatus = nodeStatus, readExpi
   return alerts;
 }
 
-async function main([command, value]) {
-  const id = chainId();
+async function main(args) {
+  const launch = args[0] === '--launch';
+  const [command, value] = launch ? args.slice(1) : args;
+  if (launch && command !== 'id' && command !== 'preflight') {
+    throw new Error('The launch rehearsal allows read-only id and preflight checks only');
+  }
+  const params = launch ? getLaunchParams() : getPublicParams();
+  const id = chainId(params);
   if (command === 'id') return console.log(id);
   if (command === 'init' || command === 'data') {
-    if (command === 'data') peerCount(process.env.HASHSTASH_PEERS);
+    if (command === 'data') {
+      peerCount(process.env.HASHSTASH_PEERS);
+      if (!['--no-stratum', '--stratum-host 0.0.0.0'].includes(process.env.HASHSTASH_MINING ?? '--no-stratum')) {
+        throw new Error('HASHSTASH_MINING must be --no-stratum or --stratum-host 0.0.0.0');
+      }
+    }
     return checkDirectory(value, id, command === 'init');
   }
   if (command === 'preflight') {
     if (value !== undefined && id !== value) throw new Error(`installed release is for ${id}, expected ${value}`);
     // No mining, peers or HTTPS are required to stage the node before launch.
-    const status = await nodeStatus();
+    const status = await nodeStatus(params);
     checkIdentity(status, id);
+    if (launch && status.profile !== 'launch-rehearsal') throw new Error('not a launch rehearsal node');
     return console.log(`chain ${id} verified at height ${status.height}, tip ${status.tip}`);
   }
   if (command !== 'check') throw new Error('usage: monitor.mjs id | init DIR | data DIR | preflight [ID] | check');

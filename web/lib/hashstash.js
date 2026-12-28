@@ -497,7 +497,15 @@ export function decodeAddress(text, hrp = 'hash') {
 const AUCTIONS = ['mint', 'nonmint'];
 const STEP_PARAMS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize', 'candidates'];
 const STEP_DIRECTIONS = ['halve', 'up']; // halve it, or raise it by half
-const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, buyback: 6, setmemo: 7 };
+const TYPE_CODES = { transfer: 1, propose: 2, bid: 3, offer: 4, back: 5, buyback: 6, setmemo: 7, swap: 8 };
+// A curve proposal always carries its own type byte, even with no policy changes.
+const CURVE_PROPOSE = 9;
+const SWAP_SIDES = ['buy', 'sell'];
+const SWAP_MARKETS = ['spot', 'both', 'pass', 'fail'];
+// This library must remain standalone. Keep wire positions in sync with
+// curve-policy.js. The wire tests cross-check every field with the node.
+const POLICY_FIELDS = ['ratio', 'adjustment', 'premium', 'halfLife', 'reverseHalfLife', 'storage', 'fee',
+  'backing', 'lead', 'window', 'miners', 'blocktime', 'blocksize', 'candidates'];
 const SIGNING_DOMAIN = Uint8Array.from('hashstash-tx:', (c) => c.charCodeAt(0));
 
 /** Append-only binary writer. */
@@ -552,26 +560,86 @@ function memoBytes(memo) {
   return fromHex(memo);
 }
 
+// The mask distinguishes an omitted field from an explicit zero. Write values
+// in protocol order regardless of the order supplied by the caller.
+function writePolicy(w, policy) {
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy) ||
+      ![null, Object.prototype].includes(Object.getPrototypeOf(policy)) ||
+      Reflect.ownKeys(policy).some((k) => !POLICY_FIELDS.includes(k))) throw new Error('invalid curve policy');
+  const mask = POLICY_FIELDS.reduce((n, key, i) => n | (Object.hasOwn(policy, key) ? 1 << i : 0), 0);
+  w.u8(mask & 255).u8(mask >> 8);
+  for (const key of POLICY_FIELDS) {
+    if (!Object.hasOwn(policy, key)) continue;
+    const value = policy[key];
+    if (key === 'storage' || key === 'fee') {
+      if (typeof value !== 'bigint') throw new Error('invalid curve amount');
+      if (key === 'fee' && value * 283n > MAX_U128) throw new Error('fee exceeds the governance trade range');
+      w.u128(value);
+    } else {
+      const min = { premium: 0, reverseHalfLife: 0, backing: 0, lead: 0, miners: 0, blocksize: 686 }[key] ?? 1;
+      const max = { ratio: 999999, miners: 1000000, blocktime: 8191 }[key] ?? 0xffffffff;
+      if (!Number.isInteger(value) || value < min || value > max) throw new Error('invalid curve policy value');
+      w.u32(value);
+    }
+  }
+}
+
 function encodeUnsigned(tx) {
-  const code = TYPE_CODES[tx.type];
+  const curve = Object.hasOwn(tx, 'policy');
+  if (curve && tx.type !== 'propose') throw new Error('only a proposal can set curve policy');
+  let code = curve ? CURVE_PROPOSE : TYPE_CODES[tx.type];
+  if (Object.hasOwn(tx, 'storageFee')) {
+    if (typeof tx.storageFee !== 'bigint' || tx.storageFee <= 0n) throw new Error('omit a zero storage fee');
+    if (tx.type === 'transfer') code = 10;
+    else if (tx.type === 'setmemo') code = 11;
+    else throw new Error('unexpected storage fee');
+  }
+  if (tx.type !== 'swap' && Object.hasOwn(tx, 'expiry')) {
+    if (tx.type !== 'transfer' || !Number.isSafeInteger(tx.expiry) || tx.expiry < 1) throw new Error('invalid transfer expiry');
+    code = code === 10 ? 13 : 12;
+  }
   if (typeof tx.type !== 'string' || !Number.isInteger(code)) throw new Error(`unknown transaction type: ${tx.type}`);
   if (!(tx.publicKey instanceof Uint8Array) || tx.publicKey.length !== PUBLIC_KEY_BYTES) throw new Error(`public key must be ${PUBLIC_KEY_BYTES} bytes`);
   const w = new Writer().u8(code).bytes(tx.publicKey).u64(tx.nonce).u64(tx.born).u128(tx.fee);
+  if (code === 10 || code === 11 || code === 13) w.u128(tx.storageFee);
   if (tx.type === 'transfer') {
     if (tx.asset !== undefined && tx.asset !== 'hashes') throw new Error('only hashes can be transferred');
     w.bytes(fromHex(tx.to, 20)).u128(tx.amount);
+    if (code === 12 || code === 13) w.u64(tx.expiry);
   } else if (tx.type === 'propose') {
+    if (curve && Object.hasOwn(tx, 'mint')) throw new Error('curve proposals have no mint field');
     const steps = tx.steps ?? [];
     if (steps.length > 255) throw new Error('instruction too long');
-    w.u128(tx.raise).u128(tx.mint).u128(tx.burn).u128(tx.backing).varint(tx.payments.length);
+    if (curve) {
+      const total = tx.payments.reduce((sum, p) => sum + BigInt(p.amount), BigInt(tx.burn));
+      if (total > MAX_U128) throw new Error('proposal total exceeds the amount range');
+      if (tx.raise !== undefined && BigInt(tx.raise) !== total) throw new Error('payments plus burn must add up to exactly the raise');
+    } else w.u128(tx.raise).u128(tx.mint);
+    w.u128(tx.burn).u128(tx.backing).varint(tx.payments.length);
     for (const p of tx.payments) w.bytes(fromHex(p.to, 20)).u128(p.amount);
-    w.u8(steps.length);
-    for (const s of steps) {
-      const param = STEP_PARAMS.indexOf(s.param);
-      const direction = STEP_DIRECTIONS.indexOf(s.direction);
-      if (param < 0) throw new Error(`unknown parameter: ${s.param}`);
-      if (direction < 0) throw new Error(`a step is "halve" or "up", not ${s.direction}`);
-      w.u8(param).u8(direction);
+    if (curve) {
+      if (!Array.isArray(steps) || steps.length) throw new Error('use exact settings for curve proposals');
+      writePolicy(w, tx.policy);
+    } else {
+      w.u8(steps.length);
+      for (const s of steps) {
+        const param = STEP_PARAMS.indexOf(s.param);
+        const direction = STEP_DIRECTIONS.indexOf(s.direction);
+        if (param < 0) throw new Error(`unknown parameter: ${s.param}`);
+        if (direction < 0) throw new Error(`a step is "halve" or "up", not ${s.direction}`);
+        w.u8(param).u8(direction);
+      }
+    }
+  } else if (tx.type === 'swap') {
+    const side = SWAP_SIDES.indexOf(tx.side);
+    const market = SWAP_MARKETS.indexOf(tx.market);
+    if (side < 0 || market < 0) throw new Error('unknown swap side or market');
+    w.u8(side).u8(market).u128(tx.amount).u128(tx.minOut).u64(tx.expiry);
+    if (tx.market === 'spot') {
+      if ('proposal' in tx || 'key' in tx) throw new Error('spot swaps do not name a proposal');
+    } else {
+      if (!tx.proposal) throw new Error('a conditional swap must specify its proposal');
+      w.u32(tx.proposal).bytes(fromHex(tx.key, 32));
     }
   } else if (tx.type === 'back') {
     w.u32(tx.proposal).bytes(fromHex(tx.key, 32)).u128(tx.amount);

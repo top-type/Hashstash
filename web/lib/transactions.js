@@ -2,8 +2,9 @@
 // through senderOf also checks canonical lengths, field values and the signature.
 import { PUBLIC_KEY_BYTES, SIGNATURE_BYTES, fromHex, toHex, sha256d, senderOf, encodeAddress } from './hashstash.js';
 import { orderLock } from './review.js';
+import { POLICY_FIELDS, isPolicyAmount, validateSetting, proposalTotal } from './curve-policy.js';
 
-const types = [null, 'transfer', 'propose', 'bid', 'offer', 'back', 'buyback', 'setmemo'];
+const types = [null, 'transfer', 'propose', 'bid', 'offer', 'back', 'buyback', 'setmemo', 'swap', 'propose', 'transfer', 'setmemo', 'transfer', 'transfer'];
 export const PARAMETERS = ['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize', 'candidates'];
 export const DIRECTIONS = ['halve', 'up'];
 const auctions = ['mint', 'nonmint'];
@@ -28,17 +29,53 @@ export function signedTransaction(hex, chainId, expectedId) {
     return tag < 253 ? tag : number(tag === 253 ? 2 : 4);
   };
   const amount = () => integer(16);
-  const type = types[number(1)];
+  const code = number(1);
+  const type = types[code];
+  if (!type) throw new Error('Unknown transaction type');
   take(PUBLIC_KEY_BYTES);
   const tx = { type, nonce: number(8), born: number(8), fee: amount() };
+  if (code === 10 || code === 11 || code === 13) {
+    tx.storageFee = amount();
+    if (!tx.storageFee) throw new Error('Invalid zero storage fee');
+  }
   if (type === 'transfer') tx.to = toHex(take(20));
   if (type === 'transfer' || type === 'buyback') tx.amount = amount();
+  if (code === 12 || code === 13) {
+    tx.expiry = number(8);
+    if (!Number.isSafeInteger(tx.expiry) || tx.expiry < 1) throw new Error('Invalid transfer expiry');
+  }
   if (type === 'propose') {
-    Object.assign(tx, { raise: amount(), mint: amount(), burn: amount(), backing: amount(), payments: [], steps: [] });
+    if (code === 2) {
+      tx.raise = amount();
+      tx.mint = amount();
+    }
+    Object.assign(tx, { burn: amount(), backing: amount(), payments: [] });
     const n = count();
     if (n * 36 + 2 > end - pos) throw new Error('Incomplete proposal payments');
     for (let i = 0; i < n; i++) tx.payments.push({ to: toHex(take(20)), amount: amount() });
-    for (let i = number(1); i > 0; i--) tx.steps.push({ param: PARAMETERS[number(1)], direction: DIRECTIONS[number(1)] });
+    if (code === 2) {
+      tx.steps = [];
+      for (let i = number(1); i > 0; i--) tx.steps.push({ param: PARAMETERS[number(1)], direction: DIRECTIONS[number(1)] });
+    } else {
+      tx.raise = proposalTotal(tx);
+      const mask = number(2);
+      if (mask >> POLICY_FIELDS.length) throw new Error('Unknown curve policy field');
+      tx.policy = {};
+      for (const [i, key] of POLICY_FIELDS.entries()) {
+        if (mask & (1 << i)) tx.policy[key] = validateSetting(key, isPolicyAmount(key) ? amount() : number(4));
+      }
+    }
+  }
+  if (type === 'swap') {
+    tx.side = ['buy', 'sell'][number(1)];
+    tx.market = ['spot', 'both', 'pass', 'fail'][number(1)];
+    tx.amount = amount();
+    tx.minOut = amount();
+    tx.expiry = number(8);
+    if (tx.market !== 'spot') {
+      tx.proposal = number(4);
+      tx.key = toHex(take(32));
+    }
   }
   if (type === 'back' || type === 'bid' || type === 'offer') {
     tx.proposal = number(4);
@@ -75,14 +112,24 @@ export function receipt(proof, id, chain, tip) {
   }
   if (at || toHex(node) !== toHex(header.subarray(36, 68))) throw new Error('Invalid transaction proof');
   const tx = signedTransaction(proof.txHex, tip.chainId, id);
+  if (tx.type === 'transfer' && tx.expiry !== undefined && height > tx.expiry) throw new Error('Transfer confirmed after expiry');
   return { id, tx, height, blockHash: hash, status: 'confirmed', confirmations: tip.height - height + 1,
     time: new DataView(header.buffer, header.byteOffset, header.byteLength).getUint32(68, true) };
 }
 
-// Estimate funds for the next block from the proven account. Charge its rent
-// first. Only signed outgoing transactions may reserve money or advance a nonce.
+// Estimate funds for the next block from the proven account.
 // Unconfirmed incoming transfers and refunds are never counted as spendable.
 export function project(account, status, active, outgoing) {
+  // The curve can settle back to Spot at block start. Credits arrive after
+  // trading and no storage charges accrue while the account is idle.
+  if (Object.hasOwn(status, 'curve')) {
+    const curve = status.nextBlock?.curve;
+    if (status.curve && !curve) throw new Error('Missing verified next-block market');
+    if (outgoing.length) throw new Error('Wait for pending curve transactions to confirm');
+    const { exists, born, hashes, stash, memo, locked } = account;
+    return { ...account, nextNonce: account.nonce, pending: { exists, born, hashes, stash, memo, locked, curve } };
+  }
+  // The public fixed-price chain still collects rent before transactions.
   const rate = status.rent.perBlock;
   const rent = rate * BigInt(status.rent.perByte ? account.size : 1);
   let due = rent;
@@ -97,12 +144,14 @@ export function project(account, status, active, outgoing) {
   let nextNonce = account.nonce;
   for (const hex of outgoing) {
     const tx = signedTransaction(hex, status.chainId);
+    if (tx.type === 'swap' || tx.policy || tx.storageFee || tx.expiry !== undefined) throw new Error('Unexpected curve transaction');
     if (!exists || tx.from !== account.address || tx.born !== account.born || tx.nonce !== nextNonce ||
         tx.fee < status.minimums.feePerByte * BigInt(tx.size)) throw new Error('Waiting transactions disagree with the verified account');
     pending.hashes -= tx.fee;
-    if (tx.type === 'transfer' && tx.to === account.address) {
+    if (tx.type === 'transfer') {
       if (pending.hashes < tx.amount) throw new Error('Waiting transfer requires unconfirmed funds. Wait for a block');
-    } else if (tx.type === 'transfer' || tx.type === 'back' || tx.type === 'buyback') pending.hashes -= tx.amount;
+      if (tx.to !== account.address) pending.hashes -= tx.amount;
+    } else if (tx.type === 'back' || tx.type === 'buyback') pending.hashes -= tx.amount;
     if (tx.type === 'propose') pending.hashes -= tx.backing;
     if (tx.type === 'setmemo') pending.memo = tx.memo;
     if (tx.type === 'bid' || tx.type === 'offer') {

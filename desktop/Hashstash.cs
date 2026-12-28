@@ -15,6 +15,15 @@ using System.Windows.Forms;
 internal static class Hashstash
 {
     private const string Dashboard = "http://127.0.0.1:8442/";
+#if REHEARSAL
+    private const string NodeArgs = "src/desktop-main.js --launch --tray";
+    private const string Instance = @"Local\Hashstash.Rehearsal.v040.";
+    private const string Product = "Hashstash rehearsal";
+#else
+    private const string NodeArgs = "src/desktop-main.js --tray";
+    private const string Instance = @"Local\Hashstash.";
+    private const string Product = "Hashstash";
+#endif
     private static volatile bool ready;
     private static volatile string error;
     private static bool quiet;
@@ -22,7 +31,7 @@ internal static class Hashstash
     private static int Fail(string message)
     {
         if (!quiet && Environment.UserInteractive)
-            MessageBox.Show(message, "Hashstash", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
         return 1;
     }
 
@@ -45,7 +54,7 @@ internal static class Hashstash
         var info = new ProcessStartInfo {
             FileName = Path.Combine(root, "runtime", "node.exe"),
             WorkingDirectory = root,
-            Arguments = "src/desktop-main.js --tray",
+            Arguments = NodeArgs,
             CreateNoWindow = true,
             UseShellExecute = false,
             RedirectStandardInput = true,
@@ -76,13 +85,13 @@ internal static class Hashstash
         using (var child = Node())
         using (var icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath))
         using (var menu = new ContextMenuStrip())
-        using (var tray = new NotifyIcon { Icon = icon, ContextMenuStrip = menu, Text = "Hashstash - Starting node" })
+        using (var tray = new NotifyIcon { Icon = icon, ContextMenuStrip = menu, Text = Product + " - Starting node" })
         using (var poll = new System.Windows.Forms.Timer { Interval = 300 })
         {
             bool requested = !quiet;
             var open = menu.Items.Add("Open dashboard", null, delegate { requested = true; });
             open.Enabled = false;
-            menu.Items.Add("Quit Hashstash", null, delegate { Application.ExitThread(); });
+            menu.Items.Add("Quit " + Product, null, delegate { Application.ExitThread(); });
             tray.DoubleClick += delegate { requested = true; };
             poll.Tick += delegate {
                 if (child.HasExited || stop.WaitOne(0)) {
@@ -93,7 +102,7 @@ internal static class Hashstash
                 if (!ready) return;
                 if (!open.Enabled) {
                     open.Enabled = true;
-                    tray.Text = "Hashstash - Node running";
+                    tray.Text = Product + " - Node running";
                 }
                 if (requested) {
                     requested = false;
@@ -133,7 +142,7 @@ internal static class Hashstash
         if (args.Length > 0 && !quiet) return 2;
         try
         {
-            string key = @"Local\Hashstash." + WindowsIdentity.GetCurrent().User.Value;
+            string key = Instance + WindowsIdentity.GetCurrent().User.Value;
             using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, key + ".show"))
             using (var stop = new EventWaitHandle(false, EventResetMode.AutoReset, key + ".stop"))
             using (var instance = new Mutex(false, key + ".instance"))

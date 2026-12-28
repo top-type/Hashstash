@@ -1,6 +1,7 @@
 import hashlib
 import io
 from pathlib import Path
+import re
 import runpy
 import tarfile
 import tempfile
@@ -16,8 +17,9 @@ check_app = checker["check_app"]
 FILES = {
     "package.json": b'{"version":"1.2.3"}',
     "src/node.js": b"node",
-    "web/app.js": b"dashboard",
-    "web/intro.mp4": b"current intro",
+    "web/index.html": b"wallet",
+    "web/light.html": b"wallet",
+    "web/cold.html": b"signer",
 }
 EXPECTED = {name: hashlib.sha256(data).hexdigest() for name, data in FILES.items()}
 
@@ -47,23 +49,44 @@ def archive(folder, windows, entries):
 
 
 class DesktopConsistencyTest(unittest.TestCase):
+    def test_public_runtime_files(self):
+        builder = runpy.run_path(str(ROOT / "scripts/build-desktop.py"))
+        names = builder["ENTRIES"]
+        self.assertEqual(names, checker["APP_FILES"])
+        self.assertEqual(len(names), len(set(names)))
+        for name in names:
+            self.assertTrue((ROOT / name).is_file(), name)
+            self.assertFalse(name.startswith(("web/curve/", "web/launch/")), name)
+            self.assertFalse(name.endswith((".mp4", ".vtt")), name)
+        self.assertNotIn("web/app.js", names)
+        for name in ("index.html", "light.html", "cold.html", "node.html", "verify.html"):
+            self.assertIn("web/" + name, checker["WEB_FILES"])
+        self.assertIn("src/public-genesis.js", names)
+        # Every static local import must resolve inside the portable archive.
+        for name in checker["NODE_FILES"]:
+            source = (ROOT / name).read_text(encoding="utf8")
+            for dep in re.findall(r'''\bfrom\s+["'](\.[^"']+\.js)["']''', source):
+                target = (ROOT / name).parent.joinpath(dep).resolve().relative_to(ROOT)
+                self.assertIn(target.as_posix(), names, name)
+
     def test_live_dashboard_drift(self):
         with patch("http.client.HTTPSConnection") as connect:
             response = connect.return_value.getresponse.return_value.__enter__.return_value
             response.status = 200
-            response.read.side_effect = [b"dash", b"board", b"", b"old panel", b""]
-            checker["check_url"]("example.org", "/app.js", EXPECTED["web/app.js"])
-            with self.assertRaisesRegex(ValueError, "example.org/app.js differs"):
-                checker["check_url"]("example.org", "/app.js", EXPECTED["web/app.js"])
+            response.read.side_effect = [b"wal", b"let", b"", b"old panel", b""]
+            checker["check_url"]("example.org", "/index.html", EXPECTED["web/index.html"])
+            with self.assertRaisesRegex(ValueError, "example.org/index.html differs"):
+                checker["check_url"]("example.org", "/index.html", EXPECTED["web/index.html"])
 
     def test_both_apps(self):
         entries = list(FILES.items())
         invalid = {
-            "stale video": list({**FILES, "web/intro.mp4": b"earlier intro"}.items()),
-            "stale dashboard": list({**FILES, "web/app.js": b"old panel"}.items()),
+            "stale video": entries + [("web/intro.mp4", b"earlier intro")],
+            "stale dashboard": list({**FILES, "web/index.html": b"old panel"}.items()),
+            "rehearsal page": entries + [("web/launch/light.html", b"test")],
             "missing": entries[:-1],
             "extra": entries + [("web/old.html", b"obsolete")],
-            "duplicate": entries + [("web/app.js", FILES["web/app.js"])],
+            "duplicate": entries + [("web/light.html", FILES["web/light.html"])],
         }
         with tempfile.TemporaryDirectory() as folder:
             for windows in (True, False):

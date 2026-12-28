@@ -37,6 +37,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { toJson, toHex, fromHex, sha256d } from './util.js';
 import { difficulty, displayHash } from './pow.js';
+import { curveHost } from './params.js';
 import { encodeAddress, decodeAddress } from './keys.js';
 import { standing, priceQuote, compareCandidates, candidateLimit, stashPerDay, stashPerSecond, leadPeriod, stabilityWindow, leadSeconds, windowSeconds, feeSplit, MAX_GAP_BLOCK_TIMES, TxError } from './consensus.js';
 import { parseBlock } from './block.js';
@@ -45,6 +46,8 @@ import { transactionPaths } from './merkle.js';
 import { decodeTx } from './tx.js';
 import { accountSize, keyPath, leafOf, smtProve } from './statetree.js';
 import { RecentTransactions } from './activity.js';
+import { curveLeader, decide } from './curve-market.js';
+import { effectivePremium } from '../web/lib/curve.js';
 
 // A transaction is posted as hex inside a little JSON: twice its bytes, and a bit. One can be as long as a block has room for.
 const bodyLimit = (chain) => 2 * chain.blockBytes() + 1024;
@@ -103,13 +106,27 @@ function lockedIn(state, id) {
   const p = state.active;
   const lock = p?.locks.get(id);
   if (!lock) return [];
+  // Curve balances are additional credits spendable on their respective
+  // branches. They already include the refund on the opposite branch.
+  if (p.policy) return [{ proposal: p.id, ...lock }];
   return [{
     proposal: p.id,
-    hashes: lock.hashes,
-    stash: lock.stash,
+    ...lock,
     bids: { mint: p.bids.mint.get(id) ?? 0n, nonmint: p.bids.nonmint.get(id) ?? 0n },
     offers: { mint: p.offers.mint.get(id) ?? 0n, nonmint: p.offers.nonmint.get(id) ?? 0n },
   }];
+}
+
+function curveView(curve) {
+  if (!curve) return null;
+  // Outside the decision expose Spot. During it the stored spot book is
+  // stale. In the closing block the surviving book already accepts swaps,
+  // though the old round is retained internally for end-of-block settlement.
+  const { spot, settling, ...view } = curve;
+  if (settling) view.round = null;
+  if (!view.round) view.spot = spot;
+  view.effectivePremium = effectivePremium(curve.premium, curve.ratio); // display only, in ppm
+  return view;
 }
 
 /**
@@ -161,10 +178,13 @@ export class ApiServer {
   /** `webDir` is the folder of the website to serve next to the API; null serves the API alone. */
   constructor({ chain, stratum = null, publicStratum, desktop, p2p = null, host = '127.0.0.1', port = 0, webDir = WEB_DIR }) {
     if (desktop && host !== '127.0.0.1') throw new Error('desktop controls require a loopback listener');
+    if (chain.params.curve && !chain.params.publicCurve && !curveHost(chain.params, host)) throw new Error(chain.params.launch
+      ? 'the launch rehearsal API requires a loopback or private listener' : 'the local curve API requires a loopback listener');
     this.desktop = desktop;
     if (desktop) {
       const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-      if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('invalid desktop version');
+      const versionPattern = chain.params.launch ? /^\d+\.\d+\.\d+(?:-rehearsal)?$/ : /^\d+\.\d+\.\d+$/;
+      if (!versionPattern.test(version)) throw new Error('invalid desktop version');
       this.desktopVersion = version;
     }
     this.chain = chain;
@@ -173,7 +193,7 @@ export class ApiServer {
     this.p2p = p2p;
     this.host = host;
     this.port = port;
-    this.webDir = webDir && fs.existsSync(path.join(webDir, 'index.html')) ? path.resolve(webDir) : null;
+    this.webDir = webDir && (chain.params.launch || fs.existsSync(path.join(webDir, 'index.html'))) ? path.resolve(webDir) : null;
     this.kept = new Map(); // block hash -> its answer, oldest first
     this.keptSize = 0;
     this.waiting = null; // the answer for the waiting transactions, and what it was made from
@@ -218,6 +238,7 @@ export class ApiServer {
       let parts = url.pathname.split('/').filter(Boolean);
       const underApi = parts[0] === 'api';
       if (underApi) parts = parts.slice(1);
+      if (this.desktop && (this.chain.params.launch || this.chain.params.publicCurve) && req.url === '/node') return await this.desktop(req, res);
       if (!underApi && this.webDir && !ROUTES.has(parts[0])) return await this.file(req, res, url.pathname);
       // One spelling per path. The parser above takes a backslash for a slash and drops
       // doubled slashes and dot segments. A proxy in front of this node may read those
@@ -268,8 +289,36 @@ export class ApiServer {
       return plain(400, 'bad request path');
     }
     if (relative.endsWith('/')) relative += 'index.html';
+    if (this.chain.params.curve && !this.chain.params.publicCurve) {
+      // Both wallets embed their own script hashes. Never fall back to a
+      // different network if either of the staged artifacts is missing.
+      const launch = this.chain.params.launch;
+      const cold = relative === '/cold.html' || (!launch && relative === '/curve-cold.html');
+      if (!cold && !['/index.html', '/light.html'].includes(relative) && (launch || relative !== '/curve.html')) return plain(404, 'not found');
+      let html;
+      if (launch) {
+        try {
+          html = await fs.promises.readFile(path.join(this.webDir, 'launch', cold ? 'cold.html' : 'light.html'));
+        } catch {
+          return plain(503, 'Launch rehearsal wallet missing. Install the matching light and cold wallets in web/launch/.');
+        }
+      } else {
+        const { buildCurveWallets } = await import('../scripts/build-curve-wallets.js');
+        this.curveWallets ??= buildCurveWallets(this.port, this.host);
+        html = cold ? this.curveWallets.cold : this.curveWallets.light;
+      }
+      res.writeHead(200, {
+        'content-type': WEB_TYPES['.html'], 'content-length': Buffer.byteLength(html),
+        'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+        'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY',
+      });
+      return res.end(req.method === 'HEAD' ? undefined : html);
+    }
     const file = path.join(this.webDir, relative);
     if (relative.includes(String.fromCharCode(0)) || !file.startsWith(this.webDir + path.sep)) return plain(404, 'not found');
+    // Curve source templates are build inputs, never production pages.
+    const resource = path.relative(this.webDir, file).split(path.sep).join('/').toLowerCase();
+    if (resource.startsWith('curve/') || resource.startsWith('launch/') || ['curve.html', 'curve-cold.html'].includes(resource)) return plain(404, 'not found');
     const type = WEB_TYPES[path.extname(file).toLowerCase()];
     if (!type) return plain(404, 'not found');
     let size;
@@ -291,8 +340,14 @@ export class ApiServer {
       'referrer-policy': 'no-referrer',
     };
     // Each standalone wallet authenticates its own embedded script in a meta policy.
-    if (page && !['cold.html', 'light.html'].includes(path.basename(file))) headers['content-security-policy'] = WEB_POLICY;
-    if (this.desktop && path.relative(this.webDir, file).toLowerCase() === 'index.html') {
+    const publicWallet = this.chain.params.publicCurve && ['index.html', 'light.html', 'cold.html'].includes(resource);
+    if (publicWallet) {
+      headers['x-frame-options'] = 'DENY';
+      headers['cache-control'] = 'no-store';
+      // The signed HTML supplies its script hash. Confine desktop requests to this node.
+      if (this.desktop) headers['content-security-policy'] = "connect-src 'self'; frame-ancestors 'none'";
+    } else if (page && !['cold.html', 'light.html'].includes(path.basename(file))) headers['content-security-policy'] = WEB_POLICY;
+    if (this.desktop && !publicWallet && resource === 'index.html') {
       headers['content-security-policy'] = WEB_POLICY.replace(/connect-src [^;]+/, "connect-src 'self'");
       const html = await fs.promises.readFile(file, 'utf8');
       const bytes = Buffer.from(html
@@ -497,6 +552,21 @@ export class ApiServer {
     }
   }
 
+  // Height alone cannot identify a projection after a reorg. Cache only
+  // the books at the start of the next block, never the scratch ledger or
+  // a mempool-dependent price. Elapsed time is known from the current tip.
+  nextCurve() {
+    const { chain } = this;
+    if (!chain.state.curve) return null; // no balances or trading before block one
+    if (this.execution?.tip === chain.tip) return this.execution.view;
+    const next = chain.nextState();
+    const view = curveView(next.curve);
+    view.market = !view.round ? 'spot' : decide(next) ? 'closed' : 'conditional';
+    if (view.round) view.proposal = next.active.id;
+    this.execution = { tip: chain.tip, view };
+    return view;
+  }
+
   status() {
     const { chain } = this;
     const { state, params } = chain;
@@ -504,6 +574,8 @@ export class ApiServer {
     const leader = state.lead ? state.candidates.get(state.lead.id) : null;
     return {
       chainId: displayHash(chain.chainId),
+      ...(params.launch && { profile: 'launch-rehearsal', desktop: !!this.desktop }),
+      ...(params.publicCurve && { profile: 'curve-main', desktop: !!this.desktop }),
       height: chain.tip.height,
       tip: displayHash(chain.tip.hash),
       tipTime: chain.tip.time,
@@ -511,43 +583,50 @@ export class ApiServer {
         bits: chain.next.bits.toString(16).padStart(8, '0'),
         difficulty: difficulty(chain.next.target),
         reward: chain.next.reward, // one coin per expected hash
-        stash: chain.stashReward(), // always zero, retained for existing clients
+        ...(params.curve ? { curve: this.nextCurve() } : { stash: chain.stashReward() }),
         blockTime: chain.blockTime(), // seconds between blocks the difficulty aims for
         maxBytes: chain.blockBytes(), // the most bytes it may have
         maxTxBytes: chain.longestTx(), // room for one signed transaction including its memo
       },
       minimums: chain.minimums(), // for the next block: the fee for each byte of a transaction, and the backing of a new proposal
-      rent: {
-        perBlock: chain.rent(), // rate for the next block
-        perByte: chain.rentPerByte(),
-        activationHeight: params.byteRentHeight,
-        accounts: state.accounts.size,
-        owing: state.outOfHashes, // of those, accounts kept for their stash that are out of hashes and owe their rent
-      },
-      // Every transaction fee is divided between the miner and the buyback by these two weights.
+      ...(params.curve ? { accounts: state.accounts.size } : {
+        rent: {
+          perBlock: chain.rent(), // rate for the next block
+          perByte: chain.rentPerByte(),
+          activationHeight: params.byteRentHeight,
+          accounts: state.accounts.size,
+          owing: state.outOfHashes, // accounts kept for their stash after their hashes run out
+        },
+      }),
+      // The ordinary network fee uses these weights. Storage goes entirely to the buyback.
       feeSplit: feeSplit(state, params),
-      // Fee shares, rent and direct payments accumulate here. When a proposal opens,
-      // its backing joins this balance to bid in both markets.
+      // The selected proposal's backing joins fee shares, storage charges and direct receipts.
+      // The pool flows into the reserve using the buyback half-life. The optional
+      // reverse half-life burns reserve hashes separately in each outcome.
+      // Fixed-price auctions use the pool for bids.
       buyback: state.buyback,
-      // How many times proposals have raised each governed parameter by half, and how many times halved it.
-      steps: state.steps,
+      // Curve policy holds exact settings. Only fixed-price chains count incremental changes.
+      ...(params.curve ? { curve: curveView(state.curve) } : { steps: state.steps }),
       stateRoot: toHex(chain.stateRoot), // commitment to the whole ledger as of the tip; the tip block's coinbase carries it
       hashes: {
         minted: state.minted,
         burned: state.burned,
         circulating: state.minted - state.burned,
       },
-      stash: {
-        supply: state.stashSupply,
-      },
-      // Pending stash is scheduled for the next proposal. It enters supply only at settlement.
-      stashPerDay: stashPerDay(state, params),
-      stashPerSecond: stashPerSecond(state, params), // rounded down for older clients
-      pendingStash: state.pendingStash,
+      // The curve reports supply per book. During a decision the two
+      // outcomes can have different supplies, so there is no single total.
+      ...(!params.curve && {
+        stash: { supply: state.stashSupply },
+        stashPerDay: stashPerDay(state, params),
+        stashPerSecond: stashPerSecond(state, params), // rounded down for older clients
+        pendingStash: state.pendingStash,
+      }),
       governance: {
-        // The lead period and the stability window are lengths of time: so many block times.
-        leadPeriod: leadPeriod(state, params),
-        stabilityWindow: stabilityWindow(state, params),
+        // Only fixed-price chains specify these intervals in block times.
+        ...(!params.curve && {
+          leadPeriod: leadPeriod(state, params),
+          stabilityWindow: stabilityWindow(state, params),
+        }),
         leadSeconds: leadSeconds(state, params),
         windowSeconds: windowSeconds(state, params),
         // The clock they are measured on: the seconds that passed while blocks were coming,
@@ -590,11 +669,15 @@ export class ApiServer {
     }
     const record = state.accounts.get(id);
     const size = record ? accountSize(record) : 0;
-    // At the boundary the first charge uses the converted checkpoint.
-    const billable = record && !state.byteRent && this.chain.rentPerByte()
-      ? accountSize({ ...record, level: account.hashes - state.owed(id), rentAt: 0n, memo: null })
-      : size;
-    const rent = this.chain.rent() * (this.chain.rentPerByte() ? BigInt(billable) : 1n);
+    const legacy = !this.chain.params.curve;
+    let rent;
+    if (legacy) {
+      // At the boundary the first charge uses the converted checkpoint.
+      const billable = record && !state.byteRent && this.chain.rentPerByte()
+        ? accountSize({ ...record, level: account.hashes - state.owed(id), rentAt: 0n, memo: null })
+        : size;
+      rent = this.chain.rent() * (this.chain.rentPerByte() ? BigInt(billable) : 1n);
+    }
     const pending = this.chain.pendingState();
     const next = pending.account(id);
     const existsNext = pending.accounts.has(id);
@@ -607,27 +690,26 @@ export class ApiServer {
       born: state.accounts.has(id) ? account.born : null, // the block this account was created in; transactions must name it
       ...memoView(record?.memo, true),
       size,
-      rentPerBlock: rent,
-      // Blocks of rent the hashes cover at the current rate. In the block after that the
-      // account is deleted, unless it holds stash: then it stays and owes its rent.
-      rentCoversBlocks: rent > 0n ? account.hashes / rent : null,
-      // Rent charged that the account could not pay. Hashes it receives pay this first.
-      rentOwed: state.owed(id),
+      ...(legacy && {
+        rentPerBlock: rent,
+        rentCoversBlocks: rent > 0n ? account.hashes / rent : null,
+        rentOwed: state.owed(id),
+      }),
       // Counts transactions still waiting. An account that cannot pay the next block's
       // rent is gone before anything it sends could be mined: its number stays as it is.
       nextNonce: existsNext ? next.nonce : account.nonce,
-      // The next block has charged rent and applied the node's waiting transactions.
+      // The next block has started and applied the node's waiting transactions.
       // These are projected balances, before any miner reward or market settlement.
       pending: {
         exists: existsNext,
         born: existsNext ? next.born : null,
         hashes: next.hashes,
         stash: next.stash,
-        ...(pending.byteRent ? { memo: next.memo ?? null } : {}),
+        ...(!legacy || pending.byteRent ? { memo: next.memo ?? null } : {}),
         locked: lockedIn(pending, id),
       },
       backing, // hashes behind proposals still competing (returned if another one is taken up)
-      locked: lockedIn(state, id), // orders in the auctions of the proposal under consideration
+      locked: lockedIn(state, id), // commitments on the proposal under consideration
     };
   }
 
@@ -684,8 +766,8 @@ export class ApiServer {
     };
   }
 
-  /** A page of proofs against one tip. Values use the exact bytes committed by
-   * consensus. Proposal IDs help discover candidates, each verified separately. */
+  /** A page of proofs against one tip. Curve totals commit to the full list
+   * of candidate IDs. Only the fixed-price wallet needs a separate index. */
   stateProof(query) {
     const names = (query.get('keys') ?? '').split(',');
     if (query.getAll('keys').length !== 1 || names.length > MAX_LEAVES || new Set(names).size !== names.length || !names.every(validLeaf)) {
@@ -712,7 +794,7 @@ export class ApiServer {
       stateRoot,
       commitment: commitmentView(chain.tipCommitment()),
       leaves,
-      ...(leaves.g ? { candidateIds: [...state.candidates.keys()] } : {}),
+      ...(leaves.g && !chain.params.curve ? { candidateIds: [...state.candidates.keys()] } : {}),
     };
   }
 
@@ -731,12 +813,14 @@ export class ApiServer {
         nonce: p.account.nonce,
         born: p.record ? p.record.born : null,
         level: p.record ? p.record.level : null,
+        ...(p.record && this.chain.params.curve ? { memo: p.record.memo } : {}),
         ...(p.record?.rentAt !== undefined ? { rentAt: p.record.rentAt, memo: p.record.memo } : {}),
       },
       stateRoot: toHex(p.stateRoot),
       ...pathView(p),
-      // The ledger totals (they hold the rent charged so far) and their own proof to the same root.
+      // The ledger totals and their own proof to the same root.
       totals: { value: toHex(p.totals.value), siblings: p.totals.siblings.map(toHex) },
+      ...(p.order && { order: { value: p.order.value === null ? null : toHex(p.order.value), ...pathView(p.order) } }),
       commitment: commitmentView(p.commitment),
     };
   }
@@ -745,15 +829,23 @@ export class ApiServer {
   txView(tx, whole = true) {
     // size: its bytes, which the fee is counted on. memo: what its sender attached, as hex, or null.
     const view = { id: toHex(tx.id), type: tx.type, from: this.address(tx.sender), nonce: tx.nonce, born: tx.born, fee: tx.fee, size: tx.size, ...memoView(tx.memo, whole) };
-    if (tx.type === 'transfer') Object.assign(view, { to: this.address(tx.to), amount: tx.amount });
+    if (tx.storageFee) view.storageFee = tx.storageFee;
+    if (tx.type === 'transfer') {
+      Object.assign(view, { to: this.address(tx.to), amount: tx.amount });
+      if (tx.expiry !== undefined) view.expiry = tx.expiry;
+    }
     else if (tx.type === 'buyback') Object.assign(view, { amount: tx.amount });
+    else if (tx.type === 'swap') {
+      Object.assign(view, { side: tx.side, market: tx.market, amount: tx.amount, minOut: tx.minOut, expiry: tx.expiry });
+      if (tx.market !== 'spot') Object.assign(view, { proposal: tx.proposal, key: tx.key });
+    }
     else if (tx.type === 'propose') {
       Object.assign(view, {
         raise: tx.raise,
-        mint: tx.mint,
+        ...(!tx.policy && { mint: tx.mint }),
         pay: tx.payments.map((p) => ({ to: this.address(p.to), amount: p.amount })),
         burn: tx.burn,
-        steps: tx.steps,
+        ...(tx.policy ? { policy: tx.policy } : { steps: tx.steps }),
         backing: tx.backing,
       });
     } else if (tx.type === 'back') Object.assign(view, { proposal: tx.proposal, key: tx.key, amount: tx.amount });
@@ -796,9 +888,10 @@ export class ApiServer {
     return out;
   }
 
-  /** Only an open proposal can receive orders. Fetch its exact bytes on demand, including the signed memo. */
+  /** A curve signer also reviews a competing proposal before adding backing. */
   proposalTransaction(idText) {
-    const p = this.chain.state.active;
+    const { state, params } = this.chain;
+    const p = state.active ?? (params.curve ? state.candidates.get(Number(idText)) : null);
     if (!p || String(p.id) !== idText) throw new HttpError(404, 'this proposal is not open for orders');
     return { proposalHex: this.signedProposal(p) };
   }
@@ -830,24 +923,25 @@ export class ApiServer {
   /**
    * status is one of:
    *   competing  in the running for consideration      dropped   lost the competition, backing returned
-   *   open       under consideration, auctions running  minted / rejected / unfilled   decided
+   *   open       under consideration, markets trading
+   *   decided    approved / rejected on the curve, minted / rejected / unfilled otherwise
    */
   proposalView(p, detailed) {
     const { params, state } = this.chain;
     const people = (map) => [...map.entries()].slice(0, MAX_DETAIL).map(([id, amount]) => ({ address: this.address(id), amount }));
     const view = {
       id: p.id,
-      key: p.key, // id of the transaction that created it; backing, bids and offers must quote it
+      key: p.key, // creating transaction ID that all backing and conditional trades must name
       status: p.status,
       proposer: this.address(p.proposer),
-      ...priceQuote(p), // EH per displayed stash, rounded for display only
+      ...(p.policy ? { policy: p.policy } : priceQuote(p)),
       raise: p.raise,
-      mint: p.mint,
+      ...(!p.policy && { mint: p.mint }),
       instruction: {
         pay: p.payments.map((x) => ({ to: this.address(x.to), amount: x.amount })),
         ...(!detailed && p.paymentCount ? { paymentCount: p.paymentCount } : {}),
         burn: p.burn,
-        steps: p.steps, // parameters it halves or raises by half if its mint locks in
+        ...(!p.policy && { steps: p.steps }),
       },
       ...memoView(p.memo, detailed), // what its proposer attached, as hex; the chain does nothing with it
       created: p.created,
@@ -869,6 +963,25 @@ export class ApiServer {
       return view;
     }
 
+    if (p.policy) {
+      view.takenUp = p.takenUp;
+      view.backing = p.backed;
+      view.curve = p.status === 'open' ? state.curve.round : p.result.curve;
+      if (p.status === 'open') {
+        view.leader = curveLeader(state);
+        view.ratio = state.curve.ratio;
+        view.effectivePremium = effectivePremium(view.curve.premium, view.ratio);
+        view.nextMarket = this.nextCurve().market;
+        view.elapsed = Math.min(view.curve.duration, state.clock - view.curve.opened);
+        view.remaining = view.curve.duration - view.elapsed;
+      } else {
+        view.resolved = p.resolved;
+        const { curve, ...result } = p.result;
+        view.result = result;
+      }
+      if (detailed) view.backers = people(p.backing);
+      return view;
+    }
     const live = standing(p);
     view.takenUp = p.takenUp;
     // The scheduled sale is fixed when trading opens. The signed price and

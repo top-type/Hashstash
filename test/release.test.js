@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { chainId } from '../deploy/monitor.mjs';
-import { prepareRelease } from '../scripts/prepare-release.mjs';
+import { PUBLIC_FINAL } from '../src/public-genesis.js';
+import { getPublicParams } from '../src/params.js';
+import { checkPublicBuild, inspectRelease, prepareRelease } from '../scripts/prepare-release.mjs';
 
 const file = (name) => fs.readFileSync(new URL('../' + name, import.meta.url));
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -25,7 +27,8 @@ test('the site links to both desktop downloads and their matching verification f
   const root = 'https://hashstash.org/releases/v' + version + '/';
   const page = file('web/node.html').toString();
   const guide = file('web/verify.html').toString();
-  assert.ok(file('web/index.html').toString().includes('href="node.html" id="node-link"'));
+  assert.equal(hash(file('web/index.html')), hash(light));
+  assert.ok(light.toString().includes('href="node.html" id="node-link"'));
   assert.ok(page.includes('href="verify.html"'));
   for (const name of [windows, linux]) assert.ok(page.includes('href="' + root + name + '" download'));
   for (const name of ['hashstash-release.pub', 'SHA256SUMS', 'SHA256SUMS.sig', 'fingerprint.txt']) {
@@ -43,6 +46,7 @@ function checkout(overrides = {}) {
     [`cat-file blob ${commit}:README.md`]: readme,
     [`cat-file blob ${commit}:web/cold.html`]: cold,
     [`cat-file blob ${commit}:web/light.html`]: light,
+    [`cat-file blob ${commit}:web/index.html`]: light,
     [`archive --format=tar --prefix=Hashstash-v${version}/ ${commit}`]: tar,
     ...overrides,
   };
@@ -65,9 +69,19 @@ function apps(dir) {
 
 test('unsigned downloads preserve exact bytes and a five-line LF manifest', (t) => {
   const dir = destination(t);
-  assert.deepEqual(prepareRelease(dir, checkout(), apps(dir)), { version, commit, chainId: chainId() });
-  const output = (name) => fs.readFileSync(path.join(dir, name));
-  assert.deepEqual(fs.readdirSync(dir).sort(), ['cold.html', 'light.html', archive, windows, linux, 'SHA256SUMS'].sort());
+  assert.equal(checkPublicBuild().id, chainId(getPublicParams()));
+  const { files, ...identity } = inspectRelease(checkout(), apps(dir));
+  assert.deepEqual(identity, { version, commit, chainId: chainId() });
+  if (PUBLIC_FINAL) {
+    assert.deepEqual(prepareRelease(dir, checkout(), apps(dir)), identity);
+    assert.deepEqual(fs.readdirSync(dir).sort(), [...files.keys()].sort());
+    for (const [name, contents] of files) assert.deepEqual(fs.readFileSync(path.join(dir, name)), contents);
+  } else {
+    assert.throws(() => prepareRelease(dir, checkout(), apps(dir)), /provisional/);
+    assert.equal(fs.existsSync(dir), false);
+  }
+  const output = (name) => files.get(name);
+  assert.deepEqual([...files.keys()].sort(), ['cold.html', 'light.html', archive, windows, linux, 'SHA256SUMS'].sort());
   assert.deepEqual(output('cold.html'), cold);
   assert.deepEqual(output('light.html'), light);
   assert.deepEqual(output(archive), tar);
@@ -81,16 +95,16 @@ test('unsigned downloads preserve exact bytes and a five-line LF manifest', (t) 
 test('require both desktop inputs before writing any unsigned files', (t) => {
   const dir = destination(t);
   const input = apps(dir);
-  assert.throws(() => prepareRelease(dir, checkout(), ''), /HASHSTASH_DESKTOP_DIR/);
+  assert.throws(() => inspectRelease(checkout(), ''), /HASHSTASH_DESKTOP_DIR/);
   for (const name of [windows, linux]) {
     const file = path.join(input, name);
     fs.unlinkSync(file);
-    assert.throws(() => prepareRelease(dir, checkout(), input), { code: 'ENOENT' });
+    assert.throws(() => inspectRelease(checkout(), input), { code: 'ENOENT' });
     fs.mkdirSync(file);
-    assert.throws(() => prepareRelease(dir, checkout(), input), /nonempty regular file/);
+    assert.throws(() => inspectRelease(checkout(), input), /nonempty regular file/);
     fs.rmdirSync(file);
     fs.writeFileSync(file, '');
-    assert.throws(() => prepareRelease(dir, checkout(), input), /nonempty regular file/);
+    assert.throws(() => inspectRelease(checkout(), input), /nonempty regular file/);
     apps(dir);
   }
   assert.equal(fs.existsSync(dir), false);
@@ -99,11 +113,12 @@ test('require both desktop inputs before writing any unsigned files', (t) => {
 test('reject uncommitted changes, a short commit, stale wallets and wrong or missing checksums before writing', (t) => {
   const dir = destination(t);
   const reject = (overrides, reason) => {
-    assert.throws(() => prepareRelease(dir, checkout(overrides)), reason);
+    assert.throws(() => inspectRelease(checkout(overrides)), reason);
     assert.equal(fs.existsSync(dir), false);
   };
   reject({ 'status --porcelain --untracked-files=normal': '?? local.txt\n' }, /clean Git checkout/);
   reject({ 'rev-parse --verify HEAD': 'abcdef' }, /commit ID/);
+  reject({ [`cat-file blob ${commit}:web/index.html`]: Buffer.from('old homepage') }, /index.html differs/);
   for (const [name, bytes] of [['cold.html', cold], ['light.html', light]]) {
     reject({ [`cat-file blob ${commit}:web/${name}`]: bytes.subarray(1) }, /rebuild differs/);
     for (const replacement of ['0'.repeat(64), '']) {
@@ -116,6 +131,6 @@ test('refuse to mix new downloads with an existing signature', (t) => {
   const dir = destination(t);
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir, 'SHA256SUMS.sig'), 'existing');
-  assert.throws(() => prepareRelease(dir, checkout(), apps(dir)), { code: 'EEXIST' });
+  assert.throws(() => prepareRelease(dir, checkout(), apps(dir)), PUBLIC_FINAL ? { code: 'EEXIST' } : /provisional/);
   assert.deepEqual(fs.readdirSync(dir), ['SHA256SUMS.sig']);
 });

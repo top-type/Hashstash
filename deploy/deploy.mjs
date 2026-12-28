@@ -35,7 +35,13 @@ const SERVER_FILES = [
   'install.sh', 'https.sh', 'hashstash.service', 'nginx.conf', 'nginx-https.conf', 'nginx-site.conf',
   'monitor.mjs', 'hashstash-monitor.service', 'hashstash-monitor.timer',
 ].map((name) => `deploy/${name}`);
-const UPLOAD = ['src', 'web', 'scripts/watch-site.mjs', ...SERVER_FILES, 'package.json', 'README.md'];
+const PUBLIC_WEB = ['index.html', 'light.html', 'cold.html', 'node.html', 'verify.html', 'style.css',
+  'verify.css', 'logo-64.png', 'fonts', 'lib/curve.js', 'lib/curve-state.js', 'lib/curve-policy.js',
+  'lib/curve-flow.js', 'lib/storage.js'].map(name => 'web/' + name);
+const UPLOAD = ['src', ...PUBLIC_WEB, 'scripts/watch-site.mjs', ...SERVER_FILES, 'package.json', 'README.md'];
+// Nginx serves this directory directly. Keep local templates and rehearsal
+// wallets out of the public document root on full and site-only uploads.
+const PUBLIC_TAR = ['-czf', '-', '--exclude=web/curve', '--exclude=web/launch'];
 const CERTIFICATE = '/etc/letsencrypt/live/hashstash/fullchain.pem'; // on the server, once `https` has got the site one
 
 const [command, ...rest] = process.argv.slice(2);
@@ -154,7 +160,7 @@ const commands = {
     await waitForSsh(ip);
     // Do this before replacing even the code of a previous installation.
     const guard = `set -e
-      dir=/var/lib/hashstash-launch
+      dir=/var/lib/hashstash-curve-v040
       if [ -f "$dir/chain-id" ]; then
         test "$(cat "$dir/chain-id")" = "${id}" || { echo "different launch chain on server" >&2; exit 1; }
       else
@@ -166,7 +172,7 @@ const commands = {
       fi`;
     if ((await ssh(ip, guard)) !== 0) throw new Error('launch directory or firewall preflight failed. No files uploaded');
     for (const entry of UPLOAD) if (!fs.existsSync(path.join(ROOT, entry))) throw new Error(`missing ${entry}`);
-    const tar = spawn('tar', ['-czf', '-', ...UPLOAD], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
+    const tar = spawn('tar', [...PUBLIC_TAR, ...UPLOAD], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
     // Replace the code, keep everything else (the chain's data is not under /opt at all).
     const unpack = `set -e; mkdir -p /opt/hashstash; rm -rf /opt/hashstash/src /opt/hashstash/web /opt/hashstash/deploy; tar -xzf - -C /opt/hashstash; sed -i "s/\\r$//" ${SERVER_FILES.map((file) => `/opt/hashstash/${file}`).join(' ')}`;
     if ((await ssh(ip, unpack, { input: tar.stdout })) !== 0) throw new Error('copying the project to the server failed');
@@ -182,7 +188,7 @@ const commands = {
     const { ip } = server();
     await preflight(ip);
     if (!fs.existsSync(path.join(ROOT, 'web', 'index.html'))) throw new Error('missing web/index.html');
-    const tar = spawn('tar', ['-czf', '-', 'web'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
+    const tar = spawn('tar', [...PUBLIC_TAR, ...PUBLIC_WEB], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
     // The new copy is unpacked next to the old one and then takes its place.
     const unpack =
       'set -e; cd /opt/hashstash; rm -rf web.new web.old; mkdir web.new; tar -xzf - -C web.new; ' +

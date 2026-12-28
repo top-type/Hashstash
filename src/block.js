@@ -14,12 +14,6 @@ export const MAX_BLOCK_BYTES = 0xffffffff;
 export const BLOCK_OVERHEAD_BYTES = 400;
 /** Bytes a transaction of this length takes in a block: itself, and the count of its bytes before it. */
 export const listedBytes = (length) => length + (length < 0xfd ? 1 : length <= 0xffff ? 3 : 5);
-// Even at the floor the standard block builder must be able to include a
-// proposal to raise the size again. Amounts have fixed-width encodings.
-export const MIN_BLOCK_BYTES = BLOCK_OVERHEAD_BYTES + listedBytes(txSize({
-  type: 'propose', raise: 1n, mint: 1n, burn: 1n, backing: 1n,
-  payments: [], steps: [{ param: 'blocksize', direction: 'up' }],
-}));
 // A curve network must still be able to include a vote on a size increase.
 export const MIN_CURVE_BLOCK_BYTES = BLOCK_OVERHEAD_BYTES + listedBytes(txSize({
   type: 'swap', market: 'pass', side: 'buy', proposal: 1, key: '00'.repeat(32),

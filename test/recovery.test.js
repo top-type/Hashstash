@@ -11,7 +11,7 @@ import { ApiServer } from '../src/api.js';
 import { Chain } from '../src/chain.js';
 import { keyFromSeed } from '../src/keys.js';
 import { mineBlock } from '../src/mining.js';
-import { getParams } from '../src/params.js';
+import { getPublicParams } from '../src/params.js';
 import { signTx } from '../src/tx.js';
 import { scaled } from '../test-support/scaled.js';
 
@@ -27,10 +27,14 @@ function snapshot(chain) {
   return { chainId, height, tip, stateRoot, mempool };
 }
 
-test('offline recovery command verifies the launch network at genesis and needs blocks.dat', (t) => {
-  const params = getParams();
+test('offline recovery command verifies the public chain at genesis and needs blocks.dat', (t) => {
+  const params = getPublicParams();
   const dir = directory(t, params);
-  const status = snapshot(new Chain({ params }));
+  const chain = new Chain({ params });
+  const status = snapshot(chain);
+  chain.close();
+  assert.equal(status.chainId, '83f9cab9f07aa6831a648b19fd80c0f3ec2e25296dc01d70f6728260eb2444f8');
+  assert.equal(status.stateRoot, 'e8ab18904140f8302981ec4cc2943d263fe65a25814ccdf6b762c5cd3998bea9');
   const file = path.join(dir, 'status.json');
   fs.writeFileSync(file, JSON.stringify(status));
   assert.throws(() => verifyRecovery(dir, status), /blocks\.dat/);
@@ -45,7 +49,7 @@ test('offline recovery command verifies the launch network at genesis and needs 
 });
 
 test('a separate restore replays history without ledger caches and recovers dependent payments in order', (t) => {
-  const params = scaled({ initialBits: 0x2000ffff, minFee: 0n, rentDivisor: 0, byteRentHeight: 1 });
+  const params = scaled({ initialBits: 0x2000ffff, minFee: 0n });
   const dir = directory(t, params);
   const sender = keyFromSeed(Buffer.alloc(57, 1));
   const to = '22'.repeat(20);

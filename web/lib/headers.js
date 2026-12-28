@@ -1,16 +1,9 @@
 // Browser header chain. The genesis identity and difficulty rules come with the
 // wallet. A server supplies bytes, never a checkpoint, work score or trusted tip.
 import { fromHex, toHex, sha256d } from './hashstash.js';
+import { NETWORK } from './network.js';
 
-export const MAINNET = Object.freeze({
-  chainId: 'f81fe7ad16d30b38221a8e4023036718444309cd7116f24ebd026cadc38fbeaf',
-  genesisTime: 1798156326,
-  initialBits: 0x1a021344,
-  easiestBits: 0x1d00ffff,
-  targetSpacing: 60,
-  asertHalflife: 21600,
-  maxFutureTime: 7200,
-});
+export const MAINNET = NETWORK;
 
 const PAGE = 2000;
 const SIZE = 80;

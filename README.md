@@ -40,13 +40,13 @@ The light wallet checks block headers, account proofs and the [proposal list](CU
 
 **Swaps** expire after ten blocks by default. A blank minimum uses the quote at review. For **Both markets**, the lower quote sets one minimum for both sides. The higher quote can fall to that level. The 0.5% shortcut also uses the lower quote. Each market must meet the signed minimum before fees. See [trading orders](CURVE.md#trading-orders).
 
-### Wallet files for v0.4.1
+### Wallet files for v0.4.2
 
-[Light wallet](https://hashstash.org/releases/v0.4.1/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.1/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.2/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.2/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `2b561e58aefb4a4ffc7ce3f24181132bb2be9d45e27657df6c56bb4d1d87cc7d`.
+**Light wallet SHA-256** is `49df565fc25b6a78e3efa7fb842cc867c0f71efc4dc5601bae8911598913e8a9`.
 
-[Cold wallet source](cold/). **Its SHA-256** is `9e3b5d202f0c8f601353789fea0e0f6d0b5fc82855ee0b19297817fedf1a9231`.
+[Cold wallet source](cold/). **Its SHA-256** is `0fe950c8cda5e5ee4b0f75ff4e30776966e4199ecaa66c693bba54668d51ee40`.
 
 Use the independently trusted [release key](RELEASING.md) to authenticate the checksums. Run `node scripts/build-curve-wallets.js --public` to reproduce both files.
 
@@ -58,7 +58,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.1 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.1). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.2 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.2). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum
@@ -73,6 +73,16 @@ node src/cli.js proposal 1
 ```
 
 The CLI uses a separate key file, `wallet-v040.json`. Use `wallet new` only if you want a CLI wallet. A transfer uses `node src/cli.js send ADDRESS 0.1` for 0.1 EH. Append `--expiry HEIGHT` to set the last valid block or `--max-storage-fee 0` to refuse new storage charges.
+
+### Verify a server backup
+
+Save the node's `/status` response as `status.json` and take a consistent snapshot at the same tip with the same pending transactions. Include the service's `chain-id`, `blocks.dat` and, if present, `pending.dat`. From the verified source directory run
+
+```sh
+node scripts/verify-recovery.js BACKUP_DIR status.json
+```
+
+The verifier replays a temporary copy on the public chain without using cached ledgers. It checks the chain ID, height, tip, state root and pending count. Keep its JSON report to check pending transaction IDs and order on a later restore. Back up wallet keys separately.
 
 ### Pointing an ASIC at it
 

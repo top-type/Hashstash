@@ -9,7 +9,7 @@ import { mineBlock } from '../src/mining.js';
 import { signTx } from '../src/tx.js';
 import { scaled } from '../test-support/scaled.js';
 
-const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, minFee: 0n, rentDivisor: 0 });
+const params = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, minFee: 0n });
 const alice = keyFromSeed(Buffer.alloc(57, 1));
 const bob = keyFromSeed(Buffer.alloc(57, 2));
 const recipient = bob.id.toString('hex');

@@ -2,16 +2,25 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { HeaderChain, MAINNET } from '../web/lib/headers.js';
 import { Chain } from '../src/chain.js';
-import { PARAMS } from '../src/params.js';
-import { bitsToTarget, difficulty, displayHash, parentLink, serializeHeader, work } from '../src/pow.js';
-import { scaled, V025_GENESIS } from '../test-support/scaled.js';
+import { getPublicParams } from '../src/params.js';
+import { bitsToTarget, hashHeader, meetsTarget, difficulty, displayHash, parentLink, serializeHeader, work } from '../src/pow.js';
+import { scaled } from '../test-support/scaled.js';
 
-// Deterministic headers only, with fixed nonces on a tiny test network. The
+// Deterministic headers only, with tiny targets for the local test chain. The
 // node verifies the same bytes and supplies all expected difficulty and work.
-const network = scaled({ ...V025_GENESIS, initialBits: 0x2100ffff, asertHalflife: 12 });
+const network = scaled({ initialBits: 0x2100ffff, asertHalflife: 12 });
 const clock = () => network.genesisTime + 1_000_000;
 const params = { ...network, chainId: displayHash(new Chain({ params: network }).chainId) };
 const client = (cache = false) => new HeaderChain({ params, clock, cache });
+
+function setNonce(header, valid) {
+  const target = bitsToTarget(header.readUInt32LE(72));
+  for (let nonce = 0; nonce < 1000; nonce++) {
+    header.writeUInt32LE(nonce, 76);
+    if (meetsTarget(hashHeader(header), target) === valid) return;
+  }
+  assert.fail('No matching test nonce');
+}
 
 function fixture(length, { gap = 5, spacing = () => 5, mark = () => 42 } = {}) {
   const node = new Chain({ params: network, clock });
@@ -26,6 +35,7 @@ function fixture(length, { gap = 5, spacing = () => 5, mark = () => 42 } = {}) {
       bits: node.bitsAfter(prev),
       nonce: 0,
     });
+    setNonce(bytes, true);
     entries.push(node.addHeader(bytes));
   }
   const peer = (height = length) => ({
@@ -44,6 +54,7 @@ function fixture(length, { gap = 5, spacing = () => 5, mark = () => 42 } = {}) {
 }
 
 test('light wallet pins the launch chain and checks no invented block at genesis', async () => {
+  const PARAMS = getPublicParams();
   const node = new Chain({ params: PARAMS });
   const chainId = displayHash(node.chainId);
   assert.deepEqual(MAINNET, Object.fromEntries(Object.keys(MAINNET).map((k) => [k, k === 'chainId' ? chainId : PARAMS[k]])));
@@ -151,7 +162,7 @@ test('invalid replies leave the last verified chain intact', async () => {
     [(h) => h.writeUInt32LE(network.initialBits, 72), /difficulty/],
     [(h) => h.writeUInt32LE(network.genesisTime + 8, 68), /timestamp/],
     [(h) => h.writeUInt32LE(clock() + network.maxFutureTime + 1, 68), /timestamp/],
-    [(h) => h.writeUInt32LE(1, 76), /proof of work/],
+    [(h) => setNonce(h, false), /proof of work/],
   ];
   for (const [edit, refusal] of edits) {
     const p = peer();

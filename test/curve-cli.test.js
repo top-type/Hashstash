@@ -10,7 +10,7 @@ import { audit } from '../src/consensus.js';
 import { decodeAddress, encodeAddress } from '../src/keys.js';
 import { mineBlock } from '../src/mining.js';
 import { startNode } from '../src/node.js';
-import { getCurveParams, getParams } from '../src/params.js';
+import { getCurveParams } from '../src/params.js';
 import { verifyBalanceProof } from '../src/proof.js';
 import { decodeTotals } from '../src/statetree.js';
 import { exa } from '../src/util.js';
@@ -85,24 +85,6 @@ test('curve command profile isolates local wallets, listeners, clients and gover
   await assert.rejects(local('sell', '1', '--min-out', '0', '--expiry', '10'), /positive/);
 });
 
-test('the fixed-price API never serves a local curve page or includes a curve book', async (t) => {
-  const params = getParams({ genesisMessage: 'isolated fixed-price HTTP fixture' });
-  const node = await startNode({ params, apiPort: 0, p2pPort: 0, stratumPort: 0 });
-  t.after(() => node.close());
-  const url = 'http://127.0.0.1:' + node.api.port;
-  const status = await (await fetch(url + '/status')).json();
-  assert.equal(Object.hasOwn(status, 'curve'), false);
-  assert.equal(Object.hasOwn(status.nextBlock, 'curve'), false);
-  assert.equal(status.stash.supply, '0');
-  assert.equal(status.pendingStash, '0');
-  assert.equal(status.stashPerDay, String(params.stashPerDay));
-  assert.equal(status.governance.stabilityWindow, params.stabilityWindow);
-  assert.equal(status.rent.perByte, true);
-  assert.ok(status.steps.fee);
-  for (const route of ['/curve.html', '/curve-cold.html', '/curve/index.html', '/curve/app.js']) {
-    assert.equal((await fetch(url + route)).status, 404);
-  }
-});
 
 test('curve CLI signs one-time storage charges for account creation and memo growth, including stash-funded fees', async (t) => {
   const cwd = temp(t);

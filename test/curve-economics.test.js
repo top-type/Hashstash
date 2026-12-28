@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getParams, getCurveParams } from '../src/params.js';
+import { getPublicParams, getCurveParams } from '../src/params.js';
 import { genesis, MIN_CURVE_BLOCK_BYTES } from '../src/block.js';
 import { keyFromSeed } from '../src/keys.js';
 import { bitsToTarget, work } from '../src/pow.js';
@@ -41,7 +41,7 @@ function world(options = {}) {
   const params = getCurveParams({
     curveStorage: 0n,
     minFee: 0n,
-    minBackingDivisor: 0,
+    curveBacking: 0,
     curveLead: 0,
     curveWindow: 600,
     ...options,
@@ -107,10 +107,9 @@ function world(options = {}) {
   };
 }
 
-test('curve network identity and legacy generation are isolated', () => {
-  const old = getParams(),
-    curve = getCurveParams();
-  assert.notDeepEqual(genesis(old).hash, genesis(curve).hash);
+test('local and public signatures are isolated, retired parameters and proposals are rejected', () => {
+  const curve = getCurveParams();
+  assert.notDeepEqual(genesis(getPublicParams()).hash, genesis(curve).hash);
   assert.equal(toHex(genesis(curve).hash), '5a4a164098bc33fb8f4df3dac6e8b95262cf1ef4862c1824144e891a3322bf2b');
   assert.throws(() => getCurveParams({ curveReverse: 1n }), /curveReverseHalfLife/);
   assert.throws(() => getCurveParams({ curveRelease: 1 }), /curveHalfLife/);
@@ -118,23 +117,11 @@ test('curve network identity and legacy generation are isolated', () => {
   assert.throws(() => getCurveParams({ stabilityWindow: 10 }), /curveWindow/);
   assert.throws(() => getCurveParams({ rentDivisor: 1 }), /invalid local curve parameters/);
   assert.throws(() => getCurveParams({ byteRentHeight: 1 }), /invalid local curve parameters/);
-  const state = new State(),
-    chainId = genesis(old).hash;
-  const params = getParams({ minFee: 0n, rentDivisor: 0, minBackingDivisor: 0 });
-  processBlock(state, { height: 1, minerId: id(0), target, txs: [] }, { params, chainId });
-  for (const fields of [spot(100n), proposal()]) {
-    const tx = decodeTx(signTx({ nonce: 0, born: 1, fee: 0n, ...fields }, keys[0], chainId));
-    assert.throws(
-      () => applyTx(state, tx, { height: 2, params, chainId, reward: work(target) }),
-      /unknown transaction|disabled/,
-    );
-  }
-  assert.equal(state.curve, null);
   const w = world();
   w.block(60, [], 0);
   const legacy = proposal();
   delete legacy.policy;
-  w.reject(0, { ...legacy, mint: 1n }, /curve proposal/);
+  assert.throws(() => signTx({ ...legacy, nonce: 0, born: 1, fee: 0n, mint: 1n }, keys[0], genesis(curve).hash), /curve proposal/);
   w.reject(0, proposal(), /funded stash/);
   w.reject(0, { ...spot(1n), expiry: 1 }, /expired/);
   w.reject(0, spot(10n, 'buy', 0n), /positive/);

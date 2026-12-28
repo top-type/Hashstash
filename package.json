@@ -1,7 +1,7 @@
 {
   "name": "hashstash",
-  "version": "0.4.1",
-  "launchVersion": "0.4.0",
+  "version": "0.4.2",
+  "launchVersion": "0.4.2",
   "description": "Proof-of-work blockchain with permissionless governance through markets in hashes and stash, and Bitcoin-compatible mining",
   "type": "module",
   "private": true,
@@ -16,8 +16,8 @@
     "start": "node src/cli.js node",
     "node": "node src/cli.js node",
     "mine": "node src/cli.js mine",
-    "demo": "node scripts/demo.js",
-    "preview": "node test-support/preview.js",
+    "demo": "node scripts/curve-demo.js",
+    "preview": "node src/cli.js --curve node --no-peers --no-stratum",
     "deploy": "node deploy/deploy.mjs"
   }
 }

@@ -1,5 +1,6 @@
 // A full local governance day at the shipped cadence, with the ordinary fee,
 // storage, reward, backing, premium and buyback half-life settings.
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { genesis } from '../src/block.js';
@@ -12,6 +13,7 @@ import { decodeTx, signTx, txSize } from '../src/tx.js';
 import { toHex } from '../src/util.js';
 
 test('default curve day: competition, checkpoint, exact payout and a rejected follow-up', () => {
+  const transcript = createHash('sha256');
   const params = getCurveParams();
   const ctx = { params, chainId: genesis(params).hash };
   const target = bitsToTarget(params.initialBits);
@@ -35,7 +37,9 @@ test('default curve day: competition, checkpoint, exact payout and a rejected fo
   function sign(who, fields) {
     const { born, nonce } = account(who);
     const fee = params.minFee * BigInt(txSize(fields));
-    return decodeTx(signTx({ ...fields, born, nonce, fee }, who.key, ctx.chainId));
+    const bytes = signTx({ ...fields, born, nonce, fee }, who.key, ctx.chainId);
+    transcript.update(bytes);
+    return decodeTx(bytes);
   }
   function block(txs = [], who = miner) {
     const b = { height: state.height + 1, elapsed: targetSpacing, target, minerId: who.id, txs };
@@ -74,6 +78,7 @@ test('default curve day: competition, checkpoint, exact payout and a rejected fo
     } else {
       assert.equal(spot.reserve, settled + released);
     }
+    transcript.update(state.root());
     audit(state); // includes comparing the incremental root to a fresh rebuild
     if (uninterrupted) assert.deepEqual(state.root(), uninterrupted.root());
   }
@@ -202,4 +207,6 @@ test('default curve day: competition, checkpoint, exact payout and a rejected fo
   assert.ok(state.buyback > 0n && state.buyback < high / 8n);
   assert.equal(state.curve.spot.reserve, rejected.result.curve.fail.reserve);
   check();
+  // Frozen on v0.4.1. Check signed wire bytes and state roots on both sides of settlement.
+  assert.equal(transcript.digest('hex'), '961ec5e79d091f5009572584bcf06692a65ead22e355946d8e68747f7cd38325');
 });

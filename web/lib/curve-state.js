@@ -67,13 +67,7 @@ export function readPolicy(r) {
   return policy;
 }
 
-export function readOrder(r, curve) {
-  if (curve) {
-    extension(r);
-    return Object.fromEntries(CLAIM_FIELDS.map(name => [name, r.amount()]));
-  }
-  return {
-    bids: { mint: r.amount(), nonmint: r.amount() }, offers: { mint: r.amount(), nonmint: r.amount() },
-    hashes: r.amount(), stash: r.amount(),
-  };
+export function readOrder(r) {
+  extension(r);
+  return Object.fromEntries(CLAIM_FIELDS.map(name => [name, r.amount()]));
 }

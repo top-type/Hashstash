@@ -67,14 +67,11 @@ function buildPair(origin, network = '', isPublic = false) {
   const prefix = network ? '' : 'curve-';
   const source = name => {
     if (network && name === file('web/curve/network.js')) return network;
-    if (isPublic) {
-      if (name === file('web/curve/profile.js')) return read(file('web/curve/public.js'));
-      // The shared library also supports older ledgers. Pin its fallback
-      // defaults to the same network as the wallet entry point.
-      if (name === file('web/lib/headers.js')) return read(name).replace(/^export const MAINNET = Object.freeze\(\{[\s\S]*?^}\);/m,
-        "import { CURVE_NETWORK } from '../curve/network.js';\nexport const MAINNET = CURVE_NETWORK;");
-      if (name === file('web/lib/wallet-state.js')) return read(name).replace(/^export const NETWORK = Object.freeze\(\{[\s\S]*?^}\);/m, 'export const NETWORK = MAINNET;');
-    } else if (name === file('web/lib/light.js')) {
+    if (name === file('web/lib/network.js')) {
+      return "import { CURVE_NETWORK } from '../curve/network.js';\nexport const NETWORK = CURVE_NETWORK;";
+    }
+    if (isPublic && name === file('web/curve/profile.js')) return read(file('web/curve/public.js'));
+    if (!isPublic && name === file('web/lib/light.js')) {
       // Never include public endpoint defaults in a test wallet.
       return read(name).replace(/^export const PUBLIC_NODES = [\s\S]*?^}\n/m, '');
     }

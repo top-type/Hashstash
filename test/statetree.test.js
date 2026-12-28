@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scaled } from '../test-support/scaled.js';
 import { State, processBlock, audit } from '../src/consensus.js';
+import { initialCurve } from '../src/curve-market.js';
 import {
   smtUpdate,
   smtBuild,
@@ -139,6 +140,8 @@ test('the state root depends on every balance, nonce and total, and not on the o
   const ids = ['aa', 'bb', 'cc', 'dd'].map((b) => b.repeat(20));
   const fill = (order) => {
     const s = new State();
+    s.height = 1;
+    s.curve = initialCurve(scaled());
     for (const i of order) s.setAccount(ids[i], { hashes: BigInt(100 + i), stash: BigInt(7 * i), nonce: i });
     s.minted = 406n;
     s.stashSupply = 42n;
@@ -163,22 +166,20 @@ test('the state root depends on every balance, nonce and total, and not on the o
     changed((s) => s.credit(ids[1], 'stash', 1n)),
     changed((s) => s.setAccount(ids[2], { ...s.account(ids[2]), nonce: 9 })),
     changed((s) => s.setAccount('ee'.repeat(20), { hashes: 1n, stash: 0n, nonce: 0 })),
-    changed((s) => s.setAccount(ids[3], { hashes: 0n, stash: 0n, nonce: 0 })), // account emptied and removed
+    changed((s) => s.setAccount(ids[3], { hashes: 0n, stash: 0n, nonce: 0 })), // empty until the end of the block
     changed((s) => (s.minted += 1n)),
     changed((s) => (s.burned += 1n)),
     changed((s) => (s.stashSupply += 1n)),
-    changed((s) => (s.pendingStash += 1n)),
     changed((s) => (s.height += 1)),
     changed((s) => (s.nextProposalId += 1)),
-    changed((s) => (s.rentTotal += 1n)), // every balance is one lower, though no account leaf changed
     changed((s) => (s.buyback += 1n)),
-    changed((s) => (s.steps = { ...s.steps, rent: { up: 1, halve: 0 } })),
-    changed((s) => (s.steps = { ...s.steps, window: { up: 0, halve: 1 } })),
-    changed((s) => (s.steps = { ...s.steps, miners: { up: 1, halve: 1 } })),
-    changed((s) => (s.steps = { ...s.steps, stash: { up: 0, halve: 1 } })),
-    changed((s) => (s.steps = { ...s.steps, blocktime: { up: 1, halve: 0 } })),
-    changed((s) => (s.steps = { ...s.steps, blocksize: { up: 0, halve: 1 } })),
-    changed((s) => (s.steps = { ...s.steps, candidates: { up: 1, halve: 0 } })),
+    changed((s) => (s.clock += 1)),
+    changed((s) => (s.curve.window += 1)),
+    changed((s) => (s.curve.miners -= 1)),
+    changed((s) => (s.curve.storage += 1n)),
+    changed((s) => (s.curve.blocktime += 1)),
+    changed((s) => (s.curve.blocksize -= 1)),
+    changed((s) => (s.curve.candidates += 1)),
     changed((s) => {
       // The same account, created in a later block.
       const record = s.accounts.get(ids[0]);
@@ -192,6 +193,8 @@ test('the state root depends on every balance, nonce and total, and not on the o
 
 test('an account proof verifies the true balances, and absence for an account that holds nothing', () => {
   const s = new State();
+  s.height = 1;
+  s.curve = initialCurve(scaled());
   const ids = Array.from({ length: 23 }, (_, i) => toHex(sha256(Buffer.from(`account ${i}`)).subarray(0, 20)));
   ids.forEach((id, i) => s.setAccount(id, { hashes: BigInt(1000 * i + 5), stash: BigInt(i), nonce: i % 4 }));
   const root = toHex(s.root());
@@ -214,8 +217,8 @@ test('an account proof verifies the true balances, and absence for an account th
   assert.equal(toHex(keyPath(accountKey(stranger))), toHex(spot.path));
 });
 
-test('proposals, backing, orders and the leading outcome are all part of the state root', () => {
-  const params = scaled({ leadPeriod: 2, stabilityWindow: 3, rentDivisor: 0, minFee: 0n, stashPerSecond: 12n });
+test('proposals, backing, orders and the decision clock are all part of the state root', () => {
+  const params = scaled({ curveLead: 10, curveWindow: 15, minFee: 0n });
   const chainId = sha256(Buffer.from('tree-test'));
   const target = bitsToTarget(0x1f00ffff);
   const key = (name) => keyFromSeed(seedFromPassphrase(`seed:${name}`));
@@ -237,66 +240,48 @@ test('proposals, backing, orders and the leading outcome are all part of the sta
   };
   step('a block is mined'); // Alice has hashes and no stash
   step('hashes move', [['alice', { type: 'transfer', to: id('bob'), amount: 5000n }]]);
-  step('a proposal enters the competition', [['alice', { type: 'propose', raise: 1000n, mint: 500n, burn: 1000n, payments: [], backing: 300n }]]);
+  step('reserve is funded', [['alice', { type: 'swap', market: 'spot', side: 'buy', amount: 5000n, expiry: 3, minOut: 1n }]]);
+  step('a proposal enters the competition', [['alice', { type: 'propose', raise: 1000n, policy: {}, burn: 1000n, payments: [], backing: 300n }]]);
   const proposalKey = state.candidates.get(1).key;
   step('someone backs it', [['bob', { type: 'back', proposal: 1, key: proposalKey, amount: 200n }]], 'carol');
   step('it is taken under consideration', [], 'carol'); // it has led for two blocks
   assert.equal(state.active.id, 1);
-  assert.equal(state.active.baseMint, 300n);
   const altered = state.clone();
-  altered.active = { ...altered.active, baseMint: 301n };
+  altered.writableActive().burn += 1n;
   assert.notDeepEqual(referenceRoot(altered), state.root());
-  step('a bid arrives', [['bob', { type: 'bid', proposal: 1, key: proposalKey, auction: 'mint', stash: 10n }]], 'carol');
-  assert.equal(state.active.leader, 'none'); // The buyback bids for 250 of the scheduled 300
-  step('a bid changes what is leading', [['alice', { type: 'bid', proposal: 1, key: proposalKey, auction: 'nonmint', stash: 100n }]], 'carol');
-  assert.equal(state.active.leader, 'nonmint');
-  step('the clock advances', [], 'carol');
-  step('another block passes', [], 'carol');
-  assert.equal(state.active.id, 1);
-  step('the proposal is rejected and the scheduled sale settles', [], 'carol');
-  assert.equal(state.stashSupply, state.account(id('alice')).stash);
-  assert.ok(state.stashSupply > 0n);
+  const trade = { type: 'swap', proposal: 1, key: proposalKey, side: 'buy', expiry: 8, minOut: 1n };
+  step('a pass swap arrives', [['bob', { ...trade, market: 'pass', amount: 3000n }]], 'carol');
+  const missing = state.clone();
+  missing.writableActive().locks.clear();
+  assert.notDeepEqual(referenceRoot(missing), state.root());
+  step('a fail swap arrives', [['alice', { ...trade, market: 'fail', amount: 7000n }]], 'carol');
+  assert.ok(state.active);
+  step('the window closes');
   assert.equal(state.active, null);
+  assert.equal(state.stashSupply, state.account(id('alice')).stash);
 });
 
-test('the ledger totals read back exactly, so a proof can turn an account\'s level into a balance', () => {
+test('ledger totals, policy, and the complete candidate index read back exactly', () => {
   const expected = {
     height: 77,
     clock: 4500,
     minted: 10n ** 30n,
     burned: 12345n,
     stashSupply: 7n ** 20n,
-    pendingStash: 1n << 140n,
     nextProposalId: 9,
     lead: { id: 4, since: 70, at: 4120 },
-    rentTotal: (1n << 90n) + 5n,
     buyback: 999n,
-    steps: {
-      rent: { up: 0, halve: 3 },
-      fee: { up: 2, halve: 0 },
-      backing: { up: 0, halve: 0 },
-      lead: { up: 1, halve: 2 },
-      window: { up: 7, halve: 0 },
-      miners: { up: 0, halve: 2 },
-      stash: { up: 3, halve: 4 },
-      blocktime: { up: 4_000_000_000, halve: 1 },
-      blocksize: { up: 0, halve: 65_536 },
-      candidates: { up: 2, halve: 1 },
-    },
+    curve: initialCurve(scaled()),
+    candidateIds: [4, 7],
   };
   const state = Object.assign(new State(), structuredClone(expected));
+  state.candidates = new Map([[7, {}], [4, {}]]);
   const bytes = encodeTotals(state);
   assert.deepEqual(decodeTotals(bytes), expected);
   assert.equal(decodeTotals(encodeTotals(new State())).lead, null);
   assert.throws(() => decodeTotals(bytes.subarray(0, bytes.length - 1)), /cut short/);
   assert.throws(() => decodeTotals(Buffer.concat([bytes, Buffer.from([0])])), /trailing data/);
-
-  // An account holding 500 hashes when the total stands at 1000 has level 1500; rent moves the total, not the level.
-  const t = new State();
-  t.rentTotal = 1000n;
-  t.setAccount('ab'.repeat(20), { hashes: 500n, stash: 0n, nonce: 0 });
-  assert.equal(t.accounts.get('ab'.repeat(20)).level, 1500n);
-  t.rentTotal += 40n;
-  assert.equal(t.account('ab'.repeat(20)).hashes, 460n);
-  assert.equal(t.accounts.get('ab'.repeat(20)).level - decodeTotals(encodeTotals(t)).rentTotal, 460n);
+  const genesis = encodeTotals(new State());
+  genesis[0] = 1;
+  assert.throws(() => decodeTotals(genesis), /invalid totals/);
 });

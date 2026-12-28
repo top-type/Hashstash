@@ -12,8 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { genesis } from '../src/block.js';
 import { startNode } from '../src/node.js';
-import { CURVE_DIR, LAUNCH_DIR, LEGACY_DIR, NETWORK_DIR, PUBLIC_PEERS, PUBLIC_WALLET, defaultPeers,
-  getCurveParams, getLaunchParams, getParams, getPublicParams } from '../src/params.js';
+import { CURVE_DIR, LAUNCH_DIR, NETWORK_DIR, PUBLIC_PEERS, PUBLIC_WALLET, defaultPeers,
+  getCurveParams, getLaunchParams, getPublicParams } from '../src/params.js';
 import { displayHash } from '../src/pow.js';
 import { PUBLIC_FINAL, PUBLIC_GENESIS } from '../src/public-genesis.js';
 
@@ -34,9 +34,9 @@ test('public rules match rehearsal economics with distinct identity, data, keys 
   assert.equal(params.curve, true);
   assert.equal(params.genesisMessage, PUBLIC_GENESIS.genesisMessage);
   assert.equal(params.genesisTime, PUBLIC_GENESIS.genesisTime);
-  const other = [getParams(), getCurveParams(), getLaunchParams()];
-  assert.equal(new Set([params, ...other].map(id)).size, 4);
-  assert.equal(new Set([NETWORK_DIR, LEGACY_DIR, CURVE_DIR, LAUNCH_DIR]).size, 4);
+  const other = [getCurveParams(), getLaunchParams()];
+  assert.equal(new Set([params, ...other].map(id)).size, 3);
+  assert.equal(new Set([NETWORK_DIR, CURVE_DIR, LAUNCH_DIR]).size, 3);
   assert.equal(NETWORK_DIR, 'curve-main-v040');
   assert.equal(PUBLIC_WALLET, 'wallet-v040.json');
   const expected = getLaunchParams(PUBLIC_GENESIS);
@@ -46,7 +46,7 @@ test('public rules match rehearsal economics with distinct identity, data, keys 
   for (const isolated of other) assert.deepEqual(defaultPeers(isolated), []);
 });
 
-test('public CLI never chooses a test wallet, test data directory, legacy profile or rehearsal API', async t => {
+test('public CLI never chooses a test wallet, test data directory, or rehearsal API', async t => {
   const cwd = temps(t);
   const help = await run(cwd, 'help');
   assert.match(help, /public curve network/);
@@ -57,7 +57,7 @@ test('public CLI never chooses a test wallet, test data directory, legacy profil
   assert.deepEqual(fs.readdirSync(cwd), [PUBLIC_WALLET]);
   const address = (await run(cwd, 'address')).trim();
   assert.match(address, /^hash1/);
-  for (const folder of [CURVE_DIR, LAUNCH_DIR, LEGACY_DIR]) {
+  for (const folder of [CURVE_DIR, LAUNCH_DIR]) {
     await assert.rejects(run(cwd, 'node', '--no-peers', '--no-stratum', '--data', 'data/' + folder), /separate curve data/);
   }
   for (const bad of ['--no-peers=false', '--no-stratum=true']) {
@@ -67,7 +67,7 @@ test('public CLI never chooses a test wallet, test data directory, legacy profil
     await assert.rejects(run(cwd, 'help', '--data', flag), /--data needs a value/);
   }
   await assert.rejects(run(cwd, 'node', '--no-peers', '--peer', '127.0.0.1:8443'), /choose --no-peers/);
-  for (const alternate of [getParams(), getLaunchParams()]) {
+  for (const alternate of [getCurveParams(), getLaunchParams()]) {
     const server = await startNode({ params: alternate, apiPort: 0, p2pPort: 0, noStratum: true });
     try {
       const api = 'http://127.0.0.1:' + server.api.port;

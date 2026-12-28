@@ -16,7 +16,7 @@ const key = (name) => keyFromSeed(seedFromPassphrase(`activity-test:${name}`));
 const alice = key('alice');
 const bob = key('bob');
 const carol = key('carol');
-const settings = { initialBits: 0x2000ffff, minFee: 0n, rentDivisor: 0, leadPeriod: 0, stabilityWindow: 50 };
+const settings = { initialBits: 0x2000ffff, minFee: 0n, curveLead: 0 };
 function open(overrides = {}, dataDir = null) {
   const params = scaled({ ...settings, ...overrides });
   return new Chain({ params, clock: () => params.genesisTime + 100_000, dataDir });
@@ -50,7 +50,7 @@ async function serve(t, chain) {
 }
 
 test('wallet queries follow submission, confirmation and subsequent blocks on the active chain', async (t) => {
-  const chain = open({ rentDivisor: 64 }); // 4 hashes per block
+  const chain = open();
   const get = await serve(t, chain);
   const absent = await get(`/api/tx/${'11'.repeat(32)}`);
   assert.deepEqual([absent.status, absent.tx, absent.fromHeight, absent.tipHeight], ['unknown', null, null, 0]);
@@ -71,10 +71,10 @@ test('wallet queries follow submission, confirmation and subsequent blocks on th
   assert.equal(pending.tx.memoBytes, 300);
   assert.equal(pending.tx.memo, 'ab'.repeat(256));
   const sender = await get(`/account/${address(alice)}`);
-  assert.deepEqual([sender.hashes, sender.pending.hashes, sender.nextNonce], ['256', '231', 1]);
+  assert.deepEqual([sender.hashes, sender.pending.hashes, sender.nextNonce], ['256', '235', 1]);
   const recipient = await get(`/api/account/${address(bob)}`);
   assert.equal(recipient.exists, false);
-  assert.deepEqual(recipient.pending, { exists: true, born: 2, hashes: '20', stash: '0', locked: [] });
+  assert.deepEqual(recipient.pending, { exists: true, born: 2, hashes: '20', stash: '0', locked: [], memo: null });
 
   // The existing mempool index must pick up later additions without a new tip.
   const second = send(chain, transfer(alice, 1n));
@@ -100,7 +100,7 @@ test('wallet queries follow submission, confirmation and subsequent blocks on th
 });
 
 test('activity shows account memo changes only for the signer and preserves the history after clearing', async (t) => {
-  const chain = open({ byteRentHeight: 1 });
+  const chain = open();
   const get = await serve(t, chain);
   mine(chain);
   // The only limit is room in a block. This size uses a five-byte length prefix.
@@ -123,67 +123,47 @@ test('activity shows account memo changes only for the signer and preserves the 
 });
 
 test('projected balances and market locks apply waiting orders without counting conditional payments as transfers', async (t) => {
-  const chain = open({ stashPerSecond: 1n, stabilityWindow: 1 });
+  const chain = open();
   const get = await serve(t, chain);
   mine(chain);
-  for (let n = 1; n < 10; n++) mine(chain, carol);
-  const terms = {
-    type: 'propose', raise: 20n, mint: 10n, burn: 0n, backing: 1n, payments: [{ to: toHex(bob.id), amount: 20n }],
-  };
-  // Alice has only the hashes she mined. A bid in fail buys the scheduled
-  // sale at 2 hashes per stash. Bob's proposed payment never takes place.
-  const first = send(chain, terms);
+  const buy = { type: 'swap', market: 'spot', side: 'buy', amount: 100n, minOut: 1n, expiry: 50 };
+  send(chain, buy);
+  const key = send(chain, {
+    type: 'propose', burn: 0n, backing: 1n, policy: {}, payments: [{ to: toHex(bob.id), amount: 20n }],
+  });
   mine(chain, carol);
-  assert.equal((await get(`/account/${address(alice)}`)).stash, '0');
-  assert.equal((await get('/proposal/1')).baseMint, '25'); // five 5-second intervals on the median clock
-  send(chain, { type: 'bid', proposal: 1, key: first, auction: 'nonmint', stash: 25n });
-  mine(chain, carol);
-  mine(chain, carol);
-  const { result } = await get('/proposal/1');
-  assert.deepEqual([result.baseMinted, result.baseBurned, result.paidByInstruction], ['25', '50', '0']);
-  assert.equal((await get(`/account/${address(alice)}`)).stash, '25');
-  const proposal = send(chain, terms);
-  mine(chain, carol);
-  assert.deepEqual((await get(`/api/activity/${address(bob)}`)).items, []);
-  const order = { proposal: 2, key: proposal };
-  send(chain, { ...order, type: 'bid', auction: 'mint', stash: 7n });
-  // Three intervals since the first opening. Covering all 15 in fail
-  // changes the lead, so the orders stay locked for the next block.
-  assert.equal((await get('/proposal/2')).baseMint, '15');
-  send(chain, { ...order, type: 'bid', auction: 'nonmint', stash: 15n });
-  send(chain, { ...order, type: 'offer', auction: 'mint', stash: 4n });
+  assert.deepEqual((await get(`/activity/${address(bob)}`)).items, []);
+  send(chain, { ...buy, market: 'pass', amount: 50n, proposal: 1, key });
   const a = await get(`/account/${address(alice)}`);
   assert.deepEqual(a.locked, []);
-  assert.deepEqual([a.pending.hashes, a.pending.stash], ['174', '21']);
-  assert.deepEqual(a.pending.locked, [{
-    proposal: 2, hashes: '30', stash: '4',
-    bids: { mint: '7', nonmint: '15' }, offers: { mint: '4', nonmint: '0' },
-  }]);
+  assert.deepEqual([a.hashes, a.pending.hashes, a.pending.stash], ['155', '105', a.stash]);
+  assert.equal(a.pending.locked.length, 1);
+  const [position] = a.pending.locked;
+  assert.equal(position.proposal, 1);
+  assert.ok(BigInt(position.passStash) > 0n);
+  assert.equal(position.failHashes, '50');
   mine(chain, carol);
   assert.deepEqual((await get(`/account/${address(alice)}`)).locked, a.pending.locked);
+  assert.deepEqual((await get(`/activity/${address(bob)}`)).items, []);
 });
 
-test('the API carries the full buyback and more than a day of scheduled stash through an unfilled proposal', async (t) => {
-  const chain = open({ targetSpacing: 1200, stashPerSecond: 1n, stabilityWindow: 1 });
+test('the API tracks the buyback flowing through both branches and a rejected decision', async (t) => {
+  const chain = open({ curveHalfLife: 30 });
   const get = await serve(t, chain);
-  for (let i = 0; i < 79; i++) mine(chain);
-  const terms = { type: 'propose', raise: 20n, mint: 10n, burn: 20n, backing: 1n, payments: [] };
-  const before = await get('/status');
-  assert.deepEqual([before.governance.clock, before.pendingStash], [87600, '87600']);
-  send(chain, terms);
+  for (let i = 0; i < 12; i++) mine(chain);
+  send(chain, { type: 'swap', market: 'spot', side: 'buy', amount: 100n, minOut: 1n, expiry: 20 });
+  send(chain, { type: 'propose', policy: {}, burn: 20n, backing: 100n, payments: [] });
   mine(chain);
-  assert.equal((await get('/proposal/1')).baseMint, '88800');
-  mine(chain);
+  assert.equal((await get('/status')).buyback, '100');
+  for (let i = 0; i < 6; i++) mine(chain);
   const closed = await get('/proposal/1');
-  assert.deepEqual([closed.status, closed.result.buybackSpent, closed.result.buybackCarried], ['unfilled', '0', '1']);
-  const after = await get('/status');
-  assert.equal(after.buyback, closed.buyback);
-  assert.deepEqual([after.pendingStash, after.stash.supply], ['90000', '0']);
-  send(chain, terms);
-  mine(chain);
-  const next = await get('/proposal/2');
-  assert.deepEqual([next.collected, next.buyback, next.buybackBidsFor], ['1', '2', '1']);
-  assert.deepEqual([next.baseMint, next.nonmintAuction.forSale, next.mintAuction.forSale], ['91200', '91200', '91210']);
+  const status = await get('/status');
+  assert.equal(closed.status, 'rejected');
+  assert.equal(closed.curve.escrow, '20');
+  assert.equal(closed.curve.fail.reserve, status.curve.spot.reserve);
+  assert.equal(BigInt(status.curve.spot.reserve) + BigInt(status.buyback), 200n);
+  assert.ok(BigInt(status.buyback) < 100n);
+  assert.equal(status.hashes.burned, '0');
 });
 
 test('after a reorganisation a displaced transaction may return to waiting or become unknown', async (t) => {

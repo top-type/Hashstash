@@ -11,11 +11,11 @@ import { Script } from 'node:vm';
 import { genesis } from '../src/block.js';
 import { createDesktop } from '../src/desktop.js';
 import { startNode } from '../src/node.js';
-import { getLaunchParams, getParams, getCurveParams, curvePeer, LAUNCH_DIR, CURVE_DIR, NETWORK_DIR } from '../src/params.js';
+import { getLaunchParams, getPublicParams, getCurveParams, curvePeer, LAUNCH_DIR, CURVE_DIR, NETWORK_DIR } from '../src/params.js';
 import { displayHash } from '../src/pow.js';
 import { CURVE_ID } from '../web/curve/network.js';
 
-const legacy = getParams(), cpu = getCurveParams(), params = getLaunchParams();
+const production = getPublicParams(), cpu = getCurveParams(), params = getLaunchParams();
 const id = p => displayHash(genesis(p).hash);
 const opts = { params, apiPort: 0, p2pPort: 0, stratumPort: 0 };
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -35,12 +35,12 @@ test('launch rehearsal keeps the production rates, with its own identity and cur
   assert.equal(id(cpu), CURVE_ID);
   assert.equal(id(params), '8ee135c63834faf94c458ff8149f7f6992231fb4becff88ce339833ff1003a7a');
   assert.match(params.genesisMessage, /rehearsal.*anchor pending/);
-  assert.equal(new Set([id(legacy), id(cpu), id(params)]).size, 3);
+  assert.equal(new Set([id(production), id(cpu), id(params)]).size, 3);
   assert.equal(new Set([NETWORK_DIR, CURVE_DIR, LAUNCH_DIR]).size, 3);
   assert.equal(CURVE_DIR, 'curve-local-v11');
-  for (const field of ['genesisTime', 'initialBits', 'easiestBits', 'startDifficulty', 'minFee', 'apiPort',
+  for (const field of ['initialBits', 'easiestBits', 'startDifficulty', 'minFee', 'apiPort',
     'p2pPort', 'stratumPort', 'targetSpacing', 'asertHalflife', 'maxBlockBytes']) {
-    assert.equal(params[field], legacy[field], field);
+    assert.equal(params[field], production[field], field);
   }
   assert.equal(params.minFee, 5_000_000_000_000n);
   assert.equal(params.curveStorage, 20_000_000_000_000_000n);
@@ -51,15 +51,12 @@ test('launch rehearsal keeps the production rates, with its own identity and cur
   assert.equal(params.curveWindow, 86400);
   assert.equal(params.curveHalfLife, 21600);
   assert.equal(params.curveReverseHalfLife, 0);
-  assert.equal(params.byteRentHeight, null);
-  assert.equal(params.rentDivisor, 0);
-  assert.equal(params.stashPerDay, undefined);
   assert.equal(cpu.curveStorage, 4000n);
   assert.equal(cpu.minFee, 1n);
   assert.notEqual(id(getLaunchParams({ genesisMessage: 'another fixture' })), id(params));
 });
 
-test('launch CLI has separate key and data paths and rejects a legacy listener even for reads', async t => {
+test('launch CLI has separate key and data paths and rejects a public listener even for reads', async t => {
   const cwd = temp(t);
   assert.match(await run(cwd, 'help'), /launch rehearsal.*test balances only/);
   assert.match(await run(cwd, 'wallet', 'new'), /wallet-launch\.json/);
@@ -69,11 +66,11 @@ test('launch CLI has separate key and data paths and rejects a legacy listener e
   await assert.rejects(run(cwd, 'status', '--api', 'https://example.invalid:8442'), /private HTTP/);
   await assert.rejects(run(cwd, 'node', '--data', 'data/' + NETWORK_DIR), /separate curve data/);
   await assert.rejects(run(cwd, 'node', '--data', 'data/' + CURVE_DIR), /separate curve data/);
-  const old = await startNode({ ...opts, params: legacy });
-  t.after(() => old.close());
-  await assert.rejects(run(cwd, 'status', '--api', url(old)), /another chain/);
-  await assert.rejects(run(cwd, 'balance', '--api', url(old)), /another chain/);
-  for (const file of ['launch/light.html', 'launch/cold.html']) assert.equal((await fetch(url(old) + '/' + file)).status, 404);
+  const publicNode = await startNode({ ...opts, params: production, peers: [] });
+  t.after(() => publicNode.close());
+  await assert.rejects(run(cwd, 'status', '--api', url(publicNode)), /another chain/);
+  await assert.rejects(run(cwd, 'balance', '--api', url(publicNode)), /another chain/);
+  for (const file of ['launch/light.html', 'launch/cold.html']) assert.equal((await fetch(url(publicNode) + '/' + file)).status, 404);
 });
 
 test('launch node serves the staged wallets alone and requires explicit private peers', async t => {

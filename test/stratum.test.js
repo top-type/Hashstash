@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { getParams } from '../src/params.js';
+import { getPublicParams } from '../src/params.js';
 import { scaled } from '../test-support/scaled.js';
 import { BlockError, Chain } from '../src/chain.js';
 import { StratumServer, swapWords } from '../src/stratum.js';
@@ -16,10 +16,10 @@ import { signTx } from '../src/tx.js';
 import { keyFromSeed, seedFromPassphrase, encodeAddress } from '../src/keys.js';
 import { toHex, fromHex } from '../src/util.js';
 
-// 256 hashes a block. No rent, and no minimum fee: that is so much a byte, and a transfer would cost a whole block here.
-const EASY = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, stabilityWindow: 2, rentDivisor: 0, minFee: 0n });
+// 256 hashes a block. No minimum fee: that is so much a byte, and a transfer would cost a whole block here.
+const EASY = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600, minFee: 0n });
 // Blocks need ~65 thousand hashes, shares only ~64: lets a test tell shares and blocks apart.
-const MEDIUM = scaled({ initialBits: 0x1f00ffff, targetSpacing: 60, asertHalflife: 600, rentDivisor: 0 });
+const MEDIUM = scaled({ initialBits: 0x1f00ffff, targetSpacing: 60, asertHalflife: 600 });
 const LOW_SHARE_DIFFICULTY = Number(DIFF1_TARGET) / 2 ** 250;
 const key = (name) => keyFromSeed(seedFromPassphrase(`seed:${name}`));
 const address = (name, params = EASY) => encodeAddress(params.hrp, key(name).id);
@@ -440,7 +440,7 @@ test('share difficulty is never harder than a block', async () => {
 });
 
 test('at Bitcoin-level difficulty miners only ever see whole-number difficulties of at least 1', async () => {
-  const params = getParams({ initialBits: 0x1b0404cb }); // network difficulty about 16307.42
+  const params = getPublicParams({ initialBits: 0x1b0404cb }); // network difficulty about 16307.42
   const chain = new Chain({ params });
   const server = new StratumServer({ chain });
   assert.equal(server.minDifficulty, 1);
@@ -493,7 +493,7 @@ test('the previous hash a miner is sent always ends in sixteen zeros, from the g
   // zero: as Stratum writes that hash, its last sixteen characters.
   const endsInZeros = (note) => note.params[1].endsWith('0000000000000000');
   // The real network at its genesis block, whose hash nobody mined.
-  const realParams = getParams();
+  const realParams = getPublicParams();
   const real = new Chain({ params: realParams });
   assert.ok(!toHex(real.chainId).endsWith('0000000000000000'));
   const realServer = new StratumServer({ chain: real });
@@ -526,7 +526,7 @@ test('the previous hash a miner is sent always ends in sixteen zeros, from the g
 });
 
 test('variable difficulty follows the work done, not the number of shares', () => {
-  const chain = new Chain({ params: getParams() });
+  const chain = new Chain({ params: getPublicParams() });
   const server = new StratumServer({ chain, shareSeconds: 10 });
   const perShare = Number(work(DIFF1_TARGET)); // hashes behind one difficulty-1 share
   const t0 = 1_000_000;

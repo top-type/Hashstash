@@ -3,11 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { Script } from 'node:vm';
-import { buildLight } from '../scripts/build-light.js';
 import { buildPublicWallets } from '../scripts/build-curve-wallets.js';
 import { Chain } from '../src/chain.js';
 import { ApiServer } from '../src/api.js';
-import { PARAMS } from '../src/params.js';
+import { getPublicParams } from '../src/params.js';
 import { encodeAddress, keyFromSeed } from '../src/keys.js';
 import { mineBlock } from '../src/mining.js';
 import { displayHash } from '../src/pow.js';
@@ -16,14 +15,15 @@ import { toHex } from '../src/util.js';
 import { scaled } from '../test-support/scaled.js';
 import { LightWallet, nodeOrigins } from '../web/lib/light.js';
 import { TipChanged } from '../web/lib/stateproof.js';
-import { NETWORK, emptyTotals, walletStatus } from '../web/lib/wallet-state.js';
-import { feePerByte, blockBytes, rentPerBlock, minimumBacking, feeSplit, stashPerDay, candidateLimit, leadPeriod, windowSeconds } from '../src/consensus.js';
+import { NETWORK } from '../web/lib/wallet-state.js';
 
+const PARAMS = getPublicParams();
 const alice = keyFromSeed(Buffer.alloc(57, 4));
 const bob = keyFromSeed(Buffer.alloc(57, 5));
 const address = encodeAddress('hash', alice.id);
+const spot = { type: 'swap', side: 'buy', market: 'spot', amount: 100n, minOut: 1n, expiry: 50 };
 const receiver = encodeAddress('hash', bob.id);
-const params = scaled({ byteRentHeight: 1, initialBits: 0x2000ffff, leadPeriod: 2, stabilityWindow: 20, minFee: 0n, rentDivisor: 0 });
+const params = scaled({ initialBits: 0x2000ffff, curveLead: 10, curveWindow: 100, minFee: 0n });
 
 async function fixture(t, network = params) {
   const chain = new Chain({ params: network });
@@ -49,7 +49,7 @@ test('the pinned network agrees with the public node, including genesis before a
   const s = await wallet.sync();
   assert.equal(s.status.tip, chainId);
   const node = api.status();
-  for (const k of ['minimums', 'buyback', 'governance', 'feeSplit', 'stashPerDay', 'hashes']) assert.deepEqual(s.status[k], node[k]);
+  for (const k of ['minimums', 'buyback', 'governance', 'feeSplit', 'hashes']) assert.deepEqual(s.status[k], node[k]);
   assert.equal(s.status.nextBlock.maxTxBytes, node.nextBlock.maxTxBytes);
   assert.equal((await s.account(address)).exists, false);
   assert.deepEqual(await s.api('proposals?status=open'), []);
@@ -93,43 +93,23 @@ test('a block between status and a proof restarts the read, with a fresh cache a
 test('the page retries all reads together when a watched account races a change of governance', { timeout: 6000 }, async (t) => {
   const { wallet, step, chain, signed, api } = await fixture(t);
   step();
-  const snapshot = await wallet.sync();
-  const app = { snapshot, status: snapshot.status, mounted: 1, online: true };
-  const finished = Promise.withResolvers();
-  const heights = [];
-  const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-  const env = {
-    app, client: wallet, TipChanged, sentence: String, paintTip() {}, paintLight() {},
-    document: { querySelector() {} },
-    connectionMessage(error) { if (error) finished.reject(new Error(error)); },
-  };
-  const code = [
-    'let refreshing = 0, last = "", ticking = null;',
-    /^async function api\([\s\S]*?^}/m, /^function optionalAccount\([\s\S]*?^}/m,
-    /^async function refreshView\([\s\S]*?^}/m, /^async function tick\([\s\S]*?^}/m,
-    'return { api, optionalAccount, refreshView };',
-  ].map((part) => typeof part === 'string' ? part : part.exec(source)[0]).join('\n');
-  const page = new Function(...Object.keys(env), code)(...Object.values(env));
-  app.view = {
-    async refresh(alive) {
-      heights.push(app.status.height);
-      const [candidates, account] = await Promise.all([
-        page.api('proposals?status=competing&limit=5'),
-        page.api('account/' + address).catch(page.optionalAccount),
-      ]);
-      if (alive()) finished.resolve({ candidates, account });
-    },
-  };
-  chain.addTx(Buffer.from(signed({ type: 'propose', raise: 7n, mint: 3n, burn: 7n,
-    payments: [], backing: 4n, memo: 'aa', steps: [] }), 'hex'));
+  chain.addTx(Buffer.from(signed(spot), 'hex'));
   step();
-  await page.refreshView();
-  const { candidates, account } = await finished.promise;
-  assert.deepEqual(heights, [1, 2]);
+  const heights = [];
+  const { view, result: [candidates, account] } = await wallet.readSnapshot(async snapshot => {
+    heights.push(snapshot.status.height);
+    if (heights.length === 1) {
+      chain.addTx(Buffer.from(signed({ type: 'propose', raise: 7n, burn: 7n,
+        payments: [], backing: 4n, memo: 'aa', policy: {} }), 'hex'));
+      step();
+    }
+    return Promise.all([snapshot.api('proposals?status=competing&limit=5'), snapshot.account(address)]);
+  });
+  assert.deepEqual(heights, [2, 3]);
   assert.equal(candidates[0].id, 1);
   assert.equal(account.hashes, api.account(address).hashes);
   assert.deepEqual(account.backing, [{ proposal: 1, hashes: 4n }]);
-  assert.equal(app.status.tip, api.status().tip);
+  assert.equal(view.status.tip, api.status().tip);
 });
 
 test('tip retries are bounded and a bad proof for the selected block fails immediately', async (t) => {
@@ -261,25 +241,7 @@ test('a later valid proof beats a fast corrupt one even with a third node silent
   assert.ok(view.status.sources.includes('slow'));
 });
 
-test('the client derives stepped rates with the same rounding as the full node', () => {
-  for (let n = 0; n < 20; n++) {
-    const totals = emptyTotals();
-    for (const step of Object.values(totals.steps)) { step.up = n; step.halve = Math.floor(n / 2); }
-    const reward = 20000000000000000n + BigInt(n);
-    const s = walletStatus(NETWORK, { reward, nextBits: 1, height: 50 }, totals, null, null, 0);
-    assert.equal(s.minimums.feePerByte, feePerByte(totals, reward, PARAMS));
-    assert.equal(s.minimums.backing, minimumBacking(totals, reward, PARAMS));
-    assert.equal(s.rent.perBlock, rentPerBlock(totals, reward, PARAMS));
-    assert.deepEqual(s.feeSplit, feeSplit(totals, PARAMS));
-    assert.equal(s.stashPerDay, stashPerDay(totals, PARAMS));
-    assert.equal(s.governance.leadPeriod, leadPeriod(totals, PARAMS));
-    assert.equal(s.governance.windowSeconds, windowSeconds(totals, PARAMS));
-    assert.equal(s.governance.maxCandidates, candidateLimit(totals, PARAMS));
-    assert.equal(s.nextBlock.maxBytes, blockBytes(totals, PARAMS));
-  }
-});
-
-test('two peers, one inconsistent answer, only signed reservations and a proven receipt', async (t) => {
+test('two peers, one inconsistent answer, pending transaction checks and a proven receipt', async (t) => {
   const { wallet, options, step, signed, api, chain } = await fixture(t);
   step();
   const broadcast = [];
@@ -292,7 +254,7 @@ test('two peers, one inconsistent answer, only signed reservations and a proven 
     const data = await wallet.transport(options.origins[0], path);
     if (path === 'status') {
       data.minimums.feePerByte = '99999';
-      data.stash.supply = '123';
+      data.curve.spot.supply = '123';
       if (wrongChain) data.chainId = '00'.repeat(32);
     }
     if (path.startsWith('stateproof') && (origin === 'one' || corruptBoth)) data.commitment.header = '00'.repeat(80);
@@ -300,15 +262,17 @@ test('two peers, one inconsistent answer, only signed reservations and a proven 
   } });
   const view = await light.sync();
   assert.equal(view.status.minimums.feePerByte, 0n);
-  assert.equal(view.status.stash.supply, 0n);
+  assert.equal(view.status.curve.spot.supply, 0n);
   assert.equal((await view.account(address)).hashes, api.account(address).hashes);
   const hex = signed({ type: 'transfer', to: toHex(bob.id), amount: 11n, memo: 'ff' });
   await assert.rejects(view.broadcast(hex), /wrong transaction ID/);
   assert.deepEqual(broadcast, ['one', 'two']);
   const { id } = await (await wallet.sync()).broadcast(hex);
   const pending = await view.account(address);
-  assert.equal(pending.nextNonce, pending.nonce + 1);
-  assert.equal(pending.pending.hashes, pending.hashes - 11n);
+  assert.equal(pending.waiting, 1);
+  assert.equal(pending.nextNonce, pending.nonce);
+  assert.equal(pending.pending.hashes, pending.hashes);
+  await assert.rejects(view.signing(address, { type: 'buyback' }), /Wait for your pending transaction/);
   assert.equal((await view.account(receiver)).exists, false);
   assert.equal((await view.api('tx/' + id)).status, 'pending');
   assert.equal((await view.api('activity/' + address + '?limit=5')).items[0].tx.amount, 11n);
@@ -328,8 +292,10 @@ test('two peers, one inconsistent answer, only signed reservations and a proven 
 test('proposal, competition, order books and signing checks follow the same authenticated head', async (t) => {
   const { wallet, chain, step, signed, api } = await fixture(t);
   step();
-  const proposal = signed({ type: 'propose', raise: 7n, mint: 3n, burn: 5n,
-    payments: [{ to: toHex(bob.id), amount: 2n }], backing: 4n, memo: 'aa', steps: [{ param: 'fee', direction: 'up' }] });
+  chain.addTx(Buffer.from(signed(spot), 'hex'));
+  step();
+  const proposal = signed({ type: 'propose', raise: 7n, burn: 5n,
+    payments: [{ to: toHex(bob.id), amount: 2n }], backing: 4n, memo: 'aa', policy: { fee: 1n } });
   const key = chain.addTx(Buffer.from(proposal, 'hex'));
   step();
   const view = await wallet.sync();
@@ -337,28 +303,30 @@ test('proposal, competition, order books and signing checks follow the same auth
   assert.deepEqual(c, api.proposals(new URLSearchParams('status=competing'))[0]);
   assert.deepEqual((await view.api('proposal/1')).backers, api.proposal('1').backers);
   assert.deepEqual((await view.account(address)).backing, [{ proposal: 1, hashes: 4n }]);
-  const bid = { type: 'bid', proposal: 1, key, auction: 'mint', stash: 5n };
-  await assert.rejects(view.signing(address, bid), /no longer open/);
+  const trade = { ...spot, proposal: 1, key, market: 'pass', amount: 5n };
+  await assert.rejects(view.signing(address, trade), /market changed/);
   for (let i = 0; !chain.state.active && i < 10; i++) step();
   const active = await wallet.sync();
   await assert.rejects(active.signing(address, { type: 'back', proposal: 1, key }), /competing/);
-  await assert.rejects(active.signing(address, { ...bid, key: '00'.repeat(32) }), /no longer open/);
-  assert.equal((await active.signing(address, bid)).proposalHex, proposal);
-  await active.broadcast(signed(bid));
-  await active.broadcast(signed({ ...bid, auction: 'nonmint', stash: 6n }));
-  assert.deepEqual((await active.account(address)).pending.locked, api.account(address).pending.locked);
+  await assert.rejects(active.signing(address, { ...trade, key: '00'.repeat(32) }), /market changed/);
+  assert.equal((await active.signing(address, trade)).proposalHex, proposal);
+  await active.broadcast(signed(trade));
+  assert.equal((await active.account(address)).waiting, 1);
   step();
   const current = await wallet.sync();
   assert.deepEqual((await current.account(address)).locked, api.account(address).locked);
-  assert.deepEqual(await current.api('proposals?status=open'), api.proposals(new URLSearchParams('status=open')));
+  const [open] = await current.api('proposals?status=open');
+  const [node] = api.proposals(new URLSearchParams('status=open'));
+  // The node also offers derived hints. The client computes its own projections.
+  for (const [field, value] of Object.entries(open)) assert.deepEqual(value, node[field], field);
   const detail = await current.api('proposal/1');
-  assert.deepEqual(detail.bids, api.proposal('1').bids);
+  assert.deepEqual(detail.curve, chain.state.curve.round);
   assert.deepEqual(detail.instruction, api.proposal('1').instruction);
 });
 
 test('wallet proofs roll back a proposal payment and block size change after an old fork wins', async (t) => {
   const network = scaled({ initialBits: 0x2000ffff, targetSpacing: 60, asertHalflife: 600,
-    leadPeriod: 1, stabilityWindow: 2, rentDivisor: 64, minFee: 0n });
+    curveLead: 60, curveWindow: 240, minFee: 0n });
   const clock = () => network.genesisTime + 10_000_000;
   const { chain: a, wallet, signed } = await fixture(t, network);
   a.clock = clock;
@@ -374,28 +342,29 @@ test('wallet proofs roll back a proposal payment and block size change after an 
     return raw;
   }
 
-  // Both branches take up the same proposal. Bob's bid decides its outcome.
+  // Both branches take up the same proposal. Bob trades in different markets.
   for (let i = 0; i < 11; i++) b.receive(mine(a, i < 3 ? alice : bob));
-  const proposal = signed({ type: 'propose', raise: 100n, mint: 100n, burn: 0n, backing: 20n, fee: 2n,
-    payments: [{ to: toHex(dave.id), amount: 100n }], steps: [{ param: 'blocksize', direction: 'halve' }] });
+  a.addTx(Buffer.from(signed({ ...spot, amount: 500n }), 'hex'));
+  b.receive(mine(a, alice));
+  const proposal = signed({ type: 'propose', raise: 100n, burn: 0n, backing: 20n, fee: 2n,
+    payments: [{ to: toHex(dave.id), amount: 100n }], policy: { blocksize: network.maxBlockBytes / 2 } });
   a.addTx(Buffer.from(proposal, 'hex'));
   for (let i = 0; i < 2; i++) b.receive(mine(a, alice));
-  const { id, key, baseMint, mint } = a.state.active;
+  const { id, key } = a.state.active;
   const { nonce, born } = a.pendingState().account(toHex(bob.id));
-  const bid = { type: 'bid', proposal: id, key, nonce, born, fee: 2n };
-  a.addTx(signTx({ ...bid, auction: 'mint', stash: baseMint + mint }, bob, a.chainId));
-  b.addTx(signTx({ ...bid, auction: 'nonmint', stash: baseMint }, bob, b.chainId));
+  const trade = { ...spot, proposal: id, key, nonce, born, fee: 2n, amount: 1500n };
+  a.addTx(signTx({ ...trade, market: 'pass' }, bob, a.chainId));
+  b.addTx(signTx({ ...trade, market: 'fail' }, bob, b.chainId));
 
   // Let the fork point fall out of the node's recent ledgers while Dave still has a balance.
   for (let i = 0; i < 18; i++) mine(a, alice);
   const branch = Array.from({ length: 20 }, () => mine(b, carol));
-  assert.equal(a.proposal(id).status, 'minted');
+  assert.equal(a.proposal(id).status, 'approved');
   assert.equal(b.proposal(id).status, 'rejected');
   const paid = await wallet.sync();
   assert.equal(paid.status.stateRoot, toHex(a.stateRoot));
   assert.equal(paid.status.nextBlock.maxBytes, network.maxBlockBytes / 2);
-  const rentBlocks = BigInt(a.tip.height - a.proposal(id).resolved);
-  assert.equal((await paid.account(recipient)).hashes, 100n - rentBlocks * 4n);
+  assert.equal((await paid.account(recipient)).hashes, 100n);
 
   // The node asks for the first body again once the fork has shown more work.
   assert.equal(a.receive(branch[0]).status, 'header');
@@ -418,29 +387,6 @@ test('wallet nodes accept HTTPS or loopback without credentials, query parameter
   for (const text of ['', 'http://example.com', 'https://user:pass@site.com', 'https://site.com/path', 'https://site.com?q=1', 'file:///tmp/x']) {
     assert.throws(() => nodeOrigins(text));
   }
-});
-
-test('the fixed-price wallet fixture keeps site-only links and media out of its saved copy', () => {
-  const site = readFileSync(new URL('../test-support/fixed-index.html', import.meta.url), 'utf8');
-  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-  const wallet = buildLight();
-  const script = wallet.match(/<script>([\s\S]+)<\/script>/)[1];
-  const links = (markup) => Array.from(markup.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g), (m) => m[1]);
-  const nav = (markup) => links(markup.match(/<nav\b[^>]*>[\s\S]*?<\/nav>/)[0]).sort();
-  const views = ['#/', '#/explorer', '#/governance', '#/wallet'];
-  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.ok(wallet.includes('Light wallet v' + version));
-  assert.deepEqual(nav(site), [...views, '#/mine'].sort());
-  assert.deepEqual(nav(wallet), views);
-  assert.deepEqual(links(wallet).filter((href) => !href.startsWith('#/')), []);
-  assert.ok(!wallet.includes('rel="canonical"'));
-  // Check the shipped code too. A hidden tab alone would leave the old route reachable.
-  for (const feature of ['/^mine$/', 'stratum+tcp://', 'videoLink(', 'wallet-tutorial', 'verify.html']) {
-    assert.ok(app.includes(feature), 'missing from site: ' + feature);
-    assert.ok(!script.includes(feature), 'unexpected in saved wallet: ' + feature);
-  }
-  assert.ok(!script.includes('https://hashstash.org/cold.html'));
-  assert.ok(!script.includes('window.open('));
 });
 
 test('the standalone wallet is reproducible and carries the exact signer and executable script checksum', () => {

@@ -2,9 +2,10 @@
 import { parseArgs } from 'node:util';
 import { parseSeeds, publicAddress } from '../src/discovery.js';
 import { decodeAddress } from '../src/keys.js';
-import { PARAMS } from '../src/params.js';
+import { getPublicParams } from '../src/params.js';
 import { bitsToTarget, work } from '../src/pow.js';
 
+const PARAMS = getPublicParams();
 export const MARKETS = ['sha256', 'sha256ab'];
 export const SEARCH = { min: 550, max: 620, hours: 72 };
 
@@ -31,14 +32,14 @@ export function plan(args) {
   const reward = Number(work(bitsToTarget(PARAMS.initialBits)));
   const th = Number(o.th ?? reward / PARAMS.targetSpacing / 1e12);
   if (!Number.isFinite(th) || th <= 0) throw new Error('--th must be a positive rate in TH/s');
-  const lead = PARAMS.leadPeriod * PARAMS.targetSpacing / 3600;
-  const window = PARAMS.stabilityWindow * PARAMS.targetSpacing / 3600;
+  const lead = PARAMS.curveLead / 3600;
+  const window = PARAMS.curveWindow / 3600;
   return [
     'Offline launch plan. No account access, booking or automatic renewal.',
     `${hours} hours at ${th.toFixed(1)} TH/s. Expected work per day ${(th * 86400 / 1e6).toFixed(2)} EH.`,
     `At launch difficulty, expect a block every ${(reward / 1e12 / th).toFixed(1)} seconds on average.`,
-    `A proposal needs ${lead} hours in the lead and a stable outcome for ${window} hours of governance time.`,
-    `Allow at least ${lead + window} governance hours after it takes the lead. A change in outcome resets the timer.`,
+    `At launch a proposal needs ${lead} hours in the lead, followed by a ${window}-hour decision window.`,
+    `Allow at least ${lead + window} governance hours after it takes the lead. Changes in the market lead do not restart the decision window.`,
     ...(hours <= lead + window ? ['This run alone leaves no margin for the first settlement.'] : []),
     'Arrange replacement hashrate before expiry. Without blocks, governance stops.',
   ].join('\n');

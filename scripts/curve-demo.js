@@ -42,7 +42,7 @@ function swap(who, market, side, amount) {
   block(who, tx);
 }
 
-console.log('Hashstash local simulation  ·  ' + (launch ? 'v0.4.0 launch rates' : 'CPU test rates') +
+console.log('Hashstash local simulation  ·  ' + (launch ? 'launch rates' : 'CPU test rates') +
   '  ·  90% reserve ratio  ·  60 seconds per block');
 for (let i = 0; i < 60; i++) block(owner);
 for (let i = 0; i < 30; i++) block(trader);

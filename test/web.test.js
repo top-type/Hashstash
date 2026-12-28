@@ -7,9 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as web from '../web/lib/hashstash.js';
-import { LightWallet } from '../web/lib/light.js';
-import { reviewCost } from '../web/lib/review.js';
-import { keyFromPassphrase, makeRequest, readRequest, describeRequest, signRequest, readAnswer } from '../web/lib/offline.js';
+import { keyFromPassphrase } from '../web/lib/offline.js';
 import { ED448_VECTORS } from '../test-support/ed448-vectors.js';
 import * as reference from '../test-support/ed448-reference.js';
 import { scaled } from '../test-support/scaled.js';
@@ -19,7 +17,7 @@ import { displayHash } from '../src/pow.js';
 import { keyFromSeed, seedFromPassphrase, signMessage, verifyMessage, encodeAddress, decodeAddress, SEED_BYTES, PUBLIC_KEY_BYTES, SIGNATURE_BYTES } from '../src/keys.js';
 import { bech32Encode, convertBits } from '../src/bech32.js';
 import { signTx, decodeTx, verifyTx, txSize } from '../src/tx.js';
-import { sha256d, toHex, fromHex, parseAmount, exa, exaShort, human, toJson, MAX_U128 } from '../src/util.js';
+import { sha256d, toHex, fromHex, parseAmount, exa, toJson, MAX_U128 } from '../src/util.js';
 
 const SOURCE = fs.readFileSync(new URL('../web/lib/hashstash.js', import.meta.url), 'utf8');
 
@@ -59,10 +57,9 @@ const WORDS = Buffer.from('for the coffee, thank you').toString('hex');
 const TRANSACTIONS = {
   transfer: { type: 'transfer', to: ALICE, amount: 1500000n },
   'transfer with a memo of words': { type: 'transfer', to: ALICE, amount: 1500000n, memo: WORDS },
-  'propose with payments and steps': {
+  'propose with payments and policy': {
     type: 'propose',
     raise: 1000n,
-    mint: 250n,
     burn: 100n,
     backing: 64n,
     payments: [
@@ -70,26 +67,15 @@ const TRANSACTIONS = {
       { to: BOB, amount: 299n },
       { to: CAROL, amount: 1n },
     ],
-    steps: [
-      { param: 'rent', direction: 'halve' },
-      { param: 'miners', direction: 'up' },
-      { param: 'window', direction: 'up' },
-      { param: 'blocktime', direction: 'halve' },
-      { param: 'blocksize', direction: 'up' },
-      { param: 'candidates', direction: 'halve' },
-      { param: 'stash', direction: 'halve' },
-    ],
+    policy: { miners: 900000, window: 14400, blocksize: 100000, candidates: 17, backing: 5000 },
   },
-  'propose that only burns, steps left out': { type: 'propose', raise: 5n, mint: 1n, burn: 5n, backing: 1n, payments: [] },
-  'propose with a memo': { type: 'propose', raise: 5n, mint: 1n, burn: 5n, backing: 1n, payments: [], memo: 'ab'.repeat(32) },
+  'burn only': { type: 'propose', raise: 5n, policy: {}, burn: 5n, backing: 1n, payments: [] },
+  'propose with a memo': { type: 'propose', raise: 5n, policy: {}, burn: 5n, backing: 1n, payments: [], memo: 'ab'.repeat(32) },
   back: { type: 'back', proposal: 7, key: PROPOSAL_KEY, amount: 4096n },
   'back with a memo of one byte': { type: 'back', proposal: 7, key: PROPOSAL_KEY, amount: 4096n, memo: '00' },
-  bid: { type: 'bid', proposal: 7, key: PROPOSAL_KEY, auction: 'mint', stash: 33n },
-  'bid with a memo of 252 bytes, the longest whose length takes one byte': { type: 'bid', proposal: 7, key: PROPOSAL_KEY, auction: 'mint', stash: 33n, memo: 'e1'.repeat(252) },
-  'bid with a memo of 253 bytes': { type: 'bid', proposal: 7, key: PROPOSAL_KEY, auction: 'mint', stash: 33n, memo: 'e2'.repeat(253) },
-  offer: { type: 'offer', proposal: 0xffffffff, key: PROPOSAL_KEY, auction: 'nonmint', stash: MAX_U128 },
-  'offer with a memo of 65,535 bytes': { type: 'offer', proposal: 1, key: PROPOSAL_KEY, auction: 'nonmint', stash: 1n, memo: 'e3'.repeat(65_535) },
-  'offer with a memo of 65,536 bytes': { type: 'offer', proposal: 1, key: PROPOSAL_KEY, auction: 'nonmint', stash: 1n, memo: 'e4'.repeat(65_536) },
+  swap: { type: 'swap', side: 'buy', market: 'spot', amount: 800n, minOut: 50n, expiry: 9 },
+  'swap in both books': { type: 'swap', side: 'sell', market: 'both', proposal: 7, key: PROPOSAL_KEY, amount: 33n, minOut: 2n, expiry: 10 },
+  ...Object.fromEntries([252, 253, 65535, 65536].map(n => ['memo-' + n, { type: 'setmemo', memo: 'ac'.repeat(n) }])),
   'buyback without a memo': { type: 'buyback', amount: 10n },
   'buyback with the memo given as null': { type: 'buyback', amount: 10n, memo: null },
   'buyback with a memo': { type: 'buyback', amount: 10n, memo: 'c0ffee' },
@@ -105,7 +91,7 @@ const HEADERS = [
 test('the library offers exactly what a page needs', () => {
   assert.deepEqual(
     Object.keys(web).sort(),
-    ['PUBLIC_KEY_BYTES', 'SEED_BYTES', 'SIGNATURE_BYTES', 'decodeAddress', 'encodeAddress', 'exa', 'exaShort', 'fromHex', 'generateSeed', 'human', 'keyFromSeed', 'parseAmount', 'proposalTerms', 'senderOf', 'sha256', 'sha256d', 'shake256', 'sign', 'signTx', 'toHex', 'txId', 'txSize', 'verify'],
+    ['PUBLIC_KEY_BYTES', 'SEED_BYTES', 'SIGNATURE_BYTES', 'decodeAddress', 'encodeAddress', 'exa', 'fromHex', 'generateSeed', 'keyFromSeed', 'parseAmount', 'senderOf', 'sha256', 'sha256d', 'shake256', 'sign', 'signTx', 'toHex', 'txId', 'txSize', 'verify'],
   );
   assert.deepEqual([web.SEED_BYTES, web.PUBLIC_KEY_BYTES, web.SIGNATURE_BYTES], [SEED_BYTES, PUBLIC_KEY_BYTES, SIGNATURE_BYTES]);
   assert.deepEqual([web.SEED_BYTES, web.PUBLIC_KEY_BYTES, web.SIGNATURE_BYTES], [57, 57, 114]);
@@ -149,15 +135,15 @@ test('it runs on the language alone: no Node, no Buffer, no crypto.subtle', () =
   for (const [name, body] of Object.entries(TRANSACTIONS)) {
     if ((body.memo ?? '').length > 1000) continue; // the long ones are signed side by side below; once is enough for them
     const fields = { ...HEADERS[0], ...body };
+    // A plain policy needs the same realm's Object prototype, or null.
+    if (fields.policy) fields.policy = Object.assign(Object.create(null), fields.policy);
     const signed = lib.signTx(fields, key, CHAIN_ID);
     assert.equal(signed, toHex(signTx(fields, theirs, chainIdOfNode)), name);
     assert.equal(lib.txId(signed), toHex(sha256d(fromHex(signed))), name);
-    assert.equal(lib.txSize(body), signed.length / 2, name);
+    assert.equal(lib.txSize(fields), signed.length / 2, name);
   }
   assert.equal(lib.parseAmount('1.5'), 1500000000000000000n);
   assert.equal(lib.exa(1500000000000000000n), '1.5');
-  assert.equal(lib.exaShort(6046130473192248n), '0.006046');
-  assert.equal(lib.human(4295032833n), '4.295G');
 
   // With no source of random numbers there is no new seed, and everything else still works.
   const without = bare({});
@@ -560,11 +546,11 @@ function sameTransaction(fields, seed, what) {
 test('browser payment counts match CompactSize at both boundaries, without spreading a large payment list', () => {
   for (const count of [252, 253, 255, 256, 65535, 65536]) {
     const fields = {
-      type: 'propose', raise: BigInt(count), burn: 0n, backing: 1n, mint: 1n,
+      type: 'propose', raise: BigInt(count), burn: 0n, backing: 1n, policy: {},
       payments: Array(count).fill({ to: ALICE, amount: 1n }),
     };
     assert.equal(web.txSize(fields), txSize(fields));
-    assert.equal(web.txSize(fields), 271 + count * 36 + (count < 253 ? 0 : count <= 65535 ? 2 : 4));
+    assert.equal(web.txSize(fields), 240 + count * 36 + (count < 253 ? 0 : count <= 65535 ? 2 : 4));
   }
 });
 
@@ -588,15 +574,14 @@ test('every kind of transaction comes out byte for byte as the node signs it', (
   assert.equal(web.signTx({ ...bare, memo: '' }, mine, CHAIN_ID), toHex(signTx({ ...bare, memo: '' }, keyFromSeed(seed), chainIdOfNode)));
 
   // The sizes a fee is counted on, with a key of 57 bytes and a signature of 114.
-  const sizes = Object.fromEntries(['transfer', 'propose that only burns, steps left out', 'back', 'bid', 'offer', 'buyback without a memo'].map((name) => [TRANSACTIONS[name].type, web.txSize(TRANSACTIONS[name])]));
-  assert.deepEqual(sizes, { transfer: 241, propose: 271, back: 257, bid: 258, offer: 258, buyback: 221 });
+  const sizes = Object.fromEntries(['transfer', 'burn only', 'back', 'swap', 'buyback without a memo'].map((name) => [TRANSACTIONS[name].type, web.txSize(TRANSACTIONS[name])]));
+  assert.deepEqual(sizes, { transfer: 241, propose: 240, back: 257, swap: 247, buyback: 221 });
   assert.equal(web.txSize(TRANSACTIONS['clear the account memo']), 205);
   assert.equal(web.txSize(TRANSACTIONS['set an account memo']), 205 + 2 + 257);
   assert.equal(web.txSize(TRANSACTIONS['transfer with a memo of words']), 241 + 25);
-  assert.equal(web.txSize(TRANSACTIONS['bid with a memo of 252 bytes, the longest whose length takes one byte']), 258 + 252);
-  assert.equal(web.txSize(TRANSACTIONS['bid with a memo of 253 bytes']), 258 + 2 + 253);
-  assert.equal(web.txSize(TRANSACTIONS['offer with a memo of 65,535 bytes']), 258 + 2 + 65_535);
-  assert.equal(web.txSize(TRANSACTIONS['offer with a memo of 65,536 bytes']), 258 + 4 + 65_536);
+  for (const n of [252, 253, 65535, 65536]) {
+    assert.equal(web.txSize(TRANSACTIONS['memo-' + n]), 205 + n + (n < 253 ? 0 : n <= 65535 ? 2 : 4));
+  }
 
   // The fields may come in any order, as in the CLI, which spreads them over the header.
   const body = TRANSACTIONS.transfer;
@@ -615,16 +600,14 @@ test('random transactions of every kind come out the same too', () => {
   const makers = {
     transfer: () => ({ to: id(), amount: amount() }),
     propose: () => ({
-      raise: amount(),
-      mint: amount(),
-      burn: amount(),
+      burn: amount() / 40n,
       backing: amount(),
-      payments: Array.from({ length: crypto.randomInt(33) }, () => ({ to: id(), amount: amount() })),
-      steps: Array.from({ length: crypto.randomInt(7) }, () => ({ param: pick(['rent', 'fee', 'backing', 'lead', 'window', 'miners', 'stash', 'blocktime', 'blocksize', 'candidates']), direction: pick(['halve', 'up']) })),
+      payments: Array.from({ length: crypto.randomInt(33) }, () => ({ to: id(), amount: amount() / 40n + 1n })),
+      policy: { miners: crypto.randomInt(1000001) },
     }),
     back: () => ({ proposal: proposal(), key: key(), amount: amount() }),
-    bid: () => ({ proposal: proposal(), key: key(), auction: pick(['mint', 'nonmint']), stash: amount() }),
-    offer: () => ({ proposal: proposal(), key: key(), auction: pick(['mint', 'nonmint']), stash: amount() }),
+    swap: () => ({ side: pick(['buy', 'sell']), market: pick(['pass', 'fail', 'both']), amount: amount(), minOut: amount(),
+      expiry: count() + 1, proposal: crypto.randomInt(1, 2 ** 32), key: key() }),
     buyback: () => ({ amount: amount() }),
     setmemo: () => ({}),
   };
@@ -661,25 +644,20 @@ test("what the node's code refuses to sign, the library refuses in the same word
     'an account id of 19 bytes': { ...header, ...TRANSACTIONS.transfer, to: ALICE.slice(2) },
     'an account id as bytes': { ...header, ...TRANSACTIONS.transfer, to: plain(fromHex(ALICE)) },
     'stash in a transfer': { ...header, ...TRANSACTIONS.transfer, asset: 'stash' },
-    'a proposal with 256 steps': { ...header, ...TRANSACTIONS['propose that only burns, steps left out'], steps: Array.from({ length: 256 }, () => ({ param: 'rent', direction: 'up' })) },
-    'a proposal without payments': { ...header, ...TRANSACTIONS['propose that only burns, steps left out'], payments: undefined },
-    'a step for a parameter that does not exist': { ...header, ...TRANSACTIONS['propose that only burns, steps left out'], steps: [{ param: 'reward', direction: 'up' }] },
-    'a step that is neither up nor halve': { ...header, ...TRANSACTIONS['propose that only burns, steps left out'], steps: [{ param: 'rent', direction: 'triple' }] },
-    'a payment to a bad id': { ...header, ...TRANSACTIONS['propose that only burns, steps left out'], payments: [{ to: 'xyz', amount: 1n }] },
+    'a proposal without payments': { ...header, ...TRANSACTIONS['burn only'], payments: undefined },
+    'a payment to a bad id': { ...header, ...TRANSACTIONS['burn only'], raise: 6n, payments: [{ to: 'xyz', amount: 1n }] },
     'a proposal number below zero': { ...header, ...TRANSACTIONS.back, proposal: -1 },
     'a proposal number of 2^32': { ...header, ...TRANSACTIONS.back, proposal: 2 ** 32 },
     'a proposal number as a string': { ...header, ...TRANSACTIONS.back, proposal: '7' },
     'a proposal key of 31 bytes': { ...header, ...TRANSACTIONS.back, key: PROPOSAL_KEY.slice(2) },
-    'no proposal key': { ...header, ...TRANSACTIONS.bid, key: undefined },
-    'an auction that does not exist': { ...header, ...TRANSACTIONS.bid, auction: 'other' },
-    'a bid without stash': { ...header, ...TRANSACTIONS.bid, stash: undefined },
+    'no proposal key': { ...header, ...TRANSACTIONS.back, key: undefined },
     'a memo that is not hex': { ...header, type: 'buyback', amount: 1n, memo: 'hello' },
     'a memo with half a byte': { ...header, type: 'buyback', amount: 1n, memo: '0102030' },
     'a memo in capitals': { ...header, ...TRANSACTIONS.transfer, memo: 'C0FFEE' },
     'a memo with 0x in front': { ...header, ...TRANSACTIONS.back, memo: '0x1234' },
-    'a memo as bytes': { ...header, ...TRANSACTIONS.bid, memo: plain(Buffer.from('ab')) },
-    'a memo as a number': { ...header, ...TRANSACTIONS.offer, memo: 12 },
-    'a memo as a list': { ...header, ...TRANSACTIONS['propose that only burns, steps left out'], memo: ['ab'] },
+    'a memo as bytes': { ...header, ...TRANSACTIONS.back, memo: plain(Buffer.from('ab')) },
+    'a memo as a number': { ...header, ...TRANSACTIONS.back, memo: 12 },
+    'a memo as a list': { ...header, ...TRANSACTIONS['burn only'], memo: ['ab'] },
   };
   for (const [what, fields] of Object.entries(refused)) {
     sameRefusal(() => web.signTx(fields, mine, CHAIN_ID), () => signTx(fields, theirs, chainIdOfNode), what);
@@ -714,8 +692,6 @@ test("what the node's code refuses to sign, the library refuses in the same word
 test('amounts are read and written as in the node: in exahashes', () => {
   assert.equal(web.parseAmount('1.5'), 1500000000000000000n);
   assert.equal(web.exa(6046130473192248n), '0.006046130473192248');
-  assert.equal(web.exaShort(6046130473192248n), '0.006046');
-  assert.equal(web.human(4295032833n), '4.295G');
 
   const taken = [
     '0', '1', '007', '1500000', '1.5', '1.50', '0.006', '.5', '2.', '0.000000000000000001', '0.000000000000000000', '00.10', ' 42 ', '\t7\n', '8.64',
@@ -736,27 +712,19 @@ test('amounts are read and written as in the node: in exahashes', () => {
   for (let i = 0; i < 200; i++) values.push(BigInt(`0x${hex(crypto.randomBytes(crypto.randomInt(1, 17)))}`) >> BigInt(crypto.randomInt(8)));
   for (const value of values) {
     assert.equal(web.exa(value), exa(value), `exa(${String(value)})`);
-    assert.equal(web.exaShort(value), exaShort(value), `exaShort(${String(value)})`);
-    assert.equal(web.exaShort(value, true), exaShort(value, true), `exaShort(${String(value)}, up)`);
-    assert.equal(web.human(value), human(value), `human(${String(value)})`);
   }
   for (const value of ['abc', '1.5', 1.5, NaN, null, undefined, {}]) {
     sameRefusal(() => web.exa(value), () => exa(value), `exa(${String(value)})`);
-    sameRefusal(() => web.exaShort(value), () => exaShort(value), `exaShort(${String(value)})`);
-    sameRefusal(() => web.human(value), () => human(value), `human(${String(value)})`);
   }
-  // What is written reads back as the same amount, and the short form never says more than there is.
+  // What is written reads back as the same amount.
   for (const value of values.filter((v) => typeof v === 'bigint' && v >= 0n && v <= MAX_U128)) {
     assert.equal(web.parseAmount(web.exa(value)), value, `exa(${value}) read back`);
-    assert.ok(web.parseAmount(web.exaShort(value).replaceAll(',', '')) <= value, `the short form of ${value}`);
-    // Rounded up, the largest amounts there can be would read back as more than a transaction can state.
-    if (value <= MAX_U128 - 10n ** 18n) assert.ok(web.parseAmount(web.exaShort(value, true).replaceAll(',', '')) >= value, `the short form of ${value}, rounded up`);
   }
 });
 
 test('a running node takes what a page signs, fetched and posted the way a page would', async () => {
-  // A block reward of 65,537 hashes, no rent, and a smallest fee of 2 hashes for each byte of a transaction.
-  const params = scaled({ initialBits: 0x1f00ffff, targetSpacing: 60, asertHalflife: 600, rentDivisor: 0, minFee: 2n });
+  // A block reward of 65,537 hashes, and a smallest fee of 2 hashes for each byte of a transaction.
+  const params = scaled({ initialBits: 0x1f00ffff, targetSpacing: 60, asertHalflife: 600, minFee: 2n });
   const node = await startNode({ params, apiPort: 0, stratumPort: 0, p2pPort: 0 });
   const api = `http://127.0.0.1:${node.api.port}`;
   const get = async (pathname) => (await fetch(api + pathname)).json();
@@ -783,10 +751,7 @@ test('a running node takes what a page signs, fetched and posted the way a page 
     assert.equal(status.chainId, displayHash(node.chain.chainId));
     const account = await get(`/account/${address}`);
     assert.deepEqual([account.exists, account.hashes, account.born, account.nextNonce], [true, '65537', 1, 0]);
-    assert.deepEqual([account.stash, status.stash.supply, status.nextBlock.stash], ['0', '0', '0']);
-    assert.equal(status.stashPerDay, String(params.stashPerDay));
-    assert.equal(status.stashPerSecond, String(params.stashPerDay / 86_400n));
-    assert.equal(status.pendingStash, String(BigInt(status.governance.clock) * params.stashPerDay / 86_400n));
+    assert.equal(account.stash, '0');
     assert.equal(status.minimums.feePerByte, '2');
     // What a page pays, and the CLI unless told otherwise: the least there is, so much for each byte.
     const feeFor = (fields) => BigInt(status.minimums.feePerByte) * BigInt(web.txSize(fields));
@@ -834,120 +799,9 @@ test('a running node takes what a page signs, fetched and posted the way a page 
   }
 });
 
-test('the site obtains the whole signed proposal and the node accepts the resulting offline order', async () => {
-  const params = scaled({ initialBits: 0x2000ffff, leadPeriod: 2, stabilityWindow: 20, minFee: 0n, rentDivisor: 0 });
-  const node = await startNode({ params, apiPort: 0, stratumPort: 0, p2pPort: 0 });
-  const base = `http://127.0.0.1:${node.api.port}/api/`;
-  const api = async (path) => {
-    const res = await fetch(base + path);
-    assert.equal(res.status, 200, path);
-    return res.json();
-  };
-  try {
-    const key = web.keyFromSeed(new Uint8Array(57).fill(5));
-    const minerId = Buffer.from(key.id, 'hex');
-    const address = web.encodeAddress(key.id);
-    const mine = () => node.chain.addBlock(mineBlock(node.chain, { minerId, time: node.chain.tip.time + params.targetSpacing }));
-    const { chainId } = await api('status');
-    const queue = (tx) => {
-      const raw = web.signTx({ born: 1, fee: 0n, ...tx }, key, chainId);
-      node.chain.addTx(Buffer.from(raw, 'hex'));
-      return raw;
-    };
-    mine();
-    const proposal = { type: 'propose', raise: 7n, mint: 3n, burn: 7n, payments: [], memo: 'ab'.repeat(510) };
-    queue({ ...proposal, backing: 3n, nonce: 0 });
-    const original = queue({ ...proposal, backing: 4n, nonce: 1 });
-    mine();
-    assert.equal((await fetch(base + 'proposal/2/transaction')).status, 404);
-    queue({ type: 'back', proposal: 1, key: node.chain.proposal(1).key, amount: 1n, nonce: 2 });
-    mine();
-    const [leader] = await api('proposals?status=competing&limit=1');
-    assert.equal(leader.id, 2);
-    assert.equal(leader.leading, true);
-    for (let i = 0; !node.chain.state.active && i < 10; i++) mine();
-    const [p] = await api('proposals?status=open');
-    assert.equal(p.id, 2);
-    const scheduled = BigInt(p.baseMint);
-    assert.ok(scheduled > 0n);
-    const opened = await api('status');
-    assert.equal(opened.pendingStash, '0');
-    assert.equal(scheduled, BigInt(opened.governance.clock) * params.stashPerDay / 86_400n);
-    assert.equal(p.mint, String(proposal.mint));
-    for (const [market, extra] of [[p.mintAuction, proposal.mint], [p.nonmintAuction, 0n]]) {
-      assert.equal(market.freshStash, String(scheduled + extra));
-      assert.equal(market.offeredByHolders, '0');
-      assert.equal(market.forSale, market.freshStash);
-      assert.equal(market.bids, p.buybackBidsFor);
-      assert.equal(market.filled, false);
-    }
-    assert.equal(p.leader, 'none');
-    assert.equal(p.priceApproximate, true);
-    assert.equal(p.memo.length, 512);
-    assert.equal((await fetch(base + 'proposal/1/transaction')).status, 404);
-    const { proposalHex } = await api('proposal/2/transaction');
-    assert.equal(proposalHex, original);
-    const fields = { type: 'bid', proposal: p.id, key: p.key, auction: 'mint', stash: 5n };
-    // Drive the same request builder as the page. Substitute just the dialog and the local wallet.
-    const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-    const sendCode = /^async function send\([\s\S]*?^}/m.exec(page)[0];
-    let reviewed, request, hex;
-    const calls = [];
-    const submit = async (origin, path, body) => {
-      assert.equal(origin + '/api/', base);
-      calls.push(path);
-      if (!body) return api(path);
-      assert.equal(path, 'tx');
-      hex = body.hex;
-      assert.deepEqual(body, { hex });
-      const res = await fetch(base + path, { method: 'POST', body: JSON.stringify(body) });
-      assert.equal(res.status, 200);
-      return res.json();
-    };
-    const client = new LightWallet({
-      origins: [new URL(base).origin], params: { ...params, chainId: displayHash(node.chain.chainId) },
-      cache: false, transport: submit,
-    });
-    const send = new Function('app', 'client', 'me', 'txSize', 'makeRequest', 'readRequest', 'readAnswer', 'reviewCost', 'confirmReview', 'signElsewhere', `${sendCode}\nreturn send;`)(
-      { mounted: 1 }, client, () => address, web.txSize, makeRequest, readRequest, readAnswer, reviewCost,
-      (request, cost) => { reviewed = cost; },
-      async (text, order, broadcast) => {
-        assert.equal(order, true);
-        assert.equal(reviewed.lock.hashes, 12n);
-        assert.equal(reviewed.total, 12n + readRequest(text).tx.fee);
-        request = text;
-        return broadcast(signRequest(text, key));
-      },
-    );
-    await send(fields);
-    assert.ok(calls.some((path) => path.startsWith('headers?')));
-    assert.ok(calls.some((path) => path.startsWith('stateproof?')));
-    assert.equal(calls.filter((path) => path === 'pending/' + address).length, 2);
-    assert.ok(!calls.some((path) => path.startsWith('account/') || path.startsWith('proposal/')));
-    assert.equal(calls.filter((path) => path === 'tx').length, 1);
-    assert.equal(request, makeRequest({ ...fields, nonce: 3, born: 1, fee: 0n }, address, chainId, original));
-    const review = describeRequest(readRequest(request)).does.join(' ');
-    assert.ok(review.includes(p.price + ' EH per stash'));
-    assert.ok(review.includes('0.000000000000000012 EH'));
-    assert.equal(hex, readAnswer(signRequest(request, key), request));
-    assert.equal(hex, web.signTx({ ...fields, nonce: 3, born: 1, fee: 0n }, key, chainId));
-    mine();
-    assert.equal((await api(`account/${address}`)).locked[0].hashes, '12');
-    mine(); // Two early blocks can have the same median time. Let the chain clock advance.
-    assert.equal((await api('proposal/2')).baseMint, p.baseMint);
-    const later = await api('status');
-    assert.ok(later.governance.clock > opened.governance.clock);
-    assert.equal(BigInt(later.pendingStash) + scheduled, BigInt(later.governance.clock) * params.stashPerDay / 86_400n);
-    await assert.rejects(send({ ...fields, key: '00'.repeat(32) }), /no longer open/);
-    assert.equal(calls.filter((path) => path === 'tx').length, 1);
-  } finally {
-    await node.close();
-  }
-});
-
 test('signing takes milliseconds', (t) => {
   const key = web.keyFromSeed(random(57));
-  const fields = { ...HEADERS[0], ...TRANSACTIONS['propose with payments and steps'] };
+  const fields = { ...HEADERS[0], ...TRANSACTIONS['propose with payments and policy'] };
   const runs = 20;
   const time = (work) => {
     const start = performance.now();
@@ -966,65 +820,4 @@ test('signing takes milliseconds', (t) => {
   t.diagnostic(`one signature ${signing.toFixed(2)} ms, one signed transaction ${transaction.toFixed(2)} ms, one check ${checking.toFixed(2)} ms, a transaction with a memo of 99,000 bytes ${longest.toFixed(0)} ms`);
   assert.ok(signing < 200 && transaction < 200, `a signature took ${signing.toFixed(1)} ms and a signed transaction ${transaction.toFixed(1)} ms; both should be far below 200`);
   assert.ok(longest < 20_000, `a transaction with a memo of 99,000 bytes took ${longest.toFixed(0)} ms to sign`);
-});
-
-test('the site reads a memo as the signer does: whole characters, the same words or hex, and typed blanks at the ends left off', async () => {
-  const { memoShown, memoWords, cutCharacter } = await import('../web/lib/offline.js');
-  // The two functions as the page has them. The page itself needs a browser, so they are taken out of its text.
-  const page = fs.readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
-  const take = (name) => new RegExp(`^function ${name}\\([\\s\\S]*?^}`, 'm').exec(page)[0];
-  const full = (value) => BigInt(value).toLocaleString('en-US');
-  const { memoRead, memoHex, editableMemo } = new Function('fromHex', 'toHex', 'memoWords', 'cutCharacter', 'full', `${take('memoRead')}\n${take('memoHex')}\n${take('editableMemo')}\nreturn { memoRead, memoHex, editableMemo };`)(web.fromHex, web.toHex, memoWords, cutCharacter, full);
-  const hexOf = (words) => Buffer.from(words, 'utf8').toString('hex');
-  const halved = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/; // half of a character that takes two places in a string
-
-  // A memo that fits its line is the line. A longer one is cut, and all of it can be opened.
-  assert.deepEqual(memoRead(hexOf('rent for March')), { line: '"rent for March"', whole: null });
-  assert.deepEqual(memoRead('c0ffee'), { line: 'c0ffee', whole: null });
-  assert.deepEqual(memoRead(hexOf('a\nb')), { line: '"a b" (3 bytes)', whole: 'a\nb' });
-  assert.deepEqual(memoRead(hexOf('w'.repeat(121))), { line: `"${'w'.repeat(120)}…" (121 bytes)`, whole: 'w'.repeat(121) });
-  // The cut never falls inside a character, and counts characters, not places in a string.
-  const picture = `${'w'.repeat(119)}\u{1f600}tail`;
-  assert.deepEqual(memoRead(hexOf(picture)), { line: `"${'w'.repeat(119)}\u{1f600}…" (127 bytes)`, whole: picture });
-  assert.deepEqual(memoRead(hexOf('\u{1f600}'.repeat(120))), { line: `"${'\u{1f600}'.repeat(120)}"`, whole: null });
-  for (let length = 100; length <= 140; length++) {
-    for (const words of ['\u{1f600}'.repeat(length), `${'w'.repeat(length - 3)}\u{1f600}\u{1f600}xyz`, `w${'\u{1f600}'.repeat(length)}`]) assert.equal(halved.test(memoRead(hexOf(words)).line), false, `${length}`);
-  }
-
-  // Where a list gave only the start of a memo: read up to a character the cut fell inside, and bytes stay bytes.
-  assert.deepEqual(memoRead(`${'61'.repeat(253)}f09f98`, 300), { line: `"${'a'.repeat(120)}…" (300 bytes)`, whole: null });
-  assert.deepEqual(memoRead(`${'61'.repeat(30)}f09f98`, 300), { line: `"${'a'.repeat(30)}…" (300 bytes)`, whole: null });
-  assert.deepEqual(memoRead(`${'61'.repeat(253)}ffffff`, 306), { line: `${'61'.repeat(32)}… (306 bytes)`, whole: null });
-  assert.deepEqual(memoRead(`${'61'.repeat(255)}ff`, 300), { line: `${'61'.repeat(32)}… (300 bytes)`, whole: null });
-
-  // Words or hex: the page and the cold wallet say the same of every memo.
-  const memos = [
-    'rent', 'a\nb', ' x ', '"', 'naïve', 'é', 'سلام 100', '\u{1f600}', 'a b', 'a　b',
-    'a\tb', 'a\rb', 'a\u0000b', 'a‮b', 'a​b', 'a­b', '﻿a', 'a b',
-    'invoice 7731\u{e0080}\u{e0080}\u{e0080}', 'a͏b', 'a️b', '❤️', 'aㅤb', 'a\u{e0100}b', 'ab', 'a͸b', 'a￿b',
-  ];
-  const signerSaysWords = (hex) => memoShown(hex).text.startsWith('"');
-  for (const words of memos) assert.equal(memoRead(hexOf(words)).line.startsWith('"'), signerSaysWords(hexOf(words)), JSON.stringify(words));
-  for (const bytes of ['00', 'ff', 'c0af', 'eda080', 'f4908080', 'e282']) assert.equal(memoRead(bytes).line.startsWith('"'), false, bytes);
-  for (let i = 0; i < 2000; i++) {
-    const hex = Buffer.from(crypto.randomBytes(crypto.randomInt(1, 12))).toString('hex');
-    assert.equal(memoRead(hex).line.startsWith('"'), signerSaysWords(hex), hex);
-  }
-  // What a screen draws as nothing is shown as hex on the page too, so the bytes are there to be seen.
-  assert.deepEqual(memoRead(hexOf('invoice 7731\u{e0080}\u{e0080}\u{e0080}')), { line: hexOf('invoice 7731\u{e0080}\u{e0080}\u{e0080}'), whole: null });
-
-  // What is typed into a memo field: the words, without the blanks and line ends around them; after 0x, bytes.
-  assert.equal(memoHex('rent'), hexOf('rent'));
-  assert.equal(memoHex(' rent '), hexOf('rent'));
-  assert.equal(memoHex('a\n\nb\n'), hexOf('a\n\nb'));
-  assert.equal(memoHex('two  spaces'), hexOf('two  spaces'));
-  assert.equal(memoHex(''), null);
-  assert.equal(memoHex(' \n '), null);
-  assert.equal(memoHex('0xC0FFEE'), 'c0ffee');
-  assert.equal(memoHex(' 0x c0 ff\nee '), 'c0ffee');
-  assert.equal(memoHex('0x2072656e7420'), hexOf(' rent ')); // a memo that must begin or end with a blank is given as bytes
-  for (const hex of [null, 'dead00ff', hexOf('test'), hexOf(' text '), hexOf('0xface'), hexOf('0Xd'), hexOf('one\ntwo'), hexOf('x\n')]) {
-    assert.equal(memoHex(editableMemo(hex)), hex);
-  }
-  for (const wrong of ['0x', '0xabc', '0xzz']) assert.throws(() => memoHex(wrong), /After 0x a memo is hex/);
 });

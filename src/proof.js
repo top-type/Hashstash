@@ -2,9 +2,7 @@
 //
 // A balance proof ties five things together:
 //   1. the account's record (or its absence) and a Merkle proof lead to a state root;
-//   2. the ledger totals and their own Merkle proof lead to the same root. The rent
-//      total, the account record and, after activation, its size determine the balance.
-//      A negative balance means the account owes rent;
+//   2. ledger totals and the account's conditional claims prove against that same root;
 //   3. that state root sits in the coinbase of a block;
 //   4. that coinbase hashes, through Bitcoin's merkle branch, to the block header's merkle root;
 //   5. the header carries proof of work, and no less of it than a block of this chain can.
@@ -19,15 +17,14 @@ import { sha256, sha256d, fromHex, toHex } from './util.js';
 import { parseHeader, hashHeader, bitsToTarget, meetsTarget, displayHash, work, difficulty } from './pow.js';
 import { parseCoinbase } from './coinbase.js';
 import { rootFromBranch } from './merkle.js';
-import { smtRootFromProof, accountLeaf, accountBalance, accountSize, totalsPath, decodeTotals, keyPath, orderKey, decodeCurveOrder } from './statetree.js';
+import { smtRootFromProof, accountLeaf, accountSize, totalsPath, decodeTotals, keyPath, orderKey, decodeCurveOrder } from './statetree.js';
 import { decodeAddress } from './keys.js';
 
 const MAX_AMOUNT_DIGITS = 615; // the state tree states an amount in up to 255 bytes, and 2^2040 has 615 digits
 
 /** An amount as the API writes it: a string of digits. Nothing else is read as one. */
-function amountOf(value, what, signed = false) {
-  const form = signed ? /^(0|-?[1-9]\d*)$/ : /^(0|[1-9]\d*)$/;
-  if (typeof value !== 'string' || value.length > MAX_AMOUNT_DIGITS + (value.startsWith('-') ? 1 : 0) || !form.test(value)) {
+function amountOf(value, what) {
+  if (typeof value !== 'string' || value.length > MAX_AMOUNT_DIGITS || !/^(0|[1-9]\d*)$/.test(value)) {
     throw new Error(`the proof's ${what} is not an amount written in digits`);
   }
   return BigInt(value);
@@ -87,42 +84,26 @@ export function verifyBalanceProof(proof, params, address) {
   if (!smtRootFromProof(where, totalsProof).equals(stateRoot)) throw new Error('the ledger totals do not lead to the state root');
   const totals = decodeTotals(totalsBytes);
   if (totals.height !== asOfBlock) throw new Error('the ledger totals are not from the block the proof is for');
-  const byteRent = params.byteRentHeight != null && asOfBlock >= params.byteRentHeight;
-  if (Boolean(totals.byteRent) !== byteRent) throw new Error('the ledger totals use the wrong rent rules for this block');
-  if (Boolean(totals.curve) !== Boolean(params.curve)) throw new Error('the ledger totals use the wrong market rules');
-  const order = totals.curve ? verifyOrder(proof.order, id, stateRoot) : null;
+  if (!params.curve || !totals.curve) throw new Error('the ledger totals use the wrong market rules');
+  const order = verifyOrder(proof.order, id, stateRoot);
   if (order && !totals.curve.round) throw new Error('the ledger has a curve order outside a round');
-  // A proposal moves a number one step, and no chain has decided more proposals than it
-  // has blocks. Counts beyond that are not this chain's ledger, and they are not worked
-  // with: the fee is computed from them, and a made-up count of billions would be too.
-  for (const [name, { up, halve }] of Object.entries(totals.steps ?? {})) {
-    if (up > asOfBlock || halve > asOfBlock) throw new Error(`the ledger totals count more steps of "${name}" than the chain has blocks`);
-  }
 
   // The account, or its absence.
   const { exists } = proof;
   const stated = { hashes: amountOf(proof.account.hashes, 'hashes'), stash: amountOf(proof.account.stash, 'stash'), nonce: countOf(proof.account.nonce, 'nonce') };
-  if ((!exists || !byteRent) && proof.account.rentAt !== undefined ||
-      (!exists || (!byteRent && !totals.curve)) && proof.account.memo !== undefined) {
-    throw new Error('this proof cannot include an account memo or rent checkpoint');
+  if ((!exists && proof.account.memo !== undefined) || proof.account.rentAt !== undefined) {
+    throw new Error('unexpected account memo or checkpoint');
   }
   let record = null;
   if (exists) {
-    record = { level: amountOf(proof.account.level, 'level', byteRent), stash: stated.stash, nonce: stated.nonce, born: countOf(proof.account.born, 'first block') };
-    if (byteRent) {
-      record.rentAt = amountOf(proof.account.rentAt, 'rent checkpoint');
-      if (record.rentAt > totals.rentTotal) throw new Error('account rent checkpoint exceeds the ledger total');
-    }
-    if (byteRent || totals.curve) {
-      if (proof.account.memo === undefined) throw new Error('missing account memo');
-      record.memo = proof.account.memo;
-    }
+    record = { level: amountOf(proof.account.level, 'level'), stash: stated.stash, nonce: stated.nonce, born: countOf(proof.account.born, 'first block') };
+    if (proof.account.memo === undefined) throw new Error('missing account memo');
+    record.memo = proof.account.memo;
   } else if (stated.hashes !== 0n || stated.stash !== 0n || stated.nonce !== 0) {
     throw new Error('an account that does not exist cannot have balances');
   }
   const expected = accountLeaf(id, record);
-  const balance = exists ? accountBalance(record, totals.rentTotal) : 0n;
-  if (stated.hashes !== (balance > 0n ? balance : 0n)) throw new Error('the balances do not match the state root');
+  if (stated.hashes !== (record?.level ?? 0n)) throw new Error('the balances do not match the state root');
   const terminal = proof.terminal ? { path: fromHex(proof.terminal.path, 32), valueHash: fromHex(proof.terminal.valueHash, 32) } : null;
   const implied = smtRootFromProof(expected.path, { siblings: hashes32(proof.siblings), terminal });
   if (!implied.equals(stateRoot)) throw new Error('the proof does not lead to the state root');
@@ -160,7 +141,6 @@ export function verifyBalanceProof(proof, params, address) {
     asOfBlock,
     hashes: stated.hashes,
     stash: stated.stash,
-    ...(!totals.curve && { rentOwed: balance < 0n ? -balance : 0n }),
     memo: record?.memo ?? null,
     size: exists ? accountSize(record) : 0,
     nonce: stated.nonce,
@@ -172,7 +152,6 @@ export function verifyBalanceProof(proof, params, address) {
     // block's reward, since a block mints as many hashes as it is expected to take.
     work: work(target),
     difficulty: difficulty(target),
-    // How many times proposals had moved each governed number by then (see consensus.js).
-    ...(totals.curve ? { curve: totals.curve, order } : { steps: totals.steps }),
+    curve: totals.curve, order,
   };
 }

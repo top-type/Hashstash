@@ -13,7 +13,7 @@ import { project, signedTransaction } from '../web/lib/transactions.js';
 import { chargeQuote, settleCharge } from '../web/lib/curve.js';
 import { NETWORK } from '../web/lib/wallet-state.js';
 import { encodeAddress, signTx, txId } from '../web/lib/hashstash.js';
-import { keyFromPassphrase, readRequest as readPublic, toBase64Url, fromBase64Url } from '../web/lib/offline.js';
+import { keyFromPassphrase, toBase64Url, fromBase64Url } from '../web/lib/offline.js';
 import { CURVE_NETWORK, CURVE_ID } from '../web/curve/network.js';
 import { describeRequest, makeRequest, readRequest, signRequest, readAnswer, openFile, policyNumber, policyText, POLICY_LABEL } from '../web/curve/handoff.js';
 import { POLICY_FIELDS } from '../web/lib/curve-policy.js';
@@ -84,7 +84,7 @@ test('offline payment requests only allow hashes and bind the amount, recipient 
   assert.deepEqual(review.facts[0], ['Network fee', '300 hashes']);
   assert.match(review.facts[1][1], /fixed in hashes.*sells stash.*execution price.*all your remaining spendable stash/);
   assert.equal(review.memo, '"hi"');
-  assert.throws(() => readPublic(text));
+  assert.throws(() => readRequest(text.replace('hashstash:curve:', 'hashstash:tx:')));
   const signed = signRequest(text, key);
   assert.equal(readAnswer(signed, text), signTx({ ...base, ...payment }, key, CURVE_ID));
   for (const [field, replacement] of Object.entries({ amount: '1', fee: '400', to: key.id })) {
@@ -160,7 +160,7 @@ test('curve signer pins its chain, validates the signed proposal and binds each 
   const signed = signRequest(request, key);
   assert.equal(await openFile(new Blob([request]), 'request'), request);
   assert.equal(await openFile(new Blob([signed]), 'signed'), signed);
-  assert.throws(() => readPublic(request));
+  assert.throws(() => readRequest(request.replace('hashstash:curve:', 'hashstash:order:')));
   assert.throws(() => signRequest(request, other), /different address/);
   assert.throws(() => signRequest(edit(request, (b) => b.chain = NETWORK.chainId), key), /Wrong chain/);
   assert.throws(() => signRequest(edit(request, (b) => b.tx.key = 'ff'.repeat(32)), key), /transaction ID/);
@@ -829,14 +829,14 @@ test('projection preserves ordinary balances, contingent credits and the next bo
   const status = { curve, nextBlock: { curve } };
   const position = { proposal: 3, passHashes: 0n, failHashes: 0n, passStash: 2000n, failStash: 0n };
   const account = { stash: 3500n, hashes: 0n, exists: true, locked: [position], memo: '61', memoBytes: 1 };
-  const { pending } = project(account, status, { id: 3 }, []);
+  const { pending } = project(account, status);
   assert.equal(pending.memo, account.memo);
   assert.equal(pending.stash, account.stash);
   assert.deepEqual(pending.locked, account.locked);
   assert.deepEqual(pending.curve.round, { pass, fail });
   assert.throws(() => estimateFeeSale(account, curve, { type: 'setmemo', fee: 40n, storageFee: 60n }), /cover the network fee/);
   const closing = { ...status, nextBlock: { curve: { ratio: curve.ratio, round: null, spot: fail } } };
-  const expired = project(account, closing, { id: 3 }, []).pending;
+  const expired = project(account, closing).pending;
   assert.deepEqual(expired.locked, [position]);
   assert.equal(expired.curve.round, null);
   assert.deepEqual(expired.curve.spot, fail);

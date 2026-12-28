@@ -105,7 +105,7 @@ export async function startNode({
   log = () => {},
 } = {}) {
   if (noStratum && (desktop || publicStratum)) throw new Error('disabled Stratum cannot run desktop controls or advertise a mining address');
-  if (params.curve && !params.publicCurve) {
+  if (!params.publicCurve) {
     if (![apiHost, stratumHost, p2pHost].every(host => curveHost(params, host)) || seeds.length || publicStratum ||
         peers.some(entry => !curvePeer(params, entry))) {
       throw new Error(params.launch

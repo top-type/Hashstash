@@ -14,7 +14,7 @@ import { toHex } from '../src/util.js';
 
 const params = getCurveParams({
   initialBits: 0x2000ffff, easiestBits: 0x2000ffff,
-  minFee: 0n, minBackingDivisor: 0, curveStorage: 2n, curveLead: 0, curveWindow: 360, curveHalfLife: 180,
+  minFee: 0n, curveBacking: 0, curveStorage: 2n, curveLead: 0, curveWindow: 360, curveHalfLife: 180,
 });
 const options = { params, apiPort: 0, stratumPort: 0, p2pPort: 0 };
 const alice = keyFromSeed(Buffer.alloc(57, 41));

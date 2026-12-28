@@ -536,12 +536,11 @@ async function history(view, id) {
 async function refresh() {
   const id = ++generation;
   try {
-    const view = await wallet.sync();
-    const [balance, candidates, receipt] = await Promise.all([
+    const { view, result: [balance, candidates, receipt] } = await wallet.readSnapshot(view => Promise.all([
       address ? view.account(address) : null,
       verifiedCandidates(view),
       receiptId ? view.api('tx/' + receiptId).catch(() => null) : null,
-    ]);
+    ]));
     if (generation !== id) return;
     view.requireCurrent();
     account = balance;

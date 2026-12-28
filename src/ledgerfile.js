@@ -8,8 +8,8 @@
 //   ledger-<height>-<hash>.json   the ledger as it stood after one block. One is written
 //                                 every 64 blocks; which of them are kept is said below.
 //   outcomes.log                  one line per checked block: what it credited its miner,
-//                                 the rent it charged, the proposals it decided. The
-//                                 explorer shows these, and a ledger does not hold them.
+//                                 and which proposals it decided. The explorer reads
+//                                 these from the log because ledgers omit past decisions.
 //
 // Neither is believed the way a block is. A ledger read from disk is used only if it has
 // the state root its block commits to (see Chain.ledgerOnDisk), so one that is damaged, or
@@ -20,17 +20,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sha256, toHex } from './util.js';
 import { State } from './consensus.js';
-import { proposalTotal } from '../web/lib/curve-policy.js';
+import { POLICY_FIELDS, proposalTotal } from '../web/lib/curve-policy.js';
 
 /**
  * Curve checkpoints include the spot book, optional round and policy flows.
- * Earlier ledgers and the outcomes log keep their original format.
  */
 export const FORMAT = 9;
-const BYTE_RENT_FORMAT = 3;
-const LEGACY_FORMAT = 2;
 const OUTCOMES_FORMAT = 2;
-const ledgerFormat = (state) => state.curve ? FORMAT : state.byteRent ? BYTE_RENT_FORMAT : LEGACY_FORMAT;
 /** How many blocks apart the ledger is written to disk. */
 export const LEDGER_EVERY = 64;
 
@@ -104,9 +100,8 @@ export function fromPlain(value) {
 // ---------------------------------------------------------------------------
 // A ledger as text
 
-const digits = (text, signed = false) => {
-  const form = signed ? /^(0|-?[1-9]\d*)$/ : /^(0|[1-9]\d*)$/;
-  if (typeof text !== 'string' || !form.test(text)) throw new Error('an amount is not written in digits');
+const digits = (text) => {
+  if (typeof text !== 'string' || !/^(0|[1-9]\d*)$/.test(text)) throw new Error('an amount is not written in digits');
   return BigInt(text);
 };
 const count = (n) => {
@@ -117,88 +112,70 @@ const count = (n) => {
 /** Everything a state is, without the indexes a State keeps beside it (those are worked out again on reading). */
 export function ledgerText(state) {
   // Curve totals are derived from the instructions on restore.
-  const saved = p => state.curve && p ? { ...p, raise: undefined } : p;
+  const saved = p => p ? { ...p, raise: undefined } : p;
   return JSON.stringify({
     height: state.height,
     clock: state.clock,
-    rentTotal: state.curve ? undefined : state.rentTotal.toString(),
-    byteRent: state.byteRent || undefined, // preserve the old ledger format before activation
     buyback: state.buyback.toString(),
     minted: state.minted.toString(),
     burned: state.burned.toString(),
     stashSupply: state.stashSupply.toString(),
-    pendingStash: state.curve ? undefined : state.pendingStash.toString(),
     nextProposalId: state.nextProposalId,
-    steps: state.curve ? undefined : state.steps,
     lead: state.lead,
-    // Accounts are most of a ledger, so each is one short list: id, level, stash, nonce, birth block.
-    accounts: [...state.accounts].map(([id, a]) => {
-      const row = [id, a.level.toString(), a.stash.toString(), a.nonce, a.born];
-      if (state.curve) row.push(a.memo);
-      else if (state.byteRent) row.push(a.rentAt.toString(), a.memo);
-      return row;
-    }),
-    candidates: toPlain(state.curve ? new Map([...state.candidates].map(([id, p]) => [id, saved(p)])) : state.candidates),
+    accounts: [...state.accounts].map(([id, a]) => [id, a.level.toString(), a.stash.toString(), a.nonce, a.born, a.memo]),
+    candidates: toPlain(new Map([...state.candidates].map(([id, p]) => [id, saved(p)]))),
     active: toPlain(saved(state.active)),
     curve: state.curve ? toPlain(state.curve) : undefined,
   });
 }
 
-/** The state that `ledgerText` wrote. Throws when the text is not one. */
+// Checkpoint data must not supply derived totals or extra state outside
+// the fields committed by this ledger format.
+const LEDGER_FIELDS = ['height', 'clock', 'buyback', 'minted', 'burned', 'stashSupply', 'nextProposalId',
+  'lead', 'accounts', 'candidates', 'active', 'curve'];
+const CURVE_FIELDS = [...POLICY_FIELDS, 'target', 'origin', 'since', 'spot', 'round', 'buybackFraction'];
+const BOOK_FIELDS = ['reserve', 'supply', 'destroyed', 'burnFraction'];
+const ROUND_FIELDS = ['pass', 'fail', 'opened', 'duration', 'ahead', 'escrow', 'premium'];
+const PROPOSAL_FIELDS = ['id', 'key', 'proposer', 'policy', 'burn', 'payments', 'memo', 'created', 'status', 'backing', 'backed'];
+const ACTIVE_FIELDS = [...PROPOSAL_FIELDS, 'takenUp', 'locks'];
+const unexpected = (record, allowed) => Object.keys(record).some(key => !allowed.includes(key));
+
+/** Read a ledger saved by ledgerText. */
 export function ledgerFromText(text) {
   const plain = JSON.parse(text);
   if (plain === null || typeof plain !== 'object' || !Array.isArray(plain.accounts)) throw new Error('it is not a ledger');
-  if (plain.byteRent !== undefined && plain.byteRent !== true) throw new Error('invalid rent format');
-  const byteRent = plain.byteRent === true;
-  const hasCurve = plain.curve !== undefined;
-  if (hasCurve && (byteRent || plain.rentTotal !== undefined)) throw new Error('unexpected curve rent data');
-  const rentTotal = hasCurve ? 0n : digits(plain.rentTotal);
+  if (unexpected(plain, LEDGER_FIELDS)) {
+    throw new Error('obsolete curve ledger fields');
+  }
   const accounts = new Map();
   for (const row of plain.accounts) {
-    if (!Array.isArray(row) || row.length !== (hasCurve ? 6 : byteRent ? 7 : 5)) throw new Error('invalid account record');
-    const [id, level, stash, nonce, born, rentAt, memo] = row;
+    if (!Array.isArray(row) || row.length !== 6) throw new Error('invalid account record');
+    const [id, level, stash, nonce, born, memo] = row;
     if (typeof id !== 'string' || !/^[0-9a-f]{40}$/.test(id) || accounts.has(id)) throw new Error('an account is not named by its 20 bytes, or is there twice');
-    const record = { level: digits(level, byteRent), stash: digits(stash), nonce: count(nonce), born: count(born) };
-    if (hasCurve) {
-      record.memo = row[5];
-      if (record.memo !== null && typeof record.memo !== 'string') throw new Error('invalid account memo');
-    } else if (byteRent) {
-      record.rentAt = digits(rentAt);
-      if (record.rentAt > rentTotal) throw new Error('account rent checkpoint exceeds the ledger total');
-      record.memo = memo; // accountValue validates the bytes while State.restore rebuilds the tree
-    }
-    accounts.set(id, record);
+    if (memo !== null && typeof memo !== 'string') throw new Error('invalid account memo');
+    accounts.set(id, { level: digits(level), stash: digits(stash), nonce: count(nonce), born: count(born), memo });
   }
-  const steps = {};
-  for (const [name, step] of Object.entries(plain.steps ?? {})) steps[name] = { up: count(step.up), halve: count(step.halve) };
   const lead = plain.lead === null ? null : { id: count(plain.lead.id), since: count(plain.lead.since), at: count(plain.lead.at) };
   const candidates = fromPlain(plain.candidates);
   const active = fromPlain(plain.active);
   const curve = plain.curve === undefined ? null : fromPlain(plain.curve);
   if (!(candidates instanceof Map)) throw new Error('the competing proposals are not a map');
-  if (plain.curve !== undefined && (!curve || Boolean(active) !== Boolean(curve.round))) throw new Error('inconsistent curve round');
+  if ((plain.height > 0) !== !!curve || Boolean(active) !== Boolean(curve?.round)) throw new Error('inconsistent curve round');
   if (curve && (typeof curve.storage !== 'bigint' || curve.storage < 0n || curve.storage >= 1n << 128n)) throw new Error('invalid storage fee');
-  if (plain.releases !== undefined || (curve && plain.steps !== undefined)) throw new Error('obsolete curve ledger fields');
   if (curve) {
     const books = curve.round ? [curve.spot, curve.round.pass, curve.round.fail] : [curve.spot];
-    if (['release', 'period', 'periodEnd', 'stream', 'settling', 'reverse', 'reverseFraction'].some(k => Object.hasOwn(curve, k)) ||
-        books.some(b => ['net', 'unspent', 'capacity', 'anchorH', 'anchorS'].some(k => Object.hasOwn(b, k)))) {
+    if (unexpected(curve, CURVE_FIELDS) || (curve.round && unexpected(curve.round, ROUND_FIELDS)) ||
+        books.some(b => unexpected(b, BOOK_FIELDS))) {
       throw new Error('obsolete curve ledger fields');
     }
   }
-  // A policy signals a curve proposal. Do not let a spurious policy field
-  // change a restored legacy proposal without affecting its old-format root.
   for (const p of [...candidates.values(), ...(active ? [active] : [])]) {
-    if (curve) {
-      if (['leader', 'leaderSince', 'leaderAt', 'raise'].some(name => Object.hasOwn(p, name))) throw new Error('obsolete curve proposal fields');
-      p.raise = proposalTotal(p);
-    }
-    if (curve && Object.hasOwn(p, 'steps')) throw new Error('unexpected curve proposal steps');
-    if (Object.hasOwn(p, 'policy') !== Boolean(curve)) throw new Error('proposal policy does not match the ledger format');
+    if (unexpected(p, p === active ? ACTIVE_FIELDS : PROPOSAL_FIELDS)) throw new Error('unexpected curve proposal fields');
+    p.raise = proposalTotal(p);
+    if (!Object.hasOwn(p, 'policy')) throw new Error('proposal policy does not match the ledger format');
   }
-  if (curve && active) {
-    if (!(active.locks instanceof Map) || ['bids','offers','totals','mint','baseMint','buybackStash']
-        .some(name => Object.hasOwn(active, name))) throw new Error('invalid curve positions');
+  if (active) {
+    if (!(active.locks instanceof Map)) throw new Error('invalid curve positions');
     for (const [id, position] of active.locks) {
       if (typeof id !== 'string' || !/^[0-9a-f]{40}$/.test(id)) throw new Error('invalid curve trader');
       if (!position || Object.keys(position).length !== 4 ||
@@ -210,15 +187,11 @@ export function ledgerFromText(text) {
   return State.restore({
     height: count(plain.height),
     clock: count(plain.clock),
-    rentTotal,
-    byteRent,
     buyback: digits(plain.buyback),
     minted: digits(plain.minted),
     burned: digits(plain.burned),
     stashSupply: digits(plain.stashSupply),
-    ...(curve ? {} : { pendingStash: digits(plain.pendingStash) }),
     nextProposalId: count(plain.nextProposalId),
-    steps,
     lead,
     accounts,
     candidates,
@@ -250,7 +223,7 @@ export function listLedgers(dir, remove = (file) => fs.rmSync(file, { force: tru
  */
 export function writeLedger(dir, { chainId, height, hex }, state) {
   const body = Buffer.from(ledgerText(state));
-  const head = Buffer.from(`hashstash ledger ${ledgerFormat(state)} ${chainId} ${height} ${hex} ${toHex(sha256(body))}\n`);
+  const head = Buffer.from(`hashstash ledger ${FORMAT} ${chainId} ${height} ${hex} ${toHex(sha256(body))}\n`);
   const file = path.join(dir, ledgerName(height, hex));
   const fd = fs.openSync(`${file}.tmp`, 'w');
   try {
@@ -274,14 +247,11 @@ export function readLedger(file, { chainId, height, hex }) {
   if (end < 0) throw new Error('it has no first line');
   const [name, kind, format, chain, at, block, sum] = bytes.subarray(0, end).toString('latin1').split(' ');
   if (name !== 'hashstash' || kind !== 'ledger') throw new Error('it is not a ledger file');
-  if (![LEGACY_FORMAT, BYTE_RENT_FORMAT, FORMAT].map(String).includes(format)) {
-    throw new Error(`it is in format ${format}, and this node writes format ${LEGACY_FORMAT}, ${BYTE_RENT_FORMAT} or ${FORMAT}`);
-  }
+  if (format !== String(FORMAT)) throw new Error(`it is in format ${format}, and this node writes format ${FORMAT}`);
   if (chain !== chainId || at !== String(height) || block !== hex) throw new Error('it is the ledger of another block');
   const body = bytes.subarray(end + 1);
   if (toHex(sha256(body)) !== sum) throw new Error('it is damaged: the checksum does not fit');
   const state = ledgerFromText(body.toString('utf8'));
-  if (format !== String(ledgerFormat(state))) throw new Error('the ledger does not match its format');
   if (state.height !== height) throw new Error('it holds the ledger of another height');
   return state;
 }
@@ -310,7 +280,6 @@ const outcomeLine = (hex, did, resolved) => {
     reward: did.reward.toString(),
     stash: did.stash.toString(),
     fees: did.fees.toString(),
-    rent: did.rent.toString(),
     deleted: did.deleted,
     txs: did.txCount,
     resolved: toPlain(resolved),
@@ -321,7 +290,7 @@ const outcomeLine = (hex, did, resolved) => {
 /** The first part of a line, once it is read as JSON: whose line it is, and what the block credited and charged. */
 const summaryFrom = (o) => {
   if (typeof o.hash !== 'string' || typeof o.miner !== 'string') throw new Error('not an outcome');
-  return { hash: o.hash, minerId: o.miner, reward: digits(o.reward), stash: digits(o.stash), fees: digits(o.fees), rent: digits(o.rent), deleted: count(o.deleted), txCount: count(o.txs) };
+  return { hash: o.hash, minerId: o.miner, reward: digits(o.reward), stash: digits(o.stash), fees: digits(o.fees), deleted: count(o.deleted), txCount: count(o.txs) };
 };
 
 const outcomeFrom = (text) => {

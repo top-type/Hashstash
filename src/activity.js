@@ -20,8 +20,7 @@ class Transactions {
   add(tx) {
     this.byId.set(tx.id, tx);
     this.forAddress(tx.from, tx);
-    // Only direct transfers name a recipient here. Scheduled stash and
-    // proposal payments settle later, outside the signed transactions.
+    // Only direct transfers name a recipient here. Proposal payments settle separately.
     if (tx.type === 'transfer' && tx.from !== tx.to) this.forAddress(tx.to, tx);
   }
 

@@ -13,14 +13,12 @@ import { fileURLToPath } from 'node:url';
 import { scaled } from '../test-support/scaled.js';
 import { eh, esc, said } from '../test-support/amounts.js';
 import { startNode } from '../src/node.js';
-import { mineBlock, solve } from '../src/mining.js';
+import { mineBlock } from '../src/mining.js';
 import { decodeAddress, encodeAddress } from '../src/keys.js';
 import { verifyBalanceProof } from '../src/proof.js';
 import { audit, digest } from '../src/consensus.js';
 import { unaskedFee } from '../src/commands.js';
 import { sha256, toHex } from '../src/util.js';
-import { STEP_PARAMS } from '../src/tx.js';
-import { encodeTotals, totalsPath, smtBuild, smtProve, hashOf, keyPath, accountKey } from '../src/statetree.js';
 import { hashHeader, meetsTarget, bitsToTarget } from '../src/pow.js';
 
 const run = promisify(execFile);
@@ -61,9 +59,7 @@ const BASE = {
   initialBits: 0x2000ffff, // 256 hashes per block
   targetSpacing: 60,
   asertHalflife: 600,
-  leadPeriod: 1, // the best-backed proposal is taken up after leading for one block
-  stabilityWindow: 2,
-  rentDivisor: 0, // no rent and no minimum fee, unless a test is about them
+  curveLead: 60, curveWindow: 180,
   minFee: 0n,
 };
 // Even the 205-byte transaction to clear an account memo costs more than a block of
@@ -110,7 +106,7 @@ async function withNode(params, body) {
   };
   /**
    * Mines the chain's first ten blocks, to an outside pool. The lead period and the
-   * stability window are counted by the median date of the last eleven blocks, and on a
+   * decision window are counted by the median date of the last eleven blocks, and on a
    * chain shorter than that the median moves on only with every other block. On a chain
    * this old it moves on with each block, so a block on schedule counts as one block time.
    */
@@ -159,7 +155,7 @@ test('a peer can advertise a public mining endpoint without changing its local S
 });
 
 test('wallets, transfers and a full governance round through the CLI and API', async () => {
-  await withNode(scaled({ ...BASE, targetSpacing: 4, stashPerSecond: 1n }), async (h) => {
+  await withNode(scaled({ ...BASE, targetSpacing: 4, curveLead: 4, curveWindow: 12 }), async (h) => {
     const { cli, fails, mine, get } = h;
     const address = await h.wallets('alice', 'bob', 'carol');
     assert.match(await fails('alice', 'wallet', 'new'), /refusing to overwrite/);
@@ -172,14 +168,10 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.match(out, row('stash', STASH(0)));
     out = await cli('alice', 'status');
     assert.match(out, new RegExp(`next block\\s+difficulty \\S+ reward ${esc(EH(256))}\\n`));
-    assert.match(out, row('stash', `${STASH(0)} in existence`));
-    assert.match(out, row('schedule', `${STASH(86400)} per day of chain time`));
-    assert.match(out, row('pending', `${STASH(28)} for the next proposal taken up`));
     const initial = await get('/status');
     assert.equal(initial.mining.localOnly, true);
     assert.equal('publicStratum' in initial.mining, false);
     assert.match(out, row('chain', initial.chainId));
-    assert.deepEqual([initial.nextBlock.stash, initial.stash.supply, initial.stashPerDay, initial.stashPerSecond, initial.pendingStash], ['0', '0', '86400', '1', '28']);
     assert.equal((await get('/block/12')).stash, '0');
 
     assert.match(await cli('alice', 'send', address.carol, eh(300)), said(`sent ${EH(300)}`));
@@ -193,149 +185,49 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.match(out, row('hashes', EH(198)));
     assert.match(out, row('stash', STASH(0)));
 
-    // --- The competition: enter a proposal and back it.
-    const terms = ['--raise', eh(200), '--price', '2', '--pay', `${address.bob}:${eh(150)}`, '--burn', eh(50)];
+    const limits = ['--min-out', eh(1), '--expiry', '100'];
+    await cli('carol', 'buy', eh(100), ...limits);
+    const terms = ['--pay', `${address.bob}:${eh(2)}`];
     assert.match(await fails('alice', 'propose', ...terms), said(`--backing N (at least ${EH(1)} right now)`));
-    assert.match(await fails('alice', 'propose', '--raise', eh(200), '--price', '2', '--pay', `${address.bob}:${eh(150)}`, '--backing', eh(20)), /whole raise/);
-    out = await cli('alice', 'propose', ...terms, '--backing', eh(20));
-    assert.match(out, said(`raise ${EH(200)} by minting ${eh(100)} extra stash if it passes, backed with ${EH(20)}`));
-    assert.match(await fails('carol', 'back', '1', '--hashes', eh(5)), /no such proposal/); // not mined yet
-    mine(); // height 14: proposal 1 is in the running and leads
-    out = await cli('alice', 'proposals');
-    assert.match(out, /nothing is under consideration/);
-    assert.match(out, /proposal 1: competing/);
-    assert.match(out, /at 2 EH per stash/);
-    assert.match(out, said(`backed with ${EH(20)}, leading since block 14, for 0 seconds`));
-    assert.match(out, /competing for consideration \(the leader is taken up after leading for 4 seconds\):/);
-    // The periods are lengths of time, and the node says how long each is and how much of it has passed.
-    let governance = (await get('/status')).governance;
-    assert.deepEqual([governance.leadPeriod, governance.leadSeconds, governance.stabilityWindow, governance.windowSeconds, governance.longestGap], [1, 4, 2, 8, 40]);
-    assert.deepEqual(governance.leader, { proposal: 1, backing: '20', since: 14, ledFor: 0 });
-    assert.match(await cli('alice', 'status'), said(`proposal 1 leads with ${EH(20)} since block 14, for 0 seconds`));
-    out = await cli('alice', 'balance');
-    assert.match(out, row('hashes', EH(178)));
-    assert.match(out, said(`backing proposal 1: ${EH(20)}`));
-    assert.match(await fails('carol', 'bid', '1', 'pass', '--stash', eh(1)), /still competing for consideration/);
-    // Any transaction can carry a memo: here bytes, given as hex. The command line says back what it attached.
-    out = await cli('carol', 'back', '1', '--hashes', eh(30), '--memo', 'C0FFEE');
-    assert.match(out, said(`memo c0ffee\nbacked proposal 1 with ${EH(30)} more`));
-
-    mine(); // height 15: it has led for one block time, so it is taken under consideration: 50 of backing, and what is in the buyback
-    assert.deepEqual((await get('/block/15')).txs.map((tx) => [tx.type, tx.memo, tx.memoBytes]), [['back', 'c0ffee', 3]]);
-    assert.match(await cli('alice', 'block', '15'), said(`back from ${address.carol}, memo c0ffee\n`));
-    out = await cli('alice', 'proposals');
-    assert.match(out, /proposal 1: under consideration/);
-    // A 2-hash transaction fee was split earlier: 1 to the miner, 1 to the buyback, which now bids for this proposal.
-    assert.match(out, said(`buyback ${EH(51)} (${EH(1)} of it collected before this proposal) bids for ${STASH(25)} in both auctions. Purchased stash is burned. Unspent hashes carry forward.`));
-    assert.match(out, /neither market is filled since block 15, for 0 seconds/);
-    assert.match(out, row('scheduled', `${STASH(40)} in both auctions, proceeds burned`));
-    let leading = await get('/proposal/1');
-    assert.deepEqual([leading.leader, leading.leaderSince, leading.heldFor, leading.locksInAfter], ['none', 15, 0, 8]);
-    assert.deepEqual([leading.baseMint, leading.mint, leading.price], ['40', '100', '2']);
-    assert.deepEqual(leading.mintAuction, { freshStash: '140', offeredByHolders: '0', forSale: '140', bids: '25', filled: false });
-    assert.deepEqual(leading.nonmintAuction, { freshStash: '40', offeredByHolders: '0', forSale: '40', bids: '25', filled: false });
-    assert.equal((await get('/status')).pendingStash, '0');
-    // One proposal at a time: until this one is decided no new one is taken, so nothing competes and nothing can be backed.
-    assert.match(out, /new proposals are taken once proposal 1 is decided/);
-    assert.match(await fails('alice', 'propose', ...terms, '--backing', eh(20)), /proposal 1 is under consideration: new proposals are taken once it is decided/);
-    assert.match(await fails('carol', 'back', '1', '--hashes', eh(1)), /under consideration; this needs a proposal that is competing/);
-
-    // --- The two auctions.
-    // A quote must agree with the signed proposal before converting an EH budget into stash.
-    const badQuote = await lyingNode(h.api(), { '/proposal/1': (p) => p.raise ? { ...p, raise: '100' } : p });
-    try {
-      assert.match(await h.failsAt(badQuote.url, 'carol', 'bid', '1', 'pass', '--hashes', eh(200)), /signed proposal.*Nothing was signed/);
-    } finally {
-      await badQuote.close();
-    }
-    const bought = await cli('carol', 'bid', '1', 'pass', '--hashes', eh(200));
-    assert.match(bought, said(`bid for ${STASH(100)}`));
-    assert.match(bought, said(`pay up to ${EH(200)} before fees`));
-    assert.match(await fails('alice', 'offer', '1', 'fail', '--stash', eh(1)), /not enough stash/);
-    out = await cli('alice', 'bid', '1', 'pass', '--stash', eh(50), '--memo-text', 'fifty at most');
-    assert.match(out, said(`memo "fifty at most"\nbid for ${STASH(50)}`));
-    assert.match(await fails('bob', 'bid', '1', 'pass', '--stash', eh(50)), /not enough hashes/);
-    mine(); // height 16: the bids cover pass, but the buyback alone cannot cover fail
-    assert.deepEqual((await get('/block/16')).txs.map((tx) => [tx.type, tx.memo, tx.memoBytes]), [['bid', null, 0], ['bid', hexOf('fifty at most'), 13]]);
-    assert.match(await cli('alice', 'block', '16'), said(`bid from ${address.alice}, memo "fifty at most"\n`));
-    assert.equal((await get('/status')).pendingStash, '4'); // for the next proposal
-    out = await cli('alice', 'proposal', '1');
-    assert.match(out, /pass is leading since block 16, for 0 seconds; locks in after 8 seconds more unless it flips/);
-    assert.match(out, row('pass auction', `${STASH(175)} bid for ${STASH(140)} on sale`));
-    assert.match(out, row('fail auction', `${STASH(25)} bid for ${STASH(40)} on sale (${eh(40)} new, 0 from holders): not filled`));
-    assert.match(out, row(`backer ${address.alice}`, EH(20)));
-    assert.match(out, row(`backer ${address.carol}`, EH(30)));
-    assert.match(out, new RegExp(`bid\\s+pass\\s+${address.carol}\\s+${esc(STASH(100))}`));
-    assert.match(out, new RegExp(`bid\\s+pass\\s+${address.alice}\\s+${esc(STASH(50))}`));
-    out = await cli('carol', 'balance');
-    assert.match(out, row('hashes', EH(70)));
-    assert.match(out, said(`locked in proposal 1: ${EH(200)}, ${STASH(0)}`));
-    mine(); // height 17: a block time has passed
-    assert.match(await cli('alice', 'proposal', '1'), /pass is leading since block 16, for 4 seconds; locks in after 4 seconds more unless it flips/);
-    leading = await get('/proposal/1');
-    assert.deepEqual([leading.leader, leading.leaderSince, leading.heldFor, leading.locksInAfter], ['mint', 16, 4, 4]);
-    mine(); // height 18: mint has led for two block times, and locks in
-
-    // 175 bid for 140 fresh. Carol gets 80, Alice 40 and the buyback burns 20.
-    // Buyers pay 280 hashes, of which the 80 from scheduled stash are burned.
-    const proposal = await get('/proposal/1');
-    assert.equal(proposal.status, 'minted');
-    assert.deepEqual([proposal.result.stashMinted, proposal.result.baseMinted, proposal.result.baseBurned], ['140', '40', '80']);
-    assert.equal(proposal.result.stashBurned, '20');
-    assert.equal(proposal.result.buybackSpent, '40');
-    assert.equal(proposal.result.buybackCarried, '11'); // includes the hash too small to bid at this price
-    assert.deepEqual(Object.fromEntries(proposal.result.allocations.map((a) => [a.address, a.stash])), { [address.alice]: '40', [address.carol]: '80' });
-    const carol = await get(`/account/${address.carol}`);
-    assert.deepEqual({ hashes: carol.hashes, stash: carol.stash, locked: carol.locked }, { hashes: '110', stash: '80', locked: [] });
-    assert.equal((await get(`/account/${address.bob}`)).hashes, '162'); // his 12, and 150 paid by the instruction
-    const alice = await get(`/account/${address.alice}`);
-    assert.deepEqual({ hashes: alice.hashes, stash: alice.stash }, { hashes: '98', stash: '40' });
-    let status = await get('/status');
-    assert.equal(status.height, 18);
-    assert.equal(status.hashes.burned, '130'); // 50 by instruction, 80 from the schedule
-    assert.equal(status.buyback, '11');
-    assert.equal(status.stash.supply, '120'); // 140 minted - 20 burned
-    assert.equal(status.hashes.minted, String(18 * 256));
-    assert.deepEqual(status.minimums, { feePerByte: '0', backing: '1' });
-    assert.match(await fails('carol', 'bid', '1', 'pass', '--stash', eh(1)), /closed \(passed\)/);
-    out = await cli('alice', 'status');
-    assert.match(out, /governance\s+nothing under consideration, 0 competing/);
-    out = await cli('alice', 'proposals', '--all');
-    assert.match(out, /proposal 1: passed/);
-    assert.match(out, said(`${STASH(140)} sold, ${STASH(140)} minted, ${STASH(20)} bought by the buyback and burned`));
-    assert.match(out, said(`buyback spent ${EH(40)} and carried ${EH(11)} forward to the next proposal`));
-    assert.match(out, said(`of the stash minted, ${eh(40)} was scheduled and its proceeds of ${EH(80)} were burned`));
-
-    // --- The next round: two proposals compete, the better-backed one is taken up, the other is refunded.
-    // Bob's carries a memo of 300 bytes, from a file.
-    const reasons = noise(300, 'reasons');
-    fs.writeFileSync(path.join(h.dir, 'reasons'), reasons);
-    out = await cli('bob', 'propose', '--raise', eh(20), '--price', '1', '--burn', eh(20), '--backing', eh(10), '--memo-file', path.join(h.dir, 'reasons'));
-    assert.match(out, said(`with memo ${reasons.toString('hex').slice(0, 128)}... (300 bytes)\n`));
-    mine(); // height 19: proposal 2 leads
-    await cli('carol', 'propose', '--raise', eh(30), '--price', '1', '--burn', eh(30), '--backing', eh(40));
-    mine(); // height 20: proposal 3 takes the lead
-    assert.match(await cli('alice', 'proposals'), /proposal 3: competing[\s\S]*leading since block 20[\s\S]*proposal 2: competing/);
-    assert.equal((await get(`/account/${address.bob}`)).hashes, '152');
-    mine(); // height 21
-    out = await cli('alice', 'proposals', '--all');
-    assert.match(out, /proposal 3: under consideration/);
-    assert.match(out, /proposal 2: dropped \(backing returned\)/);
-    assert.equal((await get(`/account/${address.bob}`)).hashes, '162');
-    assert.match(await cli('alice', 'status'), /governance\s+proposal 3 under consideration, 0 competing/);
+    assert.match(await fails('alice', 'propose', '--raise', eh(5), ...terms, '--backing', eh(20)), /whole raise/);
+    await cli('alice', 'propose', ...terms, '--backing', eh(20));
+    mine();
+    assert.match(await cli('alice', 'proposals'), /proposal 1: competing/);
+    await cli('alice', 'back', '1', '--hashes', eh(5));
+    mine();
+    assert.equal((await get('/proposal/1')).backing, '25');
+    const previous = await get(`/account/${address.carol}`);
+    await cli('carol', 'buy', eh(100), ...limits, '--market', 'pass', '--proposal', '1');
+    mine();
+    const during = await get(`/account/${address.carol}`);
+    assert.equal(during.stash, previous.stash);
+    assert.equal(during.locked[0].failHashes, '100');
+    mine();
+    assert.equal((await get(`/account/${address.bob}`)).hashes, '12');
+    mine();
+    const approved = await get('/proposal/1');
+    assert.equal(approved.status, 'approved');
+    assert.equal(approved.result.paidByInstruction, '2');
+    const stake = BigInt(previous.stash) + BigInt(during.locked[0].passStash);
+    const reasons = noise(300, 'reason');
+    await cli('alice', 'propose', '--burn', eh(1), '--backing', eh(10), '--memo', reasons.toString('hex'));
+    await cli('carol', 'propose', '--burn', eh(1), '--backing', eh(30));
+    mine();
+    mine();
+    mine();
 
     // --- Balance proofs: checked against the latest block instead of trusting the node.
     out = await cli('carol', 'proof');
     assert.match(out, /as of\s+block 21\b/);
-    assert.match(out, row('hashes', EH(70))); // 110, less the 40 she put behind proposal 3
-    assert.match(out, row('stash', STASH(80)));
+    assert.match(out, row('hashes', EH(70)));
+    assert.match(out, row('stash', STASH(stake)));
     // It says what it checked, how much work stands behind it, and what it could not check.
     assert.match(out, /checked here: block 21 \([0-9a-f]{64}\) commits to these balances, and its header carries proof of work/);
     assert.match(out, new RegExp(`of difficulty \\S+: about ${esc(EH(256))} of work`));
     assert.match(out, /not checked:  that this block is on the chain with the most work/);
     const proof = await get(`/proof/${address.carol}`);
     const proven = verifyBalanceProof(proof, h.node.params);
-    assert.deepEqual([proven.exists, proven.asOfBlock, proven.hashes, proven.stash, proven.committedInBlock], [true, 21, 70n, 80n, 21]);
+    assert.deepEqual([proven.exists, proven.asOfBlock, proven.hashes, proven.stash, proven.committedInBlock], [true, 21, 70n, stake, 21]);
     assert.equal(proven.work, 256n); // the work of the one header all of it hangs on
     // A proof is about the address it names. Asked about another address, it does not pass.
     assert.equal(verifyBalanceProof(proof, h.node.params, address.carol).hashes, 70n);
@@ -376,15 +268,15 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.equal(absent.exists, false);
     const nothing = verifyBalanceProof(absent, h.node.params);
     assert.deepEqual([nothing.exists, nothing.hashes, nothing.stash], [false, 0n, 0n]);
-    const invented = { hashes: '5', stash: '0', nonce: 0, born: 1, level: '5' };
+    const invented = { hashes: '5', stash: '0', nonce: 0, born: 1, level: '5', memo: null };
     assert.throws(() => verifyBalanceProof({ ...absent, exists: true, account: invented }, h.node.params), /different account|do not match/);
-    // The ledger totals are part of the proof: they turn the stored level into the balance.
+    // The ledger totals are part of the proof.
     const lastByte = proof.totals.value.endsWith('00') ? '01' : '00';
     const otherTotals = { ...proof, totals: { ...proof.totals, value: proof.totals.value.slice(0, -2) + lastByte } };
     assert.throws(() => verifyBalanceProof(otherTotals, h.node.params), /ledger totals do not lead to the state root/);
     assert.match(await cli('carol', 'proof', stranger), /the proof shows this account holds nothing/);
     assert.equal((await fetch(`${h.api()}/proof/nonsense`)).status, 400);
-    status = await get('/status');
+    const status = await get('/status');
     assert.equal(status.stateRoot, proof.stateRoot);
     assert.match(await cli('alice', 'block'), /state root  [0-9a-f]{64}/);
 
@@ -393,7 +285,7 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.match(await cli('alice', 'miners'), /no miners connected/);
 
     // The proposal list is paged and filtered.
-    assert.deepEqual((await get('/proposals')).map((p) => [p.id, p.status]), [[3, 'open'], [2, 'dropped'], [1, 'minted']]);
+    assert.deepEqual((await get('/proposals')).map((p) => [p.id, p.status]), [[3, 'open'], [2, 'dropped'], [1, 'approved']]);
     assert.deepEqual((await get('/proposals?status=open')).map((p) => p.id), [3]);
     assert.equal((await get('/proposals?status=competing')).length, 0);
     assert.deepEqual((await get('/proposals?status=closed&limit=1')).map((p) => p.id), [2]);
@@ -445,8 +337,8 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     mine(); // height 22: a block as full as a block gets
     assert.ok(h.node.chain.rawBlock(22).length > 99595 && h.node.chain.rawBlock(22).length <= 100000);
     assert.deepEqual((await get('/block/22')).txs.map((tx) => [tx.size, tx.memoBytes, tx.memo]), [[99595, 99350, longest.toString('hex')]]); // the block has it whole
-    assert.match(await cli('alice', 'block'), said(`transfer from ${address.alice}, memo ${longest.toString('hex').slice(0, 128)}... (99350 bytes)\n`));
-    assert.equal((await get(`/account/${address.bob}`)).hashes, '163');
+    assert.match(await cli('alice', 'block'), said(`transfer from ${address.alice}: ${EH(1)} to ${address.bob}, fee 0 EH, memo ${longest.toString('hex').slice(0, 128)}... (99350 bytes)\n`));
+    assert.equal((await get(`/account/${address.bob}`)).hashes, '15');
 
     // Restarting the node from its data directory restores everything, history included.
     const before = digest(h.node.chain.state);
@@ -454,37 +346,10 @@ test('wallets, transfers and a full governance round through the CLI and API', a
     assert.equal(h.node.chain.tip.height, 22);
     assert.equal(digest(h.node.chain.state), before);
     assert.equal((await get('/block/22')).txs[0].memo, longest.toString('hex'));
-    assert.match(await cli('carol', 'balance'), row('stash', STASH(80)));
+    assert.match(await cli('carol', 'balance'), row('stash', STASH(stake)));
     out = await cli('alice', 'proposals', '--all');
     assert.match(out, /proposal 3: under consideration/);
-    assert.match(out, /proposal 1: passed/);
-    status = await get('/status');
-    assert.equal(status.governance.underConsideration, 3);
-
-    // Carol can sell stash from the first round. With her offer, neither
-    // auction fills. All 24 unsold units return alongside four blocks of accrual.
-    out = await cli('carol', 'offer', '3', 'fail', '--stash', eh(30), '--memo-text', 'thirty, and not one more');
-    assert.match(out, said(`memo "thirty, and not one more"\noffered ${STASH(30)}`));
-    mine();
-    assert.match(await cli('alice', 'block'), said(`offer from ${address.carol}, memo "thirty, and not one more"\n`));
-    const offered = await get('/proposal/3');
-    assert.equal(offered.collected, proposal.result.buybackCarried);
-    assert.deepEqual(offered.nonmintAuction, { freshStash: '24', offeredByHolders: '30', forSale: '54', bids: '51', filled: false });
-    assert.equal(offered.leader, 'none');
-    assert.match(await cli('alice', 'proposal', '3'), new RegExp(`offer\\s+fail\\s+${address.carol}\\s+${esc(STASH(30))}`));
-    mine();
-    mine();
-    const closed = await get('/proposal/3');
-    assert.deepEqual([closed.status, closed.result.baseMinted, closed.result.baseBurned, closed.result.stashMinted], ['unfilled', '0', '0', '0']);
-    assert.deepEqual([closed.result.buybackSpent, closed.result.buybackCarried], ['0', '51']);
-    out = await cli('alice', 'proposal', '3');
-    assert.match(out, said(`buyback spent ${EH(0)} and carried ${EH(51)} forward to the next proposal`));
-    assert.match(out, /No stash minted\. All scheduled stash carried over to the next proposal/);
-    assert.equal((await get(`/account/${address.carol}`)).stash, '80');
-    status = await get('/status');
-    assert.deepEqual([status.stash.supply, status.pendingStash], ['120', '40']);
-    assert.deepEqual([status.buyback, status.hashes.burned], ['51', '130']);
-
+    assert.match(out, /proposal 1: approved/);
     await assert.rejects(run(process.execPath, [CLI, 'status', '--api', 'http://127.0.0.1:1'], { timeout: 20000 }), /cannot reach a node/);
   });
 });
@@ -514,15 +379,10 @@ test('the command line refuses what it cannot make sense of, and checks for itse
     assert.match(await fails('alice', 'send', address.bob, eh(5), '--memo-file', path.join(h.dir, 'nothing-here')), /--memo-file: cannot read .*nothing-here/);
     fs.writeFileSync(path.join(h.dir, 'blank'), '');
     assert.match(await fails('alice', 'send', address.bob, eh(5), '--memo-file', path.join(h.dir, 'blank')), /--memo-file: .*blank is empty/);
-    assert.match(await fails('alice', 'bid', '1', 'pass', '--stash', eh(5), '--hashes', eh(9)), /not both/);
-    // The two markets are typed by the names people read, pass and fail. The mechanism's own names, which the node and its API keep, are not taken, and neither is a word that only looks like one.
-    for (const word of ['mint', 'nonmint', 'constructor']) {
-      assert.match(await fails('alice', 'bid', '1', word, '--stash', eh(5)), /usage: bid ID pass\|fail/);
-      assert.match(await fails('alice', 'offer', '1', word, '--stash', eh(5)), /usage: offer ID pass\|fail/);
+    for (const word of ['unknown', 'constructor']) {
+      assert.match(await fails('alice', 'buy', eh(5), '--min-out', eh(1), '--expiry', '20', '--market', word), /use --market/);
     }
     assert.match(await fails('alice', 'toString'), /unknown command "toString"/);
-    // A price and an amount to mint say the same thing twice, and one of them would be dropped.
-    assert.match(await fails('alice', 'propose', '--raise', eh(20), '--price', '2', '--mint', eh(7), '--burn', eh(20), '--backing', eh(10)), /not both/);
     // A typed word that is no address or block number is not passed on to the node as part of a path.
     assert.match(await fails('alice', 'balance', '../status'), /address/);
     assert.match(await fails('alice', 'proof', '../status'), /address/);
@@ -569,8 +429,9 @@ test('the command line refuses what it cannot make sense of, and checks for itse
     }
 
     // --- Asked about one proposal, a node that answers about another gets no signature.
-    await cli('alice', 'propose', '--raise', eh(20), '--price', '1', '--burn', eh(20), '--backing', eh(10));
-    await cli('bob', 'propose', '--raise', eh(30), '--price', '1', '--burn', eh(30), '--backing', eh(5));
+    await cli('alice', 'buy', eh(500), '--min-out', eh(1), '--expiry', '20');
+    await cli('alice', 'propose', '--burn', eh(20), '--backing', eh(10));
+    await cli('bob', 'propose', '--burn', eh(30), '--backing', eh(5));
     mine(); // proposals 1 and 2, both competing
     assert.deepEqual((await get('/proposals?status=competing&limit=1')).map((p) => p.id), [1]);
     assert.deepEqual((await get('/proposals?status=competing&offset=1&limit=1')).map((p) => p.id), [2]);
@@ -587,7 +448,8 @@ test('the command line refuses what it cannot make sense of, and checks for itse
     try {
       assert.match(await h.failsAt(liar.url, 'alice', 'proof'), /the proof is for another address than the one asked about/);
       assert.match(await h.failsAt(liar.url, 'alice', 'send', address.bob, eh(1)), /another address/); // no fee is worked out from it either
-      assert.match(await h.cliAt(liar.url, 'alice', 'send', address.bob, eh(1), '--fee', eh(964)), said(`sent ${EH(1)}`));
+      // An explicit network fee still requires a valid proof for storage charges.
+      assert.match(await h.failsAt(liar.url, 'alice', 'send', address.bob, eh(1), '--fee', eh(964)), /another address/);
     } finally {
       await liar.close();
     }
@@ -655,7 +517,7 @@ test('the command line refuses what it cannot make sense of, and checks for itse
 
 test('with minimums switched on, the CLI pays the fee without being asked and reports the backing needed', async () => {
   // Reward is 65,537 hashes: at least 4 for each byte of a transaction, and 8,192 of backing for a new proposal.
-  await withNode(scaled({ ...PAYING, minFee: 4n, minBackingDivisor: 8 }), async (h) => {
+  await withNode(scaled({ ...PAYING, minFee: 4n, curveBacking: 125000, curveHalfLife: 0xffffffff }), async (h) => {
     const { cli, fails, mine, get } = h;
     const address = await h.wallets('alice', 'bob');
     h.age();
@@ -672,26 +534,23 @@ test('with minimums switched on, the CLI pays the fee without being asked and re
     assert.match(await fails('alice', 'send', address.bob, eh(1), '--fee', eh(963)), said(`fee is below the minimum of ${EH(964)} for a transaction of 241 bytes, at ${EH(4)} a byte`));
     assert.match(await cli('alice', 'send', address.bob, eh(1), '--fee', eh(964)), said(`fee ${EH(964)} for 241 bytes`));
 
-    // A proposal is longer and pays for its length: 271 bytes with nothing to pay out and
-    // no parameter to move, and one more for each byte of its memo.
-    const terms = ['propose', '--raise', eh(50), '--price', '1', '--burn', eh(50)];
+    await cli('alice', 'buy', eh(500), '--min-out', eh(1), '--expiry', '100');
+    const terms = ['propose', '--burn', eh(50)];
     assert.match(await fails('alice', ...terms), said(`--backing N (at least ${EH(8192)} right now)`));
     assert.match(await fails('alice', ...terms, '--backing', eh(8191)), said(`backed with at least ${EH(8192)}`));
     out = await cli('alice', ...terms, '--backing', eh(9000), '--memo-text', 'burn fifty');
-    assert.match(out, said(`fee ${EH(4 * 281)} for 281 bytes`));
-    assert.match(out, said(`backed with ${EH(9000)}, with memo "burn fifty"`));
+    assert.match(out, said(`fee ${EH(4 * 250)} for 250 bytes`));
+    assert.match(out, said(`backed with ${EH(9000)}`));
     mine();
     out = await cli('alice', 'balance');
     assert.match(out, said(`backing proposal 1: ${EH(9000)}`));
-    assert.equal((await get(`/account/${address.alice}`)).hashes, String(4 * REWARD - 5000 - 964 - 1 - 964 - 9000 - 4 * 281));
+    assert.equal((await get(`/account/${address.alice}`)).hashes, String(4 * REWARD - 5000 - 964 - 1 - 964 - 9000 - 4 * 250 - 500 - 4 * 247));
     mine(); // taken under consideration
     let proposal = await get('/proposal/1');
     assert.deepEqual([proposal.status, proposal.memo, proposal.memoBytes], ['open', hexOf('burn fifty'), 10]);
     assert.match(await cli('alice', 'proposal', '1'), said('  memo "burn fifty"\n'));
-    // A bid is 258 bytes, and this one's memo three more.
-    out = await cli('bob', 'bid', '1', 'pass', '--stash', eh(10), '--memo', 'c0ffee');
-    assert.match(out, said(`fee ${EH(4 * 261)} for 261 bytes`));
-    assert.match(out, said('memo c0ffee\n'));
+    out = await cli('bob', 'buy', eh(10), '--market', 'pass', '--proposal', '1', '--min-out', eh(1), '--expiry', '100', '--memo', 'c0ffee');
+    assert.match(out, said(`fee ${EH(4 * 286)} for 286 bytes`));
 
     // Paying into the buyback: the whole amount goes there, with a memo if you want one.
     const memo = 'ab'.repeat(32);
@@ -699,13 +558,13 @@ test('with minimums switched on, the CLI pays the fee without being asked and re
     out = await cli('alice', 'buyback', eh(50), '--memo', memo);
     assert.match(out, said(`fee ${EH(4 * 253)} for 253 bytes`));
     assert.match(out, new RegExp(`paid ${esc(EH(50))} into the buyback, with memo (ab){32}`));
-    mine(); // this block carries bob's bid as well
-    assert.equal(BigInt((await get('/status')).buyback), buybackBefore + 50n + 522n + 506n); // the 50, and half of each of the two fees
+    mine(); // this block carries bob's trade as well
+    assert.equal(BigInt((await get('/status')).buyback), buybackBefore + 50n + 572n + 506n); // the 50, and half of each of the two fees
     const paid = (await get('/block/latest')).txs.find((tx) => tx.type === 'buyback');
     assert.deepEqual({ amount: paid.amount, memo: paid.memo, memoBytes: paid.memoBytes, size: paid.size, fee: paid.fee, from: paid.from }, { amount: '50', memo, memoBytes: 32, size: 253, fee: '1012', from: address.alice });
     out = await cli('alice', 'block');
-    assert.match(out, said(`buyback from ${address.alice}: ${EH(50)} into the buyback, memo ${memo}`));
-    assert.match(out, said(`bid from ${address.bob}, memo c0ffee\n`));
+    assert.match(out, said(`buyback from ${address.alice}: ${EH(50)} into the buyback, fee ${EH(1012)}, memo ${memo}`));
+    assert.match(out, /swap from hash1.*pass buy.*memo c0ffee/);
     // Without a memo a payment into the buyback is 221 bytes.
     out = await cli('alice', 'buyback', eh(5));
     assert.match(out, said(`fee ${EH(4 * 221)} for 221 bytes`));
@@ -715,9 +574,9 @@ test('with minimums switched on, the CLI pays the fee without being asked and re
     assert.match(await fails('alice', 'buyback'), /usage: buyback AMOUNT/);
 
     // --- A memo of any length: words, bytes, or a file. Each of its bytes pays the fee like any other byte.
-    out = await cli('alice', 'send', address.bob, eh(1), '--memo-text', 'rent for March');
+    out = await cli('alice', 'send', address.bob, eh(1), '--memo-text', 'dues for March');
     assert.match(out, said(`fee ${EH(4 * 255)} for 255 bytes`));
-    assert.match(out, said('memo "rent for March"\n'));
+    assert.match(out, said('memo "dues for March"\n'));
     const evidence = noise(20000, 'evidence');
     fs.writeFileSync(path.join(h.dir, 'evidence'), evidence);
     out = await cli('alice', 'send', address.bob, eh(1), '--memo-file', path.join(h.dir, 'evidence'));
@@ -727,10 +586,10 @@ test('with minimums switched on, the CLI pays the fee without being asked and re
     assert.deepEqual((await get('/mempool')).map((tx) => [tx.size, tx.memoBytes, tx.memo.length / 2]), [[255, 14, 14], [20243, 20000, 256]]);
     mine();
     // The block has all of it, and the fee paid for all of it.
-    assert.deepEqual((await get('/block/latest')).txs.map((tx) => [tx.size, tx.fee, tx.memoBytes, tx.memo]), [[255, '1020', 14, hexOf('rent for March')], [20243, '80972', 20000, evidence.toString('hex')]]);
+    assert.deepEqual((await get('/block/latest')).txs.map((tx) => [tx.size, tx.fee, tx.memoBytes, tx.memo]), [[255, '1020', 14, hexOf('dues for March')], [20243, '80972', 20000, evidence.toString('hex')]]);
     out = await cli('alice', 'block');
-    assert.match(out, said(`transfer from ${address.alice}, memo "rent for March"\n`));
-    assert.match(out, said(`transfer from ${address.alice}, memo ${evidence.toString('hex').slice(0, 128)}... (20000 bytes)\n`));
+    assert.match(out, said(`transfer from ${address.alice}: ${EH(1)} to ${address.bob}, fee ${EH(1020)}, memo "dues for March"\n`));
+    assert.match(out, said(`transfer from ${address.alice}: ${EH(1)} to ${address.bob}, fee ${EH(80972)}, memo ${evidence.toString('hex').slice(0, 128)}... (20000 bytes)\n`));
     // A fee that pays for the transaction without its memo does not pay for it with one.
     assert.match(await fails('alice', 'send', address.bob, eh(1), '--memo-text', 'x', '--fee', eh(964)), said(`fee is below the minimum of ${EH(968)} for a transaction of 242 bytes, at ${EH(4)} a byte`));
     // One that no block has room for is refused whatever it pays, and the answer says how much room there is.
@@ -739,12 +598,11 @@ test('with minimums switched on, the CLI pays the fee without being asked and re
   });
 });
 
-test('setmemo requires an explicit update or clear and the CLI reads the public memo and byte rent', async () => {
-  await withNode(scaled({ ...PAYING, byteRentHeight: 3, minFee: 1n, rentDivisor: 65536 }), async (h) => {
+test('setmemo requires an explicit update or clear and the CLI reads the public memo and storage fee', async () => {
+  await withNode(scaled({ ...PAYING, minFee: 1n, curveStorage: 2n }), async (h) => {
     const { cli, fails, mine, get } = h;
     const { alice } = await h.wallets('alice');
     mine(alice);
-    assert.match(await fails('alice', 'setmemo', '--memo-text', 'too soon'), /account memos start at block 3/);
     mine();
     assert.match(await fails('alice', 'setmemo'), /usage: setmemo/);
     assert.match(await fails('alice', 'setmemo', '--clear=false'), /usage: setmemo/);
@@ -753,9 +611,10 @@ test('setmemo requires an explicit update or clear and the CLI reads the public 
     assert.deepEqual(await get('/mempool'), []);
 
     const words = 'public café';
-    const size = 205 + Buffer.byteLength(words);
+    const size = 205 + 16 + Buffer.byteLength(words);
     const out = await cli('alice', 'setmemo', '--memo-text', words);
     assert.match(out, said(`fee ${EH(size)} for ${size} bytes`));
+    assert.match(out, said(`storage ${EH(2 * Buffer.byteLength(words))} for 12 new bytes`));
     mine();
     const a = await get(`/account/${alice}`);
     assert.equal(a.memo, hexOf(words));
@@ -763,11 +622,9 @@ test('setmemo requires an explicit update or clear and the CLI reads the public 
       const printed = await cli('alice', command);
       assert.match(printed, row('memo', `"${words}"`));
       assert.match(printed, row('size', `${a.size} bytes`));
-      if (command === 'balance') assert.match(printed, /then the memo expires/);
     }
-    assert.match(await cli('alice', 'status'), /EH per byte per block/);
-    assert.match(await cli('alice', 'block'), /EH per byte/);
-    assert.match(await cli('alice', 'block', '2'), /EH per account/);
+    assert.match(await cli('alice', 'status'), /2 hashes per new account byte/);
+    assert.match(await cli('alice', 'block'), /storage /);
 
     const file = path.join(h.dir, 'account-memo');
     const binary = Buffer.alloc(512, 0xff);
@@ -781,199 +638,6 @@ test('setmemo requires an explicit update or clear and the CLI reads the public 
     mine();
     assert.equal((await get(`/account/${alice}`)).memo, null);
     assert.match(await cli('alice', 'block'), /account memo cleared/);
-  });
-});
-
-test('rent, the buyback and a parameter step through the CLI and API', async () => {
-  // Reward is 256 hashes: rent is 4 per account per block. No fee has to be paid here, and every transaction pays 2.
-  const FEE = ['--fee', eh(2)];
-  await withNode(scaled({ ...BASE, targetSpacing: 6, rentDivisor: 64, stashPerSecond: 2n }), async (h) => {
-    const { cli, fails, mine, get } = h;
-    const address = await h.wallets('alice', 'bob');
-    h.age(); // heights 1 to 10. The pool's account is there from block 1 and pays rent like any other.
-    mine(address.alice);
-    mine(address.alice); // height 12. Alice paid 4 for this block and holds 508 hashes.
-    let out = await cli('alice', 'balance');
-    assert.match(out, row('hashes', EH(508)));
-    assert.match(out, row('rent', `${EH(4)} per block: covered for 127 more blocks at this rate, then the account is deleted`));
-    out = await cli('alice', 'status');
-    assert.match(out, row('rent', `${EH(4)} per account per block, 2 account(s)`)); // the pool that mined the first ten blocks, and alice
-    assert.match(out, /fee split\s+miners 1 : 1 buyback \(50% \/ 50% of every transaction fee\)/);
-    assert.match(out, row('buyback', `${EH(48)} available for the next proposal`)); // the pool's rent for blocks 2 to 12, and alice's for block 12
-    assert.doesNotMatch(out, /changed/);
-
-    // An address that holds nothing has no account to send from. And stash cannot be sent at all.
-    assert.match(await fails('bob', 'send', address.alice, eh(1)), /holds nothing on this chain/);
-    assert.match(await fails('alice', 'send', address.bob, eh(10), '--asset', 'stash'), /stash cannot be sent/);
-    assert.match(await cli('alice', 'send', address.bob, eh(11), ...FEE), said(`sent ${EH(11)}`));
-    mine(); // height 13: bob's account is created with 11 hashes
-    const bob = await get(`/account/${address.bob}`);
-    assert.deepEqual({ exists: bob.exists, hashes: bob.hashes, born: bob.born, covers: bob.rentCoversBlocks }, { exists: true, hashes: '11', born: 13, covers: '2' });
-    assert.match(await cli('bob', 'balance'), /covered for 2 more blocks at this rate, then the account is deleted/);
-    mine(); // 14: 7 left
-    mine(); // 15: 3 left
-    mine(); // 16: 3 does not cover the rent of 4
-    const gone = await get(`/account/${address.bob}`);
-    assert.deepEqual({ exists: gone.exists, hashes: gone.hashes, born: gone.born }, { exists: false, hashes: '0', born: null });
-    assert.match(await cli('alice', 'block'), row('rent', `${EH(4)} per account; 1 account(s) could not pay and were deleted`));
-    assert.equal((await get('/block/16')).accountsDeleted, 1);
-
-    // A proposal that also raises the stability window and the miners' part of fees by half, and halves the rent
-    // and the scheduled stash per day.
-    const terms = ['propose', '--raise', eh(100), '--price', '1', '--burn', eh(100), '--backing', eh(20)];
-    assert.match(await fails('alice', ...terms, '--up', 'speed'), /--up takes one of: rent, fee, backing, lead, window, miners, stash, blocktime, blocksize, candidates/);
-    assert.match(await fails('alice', ...terms, '--up', 'rent', '--halve', 'rent'), /can change "rent" only once/);
-    out = await cli('alice', ...terms, '--halve', 'rent', '--up', 'window', '--up', 'miners', '--halve', 'stash', '--halve', 'candidates', ...FEE);
-    assert.match(out, /if it passes it will also: raise the stability window by half, raise the miners' part of fees by half, halve the rent, halve the scheduled stash per day, halve the competing proposal limit/);
-    mine(); // 17: it competes and leads
-    assert.match(await cli('alice', 'proposals'), said(`instruction: burn ${EH(100)}; raise the stability window by half; raise the miners' part of fees by half; halve the rent; halve the scheduled stash per day; halve the competing proposal limit`));
-    const buybackBefore = BigInt((await get('/status')).buyback);
-    assert.ok(buybackBefore > 0n);
-    mine(); // 18: taken up, and the buyback with it
-    const open = await get('/proposal/1');
-    assert.equal(open.status, 'open');
-    assert.ok(BigInt(open.collected) > buybackBefore); // everything in the buyback, this block's rent included
-    assert.equal(BigInt(open.buyback), 20n + BigInt(open.collected)); // the backing has joined what was collected
-    assert.equal(open.buybackBidsFor, open.buyback); // at 1 hash per stash
-    assert.equal((await get('/status')).buyback, '0');
-    assert.match(await cli('alice', 'proposal', '1'), said(`buyback ${EH(open.buyback)} (${EH(open.collected)} of it collected before this proposal) bids for ${STASH(open.buybackBidsFor)} in both auctions`));
-
-    // The buyback falls short of the scheduled sale. Alice buys in pass.
-    assert.equal(open.baseMint, '156');
-    assert.equal(open.nonmintAuction.filled, false);
-    await cli('alice', 'bid', '1', 'pass', '--stash', eh(256), ...FEE);
-    mine(); // 19: mint leads
-    assert.match(await cli('alice', 'proposal', '1'), /pass is leading since block 19, for 0 seconds; locks in after 12 seconds more unless it flips/);
-    mine();
-    mine(); // 21: the mint locks in, and the steps with it
-    const done = await get('/proposal/1');
-    assert.equal(done.status, 'minted');
-    assert.deepEqual(done.result.steps, [
-      { param: 'window', direction: 'up', applied: true },
-      { param: 'miners', direction: 'up', applied: true },
-      { param: 'rent', direction: 'halve', applied: true },
-      { param: 'stash', direction: 'halve', applied: true },
-      { param: 'candidates', direction: 'halve', applied: true },
-    ]);
-    // The buyback burns the stash it buys and carries forward the remaining hashes.
-    assert.ok(BigInt(done.result.buybackSpent) > 0n && BigInt(done.result.stashBurned) > 0n);
-    assert.equal(BigInt(done.result.buybackSpent) + BigInt(done.result.buybackCarried), BigInt(open.buyback));
-    const status = await get('/status');
-    assert.equal(status.rent.perBlock, '2');
-    assert.equal(status.governance.stabilityWindow, 3);
-    assert.equal(status.governance.maxCandidates, 5);
-    const none = { up: 0, halve: 0 };
-    assert.deepEqual(status.steps, { rent: { up: 0, halve: 1 }, fee: none, backing: none, lead: none, window: { up: 1, halve: 0 }, miners: { up: 1, halve: 0 }, stash: { up: 0, halve: 1 }, blocktime: none, blocksize: none, candidates: { up: 0, halve: 1 } });
-    assert.equal(status.nextBlock.blockTime, 6);
-    assert.equal(status.nextBlock.maxBytes, 100000);
-    // Three blocks of six seconds accrued at two per second before the cut.
-    // The new rate applies to future seconds and leaves all 36 pending.
-    assert.deepEqual([done.result.baseMinted, done.result.baseBurned, done.result.stashMinted], ['156', '156', '256']);
-    assert.deepEqual([status.stashPerDay, status.stashPerSecond, status.pendingStash], ['86400', '1', '36']);
-    assert.equal((await get('/block/21')).stash, '0');
-    assert.equal(status.nextBlock.stash, '0');
-    assert.equal(status.nextBlock.reward, '256');
-    assert.deepEqual(status.feeSplit, { miners: '3', buyback: '2' });
-    out = await cli('alice', 'status');
-    assert.match(out, row('rent', `${EH(2)} per account per block`));
-    assert.match(out, /lead period 6 seconds, stability window 18 seconds \(1 and 3 block times\)\n\s+both are counted while blocks come: a stop of any length counts as 1 minute/);
-    assert.match(out, /blocks\s+one every 6 seconds is the aim; each may have up to 100000 \(100k\) bytes/);
-    assert.match(out, /fee split\s+miners 3 : 2 buyback \(60% \/ 40% of every transaction fee\)/);
-    assert.match(out, /changed\s+rent x0\.5, stability window x1\.5, miners' part of fees x1\.5, scheduled stash per day x0\.5, competing proposal limit x0\.5 \(by proposals/);
-    out = await cli('alice', 'proposal', '1');
-    assert.match(out, /raise the stability window by half: done/);
-    assert.match(out, /raise the miners' part of fees by half: done/);
-    assert.match(out, /halve the rent: done/);
-    assert.match(out, /halve the scheduled stash per day: done/);
-
-    // From here on three fifths of a fee go to whoever mines the block: 3 of the 6 alice pays.
-    const buybackNow = BigInt(status.buyback);
-    assert.match(await cli('alice', 'send', address.bob, eh(50), '--fee', eh(6)), said(`fee ${EH(6)}`));
-    mine(address.bob); // 22
-    assert.equal((await get('/status')).pendingStash, '42'); // the next six seconds at one per second
-    assert.equal((await get('/block/22')).fees, '3');
-    assert.equal((await get('/block/22')).stash, '0');
-    assert.equal((await get(`/account/${address.bob}`)).stash, '0');
-    // The buyback got the rest of her fee, and this block's rent from every account that existed when it began.
-    assert.equal(BigInt((await get('/status')).buyback), buybackNow + 3n + 2n * BigInt(status.rent.accounts));
-
-    // A balance proof still checks out: the proof carries the level and the rent charged so far.
-    out = await cli('alice', 'proof');
-    assert.match(out, /checked here: block 22 \([0-9a-f]{64}\) commits to these balances/);
-    const proof = await get(`/proof/${address.alice}`);
-    const proven = verifyBalanceProof(proof, h.node.params);
-    const alice = await get(`/account/${address.alice}`);
-    assert.equal(String(proven.hashes), alice.hashes);
-    assert.equal(proven.born, 11);
-    assert.equal(BigInt(proof.account.level) - BigInt(proof.account.hashes), 21n * 4n + 2n); // rent charged so far: twenty-one blocks at 4, one at 2
-    const richer = { ...proof, account: { ...proof.account, hashes: String(BigInt(proof.account.hashes) + 1n) } };
-    assert.throws(() => verifyBalanceProof(richer, h.node.params), /balances do not match the state root/);
-
-    // Alice sends away all her hashes but 3. She holds stash, so when the rent passes
-    // what she has, her account stays, and what she cannot pay she owes.
-    const had = BigInt(alice.hashes);
-    await cli('alice', 'send', address.bob, eh(had - 2n - 2n - 3n), '--fee', eh(2)); // block 23 charges 2 first; the fee is 2
-    mine(); // 23: 3 left
-    mine(); // 24: 1 left
-    mine(); // 25: she is 1 short
-    mine(); // 26: and owes 3
-    let owing = await get(`/account/${address.alice}`);
-    assert.deepEqual({ exists: owing.exists, hashes: owing.hashes, owed: owing.rentOwed }, { exists: true, hashes: '0', owed: '3' });
-    assert.ok(BigInt(owing.stash) > 0n);
-    assert.match(await cli('alice', 'balance'), row('rent', `${EH(2)} per block: out of hashes, so it adds up. The account owes ${EH(3)}`));
-    assert.match(await cli('alice', 'status'), /account\(s\), 1 of them out of hashes and owing it/);
-    assert.match(await cli('alice', 'proof'), row('owes', `${EH(3)} of rent`));
-    assert.equal((await get('/status')).rent.owing, 1);
-    // She cannot pay for a transaction. By the next block she will owe 5.
-    assert.match(await fails('alice', 'send', address.bob, eh(1), ...FEE), said(`not enough hashes: the account owes ${EH(5)} of rent`));
-    // Bob sends her 40. Five of them pay what she owes by then, and the rest are hers.
-    await cli('bob', 'send', address.alice, eh(40), ...FEE);
-    mine(); // 27
-    owing = await get(`/account/${address.alice}`);
-    assert.deepEqual({ hashes: owing.hashes, owed: owing.rentOwed, stash: owing.stash }, { hashes: '35', owed: '0', stash: alice.stash });
-    assert.equal((await get('/status')).rent.owing, 0);
-
-    // Forced liquidation. Alice runs out of hashes again, and owes rent when bob's proposal is taken up.
-    await cli('alice', 'send', address.bob, eh(28), '--fee', eh(2)); // 35 - 2 of rent - 28 - 2 leaves 3
-    mine(); // 28: 3 left
-    mine(); // 29: 1 left
-    mine(); // 30: she is 1 short
-    // The buyback must cover the scheduled sale for rent offers to be made.
-    await cli('bob', 'buyback', eh(100), ...FEE);
-    await cli('bob', 'propose', '--raise', eh(100), '--price', '1', '--burn', eh(100), '--backing', eh(20), ...FEE);
-    mine(); // 31: she owes 3. The proposal competes and leads.
-    mine(); // 32: she owes 5. The proposal is taken up, and 5 of her stash, at 1 hash each, are offered in the mint auction to cover it.
-    const second = (await get('/status')).governance.underConsideration;
-    let sale = await get(`/proposal/${second}`);
-    assert.equal(sale.mintAuction.offeredByHolders, '5');
-    assert.equal(sale.nonmintAuction.offeredByHolders, '0'); // not there: they are sold only if the mint locks in
-    assert.deepEqual([sale.baseMint, sale.mintAuction.forSale, sale.nonmintAuction.forSale], ['102', '207', '102']);
-    assert.equal(sale.leader, 'nonmint');
-    owing = await get(`/account/${address.alice}`);
-    assert.equal(owing.rentOwed, '5');
-    assert.equal(BigInt(owing.stash), BigInt(alice.stash) - 5n);
-    assert.deepEqual(owing.locked.map((l) => [l.proposal, l.stash, l.offers.mint, l.offers.nonmint]), [[second, '5', '5', '0']]);
-    out = await cli('alice', 'balance');
-    assert.match(out, said(`locked in proposal ${second}: ${EH(0)}, ${STASH(5)}`));
-    assert.match(out, said('enough of its stash to cover it is offered in the pass auction, and sold if that proposal passes'));
-    // Bob bids for the scheduled sale in fail. Alice's forced offer is only in pass.
-    await cli('bob', 'bid', String(second), 'fail', '--stash', eh(102), ...FEE);
-    for (let i = 0; i < 4; i++) mine(); // 36, at least three full block times in the lead
-    sale = await get(`/proposal/${second}`);
-    assert.equal(sale.status, 'rejected');
-    assert.deepEqual([sale.result.stashSold, sale.result.stashMinted, sale.result.baseMinted, sale.result.baseBurned], ['102', '102', '102', '102']);
-    assert.equal(sale.result.burnedByInstruction, '0');
-    assert.ok(BigInt((await get(`/account/${address.bob}`)).stash) > 0n);
-    // Her 5 stash came back, and she owes the rent as before. Four blocks at 2 each have passed since.
-    owing = await get(`/account/${address.alice}`);
-    assert.deepEqual({ hashes: owing.hashes, owed: owing.rentOwed, stash: owing.stash }, { hashes: '0', owed: '13', stash: alice.stash });
-    assert.deepEqual(owing.locked, []);
-
-    // And all of it survives a restart.
-    const before = digest(h.node.chain.state);
-    await h.restart();
-    assert.equal(digest(h.node.chain.state), before);
-    assert.equal((await get('/status')).rent.perBlock, '2');
   });
 });
 
@@ -1010,7 +674,7 @@ test('automatic fees retry a changing tip but refuse a stale proof or inconsiste
 
 test('the command line pays the minimum fee unasked, also after a proposal has raised it, but not one that has run away', async () => {
   // The minimum fee is 300 hashes a byte here: 72,300 for a transfer, more than a block pays its miner.
-  const params = scaled({ ...PAYING, targetSpacing: 10, minFee: 300n, stashPerSecond: 1000n });
+  const params = scaled({ ...PAYING, targetSpacing: 10, minFee: 300n, curveLead: 10, curveWindow: 30 });
   // Up to ten times the rate the chain started with is paid without a word. Beyond that the
   // command line names the fee and waits to be told.
   assert.equal(unaskedFee(3000n, 241, params), 723000n);
@@ -1024,12 +688,10 @@ test('the command line pays the minimum fee unasked, also after a proposal has r
     assert.match(await cli('alice', 'send', address.bob, eh(1)), said(`fee ${EH(72300)} for 241 bytes`));
     mine();
 
-    // A proposal that raises the minimum fee by half is entered, taken up, and wins its mint.
-    // It is 271 bytes, two more for its one parameter step, and thirteen for its memo.
+    await cli('alice', 'buy', eh(10000), '--min-out', eh(1), '--expiry', '100');
     const memo = hexOf('raise the fee');
-    const out = await cli('alice', 'propose', '--raise', eh(10), '--price', '1', '--burn', eh(10), '--backing', eh(20), '--up', 'fee', '--memo-text', 'raise the fee');
-    assert.match(out, said(`fee ${EH(300 * 286)} for 286 bytes`));
-    assert.match(out, said('with memo "raise the fee"'));
+    const out = await cli('alice', 'propose', '--backing', eh(20), '--tx-fee', '450', '--memo-text', 'raise the fee');
+    assert.match(out, said(`fee ${EH(300 * 269)} for 269 bytes`));
     mine(); // it leads
     mine(); // and is taken up
     const p = await get('/proposal/1');
@@ -1039,13 +701,12 @@ test('the command line pays the minimum fee unasked, also after a proposal has r
     assert.match(await cli('alice', 'proposal', '1'), said('memo "raise the fee"\n'));
     assert.match(await cli('alice', 'proposals'), said('memo "raise the fee"\n'));
     assert.equal((await get(`/block/${p.created}`)).txs.find((tx) => tx.type === 'propose').memo, memo);
-    // The scheduled sale exceeds the bid from fees. Alice covers pass.
-    assert.equal(p.nonmintAuction.filled, false);
-    assert.match(await cli('alice', 'bid', '1', 'pass', '--stash', eh(100010)), said(`fee ${EH(300 * 258)} for 258 bytes`));
+    const swap = await cli('alice', 'buy', eh(100010), '--market', 'pass', '--proposal', '1', '--min-out', eh(1), '--expiry', '100');
+    assert.match(swap, said(`fee ${EH(300 * 283)} for 283 bytes`));
     mine();
     mine();
     mine();
-    assert.equal((await get('/proposal/1')).status, 'minted');
+    assert.equal((await get('/proposal/1')).status, 'approved');
     assert.equal((await get('/status')).minimums.feePerByte, '450'); // half as much again: an amount has no ceiling of its own
     assert.match(await cli('alice', 'status'), row('minimums', `fee ${EH(450)} for each byte of a transaction`));
 
@@ -1054,39 +715,6 @@ test('the command line pays the minimum fee unasked, also after a proposal has r
     mine();
     assert.equal((await get(`/account/${address.bob}`)).hashes, '2');
   });
-});
-
-test('a proof that counts more parameter steps than the chain has blocks is refused before anything is worked out from it', () => {
-  // Anyone can make a ledger up and mine one easy header that commits to it. The fee is
-  // computed from the step counts in such a proof, and a count in the billions used to
-  // take the command line's memory with it.
-  const params = scaled({ initialBits: 0x2000ffff });
-  const key = { id: sha256(Buffer.from('somebody')).subarray(0, 20) };
-  const address = encodeAddress(params.hrp, key.id);
-  const forged = (steps, height = 7) => {
-    const none = { up: 0, halve: 0 };
-    const totals = { height, clock: 0, minted: 0n, burned: 0n, stashSupply: 0n, pendingStash: 0n, nextProposalId: 1, lead: null, rentTotal: 0n, buyback: 0n, steps: Object.fromEntries(STEP_PARAMS.map((name) => [name, steps[name] ?? none])) };
-    const totalsBytes = encodeTotals(totals);
-    const tree = smtBuild([{ path: totalsPath(), valueHash: sha256(totalsBytes) }]);
-    const mine = smtProve(tree, keyPath(accountKey(toHex(key.id))));
-    const theirs = smtProve(tree, totalsPath());
-    const solved = solve({ version: 0x20000000 | 60, prevHash: Buffer.alloc(32), bits: params.easiestBits, time: params.genesisTime + 60, height, minerId: Buffer.alloc(20, 1), stateRoot: hashOf(tree) });
-    return {
-      address,
-      asOfBlock: height,
-      exists: false,
-      account: { hashes: '0', stash: '0', nonce: 0, born: null, level: null },
-      stateRoot: toHex(hashOf(tree)),
-      siblings: mine.siblings.map(toHex),
-      terminal: mine.terminal ? { path: toHex(mine.terminal.path), valueHash: toHex(mine.terminal.valueHash) } : null,
-      totals: { value: toHex(totalsBytes), siblings: theirs.siblings.map(toHex) },
-      commitment: { block: height, header: toHex(solved.header), coinbase: toHex(solved.coinbase), coinbaseBranch: [] },
-    };
-  };
-  // Counts a chain of seven blocks could have are taken; the proof is sound as far as it goes.
-  assert.equal(verifyBalanceProof(forged({ fee: { up: 3, halve: 1 } }), params, address).steps.fee.up, 3);
-  assert.throws(() => verifyBalanceProof(forged({ fee: { up: 4294967295, halve: 0 } }), params, address), /more steps of "fee" than the chain has blocks/);
-  assert.throws(() => verifyBalanceProof(forged({ rent: { up: 0, halve: 8 } }), params, address), /more steps of "rent" than the chain has blocks/);
 });
 
 test('a second node is not started on a data folder that a running node is using', async () => {

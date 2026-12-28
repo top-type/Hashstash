@@ -10,10 +10,10 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { chainId, checkDirectory } from '../deploy/monitor.mjs';
 import { Chain } from '../src/chain.js';
-import { getParams } from '../src/params.js';
+import { getPublicParams } from '../src/params.js';
 import { displayHash } from '../src/pow.js';
 
-export function verifyRecovery(backup, expected, params = getParams()) {
+export function verifyRecovery(backup, expected, params = getPublicParams()) {
   const id = chainId(params);
   checkDirectory(backup, id);
   if (expected.chainId !== id) throw new Error('the status snapshot is for a different chain');

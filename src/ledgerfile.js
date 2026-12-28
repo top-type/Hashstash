@@ -20,15 +20,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sha256, toHex } from './util.js';
 import { State } from './consensus.js';
+import { proposalTotal } from '../web/lib/curve-policy.js';
 
 /**
- * The byte-rent ledger stores a signed balance, a rent checkpoint and a memo.
- * Earlier ledgers and the unchanged outcomes log keep their original format.
+ * Curve checkpoints include the spot book, optional round and policy flows.
+ * Earlier ledgers and the outcomes log keep their original format.
  */
-export const FORMAT = 3;
+export const FORMAT = 9;
+const BYTE_RENT_FORMAT = 3;
 const LEGACY_FORMAT = 2;
 const OUTCOMES_FORMAT = 2;
-const ledgerFormat = (state) => state.byteRent ? FORMAT : LEGACY_FORMAT;
+const ledgerFormat = (state) => state.curve ? FORMAT : state.byteRent ? BYTE_RENT_FORMAT : LEGACY_FORMAT;
 /** How many blocks apart the ledger is written to disk. */
 export const LEDGER_EVERY = 64;
 
@@ -54,7 +56,8 @@ export function ledgerHeights(tip, every = LEDGER_EVERY) {
 // Values as text
 //
 // Both files are JSON. JSON has no amounts as large as the ledger's and no maps, so an
-// amount is written { "#": "digits" } and a map { "M": [[key, value], ...] }, entries in
+// amount is written { "#": "digits" }, a negative value { "-#": "digits" }
+// and a map { "M": [[key, value], ...] }, entries in
 // the map's own order. Reading gives back exactly what was written, order included: the
 // ledger's rules go through some maps in order.
 
@@ -65,7 +68,7 @@ const only = (object, key) => {
 
 export function toPlain(value) {
   if (value === null || value === undefined) return null;
-  if (typeof value === 'bigint') return { '#': value.toString() };
+  if (typeof value === 'bigint') return value < 0n ? { '-#': (-value).toString() } : { '#': value.toString() };
   if (typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') {
     if (!Number.isSafeInteger(value)) throw new Error('a number that is not a whole number cannot be written');
@@ -76,7 +79,7 @@ export function toPlain(value) {
   if (Object.getPrototypeOf(value) !== Object.prototype) throw new Error('only plain records, lists, maps and amounts can be written');
   const out = {};
   for (const [name, inner] of Object.entries(value)) if (inner !== undefined) out[name] = toPlain(inner);
-  if (only(out, '#') || only(out, 'M')) throw new Error('a record with this one field would be read back as an amount or a map');
+  if (only(out, '#') || only(out, '-#') || only(out, 'M')) throw new Error('a record with this one field would be read back as an amount or a map');
   return out;
 }
 
@@ -86,6 +89,10 @@ export function fromPlain(value) {
   if (only(value, '#')) {
     if (typeof value['#'] !== 'string' || !/^(0|[1-9]\d*)$/.test(value['#'])) throw new Error('an amount is not written in digits');
     return BigInt(value['#']);
+  }
+  if (only(value, '-#')) {
+    if (typeof value['-#'] !== 'string' || !/^[1-9]\d*$/.test(value['-#'])) throw new Error('a negative amount is not written in digits');
+    return -BigInt(value['-#']);
   }
   if (only(value, 'M')) {
     if (!Array.isArray(value.M)) throw new Error('a map is not written as a list of entries');
@@ -109,27 +116,31 @@ const count = (n) => {
 
 /** Everything a state is, without the indexes a State keeps beside it (those are worked out again on reading). */
 export function ledgerText(state) {
+  // Curve totals are derived from the instructions on restore.
+  const saved = p => state.curve && p ? { ...p, raise: undefined } : p;
   return JSON.stringify({
     height: state.height,
     clock: state.clock,
-    rentTotal: state.rentTotal.toString(),
+    rentTotal: state.curve ? undefined : state.rentTotal.toString(),
     byteRent: state.byteRent || undefined, // preserve the old ledger format before activation
     buyback: state.buyback.toString(),
     minted: state.minted.toString(),
     burned: state.burned.toString(),
     stashSupply: state.stashSupply.toString(),
-    pendingStash: state.pendingStash.toString(),
+    pendingStash: state.curve ? undefined : state.pendingStash.toString(),
     nextProposalId: state.nextProposalId,
-    steps: state.steps,
+    steps: state.curve ? undefined : state.steps,
     lead: state.lead,
     // Accounts are most of a ledger, so each is one short list: id, level, stash, nonce, birth block.
     accounts: [...state.accounts].map(([id, a]) => {
       const row = [id, a.level.toString(), a.stash.toString(), a.nonce, a.born];
-      if (state.byteRent) row.push(a.rentAt.toString(), a.memo);
+      if (state.curve) row.push(a.memo);
+      else if (state.byteRent) row.push(a.rentAt.toString(), a.memo);
       return row;
     }),
-    candidates: toPlain(state.candidates),
-    active: toPlain(state.active),
+    candidates: toPlain(state.curve ? new Map([...state.candidates].map(([id, p]) => [id, saved(p)])) : state.candidates),
+    active: toPlain(saved(state.active)),
+    curve: state.curve ? toPlain(state.curve) : undefined,
   });
 }
 
@@ -139,14 +150,19 @@ export function ledgerFromText(text) {
   if (plain === null || typeof plain !== 'object' || !Array.isArray(plain.accounts)) throw new Error('it is not a ledger');
   if (plain.byteRent !== undefined && plain.byteRent !== true) throw new Error('invalid rent format');
   const byteRent = plain.byteRent === true;
-  const rentTotal = digits(plain.rentTotal);
+  const hasCurve = plain.curve !== undefined;
+  if (hasCurve && (byteRent || plain.rentTotal !== undefined)) throw new Error('unexpected curve rent data');
+  const rentTotal = hasCurve ? 0n : digits(plain.rentTotal);
   const accounts = new Map();
   for (const row of plain.accounts) {
-    if (!Array.isArray(row) || row.length !== (byteRent ? 7 : 5)) throw new Error('invalid account record');
+    if (!Array.isArray(row) || row.length !== (hasCurve ? 6 : byteRent ? 7 : 5)) throw new Error('invalid account record');
     const [id, level, stash, nonce, born, rentAt, memo] = row;
     if (typeof id !== 'string' || !/^[0-9a-f]{40}$/.test(id) || accounts.has(id)) throw new Error('an account is not named by its 20 bytes, or is there twice');
     const record = { level: digits(level, byteRent), stash: digits(stash), nonce: count(nonce), born: count(born) };
-    if (byteRent) {
+    if (hasCurve) {
+      record.memo = row[5];
+      if (record.memo !== null && typeof record.memo !== 'string') throw new Error('invalid account memo');
+    } else if (byteRent) {
       record.rentAt = digits(rentAt);
       if (record.rentAt > rentTotal) throw new Error('account rent checkpoint exceeds the ledger total');
       record.memo = memo; // accountValue validates the bytes while State.restore rebuilds the tree
@@ -158,7 +174,39 @@ export function ledgerFromText(text) {
   const lead = plain.lead === null ? null : { id: count(plain.lead.id), since: count(plain.lead.since), at: count(plain.lead.at) };
   const candidates = fromPlain(plain.candidates);
   const active = fromPlain(plain.active);
+  const curve = plain.curve === undefined ? null : fromPlain(plain.curve);
   if (!(candidates instanceof Map)) throw new Error('the competing proposals are not a map');
+  if (plain.curve !== undefined && (!curve || Boolean(active) !== Boolean(curve.round))) throw new Error('inconsistent curve round');
+  if (curve && (typeof curve.storage !== 'bigint' || curve.storage < 0n || curve.storage >= 1n << 128n)) throw new Error('invalid storage fee');
+  if (plain.releases !== undefined || (curve && plain.steps !== undefined)) throw new Error('obsolete curve ledger fields');
+  if (curve) {
+    const books = curve.round ? [curve.spot, curve.round.pass, curve.round.fail] : [curve.spot];
+    if (['release', 'period', 'periodEnd', 'stream', 'settling', 'reverse', 'reverseFraction'].some(k => Object.hasOwn(curve, k)) ||
+        books.some(b => ['net', 'unspent', 'capacity', 'anchorH', 'anchorS'].some(k => Object.hasOwn(b, k)))) {
+      throw new Error('obsolete curve ledger fields');
+    }
+  }
+  // A policy signals a curve proposal. Do not let a spurious policy field
+  // change a restored legacy proposal without affecting its old-format root.
+  for (const p of [...candidates.values(), ...(active ? [active] : [])]) {
+    if (curve) {
+      if (['leader', 'leaderSince', 'leaderAt', 'raise'].some(name => Object.hasOwn(p, name))) throw new Error('obsolete curve proposal fields');
+      p.raise = proposalTotal(p);
+    }
+    if (curve && Object.hasOwn(p, 'steps')) throw new Error('unexpected curve proposal steps');
+    if (Object.hasOwn(p, 'policy') !== Boolean(curve)) throw new Error('proposal policy does not match the ledger format');
+  }
+  if (curve && active) {
+    if (!(active.locks instanceof Map) || ['bids','offers','totals','mint','baseMint','buybackStash']
+        .some(name => Object.hasOwn(active, name))) throw new Error('invalid curve positions');
+    for (const [id, position] of active.locks) {
+      if (typeof id !== 'string' || !/^[0-9a-f]{40}$/.test(id)) throw new Error('invalid curve trader');
+      if (!position || Object.keys(position).length !== 4 ||
+          ['passHashes','failHashes','passStash','failStash'].some(key =>
+            typeof position[key] !== 'bigint' || position[key] < 0n) ||
+          !Object.values(position).some(n => n > 0n)) throw new Error('invalid curve position');
+    }
+  }
   return State.restore({
     height: count(plain.height),
     clock: count(plain.clock),
@@ -168,13 +216,14 @@ export function ledgerFromText(text) {
     minted: digits(plain.minted),
     burned: digits(plain.burned),
     stashSupply: digits(plain.stashSupply),
-    pendingStash: digits(plain.pendingStash),
+    ...(curve ? {} : { pendingStash: digits(plain.pendingStash) }),
     nextProposalId: count(plain.nextProposalId),
     steps,
     lead,
     accounts,
     candidates,
     active,
+    curve,
   });
 }
 
@@ -225,7 +274,9 @@ export function readLedger(file, { chainId, height, hex }) {
   if (end < 0) throw new Error('it has no first line');
   const [name, kind, format, chain, at, block, sum] = bytes.subarray(0, end).toString('latin1').split(' ');
   if (name !== 'hashstash' || kind !== 'ledger') throw new Error('it is not a ledger file');
-  if (format !== String(LEGACY_FORMAT) && format !== String(FORMAT)) throw new Error(`it is in format ${format}, and this node writes format ${LEGACY_FORMAT} or ${FORMAT}`);
+  if (![LEGACY_FORMAT, BYTE_RENT_FORMAT, FORMAT].map(String).includes(format)) {
+    throw new Error(`it is in format ${format}, and this node writes format ${LEGACY_FORMAT}, ${BYTE_RENT_FORMAT} or ${FORMAT}`);
+  }
   if (chain !== chainId || at !== String(height) || block !== hex) throw new Error('it is the ledger of another block');
   const body = bytes.subarray(end + 1);
   if (toHex(sha256(body)) !== sum) throw new Error('it is damaged: the checksum does not fit');

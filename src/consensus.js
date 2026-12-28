@@ -1,4 +1,6 @@
 // The ledger and its rules: balances, the block reward, rent, and governance.
+// The description below applies to the public chain. The opt-in local
+// exchange and settlement rules are in curve-market.js and CURVE.md.
 //
 // Two assets:
 //   hashes  the reference currency. Minted only by mining, one per expected hash.
@@ -118,6 +120,13 @@ import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
 import { verifyTx, STEP_PARAMS } from './tx.js';
 import { sha256, toHex, bigMax, exa, MAX_U128 } from './util.js';
 import { syncTree, hashOf, referenceRoot, buildTree, leafName, accountBalance, accountSize } from './statetree.js';
+import { TxError } from './tx-error.js';
+import { storageCost } from '../web/lib/storage.js';
+import { settleCharge } from '../web/lib/curve.js';
+import {
+  initialCurve, cloneCurve, validatePolicy, checkSwap, applyCharge, feeSale, openCurve,
+  advanceCurve, decide, finishCurve, auditCurve,
+} from './curve-market.js';
 
 /**
  * A transaction that breaks a rule. Anything else thrown from here is a bug.
@@ -127,13 +136,7 @@ import { syncTree, hashOf, referenceRoot, buildTree, leafName, accountBalance, a
  *       every other, which a node can pass on in good faith: whether a transaction is in
  *       order depends on the ledger it meets, and two nodes are not always at the same block.
  */
-export class TxError extends Error {
-  constructor(message, code = 'invalid') {
-    super(message);
-    this.name = 'TxError';
-    this.code = code;
-  }
-}
+export { TxError };
 
 const EMPTY_ACCOUNT = Object.freeze({ hashes: 0n, stash: 0n, nonce: 0, born: 0 });
 const NO_LOCK = Object.freeze({ hashes: 0n, stash: 0n });
@@ -142,6 +145,7 @@ const NO_STEPS = Object.freeze(Object.fromEntries(STEP_PARAMS.map((name) => [nam
 const BUYBACK = 'buyback';
 
 function copyProposal(p) {
+  if (p.policy) return { ...p, locks: new Map(p.locks) };
   return {
     ...p,
     bids: { mint: new Map(p.bids.mint), nonmint: new Map(p.bids.nonmint) },
@@ -167,6 +171,7 @@ function deadline(record) {
 
 function accountRecord(state, old, balance, stash, nonce, memo = old?.memo ?? null) {
   const born = old ? old.born : state.height;
+  if (state.curve) return { level: balance, stash, nonce, born, memo };
   return state.byteRent
     ? { level: balance, stash, nonce, born, rentAt: state.rentTotal, memo }
     : { level: state.rentTotal + balance, stash, nonce, born };
@@ -220,6 +225,7 @@ export class State {
     this.payingUnits = 0n; // derived sum of bytes still able to pay, rebuilt on restore
     this.clock = 0; // seconds of time while blocks were coming: what the periods of governance are counted on
     this.buyback = 0n; // unspent hashes, fee shares, rent and direct payments for the next proposal
+    this.curve = null; // present only on the isolated curve network after block one
     this.outOfHashes = 0; // accounts kept for their stash whose hashes have run out: they owe their rent
     this.steps = NO_STEPS; // for each governed parameter, how often it was raised by half and how often halved
     this.candidates = new Map(); // proposals competing for consideration: number -> record
@@ -236,6 +242,7 @@ export class State {
     this.tree = null; // the state tree (statetree.js) as of the last time the root was computed
     this.changed = new Set([leafName.globals]); // leaves of that tree that are out of date since then
     this.queue = null; // accounts by level, lowest on top (see above)
+    this.emptied = new Set(); // curve accounts to recheck after settlement and miner credit
     this.queued = 0; // entries in that queue, stale ones included
   }
 
@@ -251,8 +258,10 @@ export class State {
     s.payingUnits = this.payingUnits;
     s.clock = this.clock;
     s.buyback = this.buyback;
+    s.curve = this.curve && cloneCurve(this.curve);
     s.outOfHashes = this.outOfHashes;
-    s.steps = this.steps;
+    if (s.curve) delete s.steps;
+    else s.steps = this.steps;
     s.candidates = new Map(this.candidates);
     s.lead = this.lead;
     s.active = this.active;
@@ -260,17 +269,20 @@ export class State {
     s.minted = this.minted;
     s.burned = this.burned;
     s.stashSupply = this.stashSupply;
-    s.pendingStash = this.pendingStash;
+    if (this.curve) delete s.pendingStash;
+    else s.pendingStash = this.pendingStash;
     s.tree = this.tree; // tree nodes are never modified, so the copy can share them
     s.changed = new Set(this.changed);
     s.queue = this.queue; // likewise
     s.queued = this.queued;
+    s.emptied = new Set(this.emptied);
     // The records are now shared, so neither copy may keep modifying them in place.
     this.owned = new Set();
     return s;
   }
 
   reindex() {
+    if (this.curve) return;
     this.queue = buildQueue(this.accounts, this.rentTotal);
     this.queued = this.accounts.size - this.outOfHashes;
   }
@@ -290,7 +302,9 @@ export class State {
     s.byteRent = data.byteRent ?? false;
     s.clock = data.clock;
     s.buyback = data.buyback;
-    s.steps = Object.fromEntries(STEP_PARAMS.map((name) => [name, { up: data.steps[name].up, halve: data.steps[name].halve }]));
+    s.curve = data.curve ?? null;
+    if (s.curve) delete s.steps;
+    else s.steps = Object.fromEntries(STEP_PARAMS.map((name) => [name, { up: data.steps[name].up, halve: data.steps[name].halve }]));
     s.candidates = data.candidates;
     s.lead = data.lead;
     s.active = data.active;
@@ -298,8 +312,9 @@ export class State {
     s.minted = data.minted;
     s.burned = data.burned;
     s.stashSupply = data.stashSupply;
-    s.pendingStash = data.pendingStash;
-    for (const record of s.accounts.values()) {
+    if (s.curve) delete s.pendingStash;
+    else s.pendingStash = data.pendingStash;
+    if (!s.curve) for (const record of s.accounts.values()) {
       if (accountBalance(record, s.rentTotal) < 0n) s.outOfHashes += 1;
       else s.payingUnits += units(record);
     }
@@ -341,7 +356,7 @@ export class State {
     const record = this.accounts.get(id);
     if (!record) return EMPTY_ACCOUNT;
     const hashes = bigMax(accountBalance(record, this.rentTotal), 0n);
-    return { hashes, stash: record.stash, nonce: record.nonce, born: record.born, ...(this.byteRent ? { memo: record.memo } : {}) };
+    return { hashes, stash: record.stash, nonce: record.nonce, born: record.born, ...(this.byteRent || this.curve ? { memo: record.memo } : {}) };
   }
 
   owed(id) {
@@ -379,6 +394,15 @@ export class State {
   /** Credits first repay any outstanding rent. Only setmemo changes a memo. */
   setAccount(id, { hashes, stash, nonce }, memo) {
     if (hashes < 0n || stash < 0n) throw new Error('internal error: negative balance');
+    if (this.curve) {
+      // Retain the nonce even when the account is briefly empty. Another
+      // payment or settlement later in this block can still refill it.
+      this.accounts.set(id, accountRecord(this, this.accounts.get(id), hashes, stash, nonce, memo));
+      this.changed.add(leafName.account(id));
+      if (hashes || stash) this.emptied.delete(id);
+      else this.emptied.add(id);
+      return;
+    }
     const owed = this.owed(id);
     const balance = hashes - owed;
     if (owed && hashes) {
@@ -386,17 +410,35 @@ export class State {
       this.changed.add(leafName.globals);
     }
     const empty = balance < 0n || (balance === 0n && nonce === 0);
-    if (empty && stash === 0n && this.onOffer(id) === 0n) this.replaceAccount(id, null);
+    if (empty && stash === 0n && !this.hasPosition(id)) this.replaceAccount(id, null);
     else this.replaceAccount(id, accountRecord(this, this.accounts.get(id), balance, stash, nonce, memo));
   }
 
-  /**
-   * Stash the account has on offer in the proposal under consideration. It is out of
-   * the account until the proposal is decided, but it still counts as stash it holds.
-   */
-  onOffer(id) {
-    const lock = this.active === null ? undefined : this.active.locks.get(id);
-    return lock === undefined ? 0n : lock.stash;
+  // At most the accounts emptied in this block and the winning backers
+  // need inspection. Pending refunds and conditional balances retain identity.
+  pruneEmpty(pending) {
+    const candidates = [...this.candidates.values()];
+    let count = 0;
+    for (const id of this.emptied) {
+      const record = this.accounts.get(id);
+      if (!record || record.level || record.stash || this.hasPosition(id) ||
+          candidates.some(c => c.backing.has(id))) continue;
+      // A template does not know its miner yet. Restore this record's
+      // nonce and birth height if the block reward refills the account.
+      if (pending) (pending.retired ??= new Map()).set(id, record);
+      this.accounts.delete(id);
+      this.changed.add(leafName.account(id));
+      count++;
+    }
+    this.emptied.clear();
+    return count;
+  }
+
+  // Keep the account identity while a holder is offering stash or while a
+  // curve trader has any contingent output or unused input to settle.
+  hasPosition(id) {
+    const lock = this.active?.locks.get(id);
+    return !!lock && (!!this.curve || lock.stash > 0n);
   }
 
   credit(id, asset, amount) {
@@ -552,6 +594,7 @@ function amountOf(state, params, name, reward) {
 
 /** Atomic units scheduled for 86,400 seconds on the governance clock. */
 export function stashPerDay(state, params) {
+  if (params.curve) throw new Error('no scheduled stash issuance on the curve');
   return amountOf(state, params, 'stash');
 }
 
@@ -562,7 +605,7 @@ export function stashPerSecond(state, params) {
 
 /** Hashes per byte of stored account data (per account on the original network). */
 export function rentPerBlock(state, reward, params) {
-  return amountOf(state, params, 'rent', reward);
+  return params.curve ? 0n : amountOf(state, params, 'rent', reward);
 }
 
 /**
@@ -570,11 +613,15 @@ export function rentPerBlock(state, reward, params) {
  * A transaction pays for its length, so that a long memo costs what it takes up.
  */
 export function feePerByte(state, reward, params) {
-  return amountOf(state, params, 'fee', reward);
+  return state.curve?.fee ?? amountOf(state, params, 'fee', reward);
 }
 
 /** Smallest backing a new proposal must start with. Never below 1. */
 export function minimumBacking(state, reward, params) {
+  if (params.curve) {
+    const ppm = state.curve?.backing ?? params.curveBacking;
+    return bigMax(reward * BigInt(ppm) / 1_000_000n, 1n);
+  }
   return bigMax(amountOf(state, params, 'backing', reward), 1n);
 }
 
@@ -583,6 +630,10 @@ export function minimumBacking(state, reward, params) {
  * miner's part of a fee is fee * miners / (miners + buyback).
  */
 export function feeSplit(state, params) {
+  if (params.curve) {
+    const miners = BigInt(state.curve?.miners ?? params.curveMiners);
+    return { miners, buyback: 1_000_000n - miners };
+  }
   const { up, halve } = state.steps.miners;
   return { miners: BigInt(params.feeSplit.miners) * pow3(up), buyback: BigInt(params.feeSplit.buyback) << BigInt(up + halve) };
 }
@@ -593,7 +644,7 @@ export function minersPart(state, fee, params) {
   return (fee * miners) / (miners + buyback);
 }
 
-const wholeOf = (state, params, name) => Number(stepped(params[WHOLE[name].base], state.steps[name]));
+const wholeOf = (state, params, name) => state.curve?.[name] ?? Number(stepped(params[WHOLE[name].base], state.steps[name]));
 
 /** How long the best-backed proposal must hold the lead to be taken under consideration, in block times. */
 export function leadPeriod(state, params) {
@@ -607,12 +658,12 @@ export function stabilityWindow(state, params) {
 
 /** The lead period as the length of time it is, in seconds: so many block times. */
 export function leadSeconds(state, params) {
-  return leadPeriod(state, params) * blockTime(state, params);
+  return params.curve ? state.curve?.lead ?? params.curveLead : leadPeriod(state, params) * blockTime(state, params);
 }
 
 /** The stability window as the length of time it is, in seconds. */
 export function windowSeconds(state, params) {
-  return stabilityWindow(state, params) * blockTime(state, params);
+  return params.curve ? state.curve?.window ?? params.curveWindow : stabilityWindow(state, params) * blockTime(state, params);
 }
 
 /** Seconds between blocks that the difficulty aims for. The next block's header must state exactly this. */
@@ -709,7 +760,7 @@ function checkBuyback(state, tx, account) {
 // The memo bytes on this transaction alone replace the signer's public memo.
 // An empty payload clears it. No memo on a payment can edit either account.
 function checkSetMemo(state, tx, account) {
-  if (!state.byteRent) throw new TxError('account memos are not active yet');
+  if (!state.byteRent && !state.curve) throw new TxError('account memos are not active yet');
   if (account.hashes < tx.fee || (tx.memo && state.owed(tx.sender))) throw new TxError(shortOfHashes(state, tx.sender));
   return () => state.setAccount(tx.sender, {
     hashes: account.hashes - tx.fee, stash: account.stash, nonce: account.nonce + 1,
@@ -748,8 +799,14 @@ function checkPropose(state, tx, account, ctx) {
   if (giveWay && tx.backing <= giveWay.backed) {
     throw new TxError(`the competition is full: a new proposal needs more backing than the least-backed one there, which has ${exa(giveWay.backed)} EH`);
   }
-  if (tx.raise <= 0n) throw new TxError('raise must be positive');
-  if (tx.mint <= 0n) throw new TxError('mint must be positive');
+  if (state.curve) {
+    validatePolicy(tx, state.curve);
+    if (!state.curve.spot.supply) throw new TxError('a governance decision needs a funded stash reserve');
+  } else {
+    if (tx.policy !== undefined) throw new TxError('curve proposals are disabled on this chain');
+    if (tx.raise <= 0n) throw new TxError('raise must be positive');
+    if (tx.mint <= 0n) throw new TxError('mint must be positive');
+  }
   let total = tx.burn;
   for (const payment of tx.payments) {
     if (payment.amount <= 0n) throw new TxError('each payment must be positive');
@@ -757,7 +814,7 @@ function checkPropose(state, tx, account, ctx) {
   }
   if (total !== tx.raise) throw new TxError('payments plus burn must add up to exactly the raise');
   const stepped = new Set();
-  for (const step of tx.steps) {
+  if (!state.curve) for (const step of tx.steps) {
     if (stepped.has(step.param)) throw new TxError(`the instruction changes "${step.param}" more than once`);
     stepped.add(step.param);
   }
@@ -776,10 +833,10 @@ function checkPropose(state, tx, account, ctx) {
       key: toHex(tx.id), // the creating transaction: what backing and orders must name
       proposer: tx.sender,
       raise: tx.raise,
-      mint: tx.mint,
+      ...(state.curve ? { policy: { ...tx.policy } } : { mint: tx.mint }),
       burn: tx.burn,
       payments: tx.payments.map((p) => ({ to: p.to, amount: p.amount })),
-      steps: tx.steps.map((s) => ({ param: s.param, direction: s.direction })),
+      ...(!state.curve && { steps: tx.steps.map((s) => ({ param: s.param, direction: s.direction })) }),
       memo: tx.memo ?? null, // carried along for whoever reads the proposal; no rule looks at it (the key already commits to it)
       created: ctx.height,
       status: 'competing',
@@ -871,25 +928,52 @@ export function applyTx(state, tx, ctx) {
   if (tx.born !== record.born) {
     throw new TxError(`the account at this address was created in block ${record.born}; this transaction was signed for one created in block ${tx.born}`);
   }
-  const account = state.account(tx.sender);
+  let account = state.account(tx.sender);
   if (tx.nonce !== account.nonce) throw new TxError(`nonce must be ${account.nonce}`);
+  if (tx.type === 'transfer' && tx.expiry !== undefined) {
+    if (!state.curve) throw new TxError('transfer expiry is disabled on this network');
+    if (ctx.height > tx.expiry) throw new TxError('transfer has expired');
+  }
   const perByte = feePerByte(state, ctx.reward, ctx.params);
   const floor = perByte * BigInt(tx.size);
   if (tx.fee < floor) throw new TxError(`fee is below the minimum of ${exa(floor)} EH for a transaction of ${tx.size} bytes, at ${exa(perByte)} EH a byte`);
+  // The signature fixes the exact storage cost. A changed recipient,
+  // memo length or fee schedule can never convert it into a miner tip.
+  const storage = state.curve
+    ? storageCost(tx, state.accounts.has(tx.to), record.memo, state.curve.storage) : 0n;
+  if ((tx.storageFee ?? 0n) !== storage) throw new TxError(`storage fee must be exactly ${storage} hashes`);
+  const totalFee = tx.fee + storage;
+  let sale;
+  if (state.curve && tx.type !== 'swap' && totalFee > 0n) {
+    const principal = tx.type === 'propose' ? tx.backing
+      : ['transfer', 'back', 'buyback'].includes(tx.type) ? tx.amount : 0n;
+    const remaining = account.hashes - principal;
+    if (remaining >= 0n && remaining < totalFee) {
+      sale = feeSale(state.curve, totalFee - remaining, account.stash);
+      const net = settleCharge(state.active?.locks.get(tx.sender), sale);
+      account = { ...account, hashes: account.hashes + net.hashes, stash: account.stash - net.stash };
+    }
+  }
+  if (storage) {
+    if (account.hashes < storage) throw new TxError('not enough hashes for storage');
+    account = { ...account, hashes: account.hashes - storage };
+  }
   let change; // what the transaction does, once every check of its kind has passed
   if (tx.type === 'transfer') change = checkTransfer(state, tx, account);
   else if (tx.type === 'setmemo') change = checkSetMemo(state, tx, account);
   else if (tx.type === 'buyback') change = checkBuyback(state, tx, account);
   else if (tx.type === 'propose') change = checkPropose(state, tx, account, ctx);
   else if (tx.type === 'back') change = checkBack(state, tx, account);
-  else if (tx.type === 'bid' || tx.type === 'offer') change = checkOrder(state, tx, account);
+  else if (tx.type === 'swap' && state.curve) change = checkSwap(state, tx, account);
+  else if (!state.curve && (tx.type === 'bid' || tx.type === 'offer')) change = checkOrder(state, tx, account);
   else throw new TxError('unknown transaction type');
   // Nothing has been changed so far, and nothing is unless the sender signed this.
   if (!verifyTx(tx, ctx.chainId)) throw new TxError('bad signature', 'bad-signature');
+  if (sale) applyCharge(state, tx.sender, sale);
   change();
   const toMiner = minersPart(state, tx.fee, ctx.params);
-  if (tx.fee > toMiner) {
-    state.buyback += tx.fee - toMiner;
+  if (totalFee > toMiner) {
+    state.buyback += totalFee - toMiner;
     state.changed.add(leafName.globals);
   }
   return toMiner;
@@ -916,7 +1000,7 @@ function bestBacked(state) {
 }
 
 /** Moves the winning candidate under consideration and ends the round for the others. */
-function takeUp(state, c, height) {
+function takeUp(state, c, height, window) {
   // Every competing proposal leaves the state tree; the winner returns as the proposal under consideration.
   for (const candidate of state.candidates.values()) {
     state.changed.add(leafName.candidate(candidate.id));
@@ -932,6 +1016,16 @@ function takeUp(state, c, height) {
   }
   state.candidates = new Map();
   state.lead = null;
+  if (state.curve) {
+    // Winning backing can no longer be refunded.
+    for (const id of c.backing.keys()) state.emptied.add(id);
+    state.buyback += c.backed;
+    state.active = {
+      ...c, status: 'open', takenUp: height, locks: new Map(),
+    };
+    openCurve(state, window);
+    return;
+  }
   // Snapshot the carried balance and fresh collections, then add this proposal's backing.
   const collected = state.buyback;
   state.buyback = 0n;
@@ -953,7 +1047,7 @@ function takeUp(state, c, height) {
     backing: c.backing, // kept as a record of who backed it
     buyback: c.backed + collected, // its backing has joined the buyback: one buyer in both auctions
     collected, // how much of that was collected before; the rest is the backing
-    buybackStash: ((c.backed + collected) * c.mint) / c.raise, // stash the buyback can buy at the proposal's price
+    buybackStash: ((c.backed + collected) * c.mint) / c.raise,
     takenUp: height,
     status: 'open',
     leader: 'none',
@@ -1009,6 +1103,7 @@ function liquidate(state, p) {
  * The buyback bids in both auctions alongside everyone else.
  */
 export function standing(p) {
+  if (p.policy) throw new Error('use curveLeader with the active market books');
   const t = p.totals;
   const bidMint = t.bidMint + p.buybackStash;
   const bidNonmint = t.bidNonmint + p.buybackStash;
@@ -1170,7 +1265,10 @@ function governance(state, ctx) {
   // counts from the next block on, like every other governed number.
   const lead = leadSeconds(state, params);
   const window = windowSeconds(state, params);
-  if (state.active) {
+  if (state.active && state.curve) {
+    const outcome = decide(state);
+    if (outcome) finishCurve(state, outcome, ctx);
+  } else if (state.active) {
     let p = state.active;
     const { leader } = standing(p);
     if (leader !== p.leader) {
@@ -1190,7 +1288,12 @@ function governance(state, ctx) {
   else if (!state.lead || state.lead.id !== best.id) state.lead = { id: best.id, since: height, at: state.clock };
 
   if (!state.active && state.lead && state.clock - state.lead.at >= lead) {
-    takeUp(state, state.candidates.get(state.lead.id), height);
+    if (state.curve && !state.curve.spot.supply) {
+      for (const c of state.candidates.values()) dropCandidate(state, c, height);
+      state.lead = null;
+      return;
+    }
+    takeUp(state, state.candidates.get(state.lead.id), height, window);
   }
 }
 
@@ -1217,10 +1320,21 @@ export function startBlock(state, { height, target, elapsed }, params) {
   // Round only at the interval endpoints. Adjacent intervals then add up to
   // exactly the daily amount, even when the blocks are uneven. Use the current
   // rate for both endpoints so a proposal cannot reprice earlier accrual.
-  const daily = stashPerDay(state, params);
-  const beforeClock = BigInt(state.clock);
+  const beforeClock = state.clock;
   state.clock += seconds;
-  state.pendingStash += (daily * BigInt(state.clock)) / SECONDS_PER_DAY - (daily * beforeClock) / SECONDS_PER_DAY;
+  if (params.curve) {
+    if (height === 1) {
+      state.curve = initialCurve(params);
+      delete state.pendingStash;
+      delete state.steps;
+    }
+    if (!state.curve) throw new Error('missing curve state');
+    advanceCurve(state, beforeClock);
+  } else {
+    if (state.curve) throw new Error('curve state belongs to another network');
+    const daily = stashPerDay(state, params);
+    state.pendingStash += (daily * BigInt(state.clock)) / SECONDS_PER_DAY - (daily * BigInt(beforeClock)) / SECONDS_PER_DAY;
+  }
   state.resolved = [];
   state.changed.add(leafName.globals);
   const reward = work(target);
@@ -1239,19 +1353,24 @@ export function startBlock(state, { height, target, elapsed }, params) {
     const record = state.accounts.get(id);
     if (!record || deadline(record) !== level || level < before || handled.has(id)) continue;
     handled.add(id);
-
-    const available = accountBalance(record, before);
-    // Replace the full charge with what can be collected. Drop optional
-    // storage before charging a smaller bill or creating any rent debt.
+  }
+  for (const id of handled) {
+    const record = state.accounts.get(id);
+    const funds = accountBalance(record, before);
     const full = rent * units(record);
-    const due = record.memo ? full - rent * BigInt(record.memo.length / 2) : full;
-    const balance = available - due;
-    out.collected += (balance < 0n ? available : due) - full;
-    if (balance < 0n && record.stash === 0n && state.onOffer(id) === 0n) {
+    let due = full, memo = record.memo;
+    if (memo && funds < full) {
+      due -= rent * BigInt(memo.length / 2);
+      memo = null;
+    }
+    const stash = record.stash;
+    const balance = funds - due;
+    out.collected += (balance < 0n ? funds : due) - full;
+    if (balance < 0n && stash === 0n && !state.hasPosition(id)) {
       state.replaceAccount(id, null, before);
       out.deleted += 1;
     } else {
-      const next = record.memo ? accountRecord(state, record, balance, record.stash, record.nonce, null) : record;
+      const next = record.memo ? accountRecord(state, record, balance, stash, record.nonce, memo) : record;
       state.replaceAccount(id, next, before);
     }
   }
@@ -1266,7 +1385,7 @@ export function startBlock(state, { height, target, elapsed }, params) {
  * whether the account had hashes or owed.
  */
 export function rewardEffect(state, minerId, pending) {
-  const old = state.accounts.get(minerId);
+  const old = state.accounts.get(minerId) ?? pending.retired?.get(minerId);
   const balance = old ? accountBalance(old, state.rentTotal) : 0n;
   const owed = bigMax(-balance, 0n);
   return {
@@ -1297,9 +1416,10 @@ export function finishBlock(state, { height, minerId, target, fees }, params) {
   state.minted += reward;
   governance(state, { height, params, reward });
   state.changed.add(leafName.globals);
-  if (minerId === null) return { reward, stash, fees, resolved: state.resolved, pending };
-  state.credit(minerId, 'hashes', pending.hashes);
-  return { reward, stash, fees, resolved: state.resolved, pending: null };
+  if (minerId !== null) state.credit(minerId, 'hashes', pending.hashes);
+  const result = { reward, stash, fees, resolved: state.resolved, pending: minerId === null ? pending : null };
+  if (state.curve) result.deleted = state.pruneEmpty(result.pending);
+  return result;
 }
 
 /**
@@ -1316,7 +1436,7 @@ export function processBlock(state, block, ctx) {
   const end = finishBlock(state, { height: block.height, minerId: block.minerId, target: block.target, fees }, ctx.params);
   return {
     ...end,
-    rent: { [state.byteRent ? 'perByte' : 'perAccount']: start.rent, collected: start.collected, deleted: start.deleted },
+    ...(!state.curve && { rent: { [state.byteRent ? 'perByte' : 'perAccount']: start.rent, collected: start.collected, deleted: start.deleted } }),
   };
 }
 
@@ -1334,7 +1454,7 @@ export function processBlock(state, block, ctx) {
 export function audit(state, { tree = true } = {}) {
   // The per-second amount fits in 128 bits. Accumulated amounts can be larger.
   const validBase = (value) => typeof value === 'bigint' && value >= 0n;
-  if (!validBase(state.pendingStash)) throw new Error('audit: invalid pending stash');
+  if (!state.curve && !validBase(state.pendingStash)) throw new Error('audit: invalid pending stash');
   let hashes = state.buyback;
   let stash = 0n;
   if (state.buyback < 0n) throw new Error('audit: negative buyback');
@@ -1347,11 +1467,12 @@ export function audit(state, { tree = true } = {}) {
     const balance = accountBalance(record, state.rentTotal);
     if (balance < 0n) {
       if (record.memo) throw new Error('audit: unpaid account memo');
-      if (record.stash === 0n && state.onOffer(id) === 0n) throw new Error(`audit: account ${id} has run out, holds no stash, and is still there`);
+      if (state.curve) throw new Error('audit: negative curve balance');
+      if (record.stash === 0n && !state.hasPosition(id)) throw new Error(`audit: account ${id} has run out, holds no stash, and is still there`);
       out += 1;
     } else {
       hashes += balance;
-      paying += units(record);
+      if (!state.curve) paying += units(record);
     }
     stash += record.stash;
   }
@@ -1372,7 +1493,9 @@ export function audit(state, { tree = true } = {}) {
   if (!reached(state.clock)) throw new Error('audit: the clock of governance is not a count of seconds');
   if (state.lead && !reached(state.lead.at)) throw new Error('audit: the lead was taken at a time the clock has not reached');
   const p = state.active;
-  if (p) {
+  if (state.curve) {
+    ({ hashes, stash } = auditCurve(state, hashes, stash));
+  } else if (p) {
     if (!validBase(p.baseMint)) throw new Error('audit: invalid scheduled auction supply');
     if (p.status !== 'open') throw new Error('audit: the active proposal is not open');
     if (!reached(p.leaderAt)) throw new Error('audit: the leading outcome dates from a time the clock has not reached');
@@ -1400,6 +1523,7 @@ export function audit(state, { tree = true } = {}) {
   }
   if (stash !== state.stashSupply) throw new Error(`audit: stash ${stash} != supply ${state.stashSupply}`);
 
+  if (state.curve && (state.queue || state.queued || state.rentTotal || state.byteRent)) throw new Error('audit: unexpected rent state');
   // The rent queue must hold every account that still has hashes, at its current level, lowest level on top.
   const entries = new Set();
   const stack = state.queue === null ? [] : [state.queue];
@@ -1417,7 +1541,7 @@ export function audit(state, { tree = true } = {}) {
   if (count !== state.queued) throw new Error('audit: the rent queue miscounts its entries');
   for (const [id, record] of state.accounts) {
     const last = deadline(record);
-    if (last >= state.rentTotal && !entries.has(`${id}@${last}`)) throw new Error(`audit: account ${id} is missing from the rent queue`);
+    if (!state.curve && last >= state.rentTotal && !entries.has(`${id}@${last}`)) throw new Error(`audit: account ${id} is missing from the rent queue`);
   }
   // The incrementally maintained state tree must equal one built from scratch.
   if (tree && !state.root().equals(referenceRoot(state))) throw new Error('audit: the state tree is out of step with the state');
@@ -1429,6 +1553,7 @@ const stepsText = (steps) => steps.map((s) => `${s.direction}:${s.param}`).join(
 
 /** A fingerprint of the whole ledger state; two nodes that agree on it agree on every balance. */
 export function digest(state) {
+  if (state.curve) return toHex(state.root());
   const lines = [
     `height=${state.height} minted=${state.minted} burned=${state.burned} stash=${state.stashSupply} pending=${state.pendingStash}`,
     `next=${state.nextProposalId}`,

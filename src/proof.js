@@ -19,7 +19,7 @@ import { sha256, sha256d, fromHex, toHex } from './util.js';
 import { parseHeader, hashHeader, bitsToTarget, meetsTarget, displayHash, work, difficulty } from './pow.js';
 import { parseCoinbase } from './coinbase.js';
 import { rootFromBranch } from './merkle.js';
-import { smtRootFromProof, accountLeaf, accountBalance, accountSize, totalsPath, decodeTotals } from './statetree.js';
+import { smtRootFromProof, accountLeaf, accountBalance, accountSize, totalsPath, decodeTotals, keyPath, orderKey, decodeCurveOrder } from './statetree.js';
 import { decodeAddress } from './keys.js';
 
 const MAX_AMOUNT_DIGITS = 615; // the state tree states an amount in up to 255 bytes, and 2^2040 has 615 digits
@@ -40,6 +40,26 @@ function countOf(value, what) {
 }
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// Amounts in an order are conditional, never part of the spendable balance.
+// Require a proof even for an empty position so a node cannot hide a claim.
+function verifyOrder(order, id, stateRoot) {
+  if (!isObject(order) || !Array.isArray(order.siblings) || order.siblings.length > 256 ||
+      (order.terminal !== null && !isObject(order.terminal))) throw new Error('incomplete curve order proof');
+  const path = keyPath(orderKey(id));
+  const terminal = order.terminal === null ? null : {
+    path: fromHex(order.terminal.path, 32), valueHash: fromHex(order.terminal.valueHash, 32),
+  };
+  const siblings = order.siblings.map((h) => fromHex(h, 32));
+  if (!smtRootFromProof(path, { siblings, terminal }).equals(stateRoot)) throw new Error('curve order proof has a different root');
+  if (!terminal?.path.equals(path)) {
+    if (order.value !== null) throw new Error('curve order proof must show absence');
+    return null;
+  }
+  const value = fromHex(order.value);
+  if (!terminal.valueHash.equals(sha256(value))) throw new Error('curve order does not match the proof');
+  return decodeCurveOrder(value);
+}
 
 /**
  * Verifies a proof as served by GET /proof/<address>. Returns what it proves, or throws
@@ -69,17 +89,21 @@ export function verifyBalanceProof(proof, params, address) {
   if (totals.height !== asOfBlock) throw new Error('the ledger totals are not from the block the proof is for');
   const byteRent = params.byteRentHeight != null && asOfBlock >= params.byteRentHeight;
   if (Boolean(totals.byteRent) !== byteRent) throw new Error('the ledger totals use the wrong rent rules for this block');
+  if (Boolean(totals.curve) !== Boolean(params.curve)) throw new Error('the ledger totals use the wrong market rules');
+  const order = totals.curve ? verifyOrder(proof.order, id, stateRoot) : null;
+  if (order && !totals.curve.round) throw new Error('the ledger has a curve order outside a round');
   // A proposal moves a number one step, and no chain has decided more proposals than it
   // has blocks. Counts beyond that are not this chain's ledger, and they are not worked
   // with: the fee is computed from them, and a made-up count of billions would be too.
-  for (const [name, { up, halve }] of Object.entries(totals.steps)) {
+  for (const [name, { up, halve }] of Object.entries(totals.steps ?? {})) {
     if (up > asOfBlock || halve > asOfBlock) throw new Error(`the ledger totals count more steps of "${name}" than the chain has blocks`);
   }
 
   // The account, or its absence.
   const { exists } = proof;
   const stated = { hashes: amountOf(proof.account.hashes, 'hashes'), stash: amountOf(proof.account.stash, 'stash'), nonce: countOf(proof.account.nonce, 'nonce') };
-  if ((!exists || !byteRent) && (proof.account.memo !== undefined || proof.account.rentAt !== undefined)) {
+  if ((!exists || !byteRent) && proof.account.rentAt !== undefined ||
+      (!exists || (!byteRent && !totals.curve)) && proof.account.memo !== undefined) {
     throw new Error('this proof cannot include an account memo or rent checkpoint');
   }
   let record = null;
@@ -88,6 +112,9 @@ export function verifyBalanceProof(proof, params, address) {
     if (byteRent) {
       record.rentAt = amountOf(proof.account.rentAt, 'rent checkpoint');
       if (record.rentAt > totals.rentTotal) throw new Error('account rent checkpoint exceeds the ledger total');
+    }
+    if (byteRent || totals.curve) {
+      if (proof.account.memo === undefined) throw new Error('missing account memo');
       record.memo = proof.account.memo;
     }
   } else if (stated.hashes !== 0n || stated.stash !== 0n || stated.nonce !== 0) {
@@ -133,7 +160,7 @@ export function verifyBalanceProof(proof, params, address) {
     asOfBlock,
     hashes: stated.hashes,
     stash: stated.stash,
-    rentOwed: balance < 0n ? -balance : 0n,
+    ...(!totals.curve && { rentOwed: balance < 0n ? -balance : 0n }),
     memo: record?.memo ?? null,
     size: exists ? accountSize(record) : 0,
     nonce: stated.nonce,
@@ -146,6 +173,6 @@ export function verifyBalanceProof(proof, params, address) {
     work: work(target),
     difficulty: difficulty(target),
     // How many times proposals had moved each governed number by then (see consensus.js).
-    steps: totals.steps,
+    ...(totals.curve ? { curve: totals.curve, order } : { steps: totals.steps }),
   };
 }

@@ -1,16 +1,37 @@
-// The network's parameters. There is one network, and these are its numbers.
+// Public network parameters. The isolated local curve profile is defined below.
 //
 // Ten of them are only starting values, because a proposal can halve them or raise them by
 // half once the chain runs (see "Governed parameters" in consensus.js): stashPerDay,
 // rentDivisor, minFee, minBackingDivisor, leadPeriod, stabilityWindow, feeSplit,
 // targetSpacing, maxBlockBytes and maxCandidates.
+import { isIPv4, isIPv6 } from 'node:net';
+import { MAX_TX_BYTE_FEE, validateTiming } from '../web/lib/curve-policy.js';
+import { INITIAL_STORAGE_FEE } from '../web/lib/storage.js';
 import { MAX_U128 } from './util.js';
 import { bitsToTarget, BLOCK_TIME_MASK, MAX_BLOCK_TIME } from './pow.js';
-import { MIN_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
+import { MIN_BLOCK_BYTES, MIN_CURVE_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
 
 // Isolate chain data and desktop mining settings from previous launches.
 export const NETWORK_DIR = 'launch-981486';
+export const CURVE_DIR = 'curve-local-v11';
+export const LAUNCH_DIR = 'curve-rehearsal-v040-r2';
 export const SECONDS_PER_DAY = 86_400n;
+
+export function privateIPv4(ip) {
+  return isIPv4(ip) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
+}
+
+// Never resolve a rehearsal address through DNS. Only the staged profile
+// may opt into LAN operation. Both profiles bind to loopback by default.
+export function curveHost(params, host) {
+  return host === '127.0.0.1' || host === '::1' ||
+    (params.launch && (privateIPv4(host) || (isIPv6(host) && /^f[cd][a-f\d]{2}:/i.test(host))));
+}
+
+export function curvePeer(params, endpoint) {
+  const match = typeof endpoint === 'string' && /^(?:([\d.]+)|\[([\da-f:]+)\]):([1-9]\d{0,4})$/i.exec(endpoint);
+  return !!match && Number(match[3]) <= 65535 && curveHost(params, match[1] ?? match[2]);
+}
 
 export const PARAMS = Object.freeze({
   hrp: 'hash', // address prefix
@@ -101,4 +122,58 @@ export function getParams(overrides = {}) {
     throw new Error('feeSplit needs two whole numbers, miners and buyback, that are not both 0');
   }
   return Object.freeze(params);
+}
+
+// Separate identity, ports and data for local consensus testing. Low difficulty
+// and atom-sized fees are for disposable local balances only.
+export function getCurveParams(overrides = {}) {
+  return curveParams(false, overrides);
+}
+
+// Production rates and ports, but a separate rehearsal identity. The real
+// genesis must name a future Bitcoin block and use a fresh data directory.
+export function getLaunchParams(overrides = {}) {
+  return curveParams(true, overrides);
+}
+
+function curveParams(launch, overrides) {
+  if ('leadPeriod' in overrides || 'stabilityWindow' in overrides) throw new Error('use curveLead and curveWindow in seconds');
+  if ('curveRelease' in overrides) throw new Error('use curveHalfLife for buyback decay');
+  if ('stashPerDay' in overrides || 'curveReverse' in overrides) throw new Error('use curveReverseHalfLife for reserve decay');
+  const p = getParams({
+    ...(launch ? {
+      genesisMessage: 'hashstash / v0.4.0 / curve launch rehearsal 2 / optional transfer expiry / future Bitcoin anchor pending / test funds only',
+      curveStorage: INITIAL_STORAGE_FEE,
+    } : {
+      genesisMessage: 'hashstash / curve-local-v11 / optional transfer expiry / test funds only',
+      initialBits: 0x1f00ffff, easiestBits: 0x1f00ffff,
+      // Keep the same relative price on the CPU test chain (1 hash per tx byte).
+      minFee: 1n, curveStorage: INITIAL_STORAGE_FEE / PARAMS.minFee,
+      apiPort: 18442, p2pPort: 18443, stratumPort: 13333, startDifficulty: 1 / 65536,
+    }),
+    minBackingDivisor: 100, rentDivisor: 0, byteRentHeight: null,
+    stashPerDay: 0n, curveReverseHalfLife: 0, curveLead: 21600, curveWindow: 86400,
+    curveRatio: 900000, curveAdjustment: 72 * 3600, curvePremium: 2500, curveHalfLife: 21600,
+    ...overrides, curve: true, launch,
+  });
+  for (const key of ['curveRatio', 'curveAdjustment', 'curvePremium', 'curveHalfLife', 'curveReverseHalfLife', 'curveLead', 'curveWindow']) {
+    const n = p[key];
+    if (!Number.isInteger(n) || n < (key === 'curvePremium' || key === 'curveReverseHalfLife' || key === 'curveLead' ? 0 : 1) || n > (key === 'curveRatio' ? 999999 : 0xffffffff)) {
+      throw new Error(`invalid ${key}`);
+    }
+  }
+  if (typeof p.curveStorage !== 'bigint' || p.curveStorage < 0n || p.curveStorage > MAX_U128 ||
+      p.byteRentHeight !== null || p.rentDivisor !== 0 || p.maxBlockBytes < MIN_CURVE_BLOCK_BYTES) {
+    throw new Error('invalid local curve parameters');
+  }
+  // A percentage of work keeps the threshold proportional as difficulty changes.
+  const curveBacking = p.curveBacking ?? (p.minBackingDivisor ? Math.floor(1_000_000 / p.minBackingDivisor) : 0);
+  const { miners, buyback } = p.feeSplit;
+  const curveMiners = p.curveMiners ?? Number(1_000_000n * BigInt(miners) / (BigInt(miners) + BigInt(buyback)));
+  if (!Number.isInteger(curveBacking) || curveBacking < 0 || curveBacking > 0xffffffff ||
+      !Number.isInteger(curveMiners) || curveMiners < 0 || curveMiners > 1_000_000 ||
+      p.minFee > MAX_TX_BYTE_FEE) throw new Error('invalid local curve parameters');
+  validateTiming({ window: p.curveWindow, blocktime: p.targetSpacing });
+  const { stashPerDay, leadPeriod, stabilityWindow, ...curve } = { ...p, curveBacking, curveMiners };
+  return Object.freeze(curve);
 }

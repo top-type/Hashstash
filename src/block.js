@@ -20,6 +20,11 @@ export const MIN_BLOCK_BYTES = BLOCK_OVERHEAD_BYTES + listedBytes(txSize({
   type: 'propose', raise: 1n, mint: 1n, burn: 1n, backing: 1n,
   payments: [], steps: [{ param: 'blocksize', direction: 'up' }],
 }));
+// A curve network must still be able to include a vote on a size increase.
+export const MIN_CURVE_BLOCK_BYTES = BLOCK_OVERHEAD_BYTES + listedBytes(txSize({
+  type: 'swap', market: 'pass', side: 'buy', proposal: 1, key: '00'.repeat(32),
+  amount: 1n, minOut: 1n, expiry: 1,
+}));
 /** The longest transaction that fits in this much room of a block, the count of its bytes included. 0 if none does. */
 export const longestListed = (room) => (room - 5 > 0xffff ? room - 5 : room - 3 >= 0xfd ? Math.min(room - 3, 0xffff) : Math.max(Math.min(room - 1, 0xfc), 0));
 

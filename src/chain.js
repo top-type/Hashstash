@@ -31,7 +31,7 @@ import { bitsToTarget, targetToBits, work, asertTarget, hashHeader, parseHeader,
 import { parseBlock, blockLength, genesis, listedBytes, longestListed, MAX_BLOCK_BYTES, BLOCK_OVERHEAD_BYTES } from './block.js';
 import { parseCoinbase } from './coinbase.js';
 import { merkleRoot, coinbaseBranch } from './merkle.js';
-import { smtUpdate, smtProve, hashOf, keyPath, accountKey, accountValue, totalsPath, encodeTotals } from './statetree.js';
+import { smtUpdate, smtProve, hashOf, keyPath, accountKey, accountValue, totalsPath, encodeTotals, orderProof } from './statetree.js';
 import { decodeTx, MIN_TX_BYTES } from './tx.js';
 import { State, processBlock, startBlock, finishBlock, rewardEffect, applyTx, feePerByte, minimumBacking, rentPerBlock, blockTime, blockBytes, audit, TxError } from './consensus.js';
 import { LEDGER_EVERY, ledgerHeights, listLedgers, writeLedger, readLedger, openOutcomes } from './ledgerfile.js';
@@ -99,7 +99,7 @@ function cutDown(record) {
     less.paymentCount = record.payments.length;
     less.payments = [];
   }
-  if (record.result) {
+  if (record.result && !record.policy) {
     less.bids = { mint: new Map(), nonmint: new Map() };
     less.offers = { mint: new Map(), nonmint: new Map() };
     less.result = { ...record.result, allocations: {} };
@@ -254,8 +254,8 @@ function summaryOf(step) {
     reward: step.outcome.reward,
     stash: step.outcome.stash, // legacy miner stash field, always zero
     fees: step.outcome.fees, // what the miner received on top of the reward
-    rent: step.outcome.rent.perByte ?? step.outcome.rent.perAccount,
-    deleted: step.outcome.rent.deleted, // accounts that could not pay the rent
+    rent: step.outcome.rent?.perByte ?? step.outcome.rent?.perAccount ?? 0n,
+    deleted: step.outcome.deleted ?? step.outcome.rent.deleted,
     txCount: step.txs.length,
   };
 }
@@ -1944,6 +1944,7 @@ export class Chain extends EventEmitter {
       siblings: proof.siblings,
       terminal: proof.terminal,
       totals: { value: encodeTotals(this.state), siblings: smtProve(this.state.tree, totalsPath()).siblings },
+      ...(this.state.curve ? { order: orderProof(this.state, id) } : {}),
       commitment: this.tipCommitment(),
     };
   }
@@ -1977,8 +1978,7 @@ export class Chain extends EventEmitter {
       reward: did ? did.reward : 0n,
       stash: did ? did.stash : 0n, // legacy miner stash field, always zero
       fees: did ? did.fees : 0n,
-      rent: did ? did.rent : 0n,
-      rentPerByte: this.rentPerByte(height),
+      ...(!this.params.curve && { rent: did ? did.rent : 0n, rentPerByte: this.rentPerByte(height) }),
       accountsDeleted: did ? did.deleted : 0,
       transactions: did ? did.txCount : 0,
     };

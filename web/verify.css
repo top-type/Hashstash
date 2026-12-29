@@ -12,7 +12,6 @@ details summary {
   margin: 0;
 }
 details summary:hover { color: var(--stash-light); }
-pre { background: var(--panel); margin: 0; padding: 12px; white-space: pre-wrap; }
 dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 20px; margin: 4px 0; }
 dt { color: var(--muted); }
 dd { margin: 0; }

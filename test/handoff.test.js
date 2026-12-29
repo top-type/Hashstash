@@ -84,7 +84,7 @@ test('one signer opens separately or downloads byte-for-byte, with no passphrase
   assert.match(light, /id="signer-tools" open>[\s\S]*<summary>Signer<\/summary>[\s\S]*Create an address and sign transactions/);
   assert.match(light, /id="download-signer"[^>]*>Download signer[\s\S]*dedicated computer that stays offline/);
   assert.match(light, /id="watcher-title">Watcher<\/h2>[\s\S]*View balances, prepare transactions and broadcast them once signed[\s\S]*Watch address/);
-  assert.match(light, /Open this request in the Signer[\s\S]*id="request"[\s\S]*Return the signed reply here[\s\S]*id="reply"[\s\S]*id="broadcast"/);
+  assert.match(light, /In the Signer, paste the request or open its file[\s\S]*id="request"[\s\S]*Return the signed reply here[\s\S]*id="reply"[\s\S]*id="broadcast"/);
   assert.match(cold, /Wallet → Watcher and select Watch address[\s\S]*Never paste your passphrase there/);
   assert.match(cold, /Paste a request from the Watcher[\s\S]*Return the reply to the Watcher/);
   assert.doesNotMatch(light, /type="password"|onlineSession|sign-broadcast|review-phrase/);

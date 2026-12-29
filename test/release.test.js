@@ -23,17 +23,28 @@ const light = file('web/light.html');
 const tar = Buffer.from([0, 13, 10, 255]);
 const readme = file('README.md').toString();
 
-test('the site links to both desktop downloads and their matching verification files', () => {
+test('the site links to both desktop downloads and the matching independent verification guide', () => {
   const root = 'https://hashstash.org/releases/v' + version + '/';
   const page = file('web/node.html').toString();
-  const guide = file('web/verify.html').toString();
+  const guide = 'https://github.com/top-type/Hashstash/blob/v' + version + '/RELEASING.md#verify-a-download';
   assert.equal(hash(file('web/index.html')), hash(light));
   assert.ok(light.toString().includes('href="node.html" id="node-link"'));
-  assert.ok(page.includes('href="verify.html"'));
-  for (const name of [windows, linux]) assert.ok(page.includes('href="' + root + name + '" download'));
-  for (const name of ['hashstash-release.pub', 'SHA256SUMS', 'SHA256SUMS.sig', 'fingerprint.txt']) {
-    assert.ok(guide.includes('href="' + root + name + '"'));
+  for (const html of [page, light.toString(), file('web/verify.html').toString()]) {
+    assert.ok(html.includes('href="' + guide + '"'));
   }
+  for (const name of [windows, linux]) assert.ok(page.includes('href="' + root + name + '" download'));
+});
+
+test('verification uses the pinned release key and keeps the signer independent of the website', () => {
+  const docs = file('RELEASING.md').toString().split('## Check the source')[0];
+  assert.doesNotMatch(docs + readme + signer, /hashstash\.org\/verify\.html|fingerprint\.txt/);
+  assert.ok(docs.includes('/releases/tag/v' + version + ')'));
+  assert.ok(docs.includes('Hashstash-v' + version + '-'));
+  const [, key] = docs.match(/^hashstash ssh-ed25519 ([A-Za-z0-9+/]{68})$/m);
+  const fingerprint = createHash('sha256').update(Buffer.from(key, 'base64')).digest('base64').replace(/=$/, '');
+  assert.ok(file('scripts/check-desktop.py').toString().includes('RELEASE_KEY = "SHA256:' + fingerprint + '"'));
+  const verify = 'ssh-keygen -Y verify -f allowed_signers -I hashstash -n hashstash-release -s SHA256SUMS.sig < SHA256SUMS';
+  assert.equal(docs.replace('ssh-keygen.exe', 'ssh-keygen').split(verify).length - 1, 2);
 });
 
 // Use the real builders and source files even in an extracted tar without .git.

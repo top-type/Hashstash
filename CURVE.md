@@ -1,6 +1,6 @@
-# Hashstash v0.4.16 bonding curve
+# Hashstash v0.4.17 bonding curve
 
-Hashstash v0.4.16 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
+Hashstash v0.4.17 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
 
 The CPU test network and [launch rehearsal](LAUNCH.md) both start empty. Each has its own genesis, chain ID, data directory, light wallet and signer. The [public chain](GENESIS.md) starts with its own empty ledger. Public commands use neither test flag.
 
@@ -31,13 +31,12 @@ For the public network follow [Run it](README.md#run-it). The examples here use 
 node src/cli.js --curve node
 ```
 
-Open [the local light wallet](http://127.0.0.1:18442). It verifies headers and state proofs and prepares requests for the separate signer.
+Open [the local light wallet](http://127.0.0.1:18442). It verifies headers and state proofs. Use only test passphrases on this local chain.
 
-1. Choose **Create wallet**. In the signer, enter a long, unique test passphrase and keep a backup. Use the same passphrase to reopen that address.
-2. Copy the public address beginning with `hash1`. Under **Wallet → Watch an address** in the light wallet, paste it and select **Watch address**. If you already have a test address, start here.
-3. Receive test hashes from another local account or mine to this address. The light wallet remembers the public address in your browser.
+1. Choose **Wallet → Online wallet** to open a test address and sign directly in the tab. For separate signing, choose **Cold wallet** and download the signer. Open it separately and copy its public address into **Watch address**.
+2. Receive test hashes from another local account or mine to this address. The light wallet remembers the public address in your browser.
 
-Use **Save light wallet** and **Save signer** at the bottom of the page to keep local copies. You can also build them with `node scripts/build-curve-wallets.js data/curve-wallets`. When opened from disk, `curve-light.html` looks for `curve-cold.html` in the same folder. You can also open the signer separately and exchange request and reply files. Trading requires a running local node.
+Use **Save light wallet** and **Save signer** to keep local copies. You can also build them with `node scripts/build-curve-wallets.js data/curve-wallets`. For separate signing, exchange request and reply files between `curve-light.html` and `curve-cold.html`. Trading requires a running local node.
 
 For local CPU mining, use a second terminal. Replace `ADDRESS` with the test address. Stop each process with Ctrl+C.
 

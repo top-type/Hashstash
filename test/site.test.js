@@ -44,11 +44,11 @@ test('Overview comes first and setup stays inside Wallet on the website and in b
     for (const id of ['overview-totals', 'overview-chart', 'overview-proposals']) assert.ok(overview.includes('id="' + id + '"'));
     assert.equal(overview.includes('href="intro.html"'), body.includes('href="intro.html"'));
     const wallet = body.match(/<section id="wallet"[\s\S]*?<\/section>/)[0];
-    for (const id of ['start', 'download-cold', 'create-wallet', 'watch', 'address', 'balance', 'wallet-actions']) {
+    for (const id of ['start', 'choose-cold', 'download-cold', 'choose-online', 'online-phrase', 'watch', 'address', 'balance', 'wallet-actions']) {
       assert.ok(wallet.includes('id="' + id + '"'));
       assert.ok(!body.replace(wallet, '').includes('id="' + id + '"'));
     }
-    assert.match(wallet, /id="download-cold"[\s\S]*id="create-wallet"[\s\S]*Watch an address[\s\S]*id="watch"/);
+    assert.match(wallet, /id="choose-cold"[\s\S]*id="choose-online"[\s\S]*for="address">Public address[\s\S]*id="watch"/);
     assert.doesNotMatch(wallet, /<form id="watch"[^>]*hidden|<input id="address"[^>]*hidden|watch-existing/);
     assert.match(wallet, /<input id="address" aria-label="Public address"/);
     assert.match(body, /id="save-light">Save light wallet/);
@@ -148,9 +148,12 @@ test('the node serves the site, and the API both at the top and under /api', asy
 
     assert.ok(html === await (await get('/light.html')).text());
     assert.match(html, /http-equiv="Content-Security-Policy" content="default-src 'none'/);
-    assert.doesNotMatch(html, /<script[^>]+src=|<video|\.mp4|<input[^>]+type="password"/);
-    const dashboard = fs.readFileSync(new URL('../web/curve/app.js', import.meta.url), 'utf8');
-    assert.doesNotMatch(dashboard, /type: 'password'|keyFromPassphrase|signRequest\(|lib\/online\.js/);
+    assert.doesNotMatch(html, /<script[^>]+src=|<video|\.mp4/);
+    assert.equal((html.match(/<input[^>]+type="password"/g) || []).length, 1);
+    assert.match(html, /id="online-setup"[^>]+hidden[\s\S]*id="online-phrase" type="password"[^>]*disabled/);
+    assert.doesNotMatch(html, /<form[^>]*>(?:(?!<\/form>)[\s\S])*type="password"/);
+    const signer = fs.readFileSync(new URL('../web/curve/online.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(signer, /fetch\(|localStorage|sessionStorage|indexedDB|XMLHttpRequest|WebSocket/);
     assert.equal((await get('/lib/online.js')).status, 404);
     assert.equal((await get('/lib/hashstash.js')).status, 200);
     for (const font of ['space-grotesk', 'inter']) {
@@ -164,7 +167,7 @@ test('the node serves the site, and the API both at the top and under /api', asy
     const favicon = await get('/logo-64.png');
     assert.equal(favicon.headers.get('content-type'), 'image/png');
     assert.match(favicon.headers.get('cache-control'), /max-age=86400/);
-    assert.doesNotMatch(dashboard, /\bhero\b|art\/.*\.webp/);
+    assert.doesNotMatch(html, /\bhero\b|art\/.*\.webp/);
     assert.doesNotMatch(await (await get('/style.css')).text(), /\.webp/);
 
     // The cold wallet carries its own policy, stricter than the site's, so the site's is not put on top of it.

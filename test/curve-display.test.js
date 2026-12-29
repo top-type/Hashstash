@@ -145,7 +145,8 @@ test('conditional reviews preserve exact limits, signed proposal terms and both 
 
 test('local signer explains the public-address handoff and keeps its network restrictions', () => {
   const { cold } = buildCurveWallets();
-  assert.match(cold, /Create wallet[\s\S]*Your public address[\s\S]*Wallet → Watch an address[\s\S]*Watch address/);
+  assert.match(cold, /id="phrase-label">Passphrase[\s\S]*id="phrase"[^>]*placeholder="New or existing"/);
+  assert.match(cold, /Your public address[\s\S]*id="copy-address"[\s\S]*Light wallet → Wallet → Watch address\. Never paste your passphrase there/);
   assert.match(cold, /Never enter your cold-storage passphrase here/);
   assert.match(cold, /default-src 'none'/);
   assert.doesNotMatch(cold, /connect-src/);

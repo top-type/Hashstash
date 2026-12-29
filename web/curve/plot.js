@@ -190,10 +190,12 @@ export function showImpact(host, curve, estimate = null, sale = null) {
   }
   const title = opening ? 'Opening curve' : curve.round ? 'Pass and Fail' : 'Bonding curve';
   const key = tag('div', 'curve-key');
-  if (curve.round) key.append(tag('span', 'key-pass', 'Pass'), tag('span', 'key-fail', 'Fail'));
+  const heading = curve.round
+    ? tag('div', 'curve-key', tag('strong', 'key-pass', 'Pass'), tag('strong', 'key-fail', 'Fail'))
+    : tag('h3', '', title);
   if (estimate) key.append(tag('span', '', opening ? '● After' : '○ Before · ● After'));
   key.append(tag('span', '', 'EH per stash'));
-  const header = tag('div', 'field-head', tag('h3', '', title), key);
+  const header = tag('div', 'field-head', heading, key);
   const plot = tag('div', 'curve-plot');
   add(plot, 'svg', { role: 'img', 'aria-label': title + ' · price in EH per stash by stash supply' });
   const tip = tag('div', 'readout');
@@ -201,7 +203,7 @@ export function showImpact(host, curve, estimate = null, sale = null) {
   tip.setAttribute('aria-hidden', 'true');
   plot.append(tip);
   host.replaceChildren(header, plot);
-  if (example) host.append(tag('span', 'caption', 'The first purchase sets the price. A first buy of 1 EH would mint 100 stash before fees.'));
+  if (example) host.append(tag('span', 'caption', 'First buy example · 1 EH → 100 stash before fees'));
   for (const s of series) {
     if (!estimate) continue;
     const change = priceChange(s.before, s.after);
@@ -211,7 +213,7 @@ export function showImpact(host, curve, estimate = null, sale = null) {
       stat('after', 'After', s.after.supply ? short(marginalPrice(s.after, ratio)) : 'Empty', 'key-' + s.name),
       stat('change', 'Change', change ?? '—')));
   }
-  if (sale) host.append(tag('span', 'caption', 'The price after the trade includes stash sold for the fee.'));
+  if (sale) host.append(tag('span', 'caption', 'Includes stash sold for fees.'));
   const model = { series, ratio, example };
   models.set(host, model);
   if (observer) observer.observe(host);
@@ -227,15 +229,14 @@ export function decisionProgress(host, status, duration) {
   const bar = tag('div', 'time-bar', tag('span', ''));
   bar.firstElementChild.style.width = percentage + '%';
   bar.setAttribute('role', 'meter');
-  bar.setAttribute('aria-label', 'Time above the Pass threshold');
   bar.setAttribute('aria-valuenow', String(percentage));
   bar.setAttribute('aria-valuemax', '100');
   const times = duration(r.ahead) + ' of ' + duration(r.duration);
   bar.setAttribute('aria-valuetext', times);
   const premium = effectivePremiumText(r.premium, ratio);
   const condition = abovePremium(r, ratio) ? 'Above threshold' : 'Below or tied';
-  host.append(tag('div', 'field-head', tag('strong', '', 'Time above threshold'), times),
-    bar, tag('div', 'field-head caption',
-      tag('span', '', 'Pass must beat Fail by more than ' + premium + ' for over half the window.'),
-      tag('span', '', 'Block ' + status.height + ' · ' + condition)));
+  const target = (premium.startsWith('≈') ? 'Pass lead over ' : 'Pass lead > ') + premium;
+  bar.setAttribute('aria-label', 'Time with Pass ahead of Fail by more than ' + premium);
+  host.append(tag('div', 'field-head', tag('strong', '', target), times),
+    bar, tag('div', 'field-head caption', tag('span', '', 'Requires over half the window'), tag('span', '', condition)));
 }

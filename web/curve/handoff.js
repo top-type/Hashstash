@@ -204,16 +204,16 @@ export function describeRequest({ tx, from, chain, terms }) {
     const market = { spot: 'Spot', pass: 'If approved', fail: 'If rejected', both: 'Both markets' }[tx.market];
     does.push(`${market} · ${buy ? 'Buy' : 'Sell'} stash${terms ? ' · proposal ' + tx.proposal : ''}`,
       `Input ${input}. Minimum output ${minimum}. Valid through block ${tx.expiry}.`);
-    if (tx.market === 'both') does.push('Both markets must meet the same minimum before fees. Either can fall to that amount. Each uses its own credits first. The rest comes from your spendable balance once.');
-    if (tx.market === 'pass' || tx.market === 'fail') does.push('This trade applies only in the selected outcome. You can trade its proceeds again in that market.');
-    if (tx.market !== 'spot') does.push('Output shared by both outcomes becomes spendable immediately. The winning market’s remaining credits settle at the end.');
+    if (tx.market === 'both') does.push('Both markets must meet the same minimum before fees. Each uses its own credits first. You pay the balance once.');
+    if (tx.market === 'pass' || tx.market === 'fail') does.push('You can trade the proceeds again in that market. Fees apply either way.');
+    if (tx.market !== 'spot') does.push('Shared output is spendable immediately. Only the winner’s remaining credits settle.');
   } else if (tx.type === 'propose') {
     does.push(`Back this proposal with ${quantity(tx.backing)}.`, tx.raise
       ? `If approved, release ${quantity(tx.raise)} from escrow.`
       : 'This proposal only changes rules.', ...instructions(tx));
   } else if (tx.type === 'back') does.push(`Back proposal ${tx.proposal} with ${quantity(tx.amount)}`);
   else if (tx.type === 'transfer') does.push(`Send ${quantity(tx.amount)} to ${encodeAddress(tx.to)}`, transferValidity(tx));
-  else if (tx.type === 'buyback') does.push(`Contribute ${quantity(tx.amount)} to the buyback pool. You receive no stash. The pool holds the hashes until they can enter the reserve.`);
+  else if (tx.type === 'buyback') does.push(`Contribute ${quantity(tx.amount)} to the buyback pool. You receive no stash.`);
   else does.push(tx.memo ? 'Replace the public account memo' : 'Clear the public account memo');
   if (tx.type === 'propose' || tx.type === 'back') {
     does.push('If selected for trading, this backing goes to the buyback even if the proposal fails. Otherwise it is refunded.');
@@ -228,12 +228,12 @@ export function describeRequest({ tx, from, chain, terms }) {
     const reason = tx.type === 'transfer' ? 'new account' : 'memo growth';
     facts.push(['One-time storage fee · ' + reason, quantity(tx.storageFee)], ['Total fees', quantity(tx.fee + tx.storageFee)]);
   }
-  facts.push(['Automatic sale', 'Fees are fixed in hashes. If hashes run short for fees, the chain sells stash at the execution price. This can use all your remaining spendable stash.'],
-    ['From', from], ['Nonce', String(tx.nonce)], ['Account born at', String(tx.born)]);
+  facts.push(['Automatic sale', 'If hashes run short for fees, the chain can sell all your spendable stash at the execution price.'],
+    ['From', from]);
   if (terms) facts.push(['Proposed by', terms.from], ['Proposal key', tx.key]);
   if (terms?.memo) facts.push(['Proposal memo', memoShown(terms.memo).text]);
-  facts.push(['Chain', chain]);
-  return { does, facts, memo: tx.memo ? memoShown(tx.memo).text : null };
+  const metadata = [['Nonce', String(tx.nonce)], ['Account born at', String(tx.born)], ['Chain', chain]];
+  return { does, facts, metadata, memo: tx.memo ? memoShown(tx.memo).text : null };
 }
 
 export function signRequest(text, key) {

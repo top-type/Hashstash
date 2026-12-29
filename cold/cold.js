@@ -50,14 +50,17 @@ function review() {
     box.append(el('div', 'error', e.message));
     return;
   }
-  const { does, memo, facts } = describeRequest(request);
+  const { does, memo, facts, metadata } = describeRequest(request);
   for (const line of does) box.append(el('div', 'does', line));
   if (memo) box.append(el('pre', 'memo', memo)); // the memo, all of it, in a box of its own: nothing in it can pass for a line of the signer's
-  for (const [name, value] of facts) {
+  function fact([name, value]) {
     const row = el('div', 'fact');
     row.append(el('span', '', name), el('span', '', value));
-    box.append(row);
+    return row;
   }
+  const details = el('details');
+  details.append(el('summary', '', 'Chain and nonce'), ...metadata.map(fact));
+  box.append(...facts.map(fact), details);
   if (!key) return;
   if (request.from !== encodeAddress(key.id)) {
     box.append(el('div', 'error', 'This request is for another address than this passphrase gives.'));

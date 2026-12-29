@@ -57,8 +57,8 @@ ${network}
                               Omit --expiry for no deadline.
   buyback EH | setmemo --memo-text WORDS | setmemo --clear
   Senders pay once to open an account or grow their public account memo.
-  All storage fees go to the buyback. Fees use hashes first, then available
-  stash. Only hashes can be sent to another account.
+  Only hashes can be sent or used to pay fees. Storage fees go to the buyback.
+  A stash sale can pay its own fee from immediately available proceeds.
   --max-storage-fee EH        cap the charge for send or setmemo (0 to refuse it)
                               Default rate limit is ten times the starting rate.
 
@@ -449,6 +449,14 @@ function main(params) {
         const rate = proof.curve.fee;
         tx.fee = unaskedFee(rate, size, params);
       }
+      // Conditional orders may use market credits and sales may pay from
+      // their proceeds. Let the node check those against the execution state.
+      if (tx.type !== 'swap' || (tx.side === 'buy' && tx.market === 'spot')) {
+        const cost = (tx.amount ?? tx.backing ?? 0n) + tx.fee + (tx.storageFee ?? 0n);
+        if (BigInt(account.pending.hashes) < cost) {
+          throw new Error('not enough hashes: need ' + fmt(cost) + ' EH including fees');
+        }
+      }
       return { tx, size, bytes };
     }
     throw new Error('the fee proof, account and reported tip do not agree. Nothing was signed. Try again with a synchronized node.');
@@ -465,7 +473,7 @@ function main(params) {
     const raw = signTx(tx, key, chainId);
     const { fee, storageFee } = tx;
     if (fee > 0n) {
-      say(`fee ${fmt(fee)} EH for ${size} bytes (available stash covers any hash shortfall)`);
+      say(`fee ${fmt(fee)} EH for ${size} bytes`);
     }
     if (storageFee) say(`storage ${fmt(storageFee)} EH for ${bytes} new ${bytes === 1 ? 'byte' : 'bytes'}, all to the buyback. Total fees ${fmt(fee + storageFee)} EH`);
     if (fields.memo && !['buyback', 'propose', 'setmemo'].includes(fields.type)) say(`memo ${shownMemo(fields.memo)}`);

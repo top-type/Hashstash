@@ -6,9 +6,8 @@ import { toHex, bigMax, exa } from './util.js';
 import { syncTree, hashOf, referenceRoot, buildTree, leafName } from './statetree.js';
 import { TxError } from './tx-error.js';
 import { storageCost } from '../web/lib/storage.js';
-import { settleCharge } from '../web/lib/curve.js';
 import {
-  initialCurve, cloneCurve, validatePolicy, checkSwap, applyCharge, feeSale, openCurve,
+  initialCurve, cloneCurve, validatePolicy, checkSwap, openCurve,
   advanceCurve, decide, finishCurve, auditCurve,
 } from './curve-market.js';
 
@@ -228,9 +227,9 @@ export function candidateLimit(state, params) { return state.curve?.candidates ?
 /** A transfer moves hashes. Stash cannot be transferred. */
 function checkTransfer(state, tx, account) {
   if (tx.amount <= 0n) throw new TxError('amount must be positive');
-  if (account.hashes < tx.fee + tx.amount) throw new TxError('not enough hashes');
+  if (account.hashes < tx.amount) throw new TxError('not enough hashes');
   return () => {
-    state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.amount, nonce: account.nonce + 1 });
+    state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.amount, nonce: account.nonce + 1 });
     state.credit(tx.to, 'hashes', tx.amount);
   };
 }
@@ -242,9 +241,9 @@ function checkTransfer(state, tx, account) {
  */
 function checkBuyback(state, tx, account) {
   if (tx.amount <= 0n) throw new TxError('amount must be positive');
-  if (account.hashes < tx.fee + tx.amount) throw new TxError('not enough hashes');
+  if (account.hashes < tx.amount) throw new TxError('not enough hashes');
   return () => {
-    state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.amount, nonce: account.nonce + 1 });
+    state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.amount, nonce: account.nonce + 1 });
     state.buyback += tx.amount;
     state.changed.add(leafName.globals);
   };
@@ -253,10 +252,7 @@ function checkBuyback(state, tx, account) {
 // The memo bytes on this transaction alone replace the signer's public memo.
 // An empty payload clears it. No memo on a payment can edit either account.
 function checkSetMemo(state, tx, account) {
-  if (account.hashes < tx.fee) throw new TxError('not enough hashes');
-  return () => state.setAccount(tx.sender, {
-    hashes: account.hashes - tx.fee, stash: account.stash, nonce: account.nonce + 1,
-  }, tx.memo ?? null);
+  return () => state.setAccount(tx.sender, { ...account, nonce: account.nonce + 1 }, tx.memo ?? null);
 }
 
 /** The candidate that gives way when the competition is full: the least backed, and of those the newest. */
@@ -301,10 +297,10 @@ function checkPropose(state, tx, account, ctx) {
   if (total !== tx.raise) throw new TxError('payments plus burn must add up to exactly the raise');
   const floor = minimumBacking(state, ctx.reward, ctx.params);
   if (tx.backing < floor) throw new TxError(`a proposal must be backed with at least ${exa(floor)} EH`);
-  if (account.hashes < tx.fee + tx.backing) throw new TxError('not enough hashes');
+  if (account.hashes < tx.backing) throw new TxError('not enough hashes');
 
   return () => {
-    state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.backing, nonce: account.nonce + 1 });
+    state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.backing, nonce: account.nonce + 1 });
     // Only now, with the sender charged: the one that gives way may be the sender's own, and its backing comes back on top.
     if (giveWay) dropCandidate(state, giveWay, ctx.height);
     const id = state.nextProposalId;
@@ -335,9 +331,9 @@ function checkBack(state, tx, account) {
   if (!c) throw new TxError(`proposal ${tx.proposal} is not competing for consideration`);
   if (c.key !== tx.key) throw new TxError(`proposal ${tx.proposal} is not the proposal this transaction was signed for`);
   if (tx.amount <= 0n) throw new TxError('amount must be positive');
-  if (account.hashes < tx.fee + tx.amount) throw new TxError('not enough hashes');
+  if (account.hashes < tx.amount) throw new TxError('not enough hashes');
   return () => {
-    state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.fee - tx.amount, nonce: account.nonce + 1 });
+    state.setAccount(tx.sender, { ...account, hashes: account.hashes - tx.amount, nonce: account.nonce + 1 });
     const w = state.writableCandidate(c.id);
     w.backing.set(tx.sender, (w.backing.get(tx.sender) ?? 0n) + tx.amount);
     w.backed += tx.amount;
@@ -360,7 +356,7 @@ export function applyTx(state, tx, ctx) {
   if (tx.born !== record.born) {
     throw new TxError(`the account at this address was created in block ${record.born}; this transaction was signed for one created in block ${tx.born}`);
   }
-  let account = state.account(tx.sender);
+  const account = state.account(tx.sender);
   if (tx.nonce !== account.nonce) throw new TxError(`nonce must be ${account.nonce}`);
   if (tx.type === 'transfer' && tx.expiry !== undefined) {
     if (ctx.height > tx.expiry) throw new TxError('transfer has expired');
@@ -373,20 +369,11 @@ export function applyTx(state, tx, ctx) {
   const storage = storageCost(tx, state.accounts.has(tx.to), record.memo, state.curve.storage);
   if ((tx.storageFee ?? 0n) !== storage) throw new TxError(`storage fee must be exactly ${storage} hashes`);
   const totalFee = tx.fee + storage;
-  let sale;
-  if (tx.type !== 'swap' && totalFee > 0n) {
-    const principal = tx.type === 'propose' ? tx.backing
-      : ['transfer', 'back', 'buyback'].includes(tx.type) ? tx.amount : 0n;
-    const remaining = account.hashes - principal;
-    if (remaining >= 0n && remaining < totalFee) {
-      sale = feeSale(state.curve, totalFee - remaining, account.stash);
-      const net = settleCharge(state.active?.locks.get(tx.sender), sale);
-      account = { ...account, hashes: account.hashes + net.hashes, stash: account.stash - net.stash };
-    }
-  }
-  if (storage) {
-    if (account.hashes < storage) throw new TxError('not enough hashes for storage');
-    account = { ...account, hashes: account.hashes - storage };
+  // account is a private copy. Swaps account for the fee after matching
+  // credits so an explicit sale can pay from its immediate proceeds.
+  if (tx.type !== 'swap') {
+    if (account.hashes < totalFee) throw new TxError('not enough hashes to cover the fee');
+    account.hashes -= totalFee;
   }
   let change; // what the transaction does, once every check of its kind has passed
   if (tx.type === 'transfer') change = checkTransfer(state, tx, account);
@@ -398,7 +385,6 @@ export function applyTx(state, tx, ctx) {
   else throw new TxError('unknown transaction type');
   // Nothing has been changed so far, and nothing is unless the sender signed this.
   if (!verifyTx(tx, ctx.chainId)) throw new TxError('bad signature', 'bad-signature');
-  if (sale) applyCharge(state, tx.sender, sale);
   change();
   const toMiner = minersPart(state, tx.fee, ctx.params);
   if (totalFee > toMiner) {

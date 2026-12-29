@@ -1,6 +1,6 @@
 // One ledger, with two contingent sets of reserves during
 // a decision. Each branch can reuse its own credits. Payments use common funds.
-import { quote, changeReserve, abovePremium, chargeQuote, applyChargeToBooks, tradePosition, settleCharge } from '../web/lib/curve.js';
+import { quote, changeReserve, abovePremium, tradePosition } from '../web/lib/curve.js';
 import { advanceMonetary, adoptBook, cloneCurve, decide } from '../web/lib/curve-flow.js';
 import { POLICY_FIELDS, validateSetting, validateTiming } from '../web/lib/curve-policy.js';
 import { validateFractions } from '../web/lib/curve-state.js';
@@ -88,26 +88,15 @@ export function checkSwap(state, tx, account) {
     : { debit: tx.amount, immediate: a };
   if (!buy && account.stash < debit) throw new TxError('insufficient stash');
   if (buy && account.hashes < debit) throw new TxError('insufficient hashes');
-  let hashes = account.hashes - tx.fee + (buy ? -debit : immediate);
-  let stash = account.stash + (buy ? immediate : -debit);
-  function execute(books) {
-    if (r) {
-      if (a) trade(books.round.pass, tx.side, tx.amount, a);
-      if (b) trade(books.round.fail, tx.side, tx.amount, b);
-    } else trade(books.spot, tx.side, tx.amount, a);
-  }
-  let sale;
-  if (hashes < 0n) {
-    const projected = cloneCurve(c);
-    execute(projected);
-    sale = feeSale(projected, -hashes, stash);
-    const net = settleCharge(lock, sale);
-    hashes += net.hashes;
-    stash -= net.stash;
-  }
+  // A sale can pay its own fee, but only with hashes already guaranteed
+  // regardless of the outcome. The signed input is the entire sale.
+  const hashes = account.hashes + (buy ? -debit : immediate) - tx.fee;
+  if (hashes < 0n) throw new TxError('not enough hashes to cover the fee');
+  const stash = account.stash + (buy ? immediate : -debit);
   return () => {
-    execute(c);
     if (r) {
+      if (a) trade(r.pass, tx.side, tx.amount, a);
+      if (b) trade(r.fail, tx.side, tx.amount, b);
       const held = Object.values(lock).some(value => value > 0n);
       if (held || p.locks.has(tx.sender)) {
         const positions = state.writableActive().locks;
@@ -116,38 +105,12 @@ export function checkSwap(state, tx, account) {
         state.changed.add(leafName.order(tx.sender));
       }
     } else {
+      trade(c.spot, tx.side, tx.amount, a);
       state.stashSupply = c.spot.supply;
     }
-    applyCharge(state, tx.sender, sale);
     state.setAccount(tx.sender, { hashes, stash, nonce: account.nonce + 1 });
     state.changed.add(leafName.globals);
   };
-}
-
-// Apply the two actual sales to the two books, but debit the account only
-// once. Any stash needed only in the other outcome, or extra hashes from
-// rounding, is an ordinary contingent claim with no borrowing against it.
-export function applyCharge(state, id, sale) {
-  if (!sale?.stash) return;
-  const c = state.curve;
-  applyChargeToBooks(c, sale);
-  if (!c.round || c.settling) state.stashSupply = c.spot.supply;
-  if (sale.passStash || sale.failStash || sale.passHashes || sale.failHashes) {
-    const p = state.writableActive();
-    const { lock } = settleCharge(p.locks.get(id), sale);
-    if (Object.values(lock).some(n => n > 0n)) p.locks.set(id, lock);
-    else p.locks.delete(id);
-    state.changed.add(leafName.order(id));
-  }
-  state.changed.add(leafName.globals);
-}
-
-// The explicit payment, swap or backing must be independently affordable.
-// Only the fee shortfall may draw on stash, at execution prices.
-export function feeSale(curve, hashesNeeded, available) {
-  const sale = chargeQuote(curve, hashesNeeded, available);
-  if (sale.hashes < hashesNeeded) throw new TxError('not enough hashes or available stash to cover the fee');
-  return sale;
 }
 
 export function openCurve(state, duration) {

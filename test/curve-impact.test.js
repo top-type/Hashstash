@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyChargeToBooks, chargeQuote } from '../web/lib/curve.js';
-import { estimateFeeSale, quoteSwap } from '../web/curve/wallet.js';
+import { checkFunds, quoteSwap } from '../web/curve/wallet.js';
 import { marginalPrice, priceAt, priceChange, priceImpact } from '../web/curve/impact.js';
 
 const E = 10n ** 18n;
@@ -57,44 +56,16 @@ test('spot, both markets and one-sided trades follow each leg without changing t
   }
 });
 
-test('the final price reflects the actual fee redemption, including surplus hashes from rounding', () => {
-  const curve = { ratio, spot: { reserve: 1000000n, supply: 100000n } };
-  const tx = { type: 'swap', market: 'spot', side: 'buy', amount: 800n, fee: 283n };
-  const pending = { hashes: tx.amount, stash: 0n };
-  const estimate = quoteSwap(curve, null, tx);
-  const sale = estimateFeeSale(pending, curve, tx, estimate);
-  assert.ok(sale.hashes > tx.fee);
-  const [trade] = priceImpact(curve, estimate, sale);
-  assert.deepEqual(trade.after, {
-    reserve: curve.spot.reserve + tx.amount - sale.hashes,
-    supply: curve.spot.supply + estimate.minimum - sale.stash,
-  });
-  assert.deepEqual(priceImpact(curve)[0].after, curve.spot);
-});
-
-test('a fee sale can change even the untraded book and release matching credits', () => {
-  const pass = { reserve: 10000n, supply: 500000n };
-  const fail = { ...pass, reserve: 15000n };
-  const curve = { ratio, round: { pass, fail } };
-  const pending = { hashes: 0n, stash: 100000n };
-  const credits = { passHashes: 500n, failHashes: 0n, passStash: 10000n, failStash: 0n };
-  const tx = { type: 'swap', market: 'pass', side: 'buy', amount: 500n, fee: 100n };
-  const estimate = quoteSwap(curve, credits, tx);
-  assert.throws(() => estimateFeeSale({ ...pending, stash: 0n }, curve, tx, estimate), /cover the network fee/);
-  const sale = estimateFeeSale(pending, curve, tx, estimate);
-  const expected = structuredClone(curve);
-  expected.round.pass.reserve += tx.amount;
-  expected.round.pass.supply += estimate.minimum;
-  const raw = chargeQuote(expected, tx.fee, pending.stash);
-  assert.ok(sale.stash < raw.stash);
-  applyChargeToBooks(expected, raw);
-  const original = structuredClone({ curve, estimate, sale });
-  const [a, b] = priceImpact(curve, estimate, sale);
-  assert.deepEqual(a.after, expected.round.pass);
-  assert.equal(b.leg, null);
-  assert.deepEqual(b.after, expected.round.fail);
-  assert.notDeepEqual(b.after, b.before);
-  assert.deepEqual({ curve, estimate, sale }, original);
+test('fees never affect the curve or touch a second market', () => {
+  const tx = { type: 'swap', market: 'pass', side: 'buy', amount: E / 2n, fee: 1n };
+  const estimate = quoteSwap(markets, null, tx);
+  const pending = { hashes: tx.amount, stash: E };
+  assert.throws(() => checkFunds(pending, tx, estimate), /cover the network fee/);
+  checkFunds({ ...pending, hashes: tx.amount + tx.fee }, tx, estimate);
+  const [pass, fail] = priceImpact(markets, estimate);
+  assert.equal(pass.after.reserve, pass.before.reserve + tx.amount);
+  assert.equal(pass.after.supply, pass.before.supply + estimate.minimum);
+  assert.deepEqual(fail.after, fail.before);
 });
 
 test('percentage changes preserve sign below floating-point precision and round basis points', () => {

@@ -195,7 +195,7 @@ export function transferValidity(tx) {
   return tx.expiry === undefined ? 'No expiry' : 'Valid through block ' + tx.expiry;
 }
 
-export function describeRequest({ tx, from, chain, terms }, { signer = false } = {}) {
+export function describeRequest({ tx, from, chain, terms }) {
   const does = [];
   if (tx.type === 'swap') {
     const buy = tx.side === 'buy';
@@ -228,8 +228,6 @@ export function describeRequest({ tx, from, chain, terms }, { signer = false } =
     const reason = tx.type === 'transfer' ? 'new account' : 'memo growth';
     facts.push(['One-time storage fee · ' + reason, quantity(tx.storageFee)], ['Total fees', quantity(tx.fee + tx.storageFee)]);
   }
-  // Only the Watcher has a balance and a quote for the fee sale.
-  if (signer && (tx.fee || tx.storageFee)) facts.push(['Fee source', 'Hashes, then available stash']);
   facts.push(['From', from]);
   if (terms) facts.push(['Proposed by', terms.from], ['Proposal key', tx.key]);
   if (terms?.memo) facts.push(['Proposal memo', memoShown(terms.memo).text]);

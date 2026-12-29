@@ -7,7 +7,7 @@ import { storageBytes } from '../lib/storage.js';
 import { CURVE_NETWORK } from './network.js';
 import { setup } from './profile.js';
 import { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } from './handoff.js';
-import { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } from './wallet.js';
+import { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, checkFunds, maximumAmount, requoteSwap, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } from './wallet.js';
 
 const $ = (id) => document.getElementById(id);
 const signerName = document.body.dataset.signer;
@@ -74,6 +74,7 @@ function showAddress(edit = false) {
   $('change-address').setAttribute('aria-expanded', String(edit));
   $('wallet-actions').hidden = !address || edit;
   for (const button of document.querySelectorAll('button[data-review]')) reviewAction(button);
+  $('swap-max').hidden = !address;
   $('watch-error').textContent = '';
   if (edit) $('address').select();
 }
@@ -171,10 +172,10 @@ function useAddress(next) {
   if (!switching && setupReturn) location.replace('#' + setupReturn.page);
 }
 
-function creditRows(lock, suffix = '', format = displayAmount) {
+function creditRows(lock) {
   return markets.map((name) => {
     const credit = settlement(lock, name);
-    return [names[name] + suffix, [credit.hashes && format(credit.hashes), credit.stash && format(credit.stash, 'stash')].filter(Boolean).join(' · ') || 'None'];
+    return [names[name], [credit.hashes && displayAmount(credit.hashes), credit.stash && displayAmount(credit.stash, 'stash')].filter(Boolean).join(' · ') || 'None'];
   });
 }
 
@@ -346,33 +347,18 @@ function amountField(input, name, { allowZero = false } = {}) {
 const backingAmount = amountField($('backing'), 'Backing');
 const sendAmount = amountField($('transfer-amount'), 'Transfer');
 
-function feeRows(sale) {
-  if (!sale) return [];
-  const rows = [['Stash sold for fees', quantity(sale.stash, 'stash')]];
-  if (sale.lock) rows.push(...creditRows(sale.lock, ' · credit after fee', quantity));
-  return rows;
-}
-
-function resultPanel(est, fee, sale, balances, minimum, expiry) {
+function resultPanel(est, fee, balances, minimum, expiry) {
   const conditional = est.legs[0].name !== 'spot';
   const rows = est.legs.map(leg => [
     conditional ? names[leg.name] : 'Before fees', displayAmount(leg.result, est.output),
   ]);
   if (conditional) rows.push(['From balance', displayAmount(est.debit, est.input)]);
   // The review already shows exact fees below the quote.
-  if (minimum !== undefined) {
-    rows.push(['Network fee', displayAmount(fee)]);
-    if (sale) rows.push(['Stash sold for fees', displayAmount(sale.stash, 'stash')]);
-  }
-  // A sell that covers its fee needs no account data to quote the net.
-  // A buy can pay the fee from existing hashes or by selling some stash.
+  if (minimum !== undefined) rows.push(['Network fee', displayAmount(fee)]);
   const net = balances?.net;
   const netOut = net?.[est.output] ?? (!conditional && est.output === 'hashes' && est.minimum >= fee
     ? est.minimum - fee : undefined);
-  if (net) {
-    const cost = -net[est.input];
-    rows.push(cost >= 0n ? ['Total spent', displayAmount(cost, est.input)] : ['Surplus', displayAmount(-cost, est.input)]);
-  }
+  if (net) rows.push(['Total spent', displayAmount(-net[est.input], est.input)]);
   if (netOut !== undefined) rows.push(['Net after fees', displayAmount(netOut, est.output)]);
   const amounts = facts(rows);
   const values = [...amounts.querySelectorAll('dd')];
@@ -401,12 +387,14 @@ function resultPanel(est, fee, sale, balances, minimum, expiry) {
   return panel;
 }
 
-function swapQuote() {
+function swapInput(amount) {
   if (!snapshot) throw new Error('Waiting for the verified chain');
   const market = $('market').value, side = $('side').value;
   const active = market === 'spot' ? null : snapshot.active;
-  const amount = side === 'buy' ? buyAmount() : parseAmount($('amount').value);
-  const tx = { type: 'swap', side, amount, market, ...(active && { proposal: active.id, key: active.key }) };
+  return { type: 'swap', side, amount, market, ...(active && { proposal: active.id, key: active.key }) };
+}
+function swapQuote() {
+  const tx = swapInput($('side').value === 'buy' ? buyAmount() : parseAmount($('amount').value));
   const curve = tradeCurve();
   return { tx, curve, estimate: quoteSwap(curve, account?.pending.locked[0], tx) };
 }
@@ -471,17 +459,17 @@ function preview(edit = 'refresh') {
   try {
     const tx = draftSwap(draft);
     tx.fee = snapshot.status.minimums.feePerByte * BigInt(txSize(tx));
-    let sale, balances, warning;
+    let balances, warning;
     if (account?.pending.exists) {
       const pending = account.pending;
       try {
-        sale = estimateFeeSale(pending, curve, tx, estimate);
-        balances = swapBalances(pending, curve, tx, estimate, sale);
+        checkFunds(pending, tx, estimate);
+        balances = swapBalances(pending, curve, tx, estimate);
       } catch (err) { warning = errorText(err); }
     }
-    panel.replaceChildren(resultPanel(estimate, tx.fee, sale, balances, tx.minOut, tx.expiry));
-    if (warning) panel.append(label(warning));
-    showImpact($('impact'), curve, estimate, sale);
+    panel.replaceChildren(resultPanel(estimate, tx.fee, balances, tx.minOut, tx.expiry));
+    if (warning) panel.append(el('span', 'error', warning));
+    showImpact($('impact'), curve, estimate);
   } catch (err) {
     showCurrent();
     panel.textContent = errorText(err);
@@ -718,6 +706,7 @@ async function refresh() {
     balances();
     overview(view, candidates);
     marketView(status, view.active);
+    if (review?.estimate && review.tip !== status.tip) $('requote').hidden = false;
     governance(view, candidates);
     preview();
     profile.render?.(view, address);
@@ -784,9 +773,17 @@ function action(form, draft) {
     try {
       const next = await prepare(wallet, sender, draft());
       if (current() && !review) {
-        showReview({ ...next, clear: () => { if (current()) clearDraft(form); } });
+        const limits = next.estimate && {
+          keepMinimum: !!$('minimum').value.trim(), keepExpiry: !!$('expiry').value.trim(),
+        };
+        showReview({ ...next, limits, clear: () => { if (current()) clearDraft(form); } });
       }
-    } catch (error) { if (current()) note.textContent = errorText(error); }
+    } catch (error) {
+      if (!current()) return;
+      const message = errorText(error);
+      if (form.id === 'swap' && $('quote').textContent.includes(message)) $('amount').focus();
+      else note.textContent = message;
+    }
     finally { button.disabled = false; }
   };
 }
@@ -806,30 +803,95 @@ $('route').onchange = () => clearDraft($('send'), true);
 clearDraft($('send'));
 action($('swap'), () => draftSwap());
 action($('propose'), draftProposal);
-action($('send'), () => draftPayment($('route').value, $('recipient').value,
-  String(sendAmount()), $('transfer-memo').value, $('transfer-expiry').value));
+function payment(amount) {
+  return draftPayment($('route').value, $('recipient').value, String(amount),
+    $('transfer-memo').value, $('transfer-expiry').value);
+}
+action($('send'), () => payment(sendAmount()));
+
+// Max only fills the draft. An edit or change of address invalidates an
+// outstanding lookup, and review independently proves the amounts again.
+function maxButton(button, field, draft, unit) {
+  const form = field.form;
+  const note = form.querySelector('[role=alert]');
+  button.onclick = async () => {
+    const sender = address;
+    const current = () => pendingReviews.get(form) === current && sender === address;
+    pendingReviews.set(form, current);
+    button.disabled = true;
+    note.textContent = '';
+    try {
+      const tx = draft();
+      const context = await signingContext(wallet, sender, tx);
+      if (!current()) return;
+      const amount = maximumAmount(tx, context);
+      field.value = unit() === 'hashes' ? String(amount) : exa(amount);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    } catch (error) {
+      if (current()) note.textContent = errorText(error);
+    } finally { button.disabled = false; }
+  };
+}
+maxButton($('transfer-max'), $('transfer-amount'), () => payment(1n),
+  () => $('transfer-amount').closest('.max-field').querySelector('select')?.value);
+maxButton($('swap-max'), $('amount'), () => ({
+  ...swapInput(1n), minOut: 1n, expiry: snapshot.tip.height + 10,
+}), () => $('side').value === 'buy' ? $('swap-unit')?.value : 'stash');
 action($('profile'), () => ({ type: 'setmemo', memo: memoBytes($('profile-memo').value) }));
 
 const dialog = $('review');
-function showReview(next) {
-  const { request, estimate, height, text, storage, feeSale } = next;
+function showReview(next, keepReply = false) {
+  const { request, estimate, height, text, storage } = next;
   const { does, memo, facts: details, metadata } = describeRequest(request);
   review = next;
   $('review-body').replaceChildren(...does.map((line) => el('p', '', line)));
   if (estimate) $('review-body').append(label('Quote for block ' + (height + 1)),
-    resultPanel(estimate, request.tx.fee, feeSale, next.balances));
+    resultPanel(estimate, request.tx.fee, next.balances));
   if (memo) $('review-body').append(el('pre', '', memo));
   if (next.memoAtRisk) $('review-body').append(el('p', 'error', 'These fees could empty your account. If it closes at block end, the memo disappears with it.'));
   if (storage.bytes) details.unshift(['Storage added', storage.bytes + ' B × ' + quantity(storage.rate) + '/B']);
-  $('review-body').append(facts([...details, ...feeRows(feeSale)]),
+  $('review-body').append(facts(details),
     el('details', '', el('summary', '', 'Chain and nonce'), facts(metadata)));
   $('request-source').open = false;
   $('request').value = text;
-  $('reply').value = '';
+  if (!keepReply) $('reply').value = '';
   $('handoff').querySelector('[role=alert]').textContent = '';
   $('copy').textContent = 'Copy request';
-  dialog.showModal();
+  $('requote').hidden = !estimate || next.tip === snapshot?.status.tip;
+  $('quote-status').hidden = true;
+  if (!dialog.open) dialog.showModal();
 }
+$('requote').onclick = async () => {
+  const previous = review;
+  const button = $('requote'), status = $('quote-status');
+  if (!previous?.estimate || button.disabled || $('broadcast').disabled) return;
+  button.disabled = true;
+  $('broadcast').disabled = true;
+  status.hidden = true;
+  try {
+    const next = await requoteSwap(wallet, previous.request, previous.limits);
+    if (!dialog.open || review !== previous || address !== next.request.from) return;
+    // A swap's signed fields are scalars. JSON key order can change even
+    // when a manual minimum and deadline keep the same transaction valid.
+    const before = previous.request.tx, after = next.request.tx;
+    const same = Object.keys(before).length === Object.keys(after).length &&
+      Object.keys(before).every(key => before[key] === after[key]);
+    if (same) next.text = previous.text;
+    showReview({ ...next, clear: previous.clear, limits: previous.limits }, same);
+    status.textContent = same ? 'Quote updated. Same request.' : 'Quote updated. Sign the new request.';
+    if (!same) $('copy').focus({ preventScroll: true });
+    status.hidden = false;
+    dialog.scrollTop = 0;
+  } catch (err) {
+    if (review === previous && dialog.open) {
+      status.textContent = errorText(err);
+      status.hidden = false;
+    }
+  } finally {
+    button.disabled = false;
+    $('broadcast').disabled = false;
+  }
+};
 dialog.onclose = () => {
   review = null;
   $('request').value = $('reply').value = '';
@@ -886,7 +948,12 @@ $('handoff').onsubmit = async (event) => {
     sending.clear();
     if (review === sending) dialog.close();
     refresh();
-  } catch (err) { if (review === sending) error.textContent = errorText(err); }
+  } catch (err) {
+    if (review === sending) {
+      error.textContent = errorText(err);
+      if (sending.estimate) $('requote').hidden = false;
+    }
+  }
   finally { submit.disabled = false; }
 };
 

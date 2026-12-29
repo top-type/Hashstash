@@ -8,7 +8,7 @@ Hashstash is a proof-of-work blockchain with permissionless governance. Anyone c
 
 ## How it works
 
-Bitcoin-compatible SHA-256d miners earn hashes equal to the expected work of each block, plus their share of fees. One exahash (EH) is 10¹⁸ hashes. You can send hashes directly. To acquire stash, buy it from the [bonding curve](CURVE.md#the-curve). Your hashes enter the reserve and the curve issues stash to your account. Selling redeems stash against that reserve. Stash stays at the address that acquired it until sold or redeemed for fees.
+Bitcoin-compatible SHA-256d miners earn hashes equal to the expected work of each block, plus their share of fees. One exahash (EH) is 10¹⁸ hashes. You can send hashes directly. To acquire stash, buy it from the [bonding curve](CURVE.md#the-curve). Your hashes enter the reserve and the curve issues stash to your account. Selling redeems stash against that reserve. Stash stays at the address that acquired it until sold.
 
 The chain starts empty. The first purchase establishes the reserve. After that, anyone can submit a proposal and back it with hashes.
 
@@ -59,7 +59,7 @@ To change nodes, open **Overview → Network and nodes**.
 
 **Amounts** in the public wallet use EH. One EH is 10¹⁸ hashes. The ≈ symbol marks rounded estimates and balances. Both wallets show the exact amount, fees and limits before signing. **Use minimum** fills the current proposal backing to the last hash. Changing the watched address clears unfinished transactions.
 
-**Swaps** expire after ten blocks by default. Set a minimum or expiry under **Trade → Advanced**. A blank minimum uses the quote at review. For **Both markets**, the lower quote sets one minimum for both sides. The higher quote can fall to that level. The 0.5% shortcut also uses the lower quote. Each market must meet the signed minimum before fees. See [trading orders](CURVE.md#trading-orders).
+**Swaps** expire after ten blocks by default. Set a minimum or expiry under **Trade → Advanced**. A blank minimum uses the quote at review. For **Both markets**, the lower quote sets one minimum for both sides. The higher quote can fall to that level. The 0.5% shortcut also uses the lower quote. Each market must meet the signed minimum before fees. **Refresh quote** updates the estimate and keeps any minimum or expiry you set. Sign again if the request changes. See [trading orders](CURVE.md#trading-orders).
 
 **Proposals** can include a memo under **New proposal → Advanced**, alongside the burn and policy settings.
 
@@ -67,9 +67,9 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.24
+### Wallet files for v0.4.25
 
-[Light wallet](https://hashstash.org/releases/v0.4.24/light.html) · [Signer](https://hashstash.org/releases/v0.4.24/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.4.24)
+[Light wallet](https://hashstash.org/releases/v0.4.25/light.html) · [Signer](https://hashstash.org/releases/v0.4.25/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.4.25)
 
 [Verify the download](RELEASING.md#verify-a-download) with a release key fingerprint you confirmed independently.
 
@@ -77,19 +77,19 @@ During a decision, **Pass** and **Fail** share the same axes. If you have a posi
 
 Run `node scripts/build-curve-wallets.js --public` to reproduce both files from this checkout. The hashes below identify this source build. Use the signed checksums above for published downloads.
 
-**Light wallet SHA-256** is `4aff0c75a33e2fb3926563a9e8b051a3012fda0cfeb2818ded1b63577680ba3b`.
+**Light wallet SHA-256** is `1773e8045d5d990a4ca199720e317d71ab845cc3e871feb6ff07907c26800e09`.
 
-[Signer source](cold/). **Its SHA-256** is `1333fe04248e5835cc6083163ba4c8575e463273ee991a4c65eb13b837735177`.
+[Signer source](cold/). **Its SHA-256** is `fd962a69651f6e579c9db88db303e7eb02ff984b095ca6b9a00695a6051a27a4`.
 
 ### Fees
 
 At the starting rates, each transaction byte costs 0.000005 EH. A plain transfer to an existing account costs 0.001205 EH. Opening an account adds 43 storage bytes at 0.02 EH per byte and a signed storage amount in the transaction. The combined fee for a plain first transfer is 0.861285 EH. An account memo pays storage fees only for added bytes. There is no recurring rent.
 
-Payments require hashes. Fees use hashes first, then the chain sells as much available stash as needed. See [storage and transaction fees](CURVE.md#storage-and-transaction-fees).
+Fees are paid in hashes. A stash sale can pay its own fee from immediately available proceeds. **Max** accounts for fees on payments, buyback contributions and trades. See [storage and transaction fees](CURVE.md#storage-and-transaction-fees).
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.24 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.24). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.25 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.25). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

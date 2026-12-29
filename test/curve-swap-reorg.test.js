@@ -186,8 +186,8 @@ for (const [cheaper, split] of [['pass', false], ['fail', false], ['fail', true]
     const replay = new Chain({ params: profile, clock });
     t.after(() => { live.close(); replay.close(); });
     assert.ok(profile.minFee > 0n && profile.curveStorage > 0n);
-    for (let i = 0; i < 55; i++) mine(live);
-    for (let i = 0; i < 5; i++) mine(live, bob);
+    for (let i = 0; i < 51; i++) mine(live);
+    for (let i = 0; i < 9; i++) mine(live, bob);
     const swap = { type: 'swap', side: 'buy', minOut: 1n, expiry: 100 };
     send(live, alice, { ...swap, market: 'spot', amount: 10000n });
     mine(live);
@@ -198,21 +198,23 @@ for (const [cheaper, split] of [['pass', false], ['fail', false], ['fail', true]
     send(live, alice, { ...conditional, market: cheaper, side: 'sell',
       amount: live.state.account(id(alice)).stash * 3n / 4n });
     mine(live);
-    const amount = 600n;
+    const amount = 1200n;
     send(live, bob, { ...conditional, market: split ? 'fail' : 'both', amount });
     const pay = { type: 'transfer', to: id(alice), amount: 1n };
     const fee = profile.minFee * BigInt(txSize(pay));
-    send(live, bob, { ...pay, amount: live.pendingState().account(id(bob)).hashes - fee });
+    const second = { ...conditional, market: 'pass', amount };
+    const reserved = split ? profile.minFee * BigInt(txSize(second)) : 0n;
+    send(live, bob, { ...pay, amount: live.pendingState().account(id(bob)).hashes - fee - reserved });
     mine(live);
     const who = id(bob), start = live.state.account(who);
     const extra = live.state.active.locks.get(who)[cheaper + 'Stash'];
-    assert.ok(start.hashes === 0n && extra > 0n);
+    assert.ok(start.hashes === reserved && extra > 0n);
 
-    // A second leg can reuse the unused input from the first buy. Any
-    // network fee shortfall only draws on the matched stash output.
+    // The second leg can reuse the unused input from the first buy, but
+    // its fee requires the hashes Bob kept available.
     if (split) {
       assert.equal(start.stash, 0n);
-      send(live, bob, { ...conditional, market: 'pass', amount });
+      send(live, bob, second);
     }
     mine(live);
     const free = live.state.account(who).stash;
@@ -224,14 +226,23 @@ for (const [cheaper, split] of [['pass', false], ['fail', false], ['fail', true]
     }
     verify(live, [[bob, free, start.born, credit]]);
 
-    // A memo update spends stash for both fees. All later blocks leave
-    // Bob's balance, claim and memo alone until he earns a block reward.
+    // A memo update cannot draw on stash. Explicitly sell a fixed amount
+    // on both sides, then spend the guaranteed proceeds in the same block.
+    assert.equal(live.state.account(who).hashes, 0n);
+    assert.throws(() => send(live, bob, memo), /not enough hashes/);
+    const sale = { ...conditional, market: 'both', side: 'sell', amount: free * 3n / 4n };
+    const { round, ratio } = live.pendingState().curve;
+    const guaranteed = quote(round[cheaper], ratio, 'sell', sale.amount);
+    send(live, bob, sale);
     send(live, bob, memo);
     mine(live);
     const paid = live.state.account(who);
-    assert.ok(paid.stash > 0n && paid.stash < free);
+    assert.equal(paid.stash, free - sale.amount);
+    assert.equal(paid.hashes, guaranteed - BigInt(txSize(sale) + txSize(memo)) * profile.minFee - memo.storageFee);
     assert.equal(paid.memo, memo.memo);
     const claim = structuredClone(live.state.active.locks.get(who));
+    assert.equal(claim[cheaper + 'Stash'], credit[cheaper + 'Stash']);
+    assert.equal(claim[cheaper + 'Hashes'], 0n);
     for (let i = 0; i < 5; i++) mine(live);
     assert.deepEqual(live.state.account(who), paid);
     assert.deepEqual(live.state.active.locks.get(who), claim);
@@ -252,7 +263,7 @@ for (const [cheaper, split] of [['pass', false], ['fail', false], ['fail', true]
   });
 }
 
-test('a fork replaces a funded swap, its storage sales and the resulting conditional claims', t => {
+test('a fork replaces a funded swap, explicit sale, memo and the resulting conditional claims', t => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-swap-reorg-'));
   let live = new Chain({ params, clock, dataDir });
   const fork = new Chain({ params, clock });
@@ -283,49 +294,64 @@ test('a fork replaces a funded swap, its storage sales and the resulting conditi
   mine(live);
   for (let h = 1; h < LEDGER_EVERY; h++) fork.receive(live.rawBlock(h));
 
-  // Alice and the new buyer are the only stash holders. The fee and storage
-  // sales cost more stash in the cheaper book, partly offsetting that
-  // book's larger purchase. All matched proceeds must be free immediately.
-  function checkBuyer(chain, user) {
+  // Alice and the new buyer are the only stash holders. Infer the buyer's
+  // balances from book supplies and the difference in sale proceeds.
+  function checkBuyer(chain, user, extra = 0n) {
     const { pass, fail } = chain.state.curve.round;
     const inPass = pass.supply - liquid, inFail = fail.supply - supply;
     const shared = inPass < inFail ? inPass : inFail;
     assert.equal(chain.state.account(id(user)).stash, shared);
     const claim = chain.state.active.locks.get(id(user));
     assert.deepEqual(claim, { passHashes: 0n, passStash: inPass - shared,
-      failHashes: 0n, failStash: inFail - shared });
+      failHashes: extra, failStash: inFail - shared });
     return claim;
   }
 
-  // Spend the entire hash balance, forcing a sale out of the guaranteed
-  // swap proceeds for the fee. The unequal books also leave a claim.
   function buy(chain, user) {
     const next = chain.pendingState();
     const { round, ratio } = next.curve;
-    const amount = next.account(id(user)).hashes;
-    assert.equal(amount, fund(user).amount); // sender paid the creation charge
+    const balance = next.account(id(user)).hashes;
+    assert.equal(balance, fund(user).amount); // sender paid the creation charge
+    const order = { type: 'swap', market: 'both', side: 'buy', amount: balance, minOut: 1n,
+      expiry: LEDGER_EVERY + 1, proposal: 1, key };
+    assert.throws(() => send(chain, user, order), /cover the fee/);
+    const amount = balance - params.minFee * BigInt(txSize(order));
     const gross = [round.pass, round.fail].map(b => quote(b, ratio, 'buy', amount));
-    send(chain, user, { type: 'swap', market: 'both', side: 'buy', amount, minOut: 1n,
-      expiry: LEDGER_EVERY + 1, proposal: 1, key });
+    send(chain, user, { ...order, amount });
     const raw = mine(chain);
     const { stash, hashes } = chain.state.account(id(user));
     assert.equal(hashes, 0n);
-    assert.ok(stash > 0n && gross.every(out => out > stash));
+    assert.equal(stash, gross[0] < gross[1] ? gross[0] : gross[1]);
     const claim = checkBuyer(chain, user);
     assert.ok(claim.passStash || claim.failStash);
     return { raw, stash, claim };
+  }
+  function sellAndStore(chain, user, update) {
+    assert.throws(() => send(chain, user, update), /not enough hashes/);
+    const { round, ratio } = chain.pendingState().curve;
+    const amount = chain.state.account(id(user)).stash / 2n;
+    const low = quote(round.pass, ratio, 'sell', amount);
+    const high = quote(round.fail, ratio, 'sell', amount);
+    assert.ok(low < high);
+    const sale = { type: 'swap', market: 'both', side: 'sell', amount, minOut: low,
+      expiry: LEDGER_EVERY + 2, proposal: 1, key };
+    send(chain, user, sale);
+    send(chain, user, update);
+    const raw = mine(chain);
+    const fees = params.minFee * BigInt(txSize(sale) + txSize(update)) + update.storageFee;
+    assert.equal(chain.state.account(id(user)).hashes, low - fees);
+    return { raw, extra: high - low, amount };
   }
   send(live, alice, fund(bob));
   mine(live);
   restart();
   verify(live, [[alice, liquid, 1, aliceClaim], [bob, 0n, LEDGER_EVERY], [carol, 0n, null]]);
   const abandoned = buy(live, bob);
-  send(live, bob, memo);
-  mine(live);
+  const sold = sellAndStore(live, bob, memo);
   const abandonedAfterFee = live.state.account(id(bob)).stash;
-  assert.ok(abandonedAfterFee > 0n && abandonedAfterFee < abandoned.stash);
+  assert.equal(abandonedAfterFee, abandoned.stash - sold.amount);
   assert.equal(live.state.account(id(bob)).memo, memo.memo);
-  verify(live, [[bob, abandonedAfterFee, LEDGER_EVERY, checkBuyer(live, bob)], [carol, 0n, null]]);
+  verify(live, [[bob, abandonedAfterFee, LEDGER_EVERY, checkBuyer(live, bob, sold.extra)], [carol, 0n, null]]);
 
   // On the other branch Alice funds Carol instead. Bob's purchase can no
   // longer enter the mempool and only Carol pays to store a memo.
@@ -334,8 +360,9 @@ test('a fork replaces a funded swap, its storage sales and the resulting conditi
   const replacement = buy(fork, carol);
   assert.equal(replacement.stash, abandoned.stash);
   assert.deepEqual(replacement.claim, abandoned.claim);
-  send(fork, carol, { ...memo, memo: 'baadf00d' });
-  const branch = [funding, replacement.raw, mine(fork)];
+  const resale = sellAndStore(fork, carol, { ...memo, memo: 'baadf00d' });
+  assert.equal(resale.extra, sold.extra);
+  const branch = [funding, replacement.raw, resale.raw];
   assert.equal(fork.state.account(id(carol)).stash, abandonedAfterFee);
   branch.push(mine(fork));
   const afterFee = fork.state.account(id(carol)).stash;
@@ -349,8 +376,8 @@ test('a fork replaces a funded swap, its storage sales and the resulting conditi
     assert.deepEqual(live.stateRoot, fork.stateRoot);
     assert.equal(live.mempool.length, 0);
     assert.equal(live.state.account(id(carol)).memo, 'baadf00d');
-    const claim = checkBuyer(fork, carol);
-    assert.deepEqual(checkBuyer(live, carol), claim);
+    const claim = checkBuyer(fork, carol, resale.extra);
+    assert.deepEqual(checkBuyer(live, carol, resale.extra), claim);
     verify(live, [[alice, liquid, 1, aliceClaim], [bob, 0n, null], [carol, afterFee, LEDGER_EVERY, claim]]);
   };
   checkFork();

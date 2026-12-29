@@ -10,14 +10,13 @@ import { displayHash } from '../src/pow.js';
 import { buildCurveWallets, buildLaunchWallets, buildPublicWallets } from '../scripts/build-curve-wallets.js';
 import { LightWallet } from '../web/lib/light.js';
 import { project, signedTransaction } from '../web/lib/transactions.js';
-import { chargeQuote, settleCharge } from '../web/lib/curve.js';
 import { NETWORK } from '../web/lib/wallet-state.js';
 import { encodeAddress, signTx, txId } from '../web/lib/hashstash.js';
 import { keyFromPassphrase, toBase64Url, fromBase64Url } from '../web/lib/offline.js';
 import { CURVE_NETWORK, CURVE_ID } from '../web/curve/network.js';
 import { describeRequest, makeRequest, readRequest, signRequest, readAnswer, openFile, policyNumber, policyText, POLICY_LABEL } from '../web/curve/handoff.js';
 import { POLICY_FIELDS } from '../web/lib/curve-policy.js';
-import { prepare, validate, settlement, policyValue, effectivePremiumText, canSellStash, quoteSwap, afterSwap, relaxedMinimum, draftPayment, transferLabel, estimateFeeSale, memoBytes, minimumBacking, signingContext, verifiedCandidates } from '../web/curve/wallet.js';
+import { prepare, validate, settlement, policyValue, effectivePremiumText, canSellStash, quoteSwap, afterSwap, relaxedMinimum, draftPayment, transferLabel, checkFunds, maximumAmount, requoteSwap, memoBytes, minimumBacking, signingContext, verifiedCandidates } from '../web/curve/wallet.js';
 
 const key = keyFromPassphrase('disposable local wallet test key');
 const other = keyFromPassphrase('other disposable local wallet test key');
@@ -135,10 +134,6 @@ test('offline payment requests only allow hashes and bind the amount, recipient 
   assert.deepEqual(review.does, ['Send 12.000000000000000001 EH to ' + recipient, 'No expiry']);
   assert.deepEqual(review.facts[0], ['Network fee', '0.0000000000000003 EH']);
   assert.deepEqual(review.facts.slice(1), [['From', encodeAddress(key.id)]]);
-  const signing = describeRequest(readRequest(text), { signer: true });
-  assert.deepEqual(signing.facts[1], ['Fee source', 'Hashes, then available stash']);
-  const free = readRequest(makeRequest({ ...base, ...payment, fee: 0n }, key.id));
-  assert.ok(!describeRequest(free, { signer: true }).facts.some(([name]) => name === 'Fee source'));
   assert.equal(review.memo, '"hi"');
   assert.throws(() => readRequest(text.replace('hashstash:curve:', 'hashstash:tx:')));
   const signed = signRequest(text, key);
@@ -730,7 +725,7 @@ test('transfer review and preflight enforce the signed last block and show it in
   }
 });
 
-test('both parties verify storage in receipts and the sender can pay both fees from stash', async (t) => {
+test('Max reserves fees, and a stash-only account can sell explicitly to pay for storage', async (t) => {
   const params = getCurveParams();
   const chain = new Chain({ params });
   const api = new ApiServer({ chain });
@@ -781,103 +776,78 @@ test('both parties verify storage in receipts and the sender can pay both fees f
   assert.equal(buyer.stash, estimate.immediate);
   sendBack.amount = buyer.pending.hashes;
   await assert.rejects(prepare(wallet, recipient, { ...sendBack, amount: sendBack.amount + 1n }), /Insufficient hashes/);
+  await assert.rejects(prepare(wallet, recipient, sendBack), /cover the network fee/);
+  sendBack.amount = maximumAmount(sendBack, await wallet.signing(recipient, sendBack));
+  assert.equal(sendBack.amount, buyer.pending.hashes - 241n);
   const returned = await send(bought, other, sendBack);
   assert.equal(returned.request.tx.storageFee, undefined);
   assert.equal(returned.request.tx.fee, 241n);
-  assert.ok(returned.feeSale.stash > 0n);
-  assert.equal(returned.feeSale.hashes, returned.request.tx.fee);
   step();
   const spent = await wallet.sync();
   const holder = await spent.account(recipient);
   assert.equal(holder.hashes, 0n);
-  assert.equal(holder.stash, buyer.stash - returned.feeSale.stash);
-  assert.equal(holder.pending.stash, holder.stash);
-  assert.ok(!('rentOwed' in holder.pending) && !('rentPerBlock' in holder));
-  await assert.rejects(prepare(wallet, recipient, { ...sendBack, amount: 1n }), /Insufficient hashes/);
-  const { request, feeSale } = await send(spent, other, { type: 'setmemo', memo: '6869' });
-  assert.equal(request.tx.storageFee, 8000n);
-  assert.ok(feeSale.stash > 0n);
-  const combined = request.tx.fee + request.tx.storageFee;
-  assert.equal(feeSale.hashes, combined);
-  assert.deepEqual(feeSale, chargeQuote(holder.pending.curve, combined, holder.pending.stash));
+  assert.equal(holder.stash, buyer.stash);
+  const memo = { type: 'setmemo', memo: '6869' };
+  await assert.rejects(prepare(wallet, recipient, memo), /cover the network and storage fees/);
+  const exit = { ...spot, side: 'sell', amount: holder.stash };
+  const sale = await send(spent, other, exit);
   step();
-  const settled = await wallet.sync();
-  const sender = await settled.account(recipient);
-  assert.equal(sender.memo, '6869');
-  assert.equal(sender.stash, holder.pending.stash - feeSale.stash);
-  assert.equal(settled.status.curve.spot.supply, spent.status.curve.spot.supply - feeSale.stash);
-  for (let i = 0; i < 3; i++) step();
-  const asleep = await (await wallet.sync()).account(recipient);
-  assert.equal(asleep.hashes, 0n);
-  assert.equal(asleep.stash, sender.stash);
-  assert.equal(asleep.memo, sender.memo);
+  const sold = await wallet.sync();
+  const balance = await sold.account(recipient);
+  assert.equal(balance.stash, 0n);
+  assert.equal(balance.hashes, sale.estimate.immediate - sale.request.tx.fee);
+  const update = await send(sold, other, memo);
+  step();
+  const updated = await (await wallet.sync()).account(recipient);
+  assert.equal(updated.memo, memo.memo);
+  assert.equal(updated.hashes, balance.hashes - update.request.tx.fee - update.storage.fee);
 });
 
-test('fee estimates preserve each principal and redeem only the shortfall after an explicit swap', () => {
-  const book = { reserve: 10000n, supply: 500000n };
-  const curve = { ratio: 900000, spot: book, round: null };
-  const holder = { hashes: 20n, stash: 100000n };
-  for (const type of ['transfer', 'back', 'buyback', 'propose']) {
-    const tx = { type, fee: 30n, amount: 15n, backing: 15n };
-    assert.deepEqual(estimateFeeSale(holder, curve, tx), chargeQuote(curve, 25n, holder.stash));
-    assert.throws(() => estimateFeeSale(holder, curve, { ...tx, amount: 21n, backing: 21n }), /Insufficient hashes/);
+test('no principal or fees can draw on stash implicitly', () => {
+  const pending = { hashes: 20n, stash: 1000000n };
+  for (const tx of [{ type: 'transfer', amount: 20n }, { type: 'back', amount: 20n },
+    { type: 'buyback', amount: 20n }, { type: 'propose', backing: 20n }]) {
+    assert.throws(() => checkFunds(pending, { ...tx, fee: 1n }), /cover the network fee/);
+    checkFunds(pending, { ...tx, fee: 0n });
   }
-  assert.deepEqual(estimateFeeSale(holder, curve, { type: 'setmemo', fee: 21n }), chargeQuote(curve, 1n, holder.stash));
-  const sell = { ...spot, side: 'sell', amount: 10000n, fee: 300n };
-  const sale = quoteSwap(curve, null, sell);
-  assert.ok(sale.immediate < sell.fee - holder.hashes);
-  assert.equal(estimateFeeSale(holder, curve, { ...sell, fee: sale.immediate }, sale), null);
-  const sold = { reserve: book.reserve - sale.immediate, supply: book.supply - sell.amount };
-  assert.deepEqual(estimateFeeSale(holder, curve, sell, sale),
-    chargeQuote({ ...curve, spot: sold }, sell.fee - holder.hashes - sale.immediate, holder.stash - sell.amount));
-  const buy = { ...spot, amount: 2000n, fee: 150n };
-  const buyer = { hashes: buy.amount, stash: 0n };
-  const purchase = quoteSwap(curve, null, buy);
-  const bought = { reserve: book.reserve + buy.amount, supply: book.supply + purchase.immediate };
-  assert.deepEqual(estimateFeeSale(buyer, curve, buy, purchase),
-    chargeQuote({ ...curve, spot: bought }, buy.fee, purchase.immediate));
-  assert.throws(() => estimateFeeSale(holder, curve, buy, purchase), /Insufficient hashes/);
-  assert.deepEqual(book, { reserve: 10000n, supply: 500000n });
+  assert.throws(() => checkFunds(pending, { type: 'setmemo', fee: 5n, storageFee: 16n }), /storage fees/);
 });
 
-test('fee estimates during governance use only guaranteed outputs and newly committed inputs', () => {
-  const pass = { reserve: 10000n, supply: 500000n };
-  const fail = { reserve: 15000n, supply: 500000n };
-  const curve = { ratio: 900000, round: { pass, fail } };
-  const holder = { hashes: 0n, stash: 100000n };
-  const buy = { ...spot, market: 'pass', amount: 500n, fee: 100n };
-  const locked = { passHashes: 500n, failHashes: 0n, passStash: 10000n, failStash: 0n };
-  const single = quoteSwap(curve, locked, buy);
-  assert.equal(single.debit, 0n);
-  assert.equal(single.immediate, 0n);
-  assert.throws(() => estimateFeeSale({ ...holder, stash: 0n }, curve, buy, single), /cover the network fee/);
-  const charged = estimateFeeSale(holder, curve, buy, single);
-  const bought = { reserve: pass.reserve + buy.amount, supply: pass.supply + single.minimum };
-  const raw = chargeQuote({ ...curve, round: { pass: bought, fail } }, buy.fee, holder.stash);
-  assert.ok(raw.failStash > 0n);
-  assert.equal(charged.stash, raw.stash - raw.failStash);
-  assert.equal(charged.lock.passStash, single.lock.passStash - raw.failStash);
-  assert.equal(charged.lock.failStash, 0n);
-  const sell = { ...buy, side: 'sell', amount: 11000n };
-  const selling = quoteSwap(curve, locked, sell);
-  assert.equal(selling.debit, 1000n);
-  assert.throws(() => estimateFeeSale({ ...holder, stash: 0n }, curve, sell, selling), /Insufficient available stash/);
-  const sold = { reserve: pass.reserve - selling.minimum, supply: pass.supply - sell.amount };
-  assert.deepEqual(estimateFeeSale(holder, curve, sell, selling),
-    settleCharge(selling.lock, chargeQuote({ ...curve, round: { pass: sold, fail } }, sell.fee, holder.stash - selling.debit)));
-  assert.throws(() => estimateFeeSale({ ...holder, stash: selling.debit }, curve, sell, selling), /cover the network fee/);
-  const both = { ...sell, market: 'both' };
-  const sellingBoth = quoteSwap(curve, locked, both);
-  assert.equal(estimateFeeSale(holder, curve, both, sellingBoth), null);
-  const covering = quoteSwap(curve, { ...locked, failHashes: 500n }, sell);
-  assert.ok(covering.immediate >= sell.fee);
-  assert.equal(estimateFeeSale({ hashes: 0n, stash: covering.debit }, curve, sell, covering), null);
-  const buyBoth = { ...buy, market: 'both' };
-  const buyingBoth = quoteSwap(curve, locked, buyBoth);
-  const buyer = { hashes: buyBoth.amount, stash: 0n };
-  assert.ok(estimateFeeSale(buyer, curve, buyBoth, buyingBoth).stash > 0n);
-  assert.equal(curve.round.pass.reserve, 10000n);
-  assert.equal(curve.round.fail.reserve, 15000n);
+test('a fresh quote keeps the same market, respects explicit limits and requires a new signature', async t => {
+  const params = getCurveParams();
+  const chain = new Chain({ params });
+  const api = new ApiServer({ chain });
+  const port = await api.listen();
+  t.after(async () => { await api.close(); chain.close(); });
+  const wallet = new LightWallet({ origins: ['http://127.0.0.1:' + port], params: CURVE_NETWORK, cache: false });
+  const step = (miner = key) => chain.addBlock(mineBlock(chain, { minerId: Buffer.from(miner.id, 'hex'), time: chain.tip.time + 60 }));
+  step();
+  step(other);
+  const buy = await prepare(wallet, address, spot);
+  await (await wallet.sync()).broadcast(readAnswer(signRequest(buy.text, key), buy.text));
+  step();
+  const snapshot = await wallet.sync();
+  const quote = quoteSwap(snapshot.status.nextBlock.curve, null, spot);
+  const exact = await prepare(wallet, address, { ...spot, minOut: quote.minimum, expiry: snapshot.tip.height + 10 });
+  const reply = signRequest(exact.text, key);
+  const manual = await prepare(wallet, address, { ...spot, expiry: snapshot.tip.height + 1 });
+  const competing = await prepare(wallet, encodeAddress(other.id), spot);
+  await (await wallet.sync()).broadcast(readAnswer(signRequest(competing.text, other), competing.text));
+  step();
+  const options = { keepMinimum: false, keepExpiry: false };
+  const fresh = await requoteSwap(wallet, exact.request, options);
+  assert.equal(fresh.request.tx.expiry, snapshot.tip.height + 11);
+  assert.equal(fresh.request.tx.minOut, fresh.estimate.minimum);
+  assert.ok(fresh.estimate.minimum < exact.request.tx.minOut);
+  assert.throws(() => readAnswer(reply, fresh.text));
+  await assert.rejects(requoteSwap(wallet, exact.request, { ...options, keepMinimum: true }), /below your minimum/);
+  await assert.rejects(requoteSwap(wallet, manual.request, { ...options, keepExpiry: true }), /expired/);
+  const custom = await requoteSwap(wallet, manual.request, { ...options, keepMinimum: true });
+  assert.equal(custom.request.tx.minOut, 1n);
+  const renewed = readAnswer(signRequest(fresh.text, key), fresh.text);
+  await (await wallet.sync()).broadcast(renewed);
+  step();
+  await assert.rejects(requoteSwap(wallet, exact.request, options), /Account changed/);
 });
 
 test('projection preserves ordinary balances, contingent credits and the next book until settlement', () => {
@@ -892,7 +862,7 @@ test('projection preserves ordinary balances, contingent credits and the next bo
   assert.equal(pending.stash, account.stash);
   assert.deepEqual(pending.locked, account.locked);
   assert.deepEqual(pending.curve.round, { pass, fail });
-  assert.throws(() => estimateFeeSale(account, curve, { type: 'setmemo', fee: 40n, storageFee: 60n }), /cover the network fee/);
+  assert.throws(() => checkFunds(account, { type: 'setmemo', fee: 40n, storageFee: 60n }), /cover the network and storage fees/);
   const closing = { ...status, nextBlock: { curve: { ratio: curve.ratio, round: null, spot: fail } } };
   const expired = project(account, closing).pending;
   assert.deepEqual(expired.locked, [position]);

@@ -266,7 +266,7 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
       <li>Before entering your passphrase, verify the signature on <code>SHA256SUMS</code> with an independently confirmed Hashstash release key. Check this file’s SHA-256 against the entry for <code>signer.html</code>. See <code>hashstash.org/verify.html</code> on a separate device.</li>
       <li>The key is SHAKE256 of the passphrase, exactly as typed. Anyone who guesses it can spend your funds. If you lose it, you lose access.</li>
       <li>Before receiving funds, retype the passphrase and compare the full address.</li>
-      <li>Prepare requests in the light wallet and sign them here. Only your public address and signed replies go back to the online computer.</li>
+      <li>Prepare transactions in the Watcher and sign them here. Only your public address and signed replies go back to the online computer.</li>
     </ul>
   </details>
 
@@ -287,7 +287,7 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
         <code id="address"></code>
         <button id="copy-address" type="button" aria-label="Copy address">Copy</button>
       </div>
-      <p class="note">Light wallet → Wallet → Watch address. Never paste your passphrase there.</p>
+      <p class="note">Paste this address into Wallet → Watcher and select Watch address. Never paste your passphrase there.</p>
     </div>
   </section>
 
@@ -297,7 +297,7 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
       <input id="request-file" type="file" accept=".txt,text/plain" hidden>
       <button id="open-request" type="button">Open file</button>
     </div>
-    <textarea id="request" aria-labelledby="request-label" rows="3" autocomplete="off" spellcheck="false" placeholder="Paste a request from the light wallet"></textarea>
+    <textarea id="request" aria-labelledby="request-label" rows="3" autocomplete="off" spellcheck="false" placeholder="Paste a request from the Watcher"></textarea>
     <div id="review" aria-live="polite"></div>
     <div class="row actions">
       <p class="note" id="sign-note">Check all details and the fee.</p>
@@ -312,7 +312,7 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
       <button id="copy-signed" type="button" aria-label="Copy signed reply">Copy</button>
       <button id="save-signed" type="button" aria-label="Save signed reply">Save</button>
     </div>
-    <p class="note">Return the reply to the light wallet. Anyone with it can broadcast the transaction.</p>
+    <p class="note">Return the reply to the Watcher. Anyone with it can broadcast the transaction.</p>
     <span role="alert" class="error" id="save-error" hidden></span>
   </section>
 </main>

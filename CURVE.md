@@ -1,6 +1,6 @@
-# Hashstash v0.4.20 bonding curve
+# Hashstash v0.4.21 bonding curve
 
-Hashstash v0.4.20 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
+Hashstash v0.4.21 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
 
 The CPU test network and [launch rehearsal](LAUNCH.md) both start empty. Each has its own genesis, chain ID, data directory, light wallet and signer. The [public chain](GENESIS.md) starts with its own empty ledger. Public commands use neither test flag.
 
@@ -33,7 +33,7 @@ node src/cli.js --curve node
 
 Open [the local light wallet](http://127.0.0.1:18442). It verifies headers and state proofs. Use only test passphrases on this local chain.
 
-1. Under **Wallet → Signer**, choose **Open in browser** or **Download signer**. Copy the public address from the signer to the light wallet and choose **Watch address**.
+1. Under **Wallet → Signer**, choose **Open in browser** or **Download signer**. Paste the public address into **Wallet → Watcher** and choose **Watch address**.
 2. Receive test hashes from another local account or mine to this address. The light wallet remembers the public address in your browser.
 
 Use **Save light wallet** and **Download signer** to keep local copies. You can also build them with `node scripts/build-curve-wallets.js data/curve-wallets`. For separate signing, exchange request and reply files between `curve-light.html` and `curve-signer.html`. Trading requires a running local node.

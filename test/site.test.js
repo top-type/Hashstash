@@ -149,7 +149,8 @@ test('the node serves the site, and the API both at the top and under /api', asy
     assert.ok(html === await (await get('/light.html')).text());
     assert.match(html, /http-equiv="Content-Security-Policy" content="default-src 'none'/);
     assert.doesNotMatch(html, /<script[^>]+src=|<video|\.mp4/);
-    assert.equal((html.match(/<input[^>]+type="password"/g) || []).length, 1);
+    assert.equal((html.match(/<input[^>]+type="password"/g) || []).length, 2);
+    assert.match(html, /id="review-online"[^>]+hidden[\s\S]*id="review-phrase" type="password"[^>]*disabled/);
     assert.match(html, /id="online-setup"[^>]+hidden[\s\S]*id="online-phrase" type="password"[^>]*disabled/);
     assert.doesNotMatch(html, /<form[^>]*>(?:(?!<\/form>)[\s\S])*type="password"/);
     const signer = fs.readFileSync(new URL('../web/curve/online.js', import.meta.url), 'utf8');

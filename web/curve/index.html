@@ -29,7 +29,9 @@
     .curve .wallet-choices button { min-height: 44px; }
     .curve #cold-setup { padding-block: 5px; }
     .curve #online-setup { gap: 8px; padding-block: 5px; }
-    .curve #online-phrase { font-size: 16px; }
+    .curve #online-phrase, .curve #review-phrase { font-size: 16px; }
+    .curve #sign-options > button { flex: 1; min-height: 44px; }
+    .curve #sign-online[aria-expanded=true] { border-color: var(--hash); color: var(--hash); }
     .curve #lock { color: var(--hash); min-height: 34px; }
     .curve .top .wrap:has(#lock:not([hidden])) { column-gap: 12px; flex-wrap: wrap; }
     .curve #wallet-mode { font-size: 13px; }
@@ -282,7 +284,7 @@
       .curve .tip { margin-left: auto; }
       .curve .row > button { flex: 1 0 auto; }
       .curve .wallet-choices { gap: 10px; margin-top: 7px; }
-      .curve #online-setup .watch { grid-template-columns: 1fr; }
+      .curve #online-setup .watch, .curve #review-online .watch { grid-template-columns: 1fr; }
       .curve .watch-step { margin-top: 10px; padding-top: 18px; }
       .curve .intro-link { font-size: 18px; padding-bottom: 14px; }
       .curve .download-links { gap: 4px 12px; }
@@ -604,9 +606,21 @@
   <div class="stack">
     <div class="field-head"><h2 id="review-title">Review transaction</h2><button class="small" id="cancel">Cancel</button></div>
     <div id="review-body" class="stack tight"></div>
+    <div class="row" id="sign-options" hidden>
+      <button id="sign-offline" type="button" aria-controls="handoff">Sign offline</button>
+      <button id="sign-online" type="button" aria-controls="review-online" aria-expanded="false" hidden>Sign online</button>
+    </div>
+    <div id="review-online" class="stack tight" hidden>
+      <p id="review-warning" class="hash">Never enter your cold wallet passphrase here.</p>
+      <div class="watch">
+        <input id="review-phrase" type="password" aria-label="Online wallet passphrase" aria-describedby="review-warning sign-error" placeholder="Online wallet passphrase"
+          autocomplete="one-time-code" inputmode="text" autocorrect="off" autocapitalize="off" spellcheck="false"
+          data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" disabled>
+        <button id="review-unlock" type="button" disabled>Continue</button>
+      </div>
+    </div>
     <button class="hash" id="sign-broadcast" type="button" hidden>Sign and broadcast</button>
     <p id="sign-error" role="alert"></p>
-    <button class="hash" id="continue">Sign offline</button>
     <form id="handoff" hidden>
       <label>1. Request to sign<textarea class="mono" readonly id="request" rows="1"></textarea></label>
       <div class="row">

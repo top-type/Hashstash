@@ -72,14 +72,43 @@ if (!allowed) {
   $('online-hint').textContent = 'Open directly over HTTPS or use the saved wallet.';
 }
 
-let phraseTimer, phraseExpiry = 0;
-function clearPhrase() {
-  clearTimeout(phraseTimer);
-  phraseExpiry = 0;
-  phrase.value = '';
-  $('online-open').disabled = true;
-  $('online-error').textContent = '';
+function passphraseEntry(field, button, error, accept) {
+  let timer, expires = 0;
+  function clear() {
+    clearTimeout(timer);
+    expires = 0;
+    field.value = '';
+    button.disabled = true;
+    error.textContent = '';
+  }
+  field.oninput = () => {
+    clearTimeout(timer);
+    error.textContent = '';
+    button.disabled = !field.value.length;
+    if (field.value) {
+      expires = Date.now() + IDLE_MS;
+      timer = setTimeout(clear, IDLE_MS);
+    }
+  };
+  field.onkeydown = event => {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      if (!event.repeat) button.click();
+    }
+  };
+  button.onclick = () => {
+    if (!allowed || field.disabled || !field.value || Date.now() >= expires) return clear();
+    const value = field.value;
+    clear();
+    try { accept(value); }
+    catch { online.lock(); error.textContent = 'Could not open wallet.'; }
+  };
+  return clear;
 }
+const clearPhrase = passphraseEntry(phrase, $('online-open'), $('online-error'), value => {
+  if (!$('wallet').hidden) useAddress(online.open(value));
+});
+const clearReviewPhrase = passphraseEntry($('review-phrase'), $('review-unlock'), $('sign-error'), unlockReview);
 function chooseMode(mode) {
   clearPhrase();
   const entering = mode === 'online' && allowed;
@@ -142,39 +171,12 @@ $('copy-address').onclick = async () => {
 $('choose-online').onclick = () => chooseMode($('online-setup').hidden ? 'online' : '');
 $('choose-cold').onclick = () => chooseMode($('cold-setup').hidden ? 'cold' : '');
 $('download-cold').onclick = () => $('save-signer').click();
-phrase.oninput = () => {
-  clearTimeout(phraseTimer);
-  $('online-open').disabled = !phrase.value.length;
-  if (phrase.value) {
-    phraseExpiry = Date.now() + IDLE_MS;
-    phraseTimer = setTimeout(clearPhrase, IDLE_MS);
-  }
-};
-phrase.onkeydown = event => {
-  if (event.key === 'Enter' && !event.isComposing) {
-    event.preventDefault();
-    $('online-open').click();
-  }
-};
-$('online-open').onclick = () => {
-  if (!allowed || phrase.disabled || !phrase.value || $('wallet').hidden) return;
-  if (Date.now() >= phraseExpiry) return clearPhrase();
-  try {
-    const next = online.open(phrase.value);
-    clearPhrase();
-    useAddress(next);
-  } catch {
-    online.lock();
-    clearPhrase();
-    $('online-error').textContent = 'Could not open wallet.';
-  }
-};
 for (const name of ['pointerdown', 'keydown']) {
   document.addEventListener(name, event => { if (event.isTrusted) online.touch(); }, true);
 }
-window.addEventListener('pagehide', () => { clearPhrase(); online.lock(); });
+window.addEventListener('pagehide', () => { clearPhrase(); clearReviewPhrase(); online.lock(); });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) clearPhrase();
+  if (document.hidden) { clearPhrase(); clearReviewPhrase(); }
   online.check();
 });
 
@@ -854,11 +856,14 @@ function action(form, draft) {
     button.disabled = true;
     const sender = address;
     const signer = online.check();
-    const current = () => sender === address && signer === online.check() && pendingReviews.get(form) === current && form.isConnected;
+    // A watch-only review can unlock its sender without changing the draft.
+    const current = () => sender === address && pendingReviews.get(form) === current && form.isConnected;
     pendingReviews.set(form, current);
     try {
       const next = await prepare(wallet, sender, draft());
-      if (current()) showReview({ ...next, signer, clear: () => { if (current()) clearDraft(form); } });
+      if (current() && signer === online.check() && !review) {
+        showReview({ ...next, signer, clear: () => { if (current()) clearDraft(form); } });
+      }
     } catch (error) { if (current()) note.textContent = errorText(error); }
     finally { button.disabled = false; }
   };
@@ -900,20 +905,49 @@ function showReview(next) {
   $('reply').value = '';
   $('handoff').hidden = true;
   $('handoff').querySelector('[role=alert]').textContent = '';
-  $('sign-error').textContent = '';
+  showOnlineEntry(false);
   $('sign-broadcast').hidden = !next.signer;
-  $('continue').hidden = !!next.signer;
+  $('sign-options').hidden = !!next.signer;
+  $('sign-online').hidden = !allowed;
   $('copy').textContent = 'Copy request';
   dialog.showModal();
 }
+function showOnlineEntry(open) {
+  clearReviewPhrase();
+  $('review-online').hidden = $('review-phrase').disabled = !open;
+  $('sign-online').setAttribute('aria-expanded', String(open));
+  if (open) $('review-phrase').focus();
+}
+function unlockReview(value) {
+  if (!allowed || !dialog.open || !review || review.signer || $('review-online').hidden ||
+      review.request.from !== address || online.check()) return;
+  if (!online.open(value, review.request.from)) {
+    $('sign-error').textContent = 'Passphrase doesn’t match this address.';
+    $('review-phrase').focus();
+    return;
+  }
+  review.signer = online.check();
+  showOnlineEntry(false);
+  $('request').value = '';
+  $('sign-options').hidden = true;
+  $('sign-broadcast').hidden = false;
+  showAddress();
+  $('sign-broadcast').scrollIntoView({ block: 'nearest' });
+}
 dialog.onclose = () => {
   review = null;
+  showOnlineEntry(false);
   $('request').value = $('reply').value = '';
 };
 $('cancel').onclick = () => dialog.close();
-$('continue').onclick = () => {
-  if (!review || review.signer) return;
-  $('continue').hidden = true;
+$('sign-online').onclick = () => {
+  if (!allowed || !dialog.open || !review || review.signer || $('sign-options').hidden) return;
+  showOnlineEntry($('review-online').hidden);
+};
+$('sign-offline').onclick = () => {
+  if (!dialog.open || !review || review.signer || $('sign-options').hidden) return;
+  showOnlineEntry(false);
+  $('sign-options').hidden = true;
   $('handoff').hidden = false;
   $('request').focus();
   $('request').select();
@@ -939,7 +973,7 @@ $('file').onchange = async () => {
 };
 $('handoff').onsubmit = async (event) => {
   event.preventDefault();
-  if (!review || review.signer) return;
+  if (!review || review.signer || $('handoff').hidden) return;
   await submitReview(false);
 };
 $('sign-broadcast').onclick = async () => {

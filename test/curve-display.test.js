@@ -4,8 +4,30 @@ import { buildCurveWallets, buildPublicWallets } from '../scripts/build-curve-wa
 import { encodeAddress, signTx, txId } from '../web/lib/hashstash.js';
 import { keyFromPassphrase } from '../web/lib/offline.js';
 import { CURVE_ID } from '../web/curve/network.js';
-import { buybackPause, hashUnits } from '../web/curve/wallet.js';
+import { activityCacheKey, buybackPause, hashUnits } from '../web/curve/wallet.js';
 import { instructions, compactNumber, displayAmount, quantity, describeRequest, makeRequest, readRequest } from '../web/curve/handoff.js';
+
+test('watched activity only reuses an empty queue on the same address, tip and sources', () => {
+  const recent = { origin: 'recent', info: { mempool: 0 } };
+  const full = { origin: 'archive', info: { mempool: 0 } };
+  const view = { tip: { hash: 'a' }, peers: [recent], indexPeers: [] };
+  const key = () => activityCacheKey(view, 'alice');
+  const cached = key();
+  assert.ok(cached);
+  assert.notEqual(activityCacheKey(view, 'bob'), cached);
+  view.tip.hash = 'b';
+  assert.notEqual(key(), cached);
+  view.tip.hash = 'a';
+  recent.info.mempool = 1;
+  assert.equal(key(), null);
+  assert.equal(key(), null); // A replacement can have the same count.
+  recent.info.mempool = 0;
+  assert.equal(key(), cached);
+  view.indexPeers.push(full);
+  assert.notEqual(key(), cached);
+  full.info.mempool = 1;
+  assert.equal(key(), null);
+});
 
 const E = 10n ** 18n;
 

@@ -5,6 +5,15 @@ import { isPolicyAmount, validateSetting, validateTiming } from '../lib/curve-po
 import { makeRequest, readRequest, policyText, POLICY_UNIT, displayAmount, quantity, transferValidity } from './handoff.js';
 import { CURVE_ID } from './network.js';
 
+// A nonempty queue can change without changing its size. Only reuse an
+// activity lookup while the same sources report an empty queue.
+export function activityCacheKey(view, address) {
+  const full = !!view.indexPeers?.length;
+  const peers = full ? view.indexPeers : view.peers;
+  if (peers.some(peer => peer.info.mempool !== 0)) return null;
+  return [view.tip.hash, address, full, ...peers.map(peer => peer.origin)].join('|');
+}
+
 // The pool balance and pause state refer to the same confirmed block.
 export function buybackPause(status) {
   return status.curve?.spot.supply === 0n ? 'Paused until stash is issued' : '';

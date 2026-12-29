@@ -14,76 +14,109 @@ function memoPanel(el, title, memo) {
   return el('div', 'stack tight', el('span', 'hint', title), el('pre', '', memoShown(memo).text));
 }
 
-// The first page is always fresh. On the same branch, receipts below an
-// overlapping confirmed row are still valid. Never carry pending rows across
-// snapshots or pass the old node's cursor to a different node or tip.
-export async function historyWindow(first, previous) {
+// Only confirmed rows survive a refresh. The caller checks the old tip is
+// still on this branch. Cursors always belong to the new snapshot and origin.
+export async function historyWindow(first, previous, budget = 4) {
   const items = [...first.items];
   let next = first.nextPage;
   const state = { items, expanded: !!previous?.expanded, next };
-  if (!next || !state.expanded) return state;
+  if (!state.expanded) return state;
   const known = previous.items.filter(item => item.status === 'confirmed');
-  let at = -1;
-  for (;;) {
-    const tail = items.at(-1);
-    if (tail?.status === 'confirmed') at = known.findIndex(item => item.id === tail.id);
-    if (at >= 0 || !next || items.length >= previous.items.length) break;
-    const page = await next();
+  if (!known.length) return state;
+
+  // A refresh is bounded even for an account receiving thousands of payments.
+  // If an earlier refresh left a gap, only its continuous suffix can close it.
+  const start = previous.joinAt == null ? 0 : known.findIndex(row => row.id === previous.joinAt);
+  const suffix = new Set(known.slice(Math.max(0, start)).map(row => row.id));
+  const overlaps = () => items.at(-1)?.status === 'confirmed' && suffix.has(items.at(-1).id);
+  while (next && !overlaps() && --budget > 0) {
+    let page;
+    try { page = await next(); }
+    catch { break; } // Keep the current cursor available for a manual retry.
     items.push(...page.items);
     next = page.nextPage;
   }
   state.next = next;
-  if (!next || at < 0 || at === known.length - 1) return state;
   const visible = new Set(items.map(item => item.id));
-  const retained = known.slice(at + 1).filter(item => !visible.has(item.id));
+  const retained = known.filter(item => !visible.has(item.id));
+  if (!retained.length) return state;
+  const joined = overlaps();
+  const boundary = items.length;
   items.push(...retained);
-  // Only catch up the new cursor if the reader actually asks for more.
-  if (!previous.next && previous.origin === first.origin) state.next = null;
-  else {
-    const cached = new Set(retained.map(item => item.id));
-    state.next = async () => {
-      for (;;) {
-        const page = await next();
-        const unseen = page.items.filter(item => !cached.has(item.id));
-        if (unseen.length || !page.nextPage) return { items: unseen, nextPage: page.nextPage };
-        next = page.nextPage;
-      }
-    };
+  // Losing coverage must not turn a partial result into the end of history.
+  const endOrigin = previous.endOrigin ?? (!previous.next && previous.fullIndex !== false ? previous.origin : null);
+  if (!first.fullIndex || (!joined && next)) {
+    if (!joined) state.joinAt = retained.find(row => suffix.has(row.id))?.id;
+    state.endOrigin = endOrigin;
+    if (next) state.gap = boundary;
+    return state;
   }
+  if (!next || endOrigin === first.origin) {
+    state.next = null;
+    return state;
+  }
+  // Only advance past previously verified pages when the reader asks for more.
+  const cached = new Set(retained.map(item => item.id));
+  state.next = async () => {
+    for (;;) {
+      const page = await next();
+      const unseen = page.items.filter(item => !cached.has(item.id));
+      if (unseen.length || !page.nextPage) return { items: unseen, nextPage: page.nextPage };
+      next = page.nextPage;
+    }
+  };
   return state;
 }
 
-async function historyRows(activity, first, address, { el, txRow, retry, previous, session }) {
+export async function advanceHistory(active) {
+  const page = await active.next();
+  if (!active.gap) return { items: [...active.items, ...page.items], next: page.nextPage, expanded: true };
+  const prefix = active.items.slice(0, active.gap);
+  const tail = await historyWindow({ ...page, origin: active.origin, fullIndex: true },
+    { ...active, items: active.items.slice(active.gap) }, 1);
+  return { ...tail, items: [...prefix, ...tail.items], gap: tail.gap ? prefix.length + tail.gap : null };
+}
+
+async function historyRows(activity, first, address, { el, txRow, retry, previous, session = {} }) {
   if (previous?.loading) await previous.loading;
   const state = await historyWindow(first, previous);
-  if (session) Object.assign(session, state, { origin: first.origin, fullIndex: first.fullIndex });
-  const rows = page => page.items.map(({ tx, height }) => txRow(tx, height ?? null, address));
-  activity.append(...rows(state));
-  if (!first.items.length) activity.append(el('p', 'muted', first.fullIndex ? 'No transactions found.' : 'No transactions in this window.'));
-  if (!first.fullIndex && (first.more || first.fromHeight > 1)) {
+  Object.assign(session, state, { origin: first.origin, fullIndex: first.fullIndex });
+  if (!state.items.length) activity.append(el('p', 'muted', first.fullIndex ? 'No transactions found.' : 'No transactions in this window.'));
+  if (!first.fullIndex && state.items.length > first.items.length) {
+    activity.append(el('p', 'hint', 'Full history unavailable. Keeping previously verified transactions. Some newer entries may be missing.'));
+  } else if (!first.fullIndex && (first.more || first.fromHeight > 1)) {
     const count = first.more ? 'Showing the latest ' + first.items.length + '. ' : '';
     activity.append(el('p', 'hint', count + 'For older transactions, use a wallet node with full indexing.'));
   }
-  if (!state.next) return;
-  const active = session ?? state;
-  const button = el('button', 'small', 'Load more');
+  const rows = el('div', 'stack tight');
+  const button = el('button', 'small');
   button.type = 'button';
   const note = el('span', 'hint');
   note.setAttribute('role', 'status');
   const controls = el('div', 'row', button, note);
-  activity.append(controls);
-  button.onclick = () => { active.loading = load(); };
+  const draw = () => {
+    const nodes = session.items.map(({ tx, height }) => txRow(tx, height ?? null, address));
+    button.textContent = session.gap ? 'Load missing transactions' : 'Load more';
+    if (session.next) nodes.splice(session.gap ?? nodes.length, 0, controls);
+    rows.replaceChildren(...nodes);
+  };
+  draw();
+  activity.append(rows);
+  button.onclick = () => { session.loading = load(); };
   async function load() {
     button.disabled = true;
     note.textContent = 'Checking transactions…';
     try {
-      const page = await active.next();
+      const update = await advanceHistory(session);
       if (!controls.isConnected) return;
-      controls.before(...rows(page));
-      active.items.push(...page.items);
-      active.expanded = true;
-      active.next = page.nextPage;
-      if (!active.next) controls.remove();
+      const gap = session.gap;
+      const count = session.items.length;
+      Object.assign(session, { gap: null, endOrigin: null, joinAt: null }, update);
+      if (gap) draw();
+      else {
+        controls.before(...session.items.slice(count).map(({ tx, height }) => txRow(tx, height ?? null, address)));
+        if (!session.next) controls.remove();
+      }
       note.textContent = '';
     } catch (error) {
       if (error.status === 409) {
@@ -91,7 +124,7 @@ async function historyRows(activity, first, address, { el, txRow, retry, previou
         retry();
       } else note.textContent = 'Could not verify this page. Try again.';
     } finally {
-      active.loading = null;
+      session.loading = null;
       button.disabled = false;
     }
   }
@@ -132,6 +165,9 @@ export async function accountPage(view, address, ui) {
   } else {
     retry();
     activity.append(el('p', 'hint', 'Recent transactions could not be verified.'));
+    if (ui.previous?.expanded) {
+      await historyRows(activity, { items: [], nextPage: null, fullIndex: false }, address, ui);
+    }
   }
   return [...nodes, activity];
 }

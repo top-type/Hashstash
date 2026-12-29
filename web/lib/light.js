@@ -58,36 +58,56 @@ async function withinGrace(pending) {
 // Prefer one server for reads, especially those that disclose an address.
 // If it stalls, let the next matching server try. Only a verified result
 // can win. Writes never use this helper.
-async function fromPeers(peers, read) {
-  if (peers.length === 1) return read(peers[0]);
+async function fromPeers(peers, read, discoveries = []) {
+  if (peers.length === 1 && !discoveries.length) return read(peers[0]);
   if (!peers.length) throw new Error('No node has the verified tip');
   const controller = new AbortController();
   const { signal } = controller;
   let next = 0;
   let pending = 0;
+  let discovering = discoveries.length;
   let timer;
+  let deadline;
   let failure;
   try {
     return await new Promise((resolve, reject) => {
+      // Discovery only appends eligible peers. A late arrival may join an
+      // unresolved read once the previous node has had its head start.
+      function discovered() {
+        discovering--;
+        if (timer === undefined) start();
+      }
+      for (const check of discoveries) check.then(discovered, discovered);
       async function start() {
+        if (signal.aborted) return;
+        clearTimeout(timer);
+        timer = undefined;
+        if (next === peers.length) {
+          if (pending) return;
+          if (!discovering) reject(failure);
+          // A failed read should not wait for the full status timeout.
+          else deadline ??= setTimeout(() => reject(failure), PEER_GRACE_MS);
+          return;
+        }
+        clearTimeout(deadline);
+        deadline = undefined;
         const peer = peers[next++];
         pending++;
-        if (next < peers.length) timer = setTimeout(start, PEER_GRACE_MS);
+        if (next < peers.length || discovering) timer = setTimeout(start, PEER_GRACE_MS);
         try {
           resolve(await read({ origin: peer.origin, request: (path) => peer.request(path, undefined, signal) }));
         } catch (error) {
           if (signal.aborted) return;
           if (!failure || error instanceof TipChanged) failure = error;
           pending--;
-          clearTimeout(timer);
-          if (next < peers.length) start();
-          else if (!pending) reject(failure);
+          start();
         }
       }
       start();
     });
   } finally {
     clearTimeout(timer);
+    clearTimeout(deadline);
     controller.abort();
   }
 }
@@ -118,13 +138,16 @@ class View {
     this.indexPeers = this.peers.filter(indexed);
     this.indexReady = new Promise(resolve => {
       if (this.indexPeers.length) resolve(true);
-      const checks = late.map(async poll => {
+      this.indexChecks = late.map(async poll => {
         const peer = await poll;
         if (!indexed(peer)) return;
         this.indexPeers.push(peer);
         resolve(true);
       });
-      Promise.allSettled(checks).then(() => resolve(false));
+      Promise.allSettled(this.indexChecks).then(() => {
+        this.indexChecks = [];
+        resolve(false);
+      });
     });
     this.proofs = proofs;
   }
@@ -317,6 +340,7 @@ class View {
     const full = this.indexPeers.length > 0;
     const peers = full ? this.indexPeers : this.peers;
     return fromPeers(origin ? peers.filter(p => p.origin === origin) : peers, async peer => {
+      this.requireCurrent();
       const data = await peer.request(path);
       if (data.tip !== this.tip.hash || data.tipHeight !== this.tip.height) {
         throw new TipChanged('Transaction history changed. Refresh and try again.');
@@ -327,7 +351,7 @@ class View {
       const result = await read(peer, data, full);
       this.requireCurrent();
       return result;
-    });
+    }, full && !origin ? this.indexChecks : []);
   }
 
   async item(peer, item, expected, queues = new Map()) {

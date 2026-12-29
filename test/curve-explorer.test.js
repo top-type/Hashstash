@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { encodeAddress } from '../web/lib/hashstash.js';
 import { explorerQuery, explorerBlock } from '../web/curve/explorer.js';
 import { CURVE_NETWORK } from '../web/curve/network.js';
-import { accountPage, historyWindow, transactionPage } from '../web/curve/records.js';
+import { accountPage, advanceHistory, historyWindow, transactionPage } from '../web/curve/records.js';
 
 const miner = encodeAddress('42'.repeat(20));
 const hash = 'ab'.repeat(32);
@@ -74,7 +74,7 @@ test('An unavailable history cannot hide the proven balance, and a failed receip
 
 function historyPage(ids, nextPage = null, origin = 'archive') {
   const items = ids.map(id => ({ id, status: id < 0 ? 'pending' : 'confirmed' }));
-  return { origin, items, nextPage };
+  return { origin, items, nextPage, fullIndex: true };
 }
 
 test('a refreshed history replaces pending rows and retains an expanded confirmed tail', async () => {
@@ -115,4 +115,60 @@ test('an entire new page can precede the overlap and a changed source can find e
   const window = await historyWindow(fresh, old);
   assert.deepEqual(window.items.map(item => item.id), [7, 6, 5, 4, 3, 2, 1]);
   assert.deepEqual((await window.next()).items, historyPage([0]).items);
+});
+
+function archive(newest, onRead = () => {}) {
+  const ids = Array.from({ length: newest }, (_, i) => newest - i);
+  return historyPage(ids.slice(0, 20), newest <= 20 ? null : async () => {
+    onRead();
+    return archive(newest - 20, onRead);
+  });
+}
+
+function expanded(count) {
+  return { ...historyPage(Array.from({ length: count }, (_, i) => count - i)), expanded: true, next: null };
+}
+
+test('losing and recovering the archive keeps confirmed rows but removes old pending entries', async () => {
+  const old = expanded(44);
+  old.items.unshift(...historyPage([-1]).items);
+  for (const ids of [[], [-2, 45, 44], [45]]) {
+    const recent = { ...historyPage(ids, null, 'recent'), fullIndex: false };
+    const limited = await historyWindow(recent, old);
+    assert.deepEqual(limited.items, historyPage([...ids, ...expanded(44).items.map(row => row.id).filter(id => !ids.includes(id))]).items);
+    assert.equal(limited.next, null);
+    const restored = await historyWindow(archive(45), { ...limited, origin: recent.origin, fullIndex: false });
+    assert.deepEqual(restored.items, expanded(45).items);
+    assert.equal(restored.next, null);
+  }
+});
+
+test('a burst of 65 matching transactions keeps all 44 previously loaded rows', async () => {
+  const refreshed = await historyWindow(archive(109), expanded(44));
+  assert.deepEqual(refreshed.items, expanded(109).items);
+  assert.equal(refreshed.next, null);
+});
+
+test('larger bursts bound automatic reads, keep the older rows and fill the gap on demand', async () => {
+  let reads = 0;
+  const active = expanded(44);
+  Object.assign(active, await historyWindow(archive(149, () => reads++), active));
+  assert.equal(reads, 3);
+  assert.equal(active.gap, 80);
+  assert.deepEqual(active.items.slice(active.gap), expanded(44).items);
+  Object.assign(active, await advanceHistory(active));
+  assert.equal(active.gap, 100);
+  Object.assign(active, await advanceHistory(active));
+  assert.equal(reads, 5);
+  assert.deepEqual(active.items, expanded(149).items);
+  assert.equal(active.next, null);
+});
+
+test('a partial archive still has a continuation after temporary coverage loss', async () => {
+  const old = expanded(44);
+  old.items = old.items.slice(0, 40);
+  old.next = () => assert.fail('stale cursor');
+  const cache = await historyWindow({ ...historyPage([]), fullIndex: false }, old);
+  const restored = await historyWindow(archive(44), { ...cache, fullIndex: false, origin: 'recent' });
+  assert.deepEqual((await advanceHistory(restored)).items, expanded(44).items);
 });

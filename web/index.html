@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0f">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-NhjknqeUJdPhQ4cEWSysO+DJrNgENDDFD2IiWtV+q/A='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0GWVJffs6lsRY3pjq7/bqFgFgDsOxZLa08DlvslHLkI='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
 
   <title>hashstash</title>
   <meta name="description" content="Hashstash is a proof-of-work blockchain with permissionless governance. Trade stash for hashes and decide on proposals in two markets.">
@@ -594,7 +594,7 @@ dialog.sheet::backdrop {
 }
 
     .curve main { display: flex; flex-direction: column; min-height: calc(100svh - 67px); }
-    .curve #network-control { margin-top: auto; }
+    .curve .download-links { margin-top: auto; }
     .curve .top { position: static; }
     .curve .brand { gap: 0; }
     .curve .tip { white-space: normal; }
@@ -871,7 +871,6 @@ dialog.sheet::backdrop {
 <main class="wrap stack">
   <noscript>Enable JavaScript to verify the chain and use this wallet.</noscript>
 
-  <a id="node-settings" href="/node" class="desktop-link" hidden>Node settings →</a>
   <p id="network-error" role="alert"></p>
   <div id="receipt" role="status" class="mono"></div>
 
@@ -889,6 +888,18 @@ dialog.sheet::backdrop {
       <div class="field-head"><h2 id="overview-head">Proposals</h2><a href="#governance">Governance →</a></div>
       <div id="overview-proposals" class="stack tight"></div>
     </div>
+    <a id="node-settings" href="/node" class="desktop-link" hidden>Node settings →</a>
+    <details class="card" id="network-control"><summary>Verified network and wallet nodes</summary>
+      <div id="identity"></div>
+      <form id="node-form" class="stack tight separated node-form">
+        <label>Wallet nodes<textarea id="node-list" class="mono" rows="3" required autocomplete="off" spellcheck="false"></textarea></label>
+        <p class="hint">One HTTPS address per line. Local nodes can use HTTP. The nodes you query can see your public address.</p>
+        <div class="row"><button type="submit" class="small">Save and reconnect</button>
+          <button id="reset-nodes" type="button" class="small">Restore defaults</button></div>
+        <div id="node-error" role="alert"></div>
+      </form>
+      <p class="hint" id="pinned-node" hidden>This wallet uses only your local full node.</p>
+    </details>
   </section>
 
   <section id="trade" class="stack" aria-labelledby="trade-title" hidden>
@@ -899,6 +910,7 @@ dialog.sheet::backdrop {
     <p class="hint" id="closing" hidden></p>
     <div class="card stack tight" id="trade-proposal" hidden></div>
     <div id="markets" class="markets"></div>
+    <div class="card stack tight" id="obligations"></div>
     <form id="swap" class="card">
       <div class="swap-grid">
         <div class="stack tight">
@@ -933,11 +945,6 @@ dialog.sheet::backdrop {
       <button class="hash">Review swap</button>
       <p role="alert"></p>
     </form>
-    <div class="card stack tight" id="obligations"></div>
-    <details class="card">
-      <summary>Buybacks and network settings</summary>
-      <div id="policy" class="stack tight"></div>
-    </details>
   </section>
   <section id="governance" class="stack" hidden aria-labelledby="gov-title">
     <div class="field-head"><h1 id="gov-title">Governance</h1><a class="wallet-link" href="#wallet" hidden></a></div>
@@ -1038,6 +1045,7 @@ dialog.sheet::backdrop {
       </form>
     </div>
     <div id="activity" class="stack tight"></div>
+
   </section>
 
   <section class="stack" id="explorer" hidden aria-labelledby="explorer-title">
@@ -1093,7 +1101,7 @@ dialog.sheet::backdrop {
       <div class="stack tight" id="pools"></div>
       <details><summary>Rewards and running your own node</summary>
       <p class="hint">Mining is solo. A block on the active chain pays its full work reward plus the miner’s share of transaction fees. Shares track your hashrate.</p>
-      <p class="hint">To mine through your own full node, use <a href="node.html" id="mine-settings">the full node app</a> and configure Stratum in Node settings.</p>
+      <p class="hint" id="mine-settings">To mine through your own node, open the <a href="node.html">full node app</a> and configure Stratum under Overview → Node settings.</p>
       </details>
     </div>
     <div class="card stack">
@@ -1108,17 +1116,6 @@ dialog.sheet::backdrop {
     </div>
   </section>
 
-  <details class="card" id="network-control"><summary>Verified network and wallet nodes</summary>
-    <div id="identity"></div>
-    <form id="node-form" class="stack tight separated node-form">
-      <label>Wallet nodes<textarea id="node-list" class="mono" rows="3" required autocomplete="off" spellcheck="false"></textarea></label>
-      <p class="hint">One HTTPS address per line. Local nodes can use HTTP. The nodes you query can see your public address.</p>
-      <div class="row"><button type="submit" class="small">Save and reconnect</button>
-        <button id="reset-nodes" type="button" class="small">Restore defaults</button></div>
-      <div id="node-error" role="alert"></div>
-    </form>
-    <p class="hint" id="pinned-node" hidden>This wallet uses only your local full node.</p>
-  </details>
   <div class="controls download-links">
     <button id="save-signer" type="button" class="small">Save signer ↓</button>
     <a href="/light.html" download="light.html" id="save-light">Save wallet ↓</a>
@@ -1128,7 +1125,7 @@ dialog.sheet::backdrop {
     <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
     <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
     <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
-    <small>Light wallet v0.4.12</small>
+    <small>Light wallet v0.4.13</small>
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">
@@ -5559,8 +5556,7 @@ function setup({ $, el, facts, refresh }) {
     const who = payout || address;
     if (document.activeElement !== $('payout')) $('payout').value = who;
     if (local && view.peers[0].info.desktop) {
-      $('mine-settings').href = '/node';
-      $('mine-settings').textContent = 'your node dashboard';
+      $('mine-settings').textContent = 'To mine through this node, configure Stratum under Overview → Node settings.';
     }
     const pools = poolHosts.map((_, i) => view.peers.find(p => poolIndex(p.origin) === i));
     $('mining-paused').hidden = !pools.every(p => p && !p.info.mining);
@@ -5596,7 +5592,7 @@ const { ACCOUNT_BYTES, storageBytes } = module8;
 const { CURVE_NETWORK } = module1;
 const { setup } = module21;
 const { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } = module14;
-const { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, effectivePremiumText, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } = module15;
+const { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } = module15;
 
 const $ = (id) => document.getElementById(id);
 const signerName = document.body.dataset.signer;
@@ -5846,7 +5842,6 @@ function marketView(status, active) {
   decisionProgress($('trade-progress'), c?.round ? status : {}, duration);
   $('markets').replaceChildren();
   $('ratio').textContent = c ? 'Next block · reserve ratio ' + policyText('ratio', c.ratio) : '';
-  $('policy').replaceChildren();
   const r = c?.round;
   $('market-field').hidden = $('market-hint').hidden = !r;
   const summary = $('trade-proposal');
@@ -5878,7 +5873,6 @@ function marketView(status, active) {
     const title = r ? names[k] : 'Spot price';
     $('markets').append(el('div', 'market-price', el('span', 'muted', title),
       el('strong', k === 'fail' ? 'hash' : 'stash', price(b.reserve, b.supply, c.ratio))));
-    $('policy').append(facts([[title + ' · reserve', displayAmount(b.reserve)], ['Stash supply', displayAmount(b.supply, 'stash')]]));
   }
   const keys = Object.keys(POLICY_LABEL);
   const setting = k => k === 'ratio' ? c.target : c[k];
@@ -5888,12 +5882,6 @@ function marketView(status, active) {
     if (POLICY_UNIT[k] === 'seconds' && n) return duration(n);
     return policyText(k, n);
   };
-  const pool = [displayAmount(status.buyback), buybackPause(status)].filter(Boolean).join(' · ');
-  $('policy').append(label('Revenue enters the buyback pool immediately. Each half-life, up to half the remaining pool enters the reserve. The ongoing burn removes hashes from the reserve when enabled. Both pause when the stash supply is zero.'), facts([
-    ['Buyback pool at block ' + status.height, pool],
-    ['Effective Pass premium next block', effectivePremiumText(c.premium, c.ratio)],
-    ...keys.map((k) => [POLICY_LABEL[k], current(k)]),
-  ]));
   for (const k of keys) {
     $(k + '-current').textContent = 'Current · ' + current(k);
     $(k + '-current').title = policyText(k, setting(k));
@@ -6273,7 +6261,7 @@ async function refresh() {
     const status = view.status;
     $('tip').textContent = status.height ? 'Verified · block ' + status.height : profile.genesis;
     $('transfer-time').textContent = `Next block is ${status.height + 1}. The transfer expires after the block you enter.`;
-    $('node-settings').hidden = !(location.hostname === '127.0.0.1' && view.peers[0].info.desktop === true);
+    if (CURVE_NETWORK.publicCurve) $('node-settings').hidden = !(location.hostname === '127.0.0.1' && view.peers[0].info.desktop === true);
     $('identity').replaceChildren(facts([['Node', view.peers.map(p => p.origin).join(' · ')], ['Chain', status.chainId], ['Block', status.tip],
       ['State root', status.stateRoot ?? 'Waiting for first block'], ['Hash supply', displayAmount(status.hashes.circulating)]]));
     $('network-error').textContent = '';

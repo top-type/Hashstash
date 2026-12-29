@@ -132,8 +132,7 @@ export function setup({ $, el, facts, refresh }) {
     const who = payout || address;
     if (document.activeElement !== $('payout')) $('payout').value = who;
     if (local && view.peers[0].info.desktop) {
-      $('mine-settings').href = '/node';
-      $('mine-settings').textContent = 'your node dashboard';
+      $('mine-settings').textContent = 'To mine through this node, configure Stratum under Overview → Node settings.';
     }
     const pools = poolHosts.map((_, i) => view.peers.find(p => poolIndex(p.origin) === i));
     $('mining-paused').hidden = !pools.every(p => p && !p.info.mining);

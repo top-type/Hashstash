@@ -67,9 +67,9 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.22
+### Wallet files for v0.4.23
 
-[Light wallet](https://hashstash.org/releases/v0.4.22/light.html) · [Signer](https://hashstash.org/releases/v0.4.22/signer.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.23/light.html) · [Signer](https://hashstash.org/releases/v0.4.23/signer.html) · [Signed checksums](https://hashstash.org/verify.html)
 
 Use the independently trusted [release key](RELEASING.md) to authenticate the release checksums.
 
@@ -77,19 +77,19 @@ Use the independently trusted [release key](RELEASING.md) to authenticate the re
 
 Run `node scripts/build-curve-wallets.js --public` to reproduce both files from this checkout. The hashes below identify this source build. Use the signed checksums above for published downloads.
 
-**Light wallet SHA-256** is `2ec341b4baa6dec1a6439c8c32c5777e6314ccfa9f4136f32ee8129e182150b5`.
+**Light wallet SHA-256** is `7726ba1283aee314c28e32e1f3e764f7acfe0b287fd79ac1a2f47c8ca5d10be5`.
 
-[Signer source](cold/). **Its SHA-256** is `331cd5a2554af784d202c0650012f14485ce786ea91e20f7489a0c3aaaf96857`.
+[Signer source](cold/). **Its SHA-256** is `c198ecf49877d95a4e9010722aecd215ddd23246f0c094cf4566c52a976a4b4d`.
 
 ### Fees
 
 At the starting rates, each transaction byte costs 0.000005 EH. A plain transfer to an existing account costs 0.001205 EH. Opening an account adds 43 storage bytes at 0.02 EH per byte and a signed storage amount in the transaction. The combined fee for a plain first transfer is 0.861285 EH. An account memo pays storage fees only for added bytes. There is no recurring rent.
 
-Spendable stash can cover a shortfall in fees. The payment amount itself must be available in hashes. The signer shows both fees. See [storage and transaction fees](CURVE.md#storage-and-transaction-fees).
+If hashes run short for fees, the chain can sell available stash to cover the difference. The payment amount itself must be available in hashes. The signer shows both fees. See [storage and transaction fees](CURVE.md#storage-and-transaction-fees).
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.22 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.22). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.23 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.23). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

@@ -1,6 +1,6 @@
-# Hashstash v0.4.22 bonding curve
+# Hashstash v0.4.23 bonding curve
 
-Hashstash v0.4.22 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
+Hashstash v0.4.23 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
 
 The CPU test network and [launch rehearsal](LAUNCH.md) both start empty. Each has its own genesis, chain ID, data directory, light wallet and signer. The [public chain](GENESIS.md) starts with its own empty ledger. Public commands use neither test flag.
 
@@ -98,7 +98,7 @@ At the launch rate of **0.02 EH per new byte**, opening an account adds **0.86 E
 
 The light wallet verifies the recipient and sender at the same tip. The signature fixes both fees in hashes. If another transaction opens the account first or a rate change alters the required charge, review and sign again. The CLI accepts `--max-storage-fee` in EH on `send` and `setmemo`. Use `--max-storage-fee 0` to refuse storage charges.
 
-The chain reserves the payment, backing or swap input first. Available hashes and guaranteed swap proceeds pay fees. If needed, it redeems spendable stash once for the combined shortfall. During a decision each market prices the redemption independently and any unmatched change stays in that outcome. A fee can use all remaining spendable stash. If the funds fall short, the whole transaction fails. The swap minimum applies before fees.
+The chain reserves the payment, backing or swap input first. Available hashes and guaranteed swap proceeds pay fees. If needed, it redeems available stash once for the combined shortfall. During a decision each market prices the redemption independently and any unmatched change stays in that outcome. A fee can use all remaining available stash. If the funds fall short, the whole transaction fails. The swap minimum applies before fees.
 
 After settlement and mining rewards, the chain removes an account and its memo if it has no hashes, stash, conditional claims or refundable backing. A refill within the block preserves the nonce. A later transfer to that address opens a fresh account with a new birth height, so previous signatures cannot be reused.
 

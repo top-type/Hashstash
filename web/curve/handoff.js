@@ -228,7 +228,7 @@ export function describeRequest({ tx, from, chain, terms }) {
     const reason = tx.type === 'transfer' ? 'new account' : 'memo growth';
     facts.push(['One-time storage fee · ' + reason, quantity(tx.storageFee)], ['Total fees', quantity(tx.fee + tx.storageFee)]);
   }
-  facts.push(['Automatic sale', 'If hashes run short for fees, the chain can sell all your spendable stash at the execution price.'],
+  facts.push(['Automatic sale', 'If hashes run short for fees, the chain can sell all your available stash at the execution price.'],
     ['From', from]);
   if (terms) facts.push(['Proposed by', terms.from], ['Proposal key', tx.key]);
   if (terms?.memo) facts.push(['Proposal memo', memoShown(terms.memo).text]);

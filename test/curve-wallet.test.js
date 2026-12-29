@@ -134,7 +134,7 @@ test('offline payment requests only allow hashes and bind the amount, recipient 
   const review = describeRequest(readRequest(text));
   assert.deepEqual(review.does, ['Send 12.000000000000000001 EH to ' + recipient, 'No expiry']);
   assert.deepEqual(review.facts[0], ['Network fee', '0.0000000000000003 EH']);
-  assert.match(review.facts[1][1], /hashes run short for fees.*sell all your spendable stash.*execution price/);
+  assert.match(review.facts[1][1], /hashes run short for fees.*sell all your available stash.*execution price/);
   assert.equal(review.memo, '"hi"');
   assert.throws(() => readRequest(text.replace('hashstash:curve:', 'hashstash:tx:')));
   const signed = signRequest(text, key);
@@ -857,7 +857,7 @@ test('fee estimates during governance use only guaranteed outputs and newly comm
   const sell = { ...buy, side: 'sell', amount: 11000n };
   const selling = quoteSwap(curve, locked, sell);
   assert.equal(selling.debit, 1000n);
-  assert.throws(() => estimateFeeSale({ ...holder, stash: 0n }, curve, sell, selling), /Insufficient spendable stash/);
+  assert.throws(() => estimateFeeSale({ ...holder, stash: 0n }, curve, sell, selling), /Insufficient available stash/);
   const sold = { reserve: pass.reserve - selling.minimum, supply: pass.supply - sell.amount };
   assert.deepEqual(estimateFeeSale(holder, curve, sell, selling),
     settleCharge(selling.lock, chargeQuote({ ...curve, round: { pass: sold, fail } }, sell.fee, holder.stash - selling.debit)));

@@ -199,7 +199,7 @@ function balances() {
   const locked = account.backing.reduce((n, b) => n + b.hashes, 0n);
   const amounts = [
     ['Available hashes', account.pending.hashes, 'hashes', 'hash'],
-    ['Spendable stash', account.pending.stash, 'stash', 'stash'],
+    ['Available stash', account.pending.stash, 'stash', 'stash'],
   ];
   if (locked) amounts.push(['Backing locked', locked, 'hashes', '']);
   const exact = [];
@@ -348,7 +348,7 @@ const sendAmount = amountField($('transfer-amount'), 'Transfer');
 
 function feeRows(sale) {
   if (!sale) return [];
-  const rows = [['Spendable stash used for fees', quantity(sale.stash, 'stash')]];
+  const rows = [['Stash sold for fees', quantity(sale.stash, 'stash')]];
   if (sale.lock) rows.push(...creditRows(sale.lock, ' · credit after fee', quantity));
   return rows;
 }
@@ -381,7 +381,7 @@ function resultPanel(est, fee, sale, balances, minimum, expiry) {
     const show = b => displayAmount(b.hashes) + '\n' + displayAmount(b.stash, 'stash');
     const same = balances.pass && balances.pass.hashes === balances.fail.hashes && balances.pass.stash === balances.fail.stash;
     const values = same ? [['Either outcome', show(balances.pass)]] : [
-      ['Spendable after trade', show(balances.spendable)],
+      ['Available after trade', show(balances.spendable)],
       ...(balances.pass ? [[names.pass, show(balances.pass)]] : []),
       [names.fail, show(balances.fail)],
     ];

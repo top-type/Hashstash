@@ -85,7 +85,8 @@ $('watch-existing').onclick = () => {
 $('change-address').onclick = () => showAddress($('watch').hidden);
 
 function navigate() {
-  const target = location.hash.replace(/^#\/?/, '');
+  const route = location.hash.replace(/^#\/?/, '');
+  const target = /^(block|account|tx)\//.test(route) ? 'explorer' : route;
   const links = [...document.querySelectorAll('nav a[href^="#"]')];
   const page = links.some(link => !link.hidden && link.hash.slice(1) === target) ? target : links[0].hash.slice(1);
   for (const link of links) {

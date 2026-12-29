@@ -1,4 +1,4 @@
-# Hashstash v0.4.7 launch rehearsal
+# Hashstash v0.4.8 launch rehearsal
 
 Use these profiles for local testing. The rehearsal starts empty and uses test funds. It has no Bitcoin anchor or automatic connection to public peers. Running the CLI without a profile selects the public v0.4.0 chain.
 
@@ -52,7 +52,7 @@ The initial work is approximately 50 EH a day at one block per minute. Miners re
 Run `node --test` and `python -I -B test/check_desktop_test.py`. Build on Windows with the compiler and pinned Windows and Linux Node.js archives described in [the release guide](RELEASING.md). Use a new output directory outside the checkout.
 
 ```sh
-python -I -B scripts/build-desktop.py --rehearsal --out-dir ../Hashstash-v0.4.7-rehearsal
+python -I -B scripts/build-desktop.py --rehearsal --out-dir ../Hashstash-v0.4.8-rehearsal
 ```
 
 The builder checks the runtime digests, packages each full node with the same two prebuilt wallets, checks the archive contents and writes `SHA256SUMS`. These checksums are unsigned. From the output folder, `sha256sum -c SHA256SUMS` verifies the files. Extract the complete archive before launching the desktop app. Both app launchers select the rehearsal automatically. The top-level package keeps the currently published version, and `launchVersion` selects the staged version.

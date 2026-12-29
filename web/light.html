@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0f">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-LBZyJ+Qg9ik/LLwDmVi/Khr2fdTWgQAlTQv1eAsWRIU='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-N8VzgivSUYp3t8J1gdWIV7TU7Wz9G94xbaHMG5Ozcp8='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
 
   <title>hashstash</title>
   <meta name="description" content="Hashstash is a proof-of-work blockchain with permissionless governance. Trade stash for hashes and decide on proposals in two markets.">
@@ -718,42 +718,89 @@ dialog.sheet::backdrop {
     .curve .controls small { color: var(--muted); }
     .curve .controls a:focus-visible { outline: 1px solid currentColor; }
     .curve #explorer-title { font: 570 21px/1.25 var(--display); color: #d1d9e6; letter-spacing: -.03em; }
-    .curve #find-block { gap: 8px; }
-    .curve #find-block input { width: 140px; padding: 7px 10px; }
-    .curve #latest, .curve #older { color: var(--accent); background: none; border-color: transparent; font-weight: 500; }
-    .curve #older { justify-self: start; padding-inline: 0; }
-    .curve #network-totals { border-block: 1px solid var(--line); padding-block: 16px; }
+    .curve #explorer h2 { color: #cbd6e6; font: 540 16px/1.4 var(--display); }
+    .curve #find-block { gap: 8px; flex-wrap: nowrap; }
+    .curve #find-block input { min-width: 0; width: 280px; font-size: 13px; padding: 7px 10px; }
+    .curve #network-totals { border-block: 1px solid var(--line); padding-block: 14px; }
     .curve #network-totals strong { font: 400 15px/1.4 var(--mono); color: #cbd6e6; letter-spacing: 0; }
     .curve #network-totals .metric:nth-child(2) strong { color: var(--hash-light); }
     .curve #network-totals .metric span:not(:first-child) { font-size: 12px; }
-    .curve .block-list { border-collapse: collapse; table-layout: fixed; width: 100%; }
-    .curve .block-list th { text-align: left; color: var(--muted); font: 550 11px/1.5 var(--sans); letter-spacing: .06em; text-transform: uppercase; padding-bottom: 10px; }
-    .curve .block-list th:first-child { width: 14%; }
-    .curve .block-list th:last-child { width: 190px; }
-    .curve .block-list :is(td,th):last-child { text-align: right; }
-    .curve .block-list td { border-top: 1px solid #1c222b; padding-block: 10px; color: #99a8bd; font: 400 13px/1.4 var(--mono); overflow-wrap: anywhere; vertical-align: top; }
-    .curve .block-list code { color: #8e9cb0; font: 12px/1.5 var(--mono); user-select: all; }
-    .curve .block-list a { color: var(--stash-light); display: block; margin-block: -9px; padding-block: 9px; }
-    .curve .block-list a::after { content: ' ↗'; font: 11px var(--sans); color: #8496ab; }
-    .curve .block-list a:hover { text-decoration: underline; }
-    .curve .block-list tr:hover td { background: #0d1117; }
-    .curve .block-list details { display: none; }
-    @media (max-width: 920px) {
-      .curve .block-list td > code { display: none; }
-      .curve .block-list details { display: block; }
-      .curve .block-list details summary { font: 12px/1.5 var(--mono); color: #9facbd; cursor: pointer; padding-block: 10px; margin-block: -10px; }
-      .curve .block-list th:first-child { width: 20%; }
-      .curve .block-list td:nth-child(2) { padding-inline-end: 6px; }
+    .curve #network-trends:empty, .curve #block-note:empty { display: none; }
+    .curve #explorer :is(.block-links, .tx-row, .explorer-facts, .block-list, .copy-line, .copy-line code, .hint) { font-size: 12px; }
+    .curve #explorer .block-links { gap: 14px; }
+    .curve #explorer .block-links button { color: var(--accent); background: none; border: 0; padding-inline: 0; font-weight: 500; }
+    .curve #explorer .block-links button:hover { text-decoration: underline; }
+    .curve .block-list, .curve .block-list :is(thead, tbody) { display: block; width: 100%; }
+    .curve .block-list tr { position: relative; display: grid; grid-template-columns: .75fr 1.75fr .45fr 1.4fr 1.35fr 1.05fr 1.55fr 28px; align-items: baseline; border-bottom: 1px solid var(--line); }
+    .curve .block-list :is(th,td) { min-width: 0; text-align: right; padding: 10px 0 10px 6px; overflow-wrap: anywhere; }
+    .curve .block-list th { color: var(--muted); font: 520 11px/1.5 var(--sans); letter-spacing: .03em; text-transform: uppercase; }
+    .curve .block-list td { color: #afbed2; font: 400 12px/1.5 var(--mono); }
+    .curve .block-list tr > :nth-child(-n+2) { text-align: left; padding-left: 0; }
+    .curve #explorer :is(.block-list,.tx-row) a { font-weight: 400; color: #adc8e7; }
+    .curve #explorer .block-list td:first-child a { color: var(--accent); }
+    .curve .block-list td:last-child { grid-column: 1 / -1; padding: 0; text-align: left; }
+    .curve .block-list details summary { position: absolute; top: 0; right: 0; width: 30px; height: 38px; text-align: center; list-style: none; margin: 0; color: var(--muted); font: 16px/32px var(--mono); }
+    .curve .block-list summary::-webkit-details-marker { display: none; }
+    .curve .block-list summary::after { display: none; }
+    .curve .block-list details[open] summary { transform: rotate(180deg); color: var(--accent); }
+    .curve #explorer .explorer-facts { display: grid; grid-template-columns: minmax(90px, .42fr) minmax(0, 1fr); gap: 7px 16px; text-align: left; line-height: 1.55; }
+    .curve #explorer .explorer-facts dt { color: var(--muted); font: 400 12px/1.55 var(--sans); }
+    .curve #explorer .explorer-facts dd { color: #c3cee0; font: 400 12px/1.55 var(--mono); overflow-wrap: anywhere; text-align: left; margin: 0; }
+    .curve .block-list details dl { padding: 8px 0 16px; }
+    .curve #explorer-detail { font-size: 13px; color: #c3cee0; gap: 16px; }
+    .curve #explorer-detail :is(pre,code) { color: #bdcbe0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); }
+    .curve #explorer .tx-row { padding: 7px 0; display: grid; grid-template-columns: 1.1fr 1fr 1.1fr 1fr auto; gap: 6px 12px; align-items: baseline; overflow-wrap: anywhere; border-top: 1px solid var(--line); }
+    .curve #explorer .tx-row > :nth-last-child(-n+2) { text-align: right; }
+    @media (max-width: 960px) {
+      .curve .block-list tr { grid-template-columns: .7fr 1.65fr .5fr 1.3fr 1.15fr .95fr 30px; }
+      .curve .block-list tr > :nth-child(6), .curve .block-list time span { display: none; }
     }
-    @media (max-width: 640px) {
-      .curve .block-list time span { display: none; }
-      .curve .block-list th:last-child { width: 80px; }
-      .curve .block-list td { padding-block: 12px; }
+    @media (max-width: 760px) {
+      .curve .block-list tr { grid-template-columns: .7fr 1.65fr .5fr 1.35fr .95fr 30px; }
+      .curve .block-list tr > :nth-child(5) { display: none; }
+      .curve #explorer .tx-row { grid-template-columns: minmax(0, 1fr) auto; }
+      .curve #explorer .tx-row > :nth-child(2) { text-align: right; }
+      .curve #explorer .tx-row > :last-child { text-align: left; }
+    }
+    @media (max-width: 590px) {
+      .curve #explorer > .field-head { flex-wrap: wrap; gap: 12px; }
       .curve #find-block { width: 100%; }
-      .curve #find-block input { width: auto; flex: 1 1 0; }
-      .curve #find-block .small { padding-inline: 10px; flex: 0 0 auto; }
-      .curve #explorer > .field-head { gap: 12px; }
+      .curve #find-block input { flex: 1; width: 0; }
+      .curve #find-block button { flex: 0 0 auto; width: auto; min-width: 58px; }
       .curve #network-totals strong { font-size: 14px; }
+      .curve .block-list tr { grid-template-columns: .7fr 1.55fr .5fr 1.4fr 30px; }
+      .curve .block-list tr > :nth-child(7) { display: none; }
+      .curve #explorer .explorer-facts { gap: 5px 10px; }
+    }
+    @media (max-width: 455px) {
+      .curve .block-list tr { grid-template-columns: .8fr 1.9fr .55fr 30px; }
+      .curve .block-list tr > :nth-child(4) { display: none; }
+    }
+    .curve #network-trends { display: grid; gap: 7px; min-width: 0; color: var(--muted); font-size: 12px; }
+    .curve #network-trends:empty { display: none; }
+    .curve .trend-plots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 32px; }
+    .curve .trend { display: grid; gap: 6px; min-width: 0; align-items: center; }
+    .curve .trend-label, .curve .trend-bar { display: flex; align-items: baseline; gap: 6px; }
+    .curve .trend-label { justify-content: space-between; flex-wrap: wrap; }
+    .curve .trend-label span { color: #cbd6e6; font: 13px/1.4 var(--mono); }
+    .curve .trend-plot { height: 56px; position: relative; background: linear-gradient(var(--line),var(--line)) center / 100% 1px no-repeat; }
+    .curve .trend-plot svg { display: block; width: 100%; height: 100%; color: var(--accent); }
+    .curve .trend:nth-child(2) svg { color: var(--hash-light); }
+    .curve .trend:nth-child(3) svg { color: #a7bbd3; }
+    .curve .trend-plot input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: crosshair; touch-action: pan-y; }
+    .curve .trend-plot:focus-within { outline: 1px solid var(--accent); outline-offset: 2px; }
+    .curve .trend-mark { position: absolute; inset-block: 0; width: 1px; background: var(--line-strong); }
+    .curve .trend-mark i { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: var(--text); transform: translate(-50%, -50%); }
+    .curve .trend-bar { align-items: center; min-width: 0; gap: 10px; }
+    .curve .trend-bar select { width: auto; padding: 6px 28px 6px 8px; font-size: 12px; margin-left: auto; background-position: right 8px center; }
+    .curve .trend-bar a { flex-shrink: 0; }
+    @media (max-width: 720px) {
+      .curve .trend-plots { grid-template-columns: 1fr; gap: 4px; }
+      .curve .trend { grid-template-columns: minmax(115px, 34%) minmax(0, 1fr); gap: 8px; }
+      .curve .trend-label { display: grid; gap: 1px; }
+      .curve .trend-plot { height: 44px; }
+      .curve .trend-bar { gap: 6px; }
+      .curve .trend-bar select { min-height: 40px; }
     }
     .curve .node-form { max-width: 620px; }
     .curve .copy-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; }
@@ -995,20 +1042,47 @@ dialog.sheet::backdrop {
 
   <section class="stack" id="explorer" hidden aria-labelledby="explorer-title">
     <div class="field-head">
-      <h1 id="explorer-title">Verified blocks</h1>
-      <form class="row" id="find-block">
-        <input id="block-height" autocomplete="off" inputmode="numeric" aria-label="Block height" placeholder="Height">
-        <button type="submit" class="small">Find block</button>
-        <button id="latest" type="button" class="small">Latest</button>
+      <h1 id="explorer-title">Explorer</h1>
+      <form class="row" id="find-block" role="search">
+        <input id="block-search" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" aria-label="Block height, block hash, transaction ID or address" placeholder="Block, tx ID or address">
+        <button type="submit" class="small">Find</button>
       </form>
     </div>
     <p role="alert" id="block-error"></p>
-    <div id="network-totals" class="curve-balances"></div>
-    <table class="block-list" aria-label="Verified blocks">
-      <thead><tr><th scope="col">Height</th><th scope="col">Block hash</th><th scope="col">Time · UTC</th></tr></thead>
-      <tbody id="recent-blocks"></tbody>
-    </table>
-    <button id="older" class="small" type="button" hidden>Older blocks</button>
+    <div class="stack" id="explorer-home">
+      <div id="network-totals" class="curve-balances"></div>
+      <div id="network-trends"></div>
+      <div class="stack tight">
+        <div class="field-head">
+          <h2>Verified blocks</h2>
+          <div class="row block-links">
+            <button id="latest" type="button" class="small" hidden>Latest</button>
+            <button id="newer" type="button" class="small" hidden>Newer</button>
+            <button id="older" type="button" class="small" hidden>Older</button>
+          </div>
+        </div>
+        <table class="block-list" aria-label="Verified blocks">
+          <thead><tr><th scope="col">Height</th><th scope="col">Miner</th><th scope="col">Txs</th><th scope="col">Reward</th><th scope="col">Miner fees</th><th scope="col">Difficulty</th><th scope="col">Time · UTC</th><th scope="col" aria-label="Details"></th></tr></thead>
+          <tbody id="recent-blocks"></tbody>
+        </table>
+        <p class="hint" id="block-note" role="status"></p>
+      </div>
+      <div class="stack tight">
+        <details id="explorer-queue" class="separated">
+          <summary>Pending transactions</summary>
+          <div id="queue-list" class="stack tight"></div>
+        </details>
+        <details class="separated">
+          <summary>Network settings</summary>
+          <div id="explorer-policy"></div>
+        </details>
+        <details class="separated">
+          <summary>Data sources</summary>
+          <p class="hint">The wallet checks block headers, account balances and confirmed transaction receipts. The node supplies miner addresses, fees, block contents and the recent activity index. Pending transactions can change.</p>
+        </details>
+      </div>
+    </div>
+    <div id="explorer-detail" class="stack" hidden></div>
   </section>
   <section class="stack" id="mine" hidden aria-labelledby="mine-title">
     <h1 id="mine-title">Mine hashes</h1>
@@ -1054,7 +1128,7 @@ dialog.sheet::backdrop {
     <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
     <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
     <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
-    <small>Light wallet v0.4.7</small>
+    <small>Light wallet v0.4.8</small>
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">
@@ -4490,12 +4564,615 @@ function decisionProgress(host, status, duration) {
 return { plotDomain, ticks, showImpact, decisionProgress };
 })();
 const module18 = (() => {
+// Only read the local, verified header chain. The tip's cached difficulty
+// describes the next block, so it cannot be substituted for a sample.
+function headerSample(header) {
+  if (header?.byteLength !== 80) throw new Error('Missing verified header');
+  const view = new DataView(header.buffer, header.byteOffset, 80);
+  const bits = view.getUint32(72, true);
+  const target = BigInt(bits & 0x7fffff) << BigInt(((bits >>> 24) - 3) * 8);
+  if (!target || bits & 0x800000 || target >= 1n << 256n) throw new Error('Invalid header target');
+  return {
+    time: view.getUint32(68, true), blockTime: view.getUint32(0, true) & 0x1fff, bits,
+    work: (1n << 256n) / (target + 1n),
+    difficulty: Number(((0xffffn << 208n) * 1_000_000_000_000n) / target) / 1e12,
+  };
+}
+
+const WINDOW = 10;
+const ranges = [20, 50, 90, 200, 1440];
+
+// Include earlier blocks outside the visible range so changing the chart
+// length cannot change the estimate for a given block. Skip genesis.
+function networkHistory(chain, height, length) {
+  const first = Math.max(1, height - length + 1);
+  const recent = [], points = [];
+  let work = 0n;
+  for (let h = Math.max(1, first - WINDOW); h <= height; h++) {
+    const sample = headerSample(chain.headerAt(h));
+    recent.push(sample);
+    if (recent.length > 1) work += sample.work;
+    if (recent.length > WINDOW + 1) {
+      recent.shift();
+      work -= recent[0].work;
+    }
+    if (h < first) continue;
+    const seconds = sample.time - recent[0].time;
+    const intervals = recent.length - 1;
+    points.push({
+      height: h, time: sample.time, difficulty: sample.difficulty, intervals,
+      // Timestamp order is not guaranteed. Neither negative nor zero
+      // elapsed time provides an estimate of the network's speed.
+      hashrate: seconds > 0 ? Number(work) / seconds : null,
+      interval: seconds > 0 ? seconds / intervals : null,
+    });
+  }
+  return points;
+}
+
+// Use a fixed SVG coordinate space. Unknown readings make gaps without
+// shifting subsequent points, and a constant series stays at mid-height.
+function trendLine(values) {
+  const valid = values.filter(Number.isFinite);
+  const low = Math.min(...valid), high = Math.max(...valid);
+  let path = '', gap = true;
+  const points = values.map((value, i) => {
+    if (!Number.isFinite(value)) { gap = true; return null; }
+    const x = values.length === 1 ? 50 : 100 * i / (values.length - 1);
+    const y = low === high ? 50 : 9 + 82 * (high - value) / (high - low);
+    path += (gap ? 'M' : 'L') + x.toFixed(2) + ' ' + y.toFixed(2);
+    if (gap && !Number.isFinite(values[i + 1])) path += 'h0.01';
+    gap = false;
+    return { x, y };
+  });
+  return { path, points };
+}
+
+function compact(value, suffix = '') {
+  const units = ['', 'k', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y'];
+  let i = 0;
+  while (value >= 1000 && i + 1 < units.length) { value /= 1000; i++; }
+  return Number(value.toPrecision(5)) + (suffix ? ' ' : '') + units[i] + suffix;
+}
+
+function node(name, cls, ...parts) {
+  const element = document.createElement(name);
+  element.className = cls;
+  element.append(...parts);
+  return element;
+}
+
+function graph(label, key, format, unit, select) {
+  const value = node('span', '');
+  const marker = node('div', 'trend-mark', node('i', ''));
+  const slider = node('input', '');
+  slider.type = 'range';
+  slider.setAttribute('aria-label', label + ' by block height');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 100 100');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  for (const [attr, setting] of Object.entries({
+    fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round',
+    'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke',
+  })) path.setAttribute(attr, setting);
+  svg.append(path);
+  const element = node('div', 'trend', node('div', 'trend-label', label, value),
+    node('div', 'trend-plot', svg, marker, slider));
+  if (key !== 'difficulty') element.title = 'Estimated over the last ten block intervals, or fewer near launch.';
+  slider.oninput = () => select(Number(slider.value), key);
+  slider.onpointermove = event => {
+    if (event.pointerType !== 'mouse' || slider.disabled) return;
+    const rect = slider.getBoundingClientRect();
+    const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    select(Math.round(+slider.min + fraction * (slider.max - slider.min)), key);
+  };
+  slider.onpointerleave = event => {
+    if (event.pointerType === 'mouse' && document.activeElement !== slider) select();
+  };
+  slider.onblur = () => select();
+  slider.onkeydown = event => { if (event.key === 'Escape') select(); };
+  let points;
+  return {
+    element, key,
+    draw(samples) {
+      const series = trendLine(samples.map(s => s[key]));
+      points = series.points;
+      path.setAttribute('d', series.path);
+      slider.min = String(samples[0].height);
+      slider.max = String(samples.at(-1).height);
+      slider.disabled = samples.length < 2;
+    },
+    show(sample, index) {
+      const point = points[index];
+      const raw = point ? String(sample[key]) + unit : 'Unavailable';
+      value.textContent = point ? format(sample[key]) : '—';
+      value.title = raw;
+      slider.value = String(sample.height);
+      slider.setAttribute('aria-valuetext', 'Block ' + sample.height + ' · ' + raw);
+      marker.hidden = !point;
+      if (point) {
+        marker.style.left = point.x + '%';
+        marker.firstElementChild.style.top = point.y + '%';
+      }
+      return raw;
+    },
+  };
+}
+
+function charts(host) {
+  const block = node('a', ''), note = node('span', '');
+  const span = node('select', '');
+  span.setAttribute('aria-label', 'Network history length');
+  for (const n of ranges) span.append(new Option(n + ' blocks', String(n)));
+  span.value = '50';
+  const panels = [
+    graph('Est. hashrate', 'hashrate', n => compact(n, 'H/s'), ' H/s', select),
+    graph('Difficulty', 'difficulty', compact, '', select),
+    graph('Avg. interval', 'interval', n => Number(n.toPrecision(4)) + ' s', ' s', select),
+  ];
+  const plots = node('div', 'trend-plots', ...panels.map(p => p.element));
+  host.replaceChildren(plots, node('div', 'trend-bar', block, note, span));
+  let history, samples, selected, active;
+  function select(height, key) {
+    const index = height == null ? samples.length - 1 : height - samples[0].height;
+    const sample = samples[index];
+    if (!sample) return;
+    selected = height;
+    active = key;
+    block.textContent = '#' + sample.height;
+    block.href = '#/block/' + sample.height;
+    const date = new Date(sample.time * 1000).toISOString();
+    block.title = date.slice(0, 10) + ' ' + date.slice(11, 19) + ' UTC';
+    note.textContent = date.slice(11, 19) + ' UTC';
+    for (const panel of panels) {
+      const raw = panel.show(sample, index);
+      if (panel.key === key) note.textContent = raw;
+    }
+  }
+  function draw() {
+    samples = history.slice(-Number(span.value));
+    for (const panel of panels) panel.draw(samples);
+    if (selected >= samples[0].height && selected <= samples.at(-1).height) select(selected, active);
+    else select();
+  }
+  span.onchange = () => { selected = undefined; draw(); };
+  return {
+    plots,
+    update(view) {
+      const { chain, tip } = view;
+      if (tip.hash && this.hash === tip.hash) return;
+      history = networkHistory(chain, tip.height, ranges.at(-1));
+      this.hash = tip.hash;
+      span.hidden = history.length <= ranges[0];
+      draw();
+    },
+  };
+}
+
+const mounted = new WeakMap();
+function showTrends(host, view) {
+  if (!view?.tip.height) {
+    mounted.delete(host);
+    host.replaceChildren();
+    return;
+  }
+  let panel = mounted.get(host);
+  if (!panel || panel.plots.parentNode !== host) {
+    panel = charts(host);
+    mounted.set(host, panel);
+  }
+  panel.update(view);
+}
+
+return { headerSample, networkHistory, trendLine, showTrends };
+})();
+const module19 = (() => {
+const { encodeAddress } = module0;
+const { memoShown } = module13;
+const { POLICY_LABEL, policyText, quantity } = module14;
+const { settlement } = module15;
+
+// Nodes index a limited part of the chain. A receipt proves inclusion, but
+// the range of the index and the absence of a transaction are never proven.
+function coverage({ fromHeight, tipHeight, tip }, view) {
+  if (tipHeight !== view.tip.height || tip !== view.tip.hash || !Number.isSafeInteger(fromHeight) ||
+      fromHeight < 1 || fromHeight > tipHeight) return 'the node’s recent blocks';
+  return fromHeight === tipHeight ? 'block ' + tipHeight : 'blocks ' + fromHeight + '–' + tipHeight;
+}
+
+function memoPanel(el, title, memo) {
+  return el('div', 'stack tight', el('span', 'hint', title), el('pre', '', memoShown(memo).text));
+}
+
+async function accountPage(view, address, { el, link, facts, line, txRow, retry }) {
+  const [account, recent] = await Promise.all([
+    view.api('account/' + address),
+    view.api('activity/' + address + '?limit=20').catch(() => null),
+  ]);
+  const nodes = [line('Address', address)];
+  const rows = [['Available hashes', quantity(account.hashes)], ['Spendable stash', quantity(account.stash, 'stash')]];
+  if (account.exists) {
+    rows.push(['Since', link('block/' + account.born, 'Block ' + account.born)], ['Transactions sent', String(account.nonce)]);
+  } else {
+    nodes.push(el('p', 'hint', 'No active account at block ' + view.tip.height + '.'));
+  }
+  nodes.push(facts(rows));
+  if (account.memo) nodes.push(memoPanel(el, 'Account memo', account.memo));
+  if (account.backing.length) {
+    nodes.push(el('div', 'stack tight separated', el('h2', '', 'Backing locked'),
+      facts(account.backing.map(b => ['Proposal ' + b.proposal, quantity(b.hashes)]))));
+  }
+  for (const lock of account.locked) {
+    const credits = ['pass', 'fail'].map(market => {
+      const { hashes, stash } = settlement(lock, market);
+      const amount = [hashes && quantity(hashes), stash && quantity(stash, 'stash')].filter(Boolean).join(' · ');
+      return [market === 'pass' ? 'If approved' : 'If rejected', amount || 'None'];
+    });
+    nodes.push(el('div', 'stack tight separated', el('h2', '', 'Market credits · proposal ' + lock.proposal), facts(credits)));
+  }
+  const activity = el('div', 'stack tight separated', el('h2', '', 'Recent transactions'));
+  if (recent) {
+    activity.append(el('p', 'hint', 'Outgoing transactions and direct transfers received · ' + coverage(recent, view) + ' and pending'));
+    for (const { tx, height } of recent.items.slice(0, 20)) activity.append(txRow(tx, height ?? null, address));
+    if (!recent.items.length) activity.append(el('p', 'muted', 'No transactions in this window.'));
+    if (recent.more === true) activity.append(el('p', 'hint', 'Showing the latest 20.'));
+  } else {
+    retry();
+    activity.append(el('p', 'hint', 'Recent transactions could not be verified.'));
+  }
+  return [...nodes, activity];
+}
+
+async function transactionPage(view, id, { el, link, facts, line }) {
+  const item = await view.api('tx/' + id);
+  const nodes = [line('Transaction ID', id)];
+  if (item.status === 'unknown') {
+    nodes.push(el('p', '', 'The node didn’t find this ID in its queue or in ' + coverage(item, view) + '.'),
+      el('p', 'hint', 'Older transactions can fall outside this search.'));
+    return nodes;
+  }
+  const { tx } = item;
+  const account = address => link('account/' + address, address, 'mono');
+  const block = height => height <= view.tip.height ? link('block/' + height, 'Block ' + height) : 'Block ' + height;
+  const type = { transfer: 'Transfer', buyback: 'Buyback contribution', back: 'Proposal backing', propose: 'Proposal',
+    setmemo: tx.memo ? 'Set account memo' : 'Clear account memo', swap: tx.side === 'buy' ? 'Buy stash' : 'Sell stash' };
+  const rows = [['Type', type[tx.type]]];
+  if (item.status === 'confirmed') {
+    rows.push(['Confirmed in', block(item.height)], ['Confirmations', String(item.confirmations)],
+      ['Time · UTC', new Date(item.time * 1000).toISOString().slice(0, 19).replace('T', ' ')]);
+  } else rows.push(['Status', 'Pending']);
+  rows.push(['From', account(tx.from)]);
+  if (tx.to) rows.push(['To', account(tx.to)]);
+  if (tx.key) rows.push(['Proposal', link('tx/' + tx.key, 'Proposal ' + tx.proposal)]);
+  if (tx.type === 'swap') {
+    const buy = tx.side === 'buy';
+    const markets = { spot: 'Spot', pass: 'If approved', fail: 'If rejected', both: 'Both markets' };
+    rows.push(['Market', markets[tx.market]], ['Input', quantity(tx.amount, buy ? 'hashes' : 'stash')],
+      ['Minimum output', quantity(tx.minOut, buy ? 'stash' : 'hashes')]);
+  } else if (tx.type === 'propose') {
+    rows.push(['Initial backing', quantity(tx.backing)]);
+    if (tx.raise) rows.push(['Requested', quantity(tx.raise)]);
+  } else if (tx.amount !== undefined) rows.push(['Amount', quantity(tx.amount)]);
+  if (tx.expiry !== undefined) rows.push(['Valid through', block(tx.expiry)]);
+  else if (tx.type === 'transfer') rows.push(['Expiry', 'None']);
+  rows.push(['Network fee', quantity(tx.fee)]);
+  if (tx.storageFee) rows.push(['Storage fee', quantity(tx.storageFee)], ['Total fees', quantity(tx.fee + tx.storageFee)]);
+  nodes.push(facts(rows));
+  if (tx.memo) nodes.push(memoPanel(el, tx.type === 'setmemo' ? 'Account memo' : 'Memo', tx.memo));
+  if (tx.type === 'propose') {
+    // The signed proposal keeps each payment destination as a 20-byte ID.
+    const terms = tx.payments.map(p => [quantity(p.amount), account(encodeAddress(p.to))]);
+    if (tx.burn) terms.push(['One-time burn', quantity(tx.burn)]);
+    for (const [key, value] of Object.entries(tx.policy)) terms.push([POLICY_LABEL[key], policyText(key, value)]);
+    nodes.push(el('div', 'stack tight separated', el('h2', '', 'If approved'), facts(terms)));
+  }
+  const details = [['Sender account since', block(tx.born)], ['Nonce', String(tx.nonce)], ['Size', tx.size + ' bytes']];
+  if (tx.key) details.push(['Proposal transaction', link('tx/' + tx.key, tx.key, 'mono')]);
+  nodes.push(el('details', 'separated', el('summary', '', 'Signed transaction details'), facts(details)));
+  return nodes;
+}
+
+return { accountPage, transactionPage };
+})();
+const module20 = (() => {
+const { decodeAddress, encodeAddress } = module0;
+const { POLICY_LABEL, policyText, displayAmount, quantity } = module14;
+const { buybackPause } = module15;
+const { CURVE_NETWORK } = module1;
+const { headerSample, showTrends } = module18;
+const { accountPage, transactionPage } = module19;
+
+const idPattern = /^[0-9a-f]{64}$/;
+const pageSize = 10;
+const short = value => value.slice(0, 10) + '…' + value.slice(-6);
+const utc = time => new Date(time * 1000).toISOString().slice(0, 19).replace('T', ' ');
+const difficulty = n => n == null ? '—' : n.toLocaleString('en-US', { maximumSignificantDigits: 5 });
+const validAmount = value => typeof value === 'string' && /^(0|[1-9]\d{0,38})$/.test(value);
+
+function address(text) {
+  if (typeof text !== 'string' || text.length > 100) return null;
+  try { return encodeAddress(decodeAddress(text)); }
+  catch { return null; }
+}
+
+function explorerQuery(text, height) {
+  const value = text.trim();
+  if (idPattern.test(value.toLowerCase())) return ['id', value.toLowerCase()];
+  if (/^\d{1,15}$/.test(value)) {
+    if (Number(value) > height) throw new Error('Latest verified block is ' + height + '.');
+    return ['block', String(Number(value))];
+  }
+  const account = address(value);
+  if (account) return ['account', account];
+  throw new Error('Enter a block height, block hash, transaction ID or hash1… address.');
+}
+
+// Derive consensus fields locally. A matching summary identifies the block,
+// but it does not prove the node's claims about its contents.
+function explorerBlock(view, height, summary) {
+  if (!Number.isSafeInteger(height) || height < 0 || height > view.tip.height) throw new Error('Unknown block');
+  const hash = view.chain.hashAt(height);
+  if (!hash || !idPattern.test(hash)) throw new Error('Missing block header');
+  const data = height ? headerSample(view.chain.headerAt(height)) : { time: CURVE_NETWORK.genesisTime, work: 0n };
+  const block = { ...data, height, hash };
+  if (!height) return { ...block, fees: '0', transactions: 0 };
+  if (summary?.height !== height || summary.hash !== hash || !validAmount(summary.fees) ||
+      !Number.isSafeInteger(summary.transactions) || summary.transactions < 0 ||
+      !summary.miner || address(summary.miner) !== summary.miner) return block;
+  return { ...block, miner: summary.miner, transactions: summary.transactions, fees: summary.fees };
+}
+
+function createExplorer({ $, el, line, standalone }) {
+  let current, start = null, revision = 0, lookup = 0, last = '', request = 0, queueKey = '';
+  const home = $('explorer-home'), detail = $('explorer-detail'), error = $('block-error');
+  const link = (path, text, cls = '') => {
+    const a = el('a', cls, text);
+    a.href = '#/' + path;
+    return a;
+  };
+  const facts = rows => el('dl', 'explorer-facts', ...rows.flatMap(([key, value]) =>
+    [el('dt', '', key), el('dd', '', value)]));
+  const minerLink = (miner, full = false) => miner ? link('account/' + miner, full ? miner : short(miner), 'mono') : '—';
+  const txRow = (tx, height, owner) => {
+    const kind = { transfer: 'Transfer', setmemo: 'Account memo', propose: 'Initial backing',
+      back: 'Backing', buyback: 'Buyback', swap: tx?.side === 'sell' ? 'Sell stash' : 'Buy stash' };
+    if (typeof tx?.id !== 'string' || !idPattern.test(tx.id) || typeof tx.type !== 'string' || !Object.hasOwn(kind, tx.type) ||
+        address(tx.from) !== tx.from || !tx.from) throw new Error('Invalid transaction row');
+    let party = tx.from;
+    if (owner && tx.type === 'transfer') {
+      const sent = tx.from === owner;
+      kind.transfer = tx.from === tx.to ? 'Self' : sent ? 'Sent' : 'Received';
+      if (sent) party = tx.to;
+    }
+    const amount = tx.amount ?? tx.backing;
+    const unit = tx.type === 'swap' && tx.side === 'sell' ? 'stash' : 'hashes';
+    return el('div', 'tx-row',
+      link('tx/' + tx.id, short(tx.id), 'mono'), el('span', '', kind[tx.type]), minerLink(party),
+      el('span', 'mono', validAmount(String(amount)) ? displayAmount(amount, unit) : '—'),
+      height == null ? el('span', 'hint', 'Pending') : link('block/' + height, '#' + height));
+  };
+  const ui = { el, line, link, facts, txRow };
+  const source = () => el('p', 'hint', 'Headers verified locally. The node reports miners, fees and block contents.');
+  const blockLink = (h, text = '#' + h) => link('block/' + h, text);
+  function row(b, opened) {
+    const { height, hash, time, miner, transactions, work, fees } = b;
+    const stamp = utc(time);
+    const more = el('summary', '', '⌄');
+    more.setAttribute('aria-label', 'Details for block ' + height);
+    const info = el('details', '', more,
+      facts([['Block hash', link('block/' + hash, hash)], ['Time · UTC', stamp],
+        ['Miner', minerLink(miner, true)], ['Transactions', transactions ?? '—'],
+        ['Expected work', quantity(work)], ['Fees to miner', fees == null ? '—' : quantity(fees)],
+        ['Difficulty', difficulty(b.difficulty)]]));
+    info.open = opened;
+    const cells = [blockLink(height, String(height)), minerLink(miner), transactions ?? '—',
+      displayAmount(work), fees == null ? '—' : displayAmount(fees), difficulty(b.difficulty),
+      el('time', '', el('span', '', stamp.slice(5, 11)), stamp.slice(11)), info];
+    const tr = el('tr', '', ...cells.map(value => el('td', '', value)));
+    tr.dataset.hash = hash;
+    return tr;
+  }
+  function refreshQueue() {
+    const view = current;
+    const queue = $('explorer-queue'), list = $('queue-list');
+    if (!view || home.hidden || $('explorer').hidden || !queue.open) {
+      request++;
+      queueKey = '';
+      return;
+    }
+    const key = [view.tip.hash, view.peers[0].origin, view.status.mempool].join('|');
+    if (key === queueKey) return;
+    queueKey = key;
+    const id = ++request;
+    if (view.status.mempool === 0) {
+      list.textContent = 'No pending transactions on this node.';
+      return;
+    }
+    list.textContent = 'Checking pending transactions…';
+    view.api('mempool').then(txs => {
+      if (id !== request) return;
+      view.requireCurrent();
+      const shown = txs.slice(0, 50).map(tx => txRow(tx, null));
+      if (txs.length > 50) shown.push(el('p', 'hint', 'Showing the first 50 transactions.'));
+      list.replaceChildren(...(shown.length ? shown : ['No pending transactions on this node.']));
+    }).catch(() => {
+      if (id !== request) return;
+      queueKey = '';
+      list.textContent = 'Pending transactions unavailable.';
+    });
+  }
+  $('explorer-queue').ontoggle = refreshQueue;
+
+  async function listing(view, ticket) {
+    const { tip, status } = view;
+    $('network-totals').replaceChildren(...[
+      ['Height', String(tip.height)], ['Hash supply', displayAmount(status.hashes.circulating)],
+      ['Next reward', displayAmount(status.nextBlock.reward)], ['Buyback pool', displayAmount(status.buyback), buybackPause(status)],
+    ].map(([name, n, note]) => el('div', 'metric', el('span', '', name), el('strong', '', n),
+      ...(note ? [el('span', '', note)] : []))));
+    showTrends($('network-trends'), view);
+    const c = status.curve;
+    $('explorer-policy').parentElement.hidden = !c;
+    if (c) $('explorer-policy').replaceChildren(facts(Object.entries(POLICY_LABEL).map(([key, name]) =>
+      [name, policyText(key, key === 'ratio' ? c.target : c[key], displayAmount)])));
+    const top = Math.min(start ?? tip.height, tip.height);
+    const end = Math.max(0, top - pageSize + 1);
+    $('latest').hidden = $('newer').hidden = top === tip.height;
+    $('older').hidden = end === 0;
+    const page = height => { start = height; render(current, true); };
+    $('older').onclick = () => page(end - 1);
+    $('newer').onclick = () => page(top + pageSize >= current.tip.height ? null : top + pageSize);
+    $('latest').onclick = () => page(null);
+
+    const body = $('recent-blocks');
+    const open = new Set([...body.rows].filter(tr => tr.querySelector('details').open).map(tr => tr.dataset.hash));
+    const blocks = Array.from({ length: top - end + 1 }, (_, i) => explorerBlock(view, top - i));
+    const draw = rows => body.replaceChildren(...rows.map(b => row(b, open.has(b.hash))));
+    if (body.rows[0]?.dataset.hash !== blocks[0].hash) draw(blocks);
+    const data = await view.api('blocks?limit=' + pageSize + '&before=' + (top + 1)).catch(() => null);
+    if (ticket !== revision) return;
+    view.requireCurrent();
+    for (const tr of body.rows) {
+      if (tr.querySelector('details').open) open.add(tr.dataset.hash);
+      else open.delete(tr.dataset.hash);
+    }
+    const rows = blocks.map((b, i) => explorerBlock(view, b.height, data?.[i]));
+    draw(rows);
+    const missing = rows.some(b => b.transactions == null);
+    $('block-note').textContent = missing ? 'Some node details are unavailable. Showing verified headers.' : '';
+    if (missing) last = '';
+  }
+
+  async function blockPage(view, id, retry) {
+    const byHash = idPattern.test(id);
+    const data = await view.api('block/' + id).catch(() => null);
+    view.requireCurrent();
+    const height = byHash ? data?.height : Number(id);
+    const b = explorerBlock(view, height, data);
+    if (byHash && b.hash !== id) throw new Error('Unknown block');
+    const links = el('div', 'row block-links');
+    if (height) links.append(blockLink(height - 1, '← Previous'));
+    if (height < view.tip.height) links.append(blockLink(height + 1, 'Next →'));
+    if (!standalone) {
+      const raw = el('a', '', 'JSON ↗');
+      raw.href = view.peers[0].origin + '/api/block/' + b.hash;
+      raw.target = '_blank';
+      raw.rel = 'noopener noreferrer';
+      links.append(raw);
+    }
+    const info = [['Time · UTC', utc(b.time)], ['Confirmations', String(view.tip.height - height + 1)]];
+    if (height) info.push(['Miner', minerLink(b.miner, true)], ['Block reward', quantity(b.work)],
+      ['Fees to miner', b.fees == null ? '—' : quantity(b.fees)], ['Expected work', quantity(b.work)],
+      ['Difficulty', difficulty(b.difficulty)], ['Target bits', b.bits.toString(16).padStart(8, '0')],
+      ['Target interval', b.blockTime + ' s']);
+    const nodes = [el('div', 'field-head', el('h2', '', height ? 'Block ' + height : 'Genesis · Block 0'), links),
+      facts(info), line('Block hash', b.hash)];
+    if (!height) return nodes;
+    nodes.push(line('Previous hash', view.chain.hashAt(height - 1)));
+    if (b.miner && typeof data.stateRoot === 'string' && idPattern.test(data.stateRoot)) {
+      nodes.push(line('State root', data.stateRoot));
+    }
+    const txs = el('div', 'stack tight separated');
+    if (b.miner && Array.isArray(data.txs) && data.txs.length === b.transactions) {
+      txs.append(el('h2', '', 'Transactions · ' + b.transactions));
+      try {
+        if (!b.transactions) txs.append(el('p', 'hint', 'No transactions in this block.'));
+        for (const tx of data.txs) txs.append(txRow(tx, height));
+      } catch {
+        retry();
+        txs.textContent = 'Transaction list unavailable.';
+      }
+    } else {
+      retry();
+      txs.textContent = 'Node details unavailable for this verified block.';
+    }
+    return [...nodes, txs, source()];
+  }
+
+  async function record(view, route, ticket) {
+    const [type, id, ...rest] = route.split('/');
+    const valid = type === 'account' ? address(id) === id && !!id :
+      (type === 'tx' || type === 'block') && (idPattern.test(id) ||
+        (type === 'block' && /^(0|[1-9]\d{0,14})$/.test(id) && Number(id) <= view.tip.height));
+    if (rest.length || !valid) throw new Error('Invalid explorer link');
+    const retry = () => { if (ticket === revision) last = ''; };
+    const nodes = type === 'block' ? await blockPage(view, id, retry) : type === 'tx' ?
+      await transactionPage(view, id, ui) : await accountPage(view, id, { ...ui, retry });
+    if (ticket !== revision) return;
+    view.requireCurrent();
+    if (type !== 'block') nodes.unshift(el('h2', '', type === 'tx' ? 'Transaction' : 'Account'));
+    detail.replaceChildren(link('explorer', '← Blocks'), ...nodes);
+  }
+
+  function render(view, force = false) {
+    current = view;
+    if (!view || $('explorer').hidden) {
+      last = '';
+      queueKey = '';
+      revision++; request++; lookup++;
+      return;
+    }
+    const route = location.hash.replace(/^#\/?/, '');
+    const root = route === 'explorer';
+    const key = [route, view.tip.hash, view.peers[0].origin, root && start,
+      !root && (route.startsWith('tx/') || route.startsWith('account/')) && view.status.mempool].join('|');
+    home.hidden = !root;
+    detail.hidden = root;
+    refreshQueue();
+    if (last === key && !force) return;
+    const ticket = ++revision;
+    last = key;
+    if (!root && (detail.dataset.route !== route || detail.dataset.hash !== view.tip.hash)) {
+      detail.dataset.route = route;
+      detail.dataset.hash = view.tip.hash;
+      detail.replaceChildren(link('explorer', '← Blocks'), el('p', 'hint', 'Checking…'));
+    }
+    (root ? listing(view, ticket) : record(view, route, ticket)).catch(() => {
+      if (ticket !== revision) return;
+      last = '';
+      if (root) $('block-note').textContent = 'Could not load this page of blocks.';
+      else detail.replaceChildren(link('explorer', '← Blocks'),
+        el('p', 'hint', 'Could not verify this record. Check the link or try another node.'));
+    });
+  }
+
+  const input = $('block-search');
+  function cancelSearch() { lookup++; error.textContent = ''; }
+  input.oninput = cancelSearch;
+  window.addEventListener('hashchange', cancelSearch);
+  $('find-block').onsubmit = async event => {
+    event.preventDefault();
+    cancelSearch();
+    const ticket = lookup;
+    try {
+      if (!current) throw new Error('Waiting for verified headers.');
+      let [type, value] = explorerQuery(input.value, current.tip.height);
+      if (type === 'id') {
+        // A transaction ID and a block hash have the same syntax.
+        const match = await current.api('block/' + value).catch(() => null);
+        if (ticket !== lookup) return;
+        type = match?.hash === value && Number.isSafeInteger(match.height) && match.height >= 0 &&
+          match.height <= current.tip.height && current.chain.hashAt(match.height) === value ? 'block' : 'tx';
+      }
+      const target = '#/' + type + '/' + value;
+      if (target === location.hash) render(current, true);
+      else location.hash = target;
+    } catch (e) { error.textContent = e.message; }
+  };
+  return render;
+}
+
+return { explorerQuery, explorerBlock, createExplorer };
+})();
+const module21 = (() => {
 // Public site and saved wallet share one signed file. Only the hosted page
 // offers mining setup and outbound links. A local dashboard stays on its node.
 const { PUBLIC_NODES, nodeOrigins } = module12;
 const { decodeAddress, encodeAddress } = module0;
 const { displayAmount } = module14;
-const { buybackPause } = module15;
+const { createExplorer } = module20;
 const { CURVE_NETWORK } = module1;
 
 const primary = [PUBLIC_NODES[0], 'https://www.hashstash.org', 'https://144.202.10.107'];
@@ -4587,67 +5264,8 @@ function setup({ $, el, facts, refresh }) {
     } catch (error) { $('node-error').textContent = error.message; }
   };
 
-  let current, start = null, payout = '', lookupId = 0, shown = '';
-  function explorer() {
-    if (!current || $('explorer').hidden) return;
-    const { tip, chain, status } = current;
-    $('network-totals').replaceChildren(...[
-      ['Height', String(tip.height)], ['Hash supply', displayAmount(status.hashes.circulating)],
-      ['Next reward', displayAmount(status.nextBlock.reward)], ['Buyback pool', displayAmount(status.buyback), buybackPause(status)],
-    ].map(([name, n, note]) => el('div', 'metric', el('span', '', name), el('strong', '', n),
-      ...(note ? [el('span', '', note)] : []))));
-    const top = Math.min(start ?? tip.height, tip.height);
-    const end = Math.max(0, top - 9);
-    const rows = new Map([...$('recent-blocks').children].map(row => [row.dataset.hash, row]));
-    const blocks = [];
-    for (let height = top; height >= end; height--) {
-      const hash = chain.hashAt(height);
-      if (rows.has(hash) && rows.get(hash).dataset.origin === current.peers[0].origin) {
-        blocks.push(rows.get(hash));
-        continue;
-      }
-      const header = chain.headerAt(height);
-      const time = !height ? CURVE_NETWORK.genesisTime : new DataView(header.buffer, header.byteOffset, 80).getUint32(68, true);
-      const title = height ? String(height) : 'Genesis';
-      const label = el(standalone ? 'span' : 'a', '', title);
-      if (!standalone) {
-        label.href = current.peers[0].origin + '/api/block/' + height;
-        label.target = '_blank';
-        label.rel = 'noopener noreferrer';
-        label.setAttribute('aria-label', 'Block ' + height + ' data');
-      }
-      const iso = new Date(time * 1000).toISOString();
-      const stamp = el('time', '', el('span', '', iso.slice(0, 10) + ' '), iso.slice(11, 19));
-      stamp.dateTime = iso;
-      stamp.title = iso;
-      const small = el('details', '', el('summary', '', '…' + hash.slice(-12)),
-        el('code', '', hash), el('div', 'hint', iso.slice(0, 10)));
-      const row = el('tr', '', el('td', '', label), el('td', '', el('code', '', hash), small), el('td', '', stamp));
-      row.dataset.hash = hash;
-      row.dataset.origin = current.peers[0].origin;
-      blocks.push(row);
-    }
-    const body = $('recent-blocks');
-    if (body.children.length !== blocks.length || blocks.some((row, i) => row !== body.children[i])) body.replaceChildren(...blocks);
-    $('older').hidden = !end;
-    $('older').onclick = () => { start = end - 1; explorer(); };
-  }
-  $('find-block').onsubmit = event => {
-    event.preventDefault();
-    const value = $('block-height').value.trim();
-    if (!current || (value && (!/^\d+$/.test(value) || Number(value) > current.tip.height))) {
-      $('block-error').textContent = 'Enter a height on the verified chain.';
-      return;
-    }
-    $('block-error').textContent = '';
-    start = value ? Number(value) : null;
-    explorer();
-  };
-  $('latest').onclick = () => {
-    start = null;
-    $('block-height').value = $('block-error').textContent = '';
-    explorer();
-  };
+  let payout = '', lookupId = 0, shown = '';
+  const explorer = createExplorer({ $, el, line, standalone });
 
   function line(label, value) {
     const code = el('code', '', value);
@@ -4676,9 +5294,8 @@ function setup({ $, el, facts, refresh }) {
   };
 
   function render(view, address) {
-    current = view;
+    explorer(view);
     if (!view) return;
-    explorer();
     const request = ++lookupId;
     if (standalone || $('mine').hidden) return;
     const who = payout || address;
@@ -4710,7 +5327,7 @@ function setup({ $, el, facts, refresh }) {
 
 return { walletNodes, setup };
 })();
-const module19 = (() => {
+const module22 = (() => {
 // All spending and swap information comes from the same
 // verified header and state. The page never accepts a passphrase.
 const { LightWallet } = module12;
@@ -4719,7 +5336,7 @@ const { memoShown } = module13;
 const { showImpact, decisionProgress } = module17;
 const { ACCOUNT_BYTES, storageBytes } = module8;
 const { CURVE_NETWORK } = module1;
-const { setup } = module18;
+const { setup } = module21;
 const { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } = module14;
 const { buybackPause, hashes, hashUnits, policyValue, effectivePremiumText, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } = module15;
 
@@ -4798,7 +5415,8 @@ $('watch-existing').onclick = () => {
 $('change-address').onclick = () => showAddress($('watch').hidden);
 
 function navigate() {
-  const target = location.hash.replace(/^#\/?/, '');
+  const route = location.hash.replace(/^#\/?/, '');
+  const target = /^(block|account|tx)\//.test(route) ? 'explorer' : route;
   const links = [...document.querySelectorAll('nav a[href^="#"]')];
   const page = links.some(link => !link.hidden && link.hash.slice(1) === target) ? target : links[0].hash.slice(1);
   for (const link of links) {

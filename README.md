@@ -34,7 +34,9 @@ Under **Governance → Advanced**, a **one-time burn** destroys a fixed amount a
 
 **Overview** shows the network totals, bonding curve and active proposals at the latest verified block. During a decision, the chart shows both Pass and Fail. You can browse the network and preview trades without setting up a wallet.
 
-In **Explorer**, enter a height to find a verified block. Times are in UTC. On narrow screens, tap a shortened hash to see the full hash and date.
+In [Explorer](https://hashstash.org/#explorer), search by block height, block hash, transaction ID or address. Select a height to see the block, a miner to see its account, or expand a row to see the full hash and exact amounts. Times are in UTC.
+
+The wallet derives difficulty, expected work and history charts from verified headers. It checks balances against the state commitment and confirmed transactions against their inclusion proofs. The node supplies miner addresses, block contents, fees and the list of recent transactions. Miner fees are the miner’s share, separate from the block reward. An older transaction can fall outside the searchable index. Look up its block directly if you know the height.
 
 If you start a swap, proposal or backing before watching an address, select **Set up wallet to review**. Add your public address in the same tab to return to the draft. Check the updated quote and select Review when ready. Reloading the page clears drafts.
 
@@ -54,11 +56,11 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.7
+### Wallet files for v0.4.8
 
-[Light wallet](https://hashstash.org/releases/v0.4.7/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.7/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.8/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.8/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `8549c906951304841977d384146f4fe99fee73db69ded793a95b9b88026fa385`.
+**Light wallet SHA-256** is `a5f56109a479deaa54b063d57b0949045cab30eb490d1c4689bda3f3c1266f8d`.
 
 [Cold wallet source](cold/). **Its SHA-256** is `9989d57c6bc7028f0b56bda9b9886fedbf1636679c908657d39d3a0f1618b235`.
 
@@ -72,7 +74,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.7 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.7). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.8 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.8). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

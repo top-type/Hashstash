@@ -137,42 +137,89 @@
     .curve .controls small { color: var(--muted); }
     .curve .controls a:focus-visible { outline: 1px solid currentColor; }
     .curve #explorer-title { font: 570 21px/1.25 var(--display); color: #d1d9e6; letter-spacing: -.03em; }
-    .curve #find-block { gap: 8px; }
-    .curve #find-block input { width: 140px; padding: 7px 10px; }
-    .curve #latest, .curve #older { color: var(--accent); background: none; border-color: transparent; font-weight: 500; }
-    .curve #older { justify-self: start; padding-inline: 0; }
-    .curve #network-totals { border-block: 1px solid var(--line); padding-block: 16px; }
+    .curve #explorer h2 { color: #cbd6e6; font: 540 16px/1.4 var(--display); }
+    .curve #find-block { gap: 8px; flex-wrap: nowrap; }
+    .curve #find-block input { min-width: 0; width: 280px; font-size: 13px; padding: 7px 10px; }
+    .curve #network-totals { border-block: 1px solid var(--line); padding-block: 14px; }
     .curve #network-totals strong { font: 400 15px/1.4 var(--mono); color: #cbd6e6; letter-spacing: 0; }
     .curve #network-totals .metric:nth-child(2) strong { color: var(--hash-light); }
     .curve #network-totals .metric span:not(:first-child) { font-size: 12px; }
-    .curve .block-list { border-collapse: collapse; table-layout: fixed; width: 100%; }
-    .curve .block-list th { text-align: left; color: var(--muted); font: 550 11px/1.5 var(--sans); letter-spacing: .06em; text-transform: uppercase; padding-bottom: 10px; }
-    .curve .block-list th:first-child { width: 14%; }
-    .curve .block-list th:last-child { width: 190px; }
-    .curve .block-list :is(td,th):last-child { text-align: right; }
-    .curve .block-list td { border-top: 1px solid #1c222b; padding-block: 10px; color: #99a8bd; font: 400 13px/1.4 var(--mono); overflow-wrap: anywhere; vertical-align: top; }
-    .curve .block-list code { color: #8e9cb0; font: 12px/1.5 var(--mono); user-select: all; }
-    .curve .block-list a { color: var(--stash-light); display: block; margin-block: -9px; padding-block: 9px; }
-    .curve .block-list a::after { content: ' ↗'; font: 11px var(--sans); color: #8496ab; }
-    .curve .block-list a:hover { text-decoration: underline; }
-    .curve .block-list tr:hover td { background: #0d1117; }
-    .curve .block-list details { display: none; }
-    @media (max-width: 920px) {
-      .curve .block-list td > code { display: none; }
-      .curve .block-list details { display: block; }
-      .curve .block-list details summary { font: 12px/1.5 var(--mono); color: #9facbd; cursor: pointer; padding-block: 10px; margin-block: -10px; }
-      .curve .block-list th:first-child { width: 20%; }
-      .curve .block-list td:nth-child(2) { padding-inline-end: 6px; }
+    .curve #network-trends:empty, .curve #block-note:empty { display: none; }
+    .curve #explorer :is(.block-links, .tx-row, .explorer-facts, .block-list, .copy-line, .copy-line code, .hint) { font-size: 12px; }
+    .curve #explorer .block-links { gap: 14px; }
+    .curve #explorer .block-links button { color: var(--accent); background: none; border: 0; padding-inline: 0; font-weight: 500; }
+    .curve #explorer .block-links button:hover { text-decoration: underline; }
+    .curve .block-list, .curve .block-list :is(thead, tbody) { display: block; width: 100%; }
+    .curve .block-list tr { position: relative; display: grid; grid-template-columns: .75fr 1.75fr .45fr 1.4fr 1.35fr 1.05fr 1.55fr 28px; align-items: baseline; border-bottom: 1px solid var(--line); }
+    .curve .block-list :is(th,td) { min-width: 0; text-align: right; padding: 10px 0 10px 6px; overflow-wrap: anywhere; }
+    .curve .block-list th { color: var(--muted); font: 520 11px/1.5 var(--sans); letter-spacing: .03em; text-transform: uppercase; }
+    .curve .block-list td { color: #afbed2; font: 400 12px/1.5 var(--mono); }
+    .curve .block-list tr > :nth-child(-n+2) { text-align: left; padding-left: 0; }
+    .curve #explorer :is(.block-list,.tx-row) a { font-weight: 400; color: #adc8e7; }
+    .curve #explorer .block-list td:first-child a { color: var(--accent); }
+    .curve .block-list td:last-child { grid-column: 1 / -1; padding: 0; text-align: left; }
+    .curve .block-list details summary { position: absolute; top: 0; right: 0; width: 30px; height: 38px; text-align: center; list-style: none; margin: 0; color: var(--muted); font: 16px/32px var(--mono); }
+    .curve .block-list summary::-webkit-details-marker { display: none; }
+    .curve .block-list summary::after { display: none; }
+    .curve .block-list details[open] summary { transform: rotate(180deg); color: var(--accent); }
+    .curve #explorer .explorer-facts { display: grid; grid-template-columns: minmax(90px, .42fr) minmax(0, 1fr); gap: 7px 16px; text-align: left; line-height: 1.55; }
+    .curve #explorer .explorer-facts dt { color: var(--muted); font: 400 12px/1.55 var(--sans); }
+    .curve #explorer .explorer-facts dd { color: #c3cee0; font: 400 12px/1.55 var(--mono); overflow-wrap: anywhere; text-align: left; margin: 0; }
+    .curve .block-list details dl { padding: 8px 0 16px; }
+    .curve #explorer-detail { font-size: 13px; color: #c3cee0; gap: 16px; }
+    .curve #explorer-detail :is(pre,code) { color: #bdcbe0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); }
+    .curve #explorer .tx-row { padding: 7px 0; display: grid; grid-template-columns: 1.1fr 1fr 1.1fr 1fr auto; gap: 6px 12px; align-items: baseline; overflow-wrap: anywhere; border-top: 1px solid var(--line); }
+    .curve #explorer .tx-row > :nth-last-child(-n+2) { text-align: right; }
+    @media (max-width: 960px) {
+      .curve .block-list tr { grid-template-columns: .7fr 1.65fr .5fr 1.3fr 1.15fr .95fr 30px; }
+      .curve .block-list tr > :nth-child(6), .curve .block-list time span { display: none; }
     }
-    @media (max-width: 640px) {
-      .curve .block-list time span { display: none; }
-      .curve .block-list th:last-child { width: 80px; }
-      .curve .block-list td { padding-block: 12px; }
+    @media (max-width: 760px) {
+      .curve .block-list tr { grid-template-columns: .7fr 1.65fr .5fr 1.35fr .95fr 30px; }
+      .curve .block-list tr > :nth-child(5) { display: none; }
+      .curve #explorer .tx-row { grid-template-columns: minmax(0, 1fr) auto; }
+      .curve #explorer .tx-row > :nth-child(2) { text-align: right; }
+      .curve #explorer .tx-row > :last-child { text-align: left; }
+    }
+    @media (max-width: 590px) {
+      .curve #explorer > .field-head { flex-wrap: wrap; gap: 12px; }
       .curve #find-block { width: 100%; }
-      .curve #find-block input { width: auto; flex: 1 1 0; }
-      .curve #find-block .small { padding-inline: 10px; flex: 0 0 auto; }
-      .curve #explorer > .field-head { gap: 12px; }
+      .curve #find-block input { flex: 1; width: 0; }
+      .curve #find-block button { flex: 0 0 auto; width: auto; min-width: 58px; }
       .curve #network-totals strong { font-size: 14px; }
+      .curve .block-list tr { grid-template-columns: .7fr 1.55fr .5fr 1.4fr 30px; }
+      .curve .block-list tr > :nth-child(7) { display: none; }
+      .curve #explorer .explorer-facts { gap: 5px 10px; }
+    }
+    @media (max-width: 455px) {
+      .curve .block-list tr { grid-template-columns: .8fr 1.9fr .55fr 30px; }
+      .curve .block-list tr > :nth-child(4) { display: none; }
+    }
+    .curve #network-trends { display: grid; gap: 7px; min-width: 0; color: var(--muted); font-size: 12px; }
+    .curve #network-trends:empty { display: none; }
+    .curve .trend-plots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 32px; }
+    .curve .trend { display: grid; gap: 6px; min-width: 0; align-items: center; }
+    .curve .trend-label, .curve .trend-bar { display: flex; align-items: baseline; gap: 6px; }
+    .curve .trend-label { justify-content: space-between; flex-wrap: wrap; }
+    .curve .trend-label span { color: #cbd6e6; font: 13px/1.4 var(--mono); }
+    .curve .trend-plot { height: 56px; position: relative; background: linear-gradient(var(--line),var(--line)) center / 100% 1px no-repeat; }
+    .curve .trend-plot svg { display: block; width: 100%; height: 100%; color: var(--accent); }
+    .curve .trend:nth-child(2) svg { color: var(--hash-light); }
+    .curve .trend:nth-child(3) svg { color: #a7bbd3; }
+    .curve .trend-plot input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: crosshair; touch-action: pan-y; }
+    .curve .trend-plot:focus-within { outline: 1px solid var(--accent); outline-offset: 2px; }
+    .curve .trend-mark { position: absolute; inset-block: 0; width: 1px; background: var(--line-strong); }
+    .curve .trend-mark i { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: var(--text); transform: translate(-50%, -50%); }
+    .curve .trend-bar { align-items: center; min-width: 0; gap: 10px; }
+    .curve .trend-bar select { width: auto; padding: 6px 28px 6px 8px; font-size: 12px; margin-left: auto; background-position: right 8px center; }
+    .curve .trend-bar a { flex-shrink: 0; }
+    @media (max-width: 720px) {
+      .curve .trend-plots { grid-template-columns: 1fr; gap: 4px; }
+      .curve .trend { grid-template-columns: minmax(115px, 34%) minmax(0, 1fr); gap: 8px; }
+      .curve .trend-label { display: grid; gap: 1px; }
+      .curve .trend-plot { height: 44px; }
+      .curve .trend-bar { gap: 6px; }
+      .curve .trend-bar select { min-height: 40px; }
     }
     .curve .node-form { max-width: 620px; }
     .curve .copy-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; }
@@ -414,20 +461,47 @@
   <!-- public -->
   <section class="stack" id="explorer" hidden aria-labelledby="explorer-title">
     <div class="field-head">
-      <h1 id="explorer-title">Verified blocks</h1>
-      <form class="row" id="find-block">
-        <input id="block-height" autocomplete="off" inputmode="numeric" aria-label="Block height" placeholder="Height">
-        <button type="submit" class="small">Find block</button>
-        <button id="latest" type="button" class="small">Latest</button>
+      <h1 id="explorer-title">Explorer</h1>
+      <form class="row" id="find-block" role="search">
+        <input id="block-search" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" aria-label="Block height, block hash, transaction ID or address" placeholder="Block, tx ID or address">
+        <button type="submit" class="small">Find</button>
       </form>
     </div>
     <p role="alert" id="block-error"></p>
-    <div id="network-totals" class="curve-balances"></div>
-    <table class="block-list" aria-label="Verified blocks">
-      <thead><tr><th scope="col">Height</th><th scope="col">Block hash</th><th scope="col">Time · UTC</th></tr></thead>
-      <tbody id="recent-blocks"></tbody>
-    </table>
-    <button id="older" class="small" type="button" hidden>Older blocks</button>
+    <div class="stack" id="explorer-home">
+      <div id="network-totals" class="curve-balances"></div>
+      <div id="network-trends"></div>
+      <div class="stack tight">
+        <div class="field-head">
+          <h2>Verified blocks</h2>
+          <div class="row block-links">
+            <button id="latest" type="button" class="small" hidden>Latest</button>
+            <button id="newer" type="button" class="small" hidden>Newer</button>
+            <button id="older" type="button" class="small" hidden>Older</button>
+          </div>
+        </div>
+        <table class="block-list" aria-label="Verified blocks">
+          <thead><tr><th scope="col">Height</th><th scope="col">Miner</th><th scope="col">Txs</th><th scope="col">Reward</th><th scope="col">Miner fees</th><th scope="col">Difficulty</th><th scope="col">Time · UTC</th><th scope="col" aria-label="Details"></th></tr></thead>
+          <tbody id="recent-blocks"></tbody>
+        </table>
+        <p class="hint" id="block-note" role="status"></p>
+      </div>
+      <div class="stack tight">
+        <details id="explorer-queue" class="separated">
+          <summary>Pending transactions</summary>
+          <div id="queue-list" class="stack tight"></div>
+        </details>
+        <details class="separated">
+          <summary>Network settings</summary>
+          <div id="explorer-policy"></div>
+        </details>
+        <details class="separated">
+          <summary>Data sources</summary>
+          <p class="hint">The wallet checks block headers, account balances and confirmed transaction receipts. The node supplies miner addresses, fees, block contents and the recent activity index. Pending transactions can change.</p>
+        </details>
+      </div>
+    </div>
+    <div id="explorer-detail" class="stack" hidden></div>
   </section>
   <section class="stack" id="mine" hidden aria-labelledby="mine-title">
     <h1 id="mine-title">Mine hashes</h1>

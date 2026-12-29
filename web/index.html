@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0f">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0GWVJffs6lsRY3pjq7/bqFgFgDsOxZLa08DlvslHLkI='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-AdZ1kVmEdsC65NzfoDehTJyh6oAnI4ljkbAPXGtANdI='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
 
   <title>hashstash</title>
   <meta name="description" content="Hashstash is a proof-of-work blockchain with permissionless governance. Trade stash for hashes and decide on proposals in two markets.">
@@ -1125,7 +1125,7 @@ dialog.sheet::backdrop {
     <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
     <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
     <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
-    <small>Light wallet v0.4.13</small>
+    <small>Light wallet v0.4.14</small>
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">
@@ -5488,36 +5488,55 @@ async function workerStats(peer, address) {
   return { name };
 }
 
-function setup({ $, el, facts, refresh }) {
+function setupNodeControls($, browser) {
+  const { location } = browser;
   const key = 'hashstash-nodes-' + CURVE_NETWORK.chainId;
   let saved = '';
-  try { saved = localStorage.getItem(key); } catch { /* Private browsing. */ }
-  const { origins, defaults, local, standalone } = walletNodes(location, saved);
+  try { saved = browser.localStorage.getItem(key); } catch { /* Private browsing. */ }
+  const nodes = walletNodes(location, saved);
+  $('pinned-node').hidden = !nodes.local;
+  $('node-form').hidden = nodes.local;
+  if (nodes.local) {
+    // The desktop panel can be available before the wallet verifies its first block.
+    if (location.protocol === 'http:' && location.hostname === '127.0.0.1') {
+      browser.fetch('/node', {
+        method: 'HEAD', mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(3000),
+      }).then(response => {
+        if (response.status === 200 && /^text\/html(?:;|$)/i.test(response.headers.get('content-type'))) {
+          $('node-settings').hidden = false;
+        }
+      }).catch(() => { /* A verified snapshot can still identify the desktop app. */ });
+    }
+    return nodes;
+  }
+  const list = $('node-list');
+  list.value = nodes.origins.join('\n');
+  const defaults = nodes.defaults.join('\n');
+  function reconnect(value) {
+    try {
+      const choices = nodeOrigins(value).join('\n');
+      if (choices === defaults) browser.localStorage.removeItem(key);
+      else browser.localStorage.setItem(key, choices);
+      // Drop old requests and reviews before reconnecting to another node.
+      list.value = choices;
+      location.reload();
+    } catch (error) { $('node-error').textContent = error.message; }
+  }
+  $('reset-nodes').onclick = () => reconnect(defaults);
+  $('node-form').onsubmit = event => {
+    event.preventDefault();
+    reconnect(list.value);
+  };
+  return nodes;
+}
+
+function setup({ $, el, facts, refresh }) {
+  const { origins, local, standalone } = setupNodeControls($, window);
   if (standalone) {
     for (const link of document.querySelectorAll('[data-site]')) link.hidden = true;
     $('create-wallet').textContent = 'Open saved signer ↗';
   }
   $('download-cold').onclick = () => $('save-signer').click();
-  $('pinned-node').hidden = !local;
-  $('node-form').hidden = local;
-  const list = $('node-list');
-  list.value = origins.join('\n');
-  $('reset-nodes').onclick = () => {
-    list.value = defaults.join('\n');
-    $('node-error').textContent = '';
-    list.focus();
-  };
-  $('node-form').onsubmit = event => {
-    event.preventDefault();
-    if (local) return;
-    try {
-      const choices = nodeOrigins(list.value).join('\n');
-      if (choices === defaults.join('\n')) localStorage.removeItem(key);
-      else localStorage.setItem(key, choices);
-      // Drop old requests and reviews before reconnecting to another node.
-      location.reload();
-    } catch (error) { $('node-error').textContent = error.message; }
-  };
 
   let payout = '', lookupId = 0, shown = '';
   const explorer = createExplorer({ $, el, line, standalone });
@@ -5579,7 +5598,7 @@ function setup({ $, el, facts, refresh }) {
     emptyAddress: 'Receive hashes at this address or use it for mining to get started.' };
 }
 
-return { walletNodes, setup };
+return { walletNodes, setupNodeControls, setup };
 })();
 const module22 = (() => {
 // All spending and swap information comes from the same

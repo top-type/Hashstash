@@ -45,7 +45,7 @@ If you start a swap, proposal or backing before watching an address, select **Se
 The light wallet checks block headers, account proofs and the [proposal list](CURVE.md#verifying-the-competition). The separate signer keeps the passphrase away from the connected wallet. For cold storage, use a computer that stays offline.
 
 1. [Verify the downloads](RELEASING.md) and transfer the [cold wallet](https://hashstash.org/cold.html) to the offline computer. Choose a long, unique passphrase that nobody else can guess. Keep a backup offline. Reopening the same address requires exactly the same text, including spaces.
-2. In the [online wallet](https://hashstash.org/#/wallet) or [saved light wallet](https://hashstash.org/light.html), choose **Wallet → Watch existing address** and paste your public `hash1…` address. The saved wallet connects to the public nodes by default. On **Overview**, open **Verified network and wallet nodes** to choose your own.
+2. In the [online wallet](https://hashstash.org/#/wallet) or [saved light wallet](https://hashstash.org/light.html), choose **Wallet → Watch existing address** and paste your public `hash1…` address. The saved wallet connects to the public nodes by default. On **Overview**, open **Verified network and wallet nodes** to choose your own. **Restore defaults** reconnects immediately.
 3. Prepare a transaction, move the request to the signer and check the recipient, amounts, fees and any limits. Return the signed reply to the light wallet for broadcast. Only the public address, request and signed reply need to move between computers.
 
 **Transfers** have no expiry by default. Under **Wallet → Send**, set **Last valid block** to limit inclusion. A transfer valid through block 500 can be included in block 500. If still unconfirmed after that block, it expires without a charge. The signature covers the optional deadline. It adds eight transaction bytes.
@@ -58,11 +58,11 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.13
+### Wallet files for v0.4.14
 
-[Light wallet](https://hashstash.org/releases/v0.4.13/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.13/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.14/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.14/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `e464f7a4ec23b04fae5bb6d3a15d764f99377bbe6bdc99d5e8af0e1d9414e6e3`.
+**Light wallet SHA-256** is `d92b8cf58576200aea7a4e1e8cdfefff457deb028f30d1da2ee089f95a0f9e57`.
 
 [Cold wallet source](cold/). **Its SHA-256** is `9989d57c6bc7028f0b56bda9b9886fedbf1636679c908657d39d3a0f1618b235`.
 
@@ -76,7 +76,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.13 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.13). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.14 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.14). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

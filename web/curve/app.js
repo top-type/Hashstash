@@ -53,6 +53,7 @@ function duration(seconds) {
 let address = '', snapshot, account, review, receiptId, generation = 0;
 try { address = encodeAddress(decodeAddress(localStorage.getItem(storageKey))); } catch { /* No saved local address. */ }
 function showAddress(edit = false) {
+  $('wallet-title').textContent = address ? 'Wallet' : 'Set up your wallet';
   $('watching').hidden = !address;
   $('watching-address').textContent = address;
   $('change-address').textContent = edit ? 'Cancel' : 'Change address';
@@ -60,6 +61,7 @@ function showAddress(edit = false) {
   $('watch').hidden = !edit;
   $('watch-existing').setAttribute('aria-expanded', String(edit));
   $('open-signer').hidden = !address;
+  $('wallet-actions').hidden = !address;
   $('start').hidden = !!address;
   $('watch-error').textContent = '';
   if (edit) $('address').select();
@@ -75,11 +77,13 @@ $('change-address').onclick = () => showAddress($('watch').hidden);
 function navigate() {
   const target = location.hash.replace(/^#\/?/, '');
   const links = [...document.querySelectorAll('nav a[href^="#"]')];
-  const page = links.some(link => !link.hidden && link.hash.slice(1) === target) ? target : 'trade';
+  const page = links.some(link => !link.hidden && link.hash.slice(1) === target) ? target : links[0].hash.slice(1);
   for (const link of links) {
     const id = link.hash.slice(1);
     $(id).hidden = id !== page;
     link.classList.toggle('here', id === page);
+    if (id === page) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
   }
   profile.render?.(snapshot, address);
   window.scrollTo(0, 0);
@@ -119,6 +123,7 @@ $('watch').onsubmit = (event) => {
     $('receipt').textContent = '';
     lastHistory = '';
     $('balance').replaceChildren('Verifying address…');
+    walletLinks();
     $('activity').replaceChildren();
     $('obligations').replaceChildren();
     $('current-memo').replaceChildren();
@@ -134,7 +139,16 @@ function creditRows(lock, suffix = '', format = displayAmount) {
   });
 }
 
+function walletLinks() {
+  for (const link of document.querySelectorAll('.wallet-link')) {
+    if (!account) link.textContent = address ? 'Checking balance…' : 'Set up wallet →';
+    else link.replaceChildren(el('span', 'muted', 'Available  '), displayAmount(account.pending.hashes),
+      ' · ', displayAmount(account.pending.stash, 'stash'), el('span', 'muted', ' →'));
+  }
+}
+
 function balances() {
+  walletLinks();
   const values = $('balance'), commitments = $('obligations');
   const expanded = !!values.querySelector('details[open]');
   values.replaceChildren();
@@ -174,6 +188,48 @@ function balances() {
 }
 
 const proposalId = p => p.id + '-' + p.key;
+
+// Overview follows the last verified block, even if the next swap will
+// settle a decision. Never include a draft order in the network figures.
+function overview({ status, active }, candidates) {
+  if (!$('overview')) return;
+  const c = status.curve;
+  const r = c?.round;
+  const ratio = c?.ratio ?? CURVE_NETWORK.curveRatio;
+  const spot = c?.spot ?? { reserve: 0n, supply: 0n };
+  const pool = metric('Buyback pool', displayAmount(status.buyback));
+  const pause = buybackPause(status);
+  if (pause) pool.append(label(pause));
+  $('overview-totals').replaceChildren(metric('Circulating hashes', displayAmount(status.hashes.circulating), 'hash'),
+    ...(r ? [metric('Pass reserve', displayAmount(r.pass.reserve), 'stash'), metric('Fail reserve', displayAmount(r.fail.reserve), 'hash')]
+      : [metric('Stash supply', displayAmount(spot.supply, 'stash'), 'stash'), metric('Curve reserve', displayAmount(spot.reserve))]),
+    pool);
+  const value = book => price(book.reserve, book.supply, ratio);
+  $('overview-price').replaceChildren(...(r
+    ? [el('span', 'stash', 'Pass ' + value(r.pass)), el('span', 'hash', 'Fail ' + value(r.fail))]
+    : [value(spot)]));
+  $('overview-ratio').textContent = policyText('ratio', ratio) + ' reserve ratio';
+  showImpact($('overview-chart'), c ?? { ratio, spot });
+
+  const head = $('overview-head');
+  const list = $('overview-proposals');
+  const empty = !active && !candidates.length;
+  head.textContent = empty ? 'No active proposals' : 'Active proposals';
+  head.classList.toggle('quiet', empty);
+  list.replaceChildren();
+  function row(p, state) {
+    const amount = p.raise ? displayAmount(p.raise) : 'Rule change';
+    list.append(el('div', 'field-head', el('strong', '', 'Proposal ' + p.id + ' · ' + amount), label(state)));
+  }
+  if (active) {
+    const left = Math.max(0, r.duration + r.opened - status.governance.clock);
+    row(active, status.nextBlock.curve.round ? 'Trading · ' + duration(left) + ' left' : 'Closes next block');
+  }
+  for (const p of candidates) {
+    const leading = p.id === status.governance.leader?.proposal;
+    row(p, displayAmount(p.backed) + ' backing' + (leading ? ' · leading' : ''));
+  }
+}
 
 function marketView(status, active) {
   const c = account?.pending.curve ?? status.nextBlock.curve;
@@ -495,9 +551,11 @@ function governance({ status, active }, candidates) {
     ? 'The current competition cannot be outbid.'
     : 'The minimum includes the amount needed to replace the least-backed proposal.';
   $('decision').replaceChildren();
+  $('selection').hidden = !!active;
   $('propose').hidden = !!active;
   const open = !!status.nextBlock.curve?.spot?.supply;
   $('proposal-fields').disabled = !open || minimum >= 1n << 128n;
+  $('proposal-fields').hidden = !open;
   $('proposal-gate').hidden = open;
   if (!open) {
     $('proposal-gate').replaceChildren('Proposals open after the first stash purchase. ');
@@ -525,7 +583,7 @@ function governance({ status, active }, candidates) {
   } else {
     const rule = g.leadSeconds ? `The proposal with the most backing for ${duration(g.leadSeconds)} enters trading.`
       : 'The proposal with the most backing enters trading at block end.';
-    $('decision').append(label(rule + ' Its backing goes to the buyback. Everyone else gets a refund.'));
+    $('selection-rule').textContent = rule + ' Its backing goes to the buyback. Everyone else gets a refund.';
   }
   // Preserve amounts while conditions change, but never reuse the form for a
   // different proposal after a reorganisation reassigns its number.
@@ -591,6 +649,7 @@ async function refresh() {
     $('network-error').textContent = '';
     if (receipt) $('receipt').textContent = (receipt.status === 'confirmed' ? 'Included at block ' + receipt.height : receipt.status === 'pending' ? 'Pending' : 'Not confirmed') + ' · ' + receipt.id;
     balances();
+    overview(view, candidates);
     marketView(status, view.active);
     governance(view, candidates);
     preview();

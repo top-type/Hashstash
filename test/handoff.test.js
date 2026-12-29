@@ -33,10 +33,11 @@ test('handoff files reject the wrong kind, unreadable files and oversized files 
   assert.equal(reads, 0);
 });
 
-test('the hosted wallet leads with cold setup and a saved wallet exports the exact same signer', () => {
+test('Wallet leads with cold setup and a saved wallet exports the exact same signer', () => {
   const { light, cold } = buildPublicWallets();
-  const setup = light.match(/<section [^>]*aria-label="Watch address">([\s\S]*?)<\/section>/)[1];
-  assert.match(setup, /Create an address in the cold wallet.*public address.*Sign in the cold wallet/);
+  const setup = light.match(/<section id="wallet"[^>]*>([\s\S]*?)<\/section>/)[1];
+  assert.match(setup, /Create an address in the cold wallet.*public address.*Sign transactions in the cold wallet/);
+  assert.match(cold, /Wallet → Watch existing address/);
   assert.match(setup, /id="download-cold"[\s\S]*id="watch-existing"[\s\S]*id="create-wallet"/);
   assert.doesNotMatch(light, /<input[^>]+type="password"/);
   const content = light.match(/<template id="signer">([^<]+)<\/template>/)[1];

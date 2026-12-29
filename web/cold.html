@@ -28,7 +28,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 15px/1.55 system-ui, sans-serif;
+  font: 14px/1.5 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
 
@@ -41,7 +41,7 @@ header { border-bottom: 1px solid var(--line); }
 header .wrap {
   display: flex;
   align-items: center;
-  min-height: 66px;
+  min-height: 58px;
   gap: clamp(24px, 4vw, 60px);
 }
 
@@ -59,10 +59,9 @@ h1 {
   font-weight: 550;
 }
 
-main { padding: 26px 0 48px; }
+main { padding: 20px 0 40px; }
 #air-gap {
-  margin-top: 10px;
-  font-size: 14px;
+  margin-top: 6px;
   color: var(--muted);
 }
 #air-gap strong { color: var(--text); }
@@ -71,7 +70,7 @@ main { padding: 26px 0 48px; }
   align-items: baseline;
   gap: 10px;
   color: var(--muted);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
 }
 
@@ -85,10 +84,11 @@ main { padding: 26px 0 48px; }
   background: currentColor;
 }
 
-details, .note { font-size: 14px; color: var(--muted); }
+details, .note { color: var(--muted); }
 summary {
   width: fit-content;
-  padding-block: 8px;
+  padding-block: 10px;
+  color: var(--stash);
   cursor: pointer;
   font-weight: 550;
 }
@@ -100,17 +100,17 @@ li + li { margin-top: 8px; }
 section {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  padding-top: 24px;
+  gap: 10px;
+  padding-top: 16px;
 }
 
 section + section {
-  margin-top: 28px;
+  margin-top: 18px;
   border-top: 1px solid var(--line);
 }
 
 h2 {
-  font-size: 21px;
+  font-size: 19px;
   line-height: 1.2;
   letter-spacing: -0.03em;
   font-weight: 650;
@@ -125,8 +125,8 @@ h2 {
 
 .actions { flex-wrap: wrap; }
 input, textarea, button {
-  border: 1px solid var(--line);
-  border-radius: 9px;
+  border: 1px solid #38404e;
+  border-radius: 6px;
   color: var(--text);
   min-height: 44px;
 }
@@ -134,9 +134,9 @@ input, textarea, button {
 input, textarea {
   min-width: 0;
   width: 100%;
-  padding: 11px 13px;
-  background: #050608;
-  font: 16px/1.4 var(--mono);
+  padding: 10px 12px;
+  background: #0e1218;
+  font: 14px/1.5 var(--mono);
   resize: vertical;
 }
 
@@ -148,9 +148,8 @@ input::placeholder, textarea::placeholder {
 :focus-visible { outline: 2px solid var(--stash); outline-offset: 2px; }
 
 button {
-  padding: 10px 16px;
+  padding: 8px 14px;
   background: #1b212c;
-  border-color: #38404e;
   font: 600 14px/1.35 system-ui, sans-serif;
   letter-spacing: -0.015em;
   cursor: pointer;
@@ -183,17 +182,16 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
   width: 100%;
   max-height: 150px;
   overflow: auto;
-  font-size: 14px;
   padding: 12px;
-  background: #050608;
+  background: #0e1218;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 6px;
 }
 
 #copy-signed { margin-left: auto; }
 #review { overflow-wrap: anywhere; }
 .does { font-weight: 550; }
-.does:first-child { font-size: 18px; font-weight: 650; }
+.does:first-child { font-size: 17px; font-weight: 650; }
 .does + .does { margin-top: 8px; }
 
 /* Keep sender-authored text separate from transaction facts. */
@@ -201,11 +199,11 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
   margin-top: 12px;
   max-height: 260px;
   overflow: auto;
-  font: 15px/1.55 var(--mono);
+  font: 14px/1.5 var(--mono);
   white-space: pre-wrap;
   border: 1px solid #38404e;
-  border-radius: 9px;
-  padding: 14px;
+  border-radius: 6px;
+  padding: 12px;
 }
 
 .fact {
@@ -213,8 +211,7 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
   grid-template-columns: 174px minmax(0, 1fr);
   gap: 14px;
   border-top: 1px solid var(--line);
-  padding: 10px 0;
-  font-size: 14px;
+  padding: 8px 0;
 }
 
 .does + .fact, .memo + .fact { margin-top: 16px; }
@@ -230,13 +227,15 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
   background: #ff9aa514;
   border: 1px solid #ff9aa566;
   padding: 10px 14px;
-  border-radius: 9px;
+  border-radius: 6px;
   overflow-wrap: anywhere;
 }
 
 @media (max-width: 620px) {
-  main { padding-top: 20px; }
-  h2 { font-size: 19px; }
+  main { padding-top: 16px; }
+  .brand { font-size: 23px; }
+  input, textarea { font-size: 16px; }
+  summary { min-height: 44px; }
   button { padding-inline: 12px; }
   #sign { width: 100%; }
   .fact { grid-template-columns: minmax(0, 1fr); gap: 3px; }
@@ -287,7 +286,7 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
         <code id="address"></code>
         <button id="copy-address" type="button" aria-label="Copy address">Copy</button>
       </div>
-      <p class="note">In the light wallet, choose <strong>Watch existing address</strong> and paste your public address. Never paste your passphrase there.</p>
+      <p class="note">In the light wallet, choose <strong>Wallet → Watch existing address</strong> and paste your public address. Never paste your passphrase there.</p>
     </div>
   </section>
 

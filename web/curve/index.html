@@ -12,14 +12,17 @@
   <link rel="icon" href="{{LOGO}}">
   <style>
 {{STYLE}}
-    .curve { max-width: 1080px; }
+    .curve main { display: flex; flex-direction: column; min-height: calc(100svh - 67px); }
+    .curve #network-control { margin-top: auto; }
     .curve .top { position: static; }
     .curve .brand { gap: 0; }
     .curve .tip { white-space: normal; }
     .curve :is(form, label, .card, .fields, .row > *, section) { min-width: 0; }
     .curve :is(div,p,span,code,dd,pre) { overflow-wrap: anywhere; }
     .curve .watch { grid-template-columns: minmax(0,1fr) auto; align-items: end; }
-    .curve .watch button { min-height: 45px; }
+    .curve .watch button { min-height: 40px; }
+    .curve .wallet-link { font-size: 13px; }
+    .curve .wallet-link:has(.muted) { color: var(--text); font-variant-numeric: tabular-nums; }
     .curve #start .row { gap: 10px; }
     .curve .intro-copy { max-width: 58ch; }
     .curve .address-line { min-width: 0; flex: 1 1 160px; }
@@ -27,7 +30,7 @@
     .curve .markets { gap: 10px 36px; }
     .curve .market-price { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; justify-content: space-between; }
     .curve .market-price strong { font: 600 clamp(17px, 2.1vw, 22px)/1.25 var(--display); }
-    .curve #swap { gap: 16px; }
+    .curve #swap { gap: 14px; }
     .curve #swap .fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); }
     .curve .amount-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: end; }
     .curve .amount-entry select { width: auto; }
@@ -35,8 +38,8 @@
     .curve .backing-floor button { font-size: 14px; background: none; border: 0; color: var(--stash); padding: 6px 0; }
     .curve #proposal-fields { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
     .curve #proposal-fields:disabled :is(select, input, textarea, button) { opacity: .55; cursor: not-allowed; }
-    .curve #amount { font-size: 20px; padding-block: 9px; font-variant-numeric: tabular-nums; }
-    .curve #quote { align-content: center; background: var(--bg); border-radius: 10px; padding: 16px; }
+    .curve #amount { font-size: 16px; padding-block: 9px; font-variant-numeric: tabular-nums; }
+    .curve #quote { align-content: center; border-left: 1px solid var(--line); padding-left: 24px; }
     .curve #quote dl { grid-template-columns: minmax(85px, auto) minmax(0, 1fr); gap: 10px; }
     .curve .receive { font: 600 18px/1.35 var(--display); }
     .curve #trade-limits summary { margin: 0; }
@@ -49,7 +52,7 @@
     .curve .impact:empty, .curve .progress-view:empty { display: none; }
     .curve .impact h3 { font-size: 16px; }
     .curve .curve-plot { position: relative; min-width: 0; }
-    .curve .curve-plot svg { display: block; width: 100%; height: 210px; touch-action: pan-y; cursor: crosshair; }
+    .curve .curve-plot svg { display: block; width: 100%; height: 168px; touch-action: pan-y; cursor: crosshair; }
     .curve .curve-plot text { font: 12px var(--sans); fill: var(--muted); }
     .curve .curve-plot .axis-title { font-weight: 500; }
     .curve .curve-plot .guide { stroke: var(--line); }
@@ -76,7 +79,7 @@
       .curve .impact-row > :last-child .caption { display: inline; margin-right: 5px; }
       .curve .impact-row > :nth-child(2) { text-align: left; }
       .curve .impact-row > :nth-child(3) { text-align: center; }
-      .curve .curve-plot svg { height: 180px; }
+      .curve .curve-plot svg { height: 148px; }
     }
     @container (max-width: 350px) {
       .curve .impact-stat { font-size: 12px; }
@@ -84,18 +87,25 @@
     }
     .curve .balance-projection { font-variant-numeric: tabular-nums; }
     .curve .balance-projection dd { white-space: pre-line; }
-    .curve .swap-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 24px; }
-    .curve .download-links { justify-content: center; }
+    .curve .swap-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
+    .curve .download-links { border-top: 1px solid var(--line); padding-top: 12px; }
     .curve .download-links button { border: 0; padding-inline: 0; background: none; color: var(--stash); font-weight: 400; }
     .curve :is(.curve-balances, .markets) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 16px; }
     .curve .metric { display: grid; gap: 4px; }
-    .curve .metric strong { font: 600 clamp(18px, 2.2vw, 26px)/1.2 var(--display); letter-spacing: -.03em; }
+    .curve .metric strong { font: 600 clamp(18px, 2vw, 24px)/1.2 var(--display); letter-spacing: -.03em; }
     .curve .metric span, .curve .caption { font-size: 13px; color: var(--muted); }
     .curve .separated { border-top: 1px solid var(--line); padding-top: 14px; }
     .curve dl { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr); gap: 6px 10px; margin: 0; font-size: 14px; }
     .curve dt { color: var(--muted); }
     .curve dd { margin: 0; text-align: right; }
-    .curve details > summary { margin-bottom: 10px; }
+    .curve details:not([open]) > summary { margin-bottom: 0; }
+    .curve details > summary { letter-spacing: 0; text-transform: none; font: 500 13px/1.5 var(--sans); }
+    .curve details > summary:hover { color: var(--text); }
+    .curve #swap > button, .curve #proposal-fields > button, .curve #wallet-actions button,
+    .curve #candidates form button, .curve #older { justify-self: start; }
+    .curve #wallet-actions form { align-content: start; }
+    .curve #watch { max-width: 640px; }
+    .curve #proposal-fields { max-width: 900px; }
     .curve pre { white-space: pre-wrap; padding: 12px; border: 1px solid var(--line); max-height: 170px; overflow: auto; margin: 0; }
     .curve [role=alert] { color: var(--error); }
     .curve :empty:is([role=alert], [role=status], .empty, .stack) { display: none; }
@@ -105,8 +115,25 @@
     .curve .field-head { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; justify-content: space-between; }
     .curve nav { min-height: 44px; }
     .curve .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
-    .curve .controls a { font-size: 14px; }
+    .curve .controls a { font-size: 13px; }
     <!-- public -->
+    .curve .intro-link { display: flex; align-items: center; gap: 12px; font: 600 20px/1.25 var(--display); letter-spacing: -.03em; color: var(--text); border-bottom: 1px solid var(--line); padding-bottom: 18px; }
+    .curve .intro-link span { display: grid; place-items: center; background: var(--accent); color: var(--bg); width: 34px; height: 34px; border-radius: 50%; font: 14px var(--sans); padding-left: 2px; }
+    .curve .intro-link:hover span { background: var(--stash-light); }
+    .curve .intro-link small { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
+    .curve #overview-totals { padding-block: 4px; }
+    .curve :is(#overview-totals, #network-totals) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .curve :is(#overview-totals, #network-totals) .metric { align-content: start; }
+    .curve .metric > span:first-child { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; font-weight: 550; }
+    .curve #overview-market { border-top: 1px solid var(--line); padding-top: 16px; }
+    .curve #overview-market > .field-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
+    .curve #overview-market .row { gap: 4px 14px; }
+    .curve #overview-price { display: flex; flex-wrap: wrap; gap: 4px 18px; font: 600 18px/1.3 var(--display); letter-spacing: -.02em; }
+    .curve #overview-head.quiet { font: 400 14px var(--sans); letter-spacing: 0; color: var(--muted); }
+    .curve #overview-proposals > div { flex-wrap: wrap; gap: 4px 16px; }
+    .curve .download-links small { margin-left: auto; }
+    .curve .download-links a, .curve .download-links button { color: var(--muted); }
+    .curve .download-links a:hover, .curve .download-links button:hover { color: var(--text); }
     .curve .controls small { color: var(--muted); }
     .curve .controls a:focus-visible { outline: 1px solid currentColor; }
     .curve #recent-blocks a, .curve #recent-blocks span { min-width: 0; }
@@ -123,10 +150,12 @@
     .curve #network-control summary { margin: 0; }
     .curve #network-control[open] summary { margin-bottom: 16px; }
     .curve .desktop-link { font-weight: 600; }
-    @media (max-width: 860px) {
+    @media (max-width: 960px) {
+      .curve main { min-height: calc(100svh - 100px); }
       .curve .top .wrap { flex-wrap: wrap; gap: 6px 20px; padding-top: 10px; }
       .curve nav { order: 3; width: 100%; justify-content: space-between; gap: 6px; }
       .curve nav a { min-height: 44px; }
+      .curve :is(#overview-totals, #network-totals) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     <!-- end -->
     .curve #policy-inputs { grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); }
@@ -135,18 +164,24 @@
     .curve fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
     @media (max-width: 810px) {
       .curve .swap-grid { grid-template-columns: minmax(0,1fr); gap: 14px; }
+      .curve #quote { border: none; padding-left: 0; }
     }
     @media (max-width: 650px) {
+      .curve #overview-price { font-size: 16px; }
+      .curve #overview-price:has(.stash) { display: grid; }
       .curve .top .wrap { flex-wrap: wrap; padding-block: 10px 0; }
       .curve nav { order: 3; width: 100%; }
       .curve .tip { margin-left: auto; }
       .curve .row > button { flex: 1 0 auto; }
       .curve .watch { grid-template-columns: minmax(0, 1fr); }
-      .curve .card { padding: 16px; }
+      .curve .intro-link { font-size: 18px; padding-bottom: 14px; }
+      .curve .download-links { gap: 4px 12px; }
+      .curve .download-links a { display: inline-flex; align-items: center; min-height: 36px; }
+      .curve #watch button { min-height: 44px; }
       .curve #start .row > * { flex: 1 1 100%; }
       .curve #balance .curve-balances { gap: 8px; }
       .curve #balance .metric { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; }
-      .curve #quote { padding: 12px; }
+      .curve .markets { grid-template-columns: 1fr; }
       .curve .markets { gap: 10px; }
       .curve #quote .receive { font-size: 15px; }
       .curve #swap .fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); }
@@ -156,8 +191,9 @@
 <body class="curve" data-origin="{{ORIGIN}}" data-signer="{{PREFIX}}cold.html" style="margin-inline:auto">
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="#trade">hash<span class="s">stash</span></a>
+    <a class="brand" href="#/">hash<span class="s">stash</span></a>
     <nav aria-label="Light wallet">
+      <!-- public --><a href="#overview">Overview</a><!-- end -->
       <a href="#trade">Trade</a>
       <a href="#governance">Governance</a>
       <a href="#wallet">Wallet</a>
@@ -169,43 +205,32 @@
 </header>
 <main class="wrap stack">
   <noscript>Enable JavaScript to verify the chain and use this wallet.</noscript>
-  <div class="field-head">
-    <!-- test --><strong class="hash">{{NETWORK}} · test funds only</strong><!-- end -->
-    <!-- public --><div class="controls"><small>Light wallet v{{VERSION}}</small>
-      <a href="node.html" id="node-link" data-site>Full node</a>
-      <a href="verify.html" data-site>Verify downloads</a>
-    </div><!-- end -->
-    <a id="node-settings" href="/node" class="desktop-link" hidden>Node settings →</a>
-    <a id="open-signer" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer" hidden>Open signer ↗</a>
-  </div>
-  <section class="card stack" aria-label="Watch address">
-    <div class="stack tight" id="start">
-      <h2>Set up your wallet</h2>
-      <!-- test --><p class="muted intro-copy">Use the signer to create a wallet. Bring just the public address back here. Your passphrase stays in the signer.</p><!-- end -->
-      <!-- public --><p class="muted intro-copy">Create an address in the cold wallet. Paste only the public address here to watch your balance and prepare transactions. Sign in the cold wallet.</p>
-      <p class="hint">For cold storage, verify the download and use a dedicated computer that never connects to a network. Use a separate passphrase for small online tests.</p><!-- end -->
-      <div class="row">
-        <!-- public --><button class="hash" id="download-cold" type="button">Download cold wallet ↓</button><!-- end -->
-        <!-- test --><a class="button hash" id="create-wallet" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer">Create wallet ↗</a><!-- end -->
-        <button id="watch-existing" type="button" aria-controls="watch" aria-expanded="false">Watch existing address</button>
-        <!-- public --><a id="create-wallet" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer">Open signer in browser ↗</a><!-- end -->
-      </div>
-    </div>
-    <div class="field-head" id="watching" hidden>
-      <div class="address-line"><code id="watching-address" class="muted"></code></div>
-      <button id="change-address" class="small" type="button">Change address</button>
-    </div>
-    <form id="watch" class="watch" hidden>
-      <label>Public address<input id="address" required autocomplete="off" class="mono" placeholder="hash1…" spellcheck="false"></label>
-      <button class="hash">Watch address</button>
-    </form>
-    <p role="alert" id="watch-error"></p>
-    <div id="balance" class="stack"></div>
-  </section>
+  <!-- test --><strong class="hash">{{NETWORK}} · test funds only</strong><!-- end -->
+  <a id="node-settings" href="/node" class="desktop-link" hidden>Node settings →</a>
   <p id="network-error" role="alert"></p>
   <div id="receipt" role="status" class="mono"></div>
-  <section id="trade" class="stack" aria-labelledby="trade-title">
-    <div class="field-head"><h1 id="trade-title">Trade stash</h1><span class="muted" id="ratio"></span></div>
+  <!-- public -->
+  <section id="overview" class="stack" aria-label="Overview" hidden>
+    <!-- hosted intro -->
+    <div id="overview-totals" class="curve-balances"></div>
+    <div id="overview-market" class="stack tight">
+      <div class="field-head">
+        <div class="row"><span id="overview-price"></span><span id="overview-ratio" class="caption"></span></div>
+        <a href="#trade">Trade →</a>
+      </div>
+      <div id="overview-chart" class="impact"></div>
+    </div>
+    <div class="stack tight separated">
+      <div class="field-head"><h2 id="overview-head">Proposals</h2><a href="#governance">Governance →</a></div>
+      <div id="overview-proposals" class="stack tight"></div>
+    </div>
+  </section>
+  <!-- end -->
+  <section id="trade" class="stack" aria-labelledby="trade-title" hidden>
+    <div class="field-head">
+      <div class="row"><h1 id="trade-title">Trade stash</h1><span class="caption" id="ratio"></span></div>
+      <a class="wallet-link" href="#wallet">Set up wallet →</a>
+    </div>
     <p class="hint" id="closing" hidden></p>
     <div class="card stack tight" id="trade-proposal" hidden></div>
     <div id="markets" class="markets"></div>
@@ -250,14 +275,19 @@
     </details>
   </section>
   <section id="governance" class="stack" hidden aria-labelledby="gov-title">
-    <h1 id="gov-title">Governance</h1>
+    <div class="field-head"><h1 id="gov-title">Governance</h1><a class="wallet-link" href="#wallet">Set up wallet →</a></div>
+    <details id="selection" hidden><summary>How proposals enter trading</summary>
+      <p id="selection-rule" class="hint"></p>
+    </details>
     <div id="decision" class="stack"></div>
     <div id="candidates" class="stack"></div>
     <form id="propose" class="card">
       <div class="field-head"><h2>New proposal</h2><span id="requested" class="mono"></span></div>
       <p id="proposal-gate" role="status">Checking the reserve…</p>
       <fieldset id="proposal-fields" disabled>
-        <p class="muted">The Pass reserve sets aside hashes during trading. Payments go out at settlement if approved. Leave payments blank to change a rule alone.</p>
+        <details><summary>How payments work</summary>
+          <p class="hint">The Pass reserve sets aside hashes during trading. Payments go out at settlement if approved. Leave payments blank to change a rule alone.</p>
+        </details>
         <div id="payments" class="stack tight"></div>
         <div class="row"><button type="button" id="another" class="small">Another payment</button></div>
         <div class="stack tight">
@@ -290,8 +320,33 @@
     <div id="history" class="stack tight"></div>
   </section>
   <section id="wallet" class="stack" hidden aria-labelledby="wallet-title">
-    <h1 id="wallet-title">Wallet</h1>
-    <div class="grid two">
+    <div class="field-head"><h1 id="wallet-title">Set up your wallet</h1>
+      <a id="open-signer" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer" hidden>Open signer ↗</a>
+    </div>
+    <div class="stack tight" aria-label="Watch address">
+      <div class="stack tight" id="start">
+        <!-- test --><p class="muted intro-copy">Use the signer to create a wallet. Bring just the public address back here. Your passphrase stays in the signer.</p><!-- end -->
+        <!-- public --><p class="muted intro-copy">Create an address in the cold wallet, then paste the public address here. Sign transactions in the cold wallet.</p>
+        <p class="hint">For cold storage, verify the download and use a dedicated computer that never goes online. Use a separate passphrase for small online tests.</p><!-- end -->
+        <div class="row">
+          <!-- public --><button class="hash" id="download-cold" type="button">Download cold wallet ↓</button><!-- end -->
+          <!-- test --><a class="button hash" id="create-wallet" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer">Create wallet ↗</a><!-- end -->
+          <button id="watch-existing" type="button" aria-controls="watch" aria-expanded="false">Watch existing address</button>
+          <!-- public --><a id="create-wallet" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer">Open signer in browser ↗</a><!-- end -->
+        </div>
+      </div>
+      <div class="field-head" id="watching" hidden>
+        <div class="address-line"><code id="watching-address" class="muted"></code></div>
+        <button id="change-address" class="small" type="button">Change address</button>
+      </div>
+      <form id="watch" class="watch" hidden>
+        <label>Public address<input id="address" required autocomplete="off" class="mono" placeholder="hash1…" spellcheck="false"></label>
+        <button class="hash">Watch address</button>
+      </form>
+      <p role="alert" id="watch-error"></p>
+      <div id="balance" class="stack"></div>
+    </div>
+    <div id="wallet-actions" class="grid two" hidden>
       <form id="send" class="card">
         <h2>Send hashes</h2>
         <label>Destination<select id="route" autocomplete="off"><option value="transfer">Another account</option><option value="buyback">Contribute to buyback pool</option></select></label>
@@ -340,8 +395,10 @@
       <strong class="hash" id="mining-paused" hidden>Both public mining endpoints are offline.</strong>
       <p>Choose Stratum v1 and set the second pool as failover. Use your public <code>hash1…</code> address as the username on both. An optional <code>.rig1</code> suffix identifies your machine.</p>
       <div class="stack tight" id="pools"></div>
+      <details><summary>Rewards and running your own node</summary>
       <p class="hint">Mining is solo. A block on the active chain pays its full work reward plus the miner’s share of transaction fees. Shares track your hashrate.</p>
       <p class="hint">To mine through your own full node, use <a href="node.html" id="mine-settings">the full node app</a> and configure Stratum in Node settings.</p>
+      </details>
     </div>
     <div class="card stack">
       <h2>Your miners</h2>
@@ -369,10 +426,13 @@
   <div class="controls download-links">
     <button id="save-signer" type="button" class="small">Save signer ↓</button>
     <a href="/light.html" download="{{PREFIX}}light.html" id="save-light">Save wallet ↓</a>
-    <!-- public --><a href="api/status" data-site>API</a>
+    <!-- public --><a href="node.html" id="node-link" data-site>Full node</a>
+    <a href="verify.html" data-site>Verify downloads</a>
+    <a href="api/status" data-site>API</a>
     <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
     <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
-    <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a><!-- end -->
+    <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
+    <small>Light wallet v{{VERSION}}</small><!-- end -->
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">

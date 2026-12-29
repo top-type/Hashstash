@@ -42,7 +42,7 @@ body {
   margin: 0;
   min-height: 100vh;
   color: var(--text);
-  font: 15px/1.55 var(--sans);
+  font: 14px/1.5 var(--sans);
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
@@ -53,13 +53,13 @@ a:hover { color: var(--stash-light); }
 
 h1, h2, h3 {
   margin: 0;
-  font: 650 36px/1.16 var(--display);
+  font: 650 28px/1.18 var(--display);
   letter-spacing: -0.045em;
 }
 
-h2 { font-size: 21px; letter-spacing: -0.03em; }
+h2 { font-size: 19px; letter-spacing: -0.03em; }
 
-h3 { font-size: 17px; letter-spacing: -0.02em; }
+h3 { font-size: 16px; letter-spacing: -0.02em; }
 
 p { margin: 0; }
 
@@ -139,13 +139,13 @@ nav a.here::after {
   white-space: nowrap;
 }
 
-main { padding: 30px 0 72px; min-height: 76vh; }
+main { padding: 24px 0 40px; min-height: 76vh; }
 
 .stack {
   display: grid;
 
   grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
+  gap: 18px;
 }
 
 .stack.tight {
@@ -170,10 +170,8 @@ main { padding: 30px 0 72px; min-height: 76vh; }
 
 .card {
   min-width: 0;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 22px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
 }
 
 .card.stack { align-content: start; }
@@ -185,8 +183,8 @@ main { padding: 30px 0 72px; min-height: 76vh; }
   border: 1px solid var(--line-strong);
   background: var(--panel-strong);
   color: var(--text);
-  padding: 10px 20px;
-  border-radius: 10px;
+  padding: 9px 16px;
+  border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -240,14 +238,14 @@ label {
 }
 
 input, select, textarea {
-  font: 15px var(--sans);
+  font: 14px var(--sans);
   letter-spacing: 0;
   text-transform: none;
   color: var(--text);
-  background: rgba(0, 0, 0, 0.45);
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  padding: 12px 13px;
+  background: #0e1218;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 10px 12px;
   width: 100%;
   min-width: 0;
 }
@@ -289,7 +287,7 @@ input.mono, textarea.mono {
 }
 
 .hint {
-  font: 13px var(--sans);
+  font: 13px/1.5 var(--sans);
   letter-spacing: 0;
   text-transform: none;
   color: var(--muted);
@@ -361,6 +359,7 @@ dialog.sheet::backdrop {
 }
 
 @media (max-width: 640px) {
+  h1 { font-size: 24px; }
   input, select, textarea, input.mono, textarea.mono {
     font-size: 16px;
   }
@@ -374,9 +373,7 @@ dialog.sheet::backdrop {
   dialog.sheet { padding: 18px; }
   .sheet .row > button:not(.small) { flex: 1 1 auto; }
   .sheet .row { gap: 8px; }
-  .card {
-    padding: 18px;
-  }
+  .card { padding-top: 14px; }
 }
 
 @media (max-width: 380px) {

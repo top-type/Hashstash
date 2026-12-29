@@ -32,10 +32,12 @@ Under **Governance → Advanced**, a **one-time burn** destroys a fixed amount a
 
 ## The wallet
 
+**Overview** shows the network totals, bonding curve and active proposals at the latest verified block. During a decision, the chart shows both Pass and Fail. You can browse the network and preview trades without setting up a wallet.
+
 The light wallet checks block headers, account proofs and the [proposal list](CURVE.md#verifying-the-competition). The separate signer keeps the passphrase away from the connected wallet. For cold storage, use a computer that stays offline.
 
 1. [Verify the downloads](RELEASING.md) and transfer the [cold wallet](https://hashstash.org/cold.html) to the offline computer. Choose a long, unique passphrase that nobody else can guess. Keep a backup offline. Reopening the same address requires exactly the same text, including spaces.
-2. Copy your public `hash1…` address to **Watch existing address** in the [online wallet](https://hashstash.org/#/wallet) or [saved light wallet](https://hashstash.org/light.html). The saved wallet connects to the public nodes by default. Use **Verified network and wallet nodes** to choose your own.
+2. In the [online wallet](https://hashstash.org/#/wallet) or [saved light wallet](https://hashstash.org/light.html), choose **Wallet → Watch existing address** and paste your public `hash1…` address. The saved wallet connects to the public nodes by default. Use **Verified network and wallet nodes** to choose your own.
 3. Prepare a transaction, move the request to the signer and check the recipient, amounts, fees and any limits. Return the signed reply to the light wallet for broadcast. Only the public address, request and signed reply need to move between computers.
 
 **Transfers** have no expiry by default. Under **Wallet → Send**, set **Last valid block** to limit inclusion. A transfer valid through block 500 can be included in block 500. If still unconfirmed after that block, it expires without a charge. The signature covers the optional deadline. It adds eight transaction bytes.
@@ -48,13 +50,13 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.5
+### Wallet files for v0.4.6
 
-[Light wallet](https://hashstash.org/releases/v0.4.5/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.5/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.6/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.6/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `fdc8d6f75a833bb59ad5bda735dc99624bc3f749980210cc0f448bfdbdb2c006`.
+**Light wallet SHA-256** is `004049d5c91ad3d2bc8776cf73fd3e8dc2e4f0eed6f443077ed05004d3477f00`.
 
-[Cold wallet source](cold/). **Its SHA-256** is `e1157fd54a75ca2aabe59ed4e01686fb466ca28f4e191a2eb82e19510c14648d`.
+[Cold wallet source](cold/). **Its SHA-256** is `9989d57c6bc7028f0b56bda9b9886fedbf1636679c908657d39d3a0f1618b235`.
 
 Use the independently trusted [release key](RELEASING.md) to authenticate the checksums. Run `node scripts/build-curve-wallets.js --public` to reproduce both files.
 
@@ -66,7 +68,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.5 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.5). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.6 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.6). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

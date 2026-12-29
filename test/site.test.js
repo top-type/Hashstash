@@ -17,7 +17,7 @@ import { sha256, toHex } from '../src/util.js';
 const PARAMS = scaled({ initialBits: 0x2000ffff });
 const miner = keyFromSeed(seedFromPassphrase('seed:site'));
 
-test('the hosted site replaces the wallet version with the intro and preserves the signed script and policy', () => {
+test('only the hosted Overview offers the intro and it preserves the signed script and policy', () => {
   const home = hostedHome();
   const wallet = fs.readFileSync(new URL('../web/light.html', import.meta.url), 'utf8');
   assert.doesNotMatch(wallet, /intro\.html/);
@@ -34,6 +34,23 @@ test('the hosted site replaces the wallet version with the intro and preserves t
   assert.match(footer, /href="node\.html"/);
   assert.match(footer, /href="api\/status"/);
   assert.doesNotMatch(home, /<video|intro\.mp4/);
+});
+
+test('Overview comes first and setup stays inside Wallet on the website and in both local dashboards', () => {
+  for (const html of [hostedHome(), ...['index', 'light'].map(name => fs.readFileSync(new URL('../web/' + name + '.html', import.meta.url), 'utf8'))]) {
+    const body = html.slice(html.indexOf('<body'), html.indexOf('<template'));
+    assert.match(body, /<nav [^>]*>\s*<a href="#overview">Overview<\/a>/);
+    const overview = body.match(/<section id="overview"[\s\S]*?<\/section>/)[0];
+    for (const id of ['overview-totals', 'overview-chart', 'overview-proposals']) assert.ok(overview.includes('id="' + id + '"'));
+    assert.equal(overview.includes('href="intro.html"'), body.includes('href="intro.html"'));
+    const wallet = body.match(/<section id="wallet"[\s\S]*?<\/section>/)[0];
+    for (const id of ['start', 'watch-existing', 'watch', 'balance', 'wallet-actions']) {
+      assert.ok(wallet.includes('id="' + id + '"'));
+      assert.ok(!body.replace(wallet, '').includes('id="' + id + '"'));
+    }
+    assert.match(body, /<details id="selection"/);
+    assert.match(wallet, /id="wallet-actions"[^>]*hidden/);
+  }
 });
 
 test('the public intro plays on demand and has optional captions', () => {

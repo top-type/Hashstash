@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0f">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-DcrHRRxL1QzI4+kPM4fQWWzqd9schnHPjfL//KFrnxE='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-LBZyJ+Qg9ik/LLwDmVi/Khr2fdTWgQAlTQv1eAsWRIU='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
 
   <title>hashstash</title>
   <meta name="description" content="Hashstash is a proof-of-work blockchain with permissionless governance. Trade stash for hashes and decide on proposals in two markets.">
@@ -717,7 +717,44 @@ dialog.sheet::backdrop {
     .curve .download-links a:hover, .curve .download-links button:hover { color: var(--text); }
     .curve .controls small { color: var(--muted); }
     .curve .controls a:focus-visible { outline: 1px solid currentColor; }
-    .curve #recent-blocks a, .curve #recent-blocks span { min-width: 0; }
+    .curve #explorer-title { font: 570 21px/1.25 var(--display); color: #d1d9e6; letter-spacing: -.03em; }
+    .curve #find-block { gap: 8px; }
+    .curve #find-block input { width: 140px; padding: 7px 10px; }
+    .curve #latest, .curve #older { color: var(--accent); background: none; border-color: transparent; font-weight: 500; }
+    .curve #older { justify-self: start; padding-inline: 0; }
+    .curve #network-totals { border-block: 1px solid var(--line); padding-block: 16px; }
+    .curve #network-totals strong { font: 400 15px/1.4 var(--mono); color: #cbd6e6; letter-spacing: 0; }
+    .curve #network-totals .metric:nth-child(2) strong { color: var(--hash-light); }
+    .curve #network-totals .metric span:not(:first-child) { font-size: 12px; }
+    .curve .block-list { border-collapse: collapse; table-layout: fixed; width: 100%; }
+    .curve .block-list th { text-align: left; color: var(--muted); font: 550 11px/1.5 var(--sans); letter-spacing: .06em; text-transform: uppercase; padding-bottom: 10px; }
+    .curve .block-list th:first-child { width: 14%; }
+    .curve .block-list th:last-child { width: 190px; }
+    .curve .block-list :is(td,th):last-child { text-align: right; }
+    .curve .block-list td { border-top: 1px solid #1c222b; padding-block: 10px; color: #99a8bd; font: 400 13px/1.4 var(--mono); overflow-wrap: anywhere; vertical-align: top; }
+    .curve .block-list code { color: #8e9cb0; font: 12px/1.5 var(--mono); user-select: all; }
+    .curve .block-list a { color: var(--stash-light); display: block; margin-block: -9px; padding-block: 9px; }
+    .curve .block-list a::after { content: ' ↗'; font: 11px var(--sans); color: #8496ab; }
+    .curve .block-list a:hover { text-decoration: underline; }
+    .curve .block-list tr:hover td { background: #0d1117; }
+    .curve .block-list details { display: none; }
+    @media (max-width: 920px) {
+      .curve .block-list td > code { display: none; }
+      .curve .block-list details { display: block; }
+      .curve .block-list details summary { font: 12px/1.5 var(--mono); color: #9facbd; cursor: pointer; padding-block: 10px; margin-block: -10px; }
+      .curve .block-list th:first-child { width: 20%; }
+      .curve .block-list td:nth-child(2) { padding-inline-end: 6px; }
+    }
+    @media (max-width: 640px) {
+      .curve .block-list time span { display: none; }
+      .curve .block-list th:last-child { width: 80px; }
+      .curve .block-list td { padding-block: 12px; }
+      .curve #find-block { width: 100%; }
+      .curve #find-block input { width: auto; flex: 1 1 0; }
+      .curve #find-block .small { padding-inline: 10px; flex: 0 0 auto; }
+      .curve #explorer > .field-head { gap: 12px; }
+      .curve #network-totals strong { font-size: 14px; }
+    }
     .curve .node-form { max-width: 620px; }
     .curve .copy-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; }
     .curve .copy-line code { user-select: all; }
@@ -810,7 +847,7 @@ dialog.sheet::backdrop {
   <section id="trade" class="stack" aria-labelledby="trade-title" hidden>
     <div class="field-head">
       <div class="row"><h1 id="trade-title">Trade stash</h1><span class="caption" id="ratio"></span></div>
-      <a class="wallet-link" href="#wallet">Set up wallet →</a>
+      <a class="wallet-link" href="#wallet" hidden></a>
     </div>
     <p class="hint" id="closing" hidden></p>
     <div class="card stack tight" id="trade-proposal" hidden></div>
@@ -856,7 +893,7 @@ dialog.sheet::backdrop {
     </details>
   </section>
   <section id="governance" class="stack" hidden aria-labelledby="gov-title">
-    <div class="field-head"><h1 id="gov-title">Governance</h1><a class="wallet-link" href="#wallet">Set up wallet →</a></div>
+    <div class="field-head"><h1 id="gov-title">Governance</h1><a class="wallet-link" href="#wallet" hidden></a></div>
     <details id="selection" hidden><summary>How proposals enter trading</summary>
       <p id="selection-rule" class="hint"></p>
     </details>
@@ -906,6 +943,7 @@ dialog.sheet::backdrop {
     </div>
     <div class="stack tight" aria-label="Watch address">
       <div class="stack tight" id="start">
+        <p id="setup-return" class="stash" hidden></p>
 
         <p class="muted intro-copy">Create an address in the cold wallet, then paste the public address here. Sign transactions in the cold wallet.</p>
         <p class="hint">For cold storage, verify the download and use a dedicated computer that never goes online. Use a separate passphrase for small online tests.</p>
@@ -956,18 +994,21 @@ dialog.sheet::backdrop {
   </section>
 
   <section class="stack" id="explorer" hidden aria-labelledby="explorer-title">
-    <h1 id="explorer-title">Explorer</h1>
-    <div id="network-totals" class="curve-balances"></div>
-    <div class="card stack">
-      <div class="field-head"><h2>Verified blocks</h2><button id="latest" type="button" class="small">Latest</button></div>
+    <div class="field-head">
+      <h1 id="explorer-title">Verified blocks</h1>
       <form class="row" id="find-block">
-        <label>Block height<input id="block-height" autocomplete="off" inputmode="numeric" placeholder="Latest"></label>
+        <input id="block-height" autocomplete="off" inputmode="numeric" aria-label="Block height" placeholder="Height">
         <button type="submit" class="small">Find block</button>
-        <span role="alert" id="block-error"></span>
+        <button id="latest" type="button" class="small">Latest</button>
       </form>
-      <div id="recent-blocks" class="stack tight"></div>
-      <button id="older" class="small" type="button" hidden>Older blocks</button>
     </div>
+    <p role="alert" id="block-error"></p>
+    <div id="network-totals" class="curve-balances"></div>
+    <table class="block-list" aria-label="Verified blocks">
+      <thead><tr><th scope="col">Height</th><th scope="col">Block hash</th><th scope="col">Time · UTC</th></tr></thead>
+      <tbody id="recent-blocks"></tbody>
+    </table>
+    <button id="older" class="small" type="button" hidden>Older blocks</button>
   </section>
   <section class="stack" id="mine" hidden aria-labelledby="mine-title">
     <h1 id="mine-title">Mine hashes</h1>
@@ -1013,7 +1054,7 @@ dialog.sheet::backdrop {
     <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
     <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
     <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
-    <small>Light wallet v0.4.6</small>
+    <small>Light wallet v0.4.7</small>
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">
@@ -4557,24 +4598,37 @@ function setup({ $, el, facts, refresh }) {
       ...(note ? [el('span', '', note)] : []))));
     const top = Math.min(start ?? tip.height, tip.height);
     const end = Math.max(0, top - 9);
+    const rows = new Map([...$('recent-blocks').children].map(row => [row.dataset.hash, row]));
     const blocks = [];
     for (let height = top; height >= end; height--) {
       const hash = chain.hashAt(height);
+      if (rows.has(hash) && rows.get(hash).dataset.origin === current.peers[0].origin) {
+        blocks.push(rows.get(hash));
+        continue;
+      }
       const header = chain.headerAt(height);
       const time = !height ? CURVE_NETWORK.genesisTime : new DataView(header.buffer, header.byteOffset, 80).getUint32(68, true);
-      const title = height ? 'Block ' + height : 'Genesis';
-      const label = el('strong', '', title);
+      const title = height ? String(height) : 'Genesis';
+      const label = el(standalone ? 'span' : 'a', '', title);
       if (!standalone) {
-        const link = el('a', '', 'Block data ↗');
-        link.href = current.peers[0].origin + '/api/block/' + height;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        label.append(' · ', link);
+        label.href = current.peers[0].origin + '/api/block/' + height;
+        label.target = '_blank';
+        label.rel = 'noopener noreferrer';
+        label.setAttribute('aria-label', 'Block ' + height + ' data');
       }
-      blocks.push(el('div', 'stack tight separated', el('div', 'field-head', label,
-        el('span', 'hint', new Date(time * 1000).toLocaleString())), el('code', '', hash)));
+      const iso = new Date(time * 1000).toISOString();
+      const stamp = el('time', '', el('span', '', iso.slice(0, 10) + ' '), iso.slice(11, 19));
+      stamp.dateTime = iso;
+      stamp.title = iso;
+      const small = el('details', '', el('summary', '', '…' + hash.slice(-12)),
+        el('code', '', hash), el('div', 'hint', iso.slice(0, 10)));
+      const row = el('tr', '', el('td', '', label), el('td', '', el('code', '', hash), small), el('td', '', stamp));
+      row.dataset.hash = hash;
+      row.dataset.origin = current.peers[0].origin;
+      blocks.push(row);
     }
-    $('recent-blocks').replaceChildren(...blocks);
+    const body = $('recent-blocks');
+    if (body.children.length !== blocks.length || blocks.some((row, i) => row !== body.children[i])) body.replaceChildren(...blocks);
     $('older').hidden = !end;
     $('older').onclick = () => { start = end - 1; explorer(); };
   }
@@ -4710,7 +4764,16 @@ function duration(seconds) {
 }
 
 let address = '', snapshot, account, review, receiptId, generation = 0;
+// Keep only a reference to the originating form in this tab. Its inputs
+// stay in the DOM and follow the normal market and address reset rules.
+let setupReturn = null;
 try { address = encodeAddress(decodeAddress(localStorage.getItem(storageKey))); } catch { /* No saved local address. */ }
+
+function reviewAction(button) {
+  button.formNoValidate = !address;
+  button.textContent = address ? button.dataset.review : 'Set up wallet to review →';
+}
+
 function showAddress(edit = false) {
   $('wallet-title').textContent = address ? 'Wallet' : 'Set up your wallet';
   $('watching').hidden = !address;
@@ -4722,6 +4785,7 @@ function showAddress(edit = false) {
   $('open-signer').hidden = !address;
   $('wallet-actions').hidden = !address;
   $('start').hidden = !!address;
+  for (const button of document.querySelectorAll('button[data-review]')) reviewAction(button);
   $('watch-error').textContent = '';
   if (edit) $('address').select();
 }
@@ -4746,6 +4810,15 @@ function navigate() {
   }
   profile.render?.(snapshot, address);
   window.scrollTo(0, 0);
+  if (page !== 'wallet') {
+    const origin = setupReturn;
+    setupReturn = null;
+    $('setup-return').hidden = true;
+    // A reorg can replace a candidate while the wallet is being set up.
+    if (address && origin?.page === page && origin.form.isConnected && origin.form.getClientRects().length) {
+      origin.form.scrollIntoView({ block: 'nearest' });
+    }
+  }
 }
 window.addEventListener('hashchange', navigate);
 navigate();
@@ -4788,6 +4861,7 @@ $('watch').onsubmit = (event) => {
     $('current-memo').replaceChildren();
     if (!switching) preview();
     refresh();
+    if (!switching && setupReturn) location.replace('#' + setupReturn.page);
   } catch (error) { $('watch-error').textContent = errorText(error); }
 };
 
@@ -4800,7 +4874,8 @@ function creditRows(lock, suffix = '', format = displayAmount) {
 
 function walletLinks() {
   for (const link of document.querySelectorAll('.wallet-link')) {
-    if (!account) link.textContent = address ? 'Checking balance…' : 'Set up wallet →';
+    link.hidden = !address;
+    if (!account) link.textContent = address ? 'Checking balance…' : '';
     else link.replaceChildren(el('span', 'muted', 'Available  '), displayAmount(account.pending.hashes),
       ' · ', displayAmount(account.pending.stash, 'stash'), el('span', 'muted', ' →'));
   }
@@ -4913,9 +4988,10 @@ function marketView(status, active) {
   $('closing').textContent = active && !r ? `Proposal ${active.id} closes before the next block’s swaps. Trading returns to Spot.` : '';
   const mode = r ? proposalId(active) : 'spot';
   if ($('market').dataset.mode !== mode) {
+    const initialSpot = !$('market').dataset.mode && mode === 'spot';
     $('market').dataset.mode = mode;
     $('market').replaceChildren(...(r ? ['both', 'pass', 'fail'] : ['spot']).map((k) => option(names[k], k)));
-    clearDraft($('swap'));
+    if (!initialSpot) clearDraft($('swap'));
   }
   if (!c) {
     $('markets').append(label('Waiting for the first block.'));
@@ -5349,10 +5425,22 @@ function clearDraft(form) {
 function action(form, draft) {
   const note = form.querySelector('[role=alert]');
   const button = form.querySelector('button:not([type=button])');
+  if (form.id !== 'send' && form.id !== 'profile') {
+    button.dataset.review = button.textContent;
+    reviewAction(button);
+  }
   form.addEventListener('input', () => { pendingReviews.delete(form); note.textContent = ''; });
   form.onsubmit = async (event) => {
     event.preventDefault();
     note.textContent = '';
+    if (!address) {
+      const page = form === $('swap') ? 'trade' : 'governance';
+      setupReturn = { page, form };
+      $('setup-return').textContent = 'After you watch an address, you’ll return to ' + (page === 'trade' ? 'Trade.' : 'Governance.');
+      $('setup-return').hidden = false;
+      location.hash = 'wallet';
+      return;
+    }
     button.disabled = true;
     const sender = address;
     const current = () => sender === address && pendingReviews.get(form) === current && form.isConnected;

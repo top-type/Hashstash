@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildPublicWallets } from '../scripts/build-curve-wallets.js';
-import { encodeAddress, keyFromSeed, signTx, txId } from '../web/lib/hashstash.js';
+import { decodeAddress, encodeAddress, keyFromSeed, signTx, txId } from '../web/lib/hashstash.js';
 import { makeRequest, readRequest, signRequest, openFile, readAnswer } from '../web/curve/handoff.js';
 import { signingContext, validate } from '../web/curve/wallet.js';
 import { CURVE_ID, CURVE_NETWORK } from '../web/curve/network.js';
@@ -14,6 +14,47 @@ const from = encodeAddress(key.id);
 const fields = { type: 'buyback', amount: 100n, nonce: 0, born: 2, fee: 221n, memo: null };
 const requestFor = amount => makeRequest({ ...fields, amount }, key.id);
 const page = fs.readFileSync(new URL('../web/curve/app.js', import.meta.url), 'utf8');
+
+test('first watch returns to the draft without preparing a transaction or bypassing later validation', async () => {
+  const handlers = ['reviewAction', 'action'].map(name =>
+    page.match(new RegExp('^function ' + name + '\\([\\s\\S]*?^}', 'm'))[0]).join('\n');
+  const watch = /^\$\('watch'\)\.onsubmit = [\s\S]+?^};/m.exec(page)[0];
+  for (const [id, target] of [['swap', 'trade'], ['propose', 'governance'], ['', 'governance']]) {
+    const button = { textContent: 'Review', dataset: {} };
+    const note = { textContent: 'old error' };
+    const form = { id, addEventListener() {}, querySelector: selector => selector.startsWith('button') ? button : note };
+    const elements = { [id]: form };
+    const $ = key => elements[key] ??= { replaceChildren() {} };
+    const location = { replace(hash) { this.hash = hash; } };
+    let calls = 0;
+    new Function('$', 'form', 'button', 'location', 'draft', 'encodeAddress', 'decodeAddress', `
+      let address = '', setupReturn, account, lastHistory, receiptId;
+      const showAddress = () => reviewAction(button);
+      const noop = () => {};
+      const refresh = noop, preview = noop, walletLinks = noop, errorText = String;
+      const localStorage = { setItem: noop }, storageKey = 'watch';
+      ${handlers}
+      ${watch}
+      action(form, draft);
+    `)($, form, button, location, () => { calls++; }, encodeAddress, decodeAddress);
+    const submit = { preventDefault() {} };
+    assert.equal(button.formNoValidate, true);
+    assert.match(button.textContent, /Set up wallet to review/);
+    await form.onsubmit(submit);
+    assert.equal(location.hash, 'wallet');
+    assert.equal(note.textContent, '');
+    $('address').value = 'invalid';
+    $('watch').onsubmit(submit);
+    assert.equal(location.hash, 'wallet');
+    assert.ok($('watch-error').textContent);
+    $('address').value = from;
+    $('watch').onsubmit(submit);
+    assert.equal(location.hash, '#' + target);
+    assert.equal(button.textContent, 'Review');
+    assert.equal(button.formNoValidate, false);
+    assert.equal(calls, 0);
+  }
+});
 
 test('handoff files reject the wrong kind, unreadable files and oversized files before decoding', async () => {
   const request = requestFor(100n);

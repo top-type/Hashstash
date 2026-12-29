@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import { hostedHome } from '../deploy/site.mjs';
 import { scaled } from '../test-support/scaled.js';
 import { Chain } from '../src/chain.js';
 import { ApiServer } from '../src/api.js';
@@ -15,6 +16,33 @@ import { sha256, toHex } from '../src/util.js';
 
 const PARAMS = scaled({ initialBits: 0x2000ffff });
 const miner = keyFromSeed(seedFromPassphrase('seed:site'));
+
+test('only the hosted navigation adds the intro, preserving the signed wallet script and policy', () => {
+  const home = hostedHome();
+  const wallet = fs.readFileSync(new URL('../web/light.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(wallet, /intro\.html/);
+  assert.equal(home.slice(0, home.indexOf('<body')), wallet.slice(0, wallet.indexOf('<body')));
+  assert.equal(home.slice(home.indexOf('<script>')), wallet.slice(wallet.indexOf('<script>')));
+  const top = home.slice(0, home.indexOf('id="start"'));
+  assert.match(top, /href="intro\.html"/);
+  assert.doesNotMatch(top, /Verify downloads|Full node|Light wallet v/);
+  const footer = home.slice(home.indexOf('class="controls download-links"'), home.indexOf('</main>'));
+  assert.match(footer, /href="\/light\.html" download="light\.html"/);
+  assert.match(footer, /href="verify\.html"/);
+  assert.match(footer, /href="node\.html"/);
+  assert.doesNotMatch(home, /<video|intro\.mp4/);
+});
+
+test('the public intro plays on demand and has optional captions', () => {
+  const intro = fs.readFileSync(new URL('../web/intro.html', import.meta.url), 'utf8');
+  assert.match(intro, /<video controls playsinline preload="none" poster="intro\.jpg"/);
+  assert.doesNotMatch(intro, /autoplay|<script/);
+  assert.match(intro, /<source src="intro\.mp4" type="video\/mp4">/);
+  assert.match(intro, /<track kind="captions" src="intro\.vtt" srclang="en"/);
+  assert.match(fs.readFileSync(new URL('../web/intro.vtt', import.meta.url), 'utf8'), /^WEBVTT/);
+  for (const asset of ['intro.jpg', 'intro.mp4']) assert.ok(fs.statSync(new URL('../web/' + asset, import.meta.url)).size > 0);
+  assert.ok(fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8').includes('https://hashstash.org/intro.html'));
+});
 
 async function withSite(run, { params = PARAMS, height = 5, ...options } = {}) {
   const chain = new Chain({ params });

@@ -2,7 +2,7 @@
 
 Hashstash is a proof-of-work blockchain with permissionless governance. Anyone can propose a payment or a change to the rules. Traders use **hashes** to price **stash** under two possible outcomes. The blockchain compares those prices and settles the decision automatically.
 
-[hashstash.org](https://hashstash.org/) · [X](https://x.com/HashstashOrg) · [Telegram](https://t.me/HashstashOrg)
+[Watch the intro (2:34)](https://hashstash.org/intro.html) · [hashstash.org](https://hashstash.org/) · [X](https://x.com/HashstashOrg) · [Telegram](https://t.me/HashstashOrg)
 
 [Wallet](#the-wallet) · [Full node](https://hashstash.org/node.html) · [Run from source](#run-it) · [Mining](#pointing-an-asic-at-it) · [Protocol](CURVE.md) · [Release verification](RELEASING.md)
 

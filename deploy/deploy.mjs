@@ -26,6 +26,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chainId } from './monitor.mjs';
+import { hostedHome } from './site.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_FILE = path.join(ROOT, 'deploy', 'server.json');
@@ -35,13 +36,11 @@ const SERVER_FILES = [
   'install.sh', 'https.sh', 'hashstash.service', 'nginx.conf', 'nginx-https.conf', 'nginx-site.conf',
   'monitor.mjs', 'hashstash-monitor.service', 'hashstash-monitor.timer',
 ].map((name) => `deploy/${name}`);
-const PUBLIC_WEB = ['index.html', 'light.html', 'cold.html', 'node.html', 'verify.html', 'style.css',
+const PUBLIC_WEB = ['light.html', 'cold.html', 'node.html', 'verify.html', 'style.css',
+  'intro.html', 'intro.mp4', 'intro.jpg', 'intro.vtt',
   'verify.css', 'logo-64.png', 'fonts', 'lib/curve.js', 'lib/curve-state.js', 'lib/curve-policy.js',
   'lib/curve-flow.js', 'lib/storage.js'].map(name => 'web/' + name);
 const UPLOAD = ['src', ...PUBLIC_WEB, 'scripts/watch-site.mjs', ...SERVER_FILES, 'package.json', 'README.md'];
-// Nginx serves this directory directly. Keep local templates and rehearsal
-// wallets out of the public document root on full and site-only uploads.
-const PUBLIC_TAR = ['-czf', '-', '--exclude=web/curve', '--exclude=web/launch'];
 const CERTIFICATE = '/etc/letsencrypt/live/hashstash/fullchain.pem'; // on the server, once `https` has got the site one
 
 const [command, ...rest] = process.argv.slice(2);
@@ -90,6 +89,23 @@ function ssh(ip, remote, { input = null, quiet = false } = {}) {
     child.on('close', resolve);
     if (input) input.pipe(child.stdin);
   });
+}
+
+// Both uploads publish only the allowlisted site assets. Build the hosted
+// index outside the checkout, leaving the packaged dashboard unchanged.
+async function upload(ip, unpack, files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-site-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'web'));
+    fs.writeFileSync(path.join(dir, 'web/index.html'), hostedHome());
+    const archive = path.join(dir, 'site.tar.gz');
+    const tar = spawnSync('tar', ['-czf', archive, '--exclude=web/curve', '--exclude=web/launch',
+      ...files, '-C', dir, 'web/index.html'], { cwd: ROOT, stdio: 'inherit' });
+    if (tar.status !== 0) throw new Error('building the site archive failed');
+    return await ssh(ip, unpack, { input: fs.createReadStream(archive) });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 async function waitForSsh(ip) {
@@ -171,11 +187,9 @@ const commands = {
         fi
       fi`;
     if ((await ssh(ip, guard)) !== 0) throw new Error('launch directory or firewall preflight failed. No files uploaded');
-    for (const entry of UPLOAD) if (!fs.existsSync(path.join(ROOT, entry))) throw new Error(`missing ${entry}`);
-    const tar = spawn('tar', [...PUBLIC_TAR, ...UPLOAD], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
     // Replace the code, keep everything else (the chain's data is not under /opt at all).
     const unpack = `set -e; mkdir -p /opt/hashstash; rm -rf /opt/hashstash/src /opt/hashstash/web /opt/hashstash/deploy; tar -xzf - -C /opt/hashstash; sed -i "s/\\r$//" ${SERVER_FILES.map((file) => `/opt/hashstash/${file}`).join(' ')}`;
-    if ((await ssh(ip, unpack, { input: tar.stdout })) !== 0) throw new Error('copying the project to the server failed');
+    if ((await upload(ip, unpack, UPLOAD)) !== 0) throw new Error('copying the project to the server failed');
     console.log('project copied; installing');
     if ((await ssh(ip, `bash /opt/hashstash/deploy/install.sh ${id}`)) !== 0) throw new Error('the install script failed on the server');
     console.log(`\nsite:    ${await siteAt(ip)}\nMiners and other nodes are let in by: node deploy/deploy.mjs open`);
@@ -187,15 +201,13 @@ const commands = {
   async site() {
     const { ip } = server();
     await preflight(ip);
-    if (!fs.existsSync(path.join(ROOT, 'web', 'index.html'))) throw new Error('missing web/index.html');
-    const tar = spawn('tar', [...PUBLIC_TAR, ...PUBLIC_WEB], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
     // The new copy is unpacked next to the old one and then takes its place.
     const unpack =
       'set -e; cd /opt/hashstash; rm -rf web.new web.old; mkdir web.new; tar -xzf - -C web.new; ' +
       'chown -R root:root web.new; chmod -R u=rwX,go=rX web.new; ' +
       // A run that stopped between the two moves left no web folder: the next one still goes through.
       'if [ -d web ]; then mv web web.old; fi; mv web.new/web web; rm -rf web.new web.old';
-    if ((await ssh(ip, unpack, { input: tar.stdout })) !== 0) throw new Error('copying the site to the server failed');
+    if ((await upload(ip, unpack, PUBLIC_WEB)) !== 0) throw new Error('copying the site to the server failed');
     console.log(`site published: ${await siteAt(ip)}`);
   },
 

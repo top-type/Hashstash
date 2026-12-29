@@ -3,7 +3,7 @@ import { quote, chargeQuote, settleCharge, tradePosition, effectivePremium, chan
 import { storageBytes, storageCost } from '../lib/storage.js';
 import { isPolicyAmount, validateSetting, validateTiming } from '../lib/curve-policy.js';
 import { makeRequest, readRequest, policyText, POLICY_UNIT, displayAmount, quantity, transferValidity } from './handoff.js';
-import { CURVE_ID, CURVE_NETWORK } from './network.js';
+import { CURVE_ID } from './network.js';
 
 export function hashes(input, optional = false) {
   const text = input.trim();
@@ -14,12 +14,11 @@ export function hashes(input, optional = false) {
   return value;
 }
 
-// Preserve the exact amount when changing units, including a single hash.
-export function hashUnits(input, selector, allowZero = false, network = CURVE_NETWORK) {
-  if (network.publicCurve) selector.value = 'eh';
-  let unit = selector.value;
+// Public fields always take EH. Test chains also offer raw inputs for very small rewards.
+export function hashUnits(input, selector, allowZero = false) {
+  let unit = selector?.value ?? 'eh';
   const read = () => unit === 'eh' ? parseAmount(input.value) : hashes(input.value, true);
-  selector.oninput = () => {
+  if (selector) selector.oninput = () => {
     try {
       if (input.value.trim()) {
         const amount = read();

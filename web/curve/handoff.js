@@ -27,9 +27,9 @@ export function policyNumber(key, value) {
   return String(POLICY_UNIT[key] === '%' ? value / 10000 : value);
 }
 
-export function policyText(key, value) {
+export function policyText(key, value, format = quantity) {
   if (key === 'reverseHalfLife' && value === 0) return 'Off (0 seconds)';
-  if (isPolicyAmount(key)) return quantity(value);
+  if (isPolicyAmount(key)) return format(value);
   const unit = POLICY_UNIT[key];
   const number = policyNumber(key, value);
   if (!unit || unit === '%') return number + unit;
@@ -138,11 +138,11 @@ export function makeRequest(tx, fromId, proposalHex) {
   return encoded;
 }
 
-export function instructions(p) {
+export function instructions(p, format = quantity) {
   return [
-    ...p.payments.map((v) => `Pay ${quantity(v.amount)} to ${encodeAddress(v.to)}`),
-    ...(p.burn ? [`Burn ${quantity(p.burn)}`] : []),
-    ...Object.entries(p.policy).map(([k, v]) => `${POLICY_LABEL[k]} → ${policyText(k, v)}`),
+    ...p.payments.map((v) => `Pay ${format(v.amount)} to ${encodeAddress(v.to)}`),
+    ...(p.burn ? [`Burn ${format(p.burn)}`] : []),
+    ...Object.entries(p.policy).map(([k, v]) => `${POLICY_LABEL[k]} → ${policyText(k, v, format)}`),
   ];
 }
 
@@ -164,9 +164,9 @@ export function compactNumber(decimalString) {
   if (kept.length > 6) point++;
   kept = kept.replace(/0+$/, '');
   const prefix = (/[1-9]/.test(digits.slice(6)) ? '≈ ' : '') + sign;
-  if (point < -5) {
-    const exponent = String(1 - point).replace(/\d/g, d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
-    return prefix + kept[0] + (kept.length > 1 ? '.' + kept.slice(1) : '') + ' × 10⁻' + exponent;
+  if (point < -5 || point > 9) {
+    const exponent = (point < 1 ? '⁻' : '') + String(Math.abs(point - 1)).replace(/\d/g, d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
+    return prefix + kept[0] + (kept.length > 1 ? '.' + kept.slice(1) : '') + ' × 10' + exponent;
   }
   if (point <= 0) return prefix + '0.' + '0'.repeat(-point) + kept;
   const integer = grouped(kept.slice(0, point).padEnd(point, '0'));
@@ -179,14 +179,10 @@ function formatAmount(n, asset, compact) {
   const format = compact ? compactNumber : grouped;
   if (asset === 'stash') return format(exa(n)) + ' stash';
   if (asset !== 'hashes') throw new Error('Unknown asset');
-  const raw = grouped(n) + (n === 1n || n === -1n ? ' hash' : ' hashes');
-  // Only small integer counts are easier to scan in raw hashes. Reviews
-  // retain the raw count as well as the exact decimal amount above this.
-  if ((n < 0n ? -n : n) < 1_000_000n) return raw;
-  return format(exa(n)) + ' EH' + (compact ? '' : ' (' + raw + ')');
+  return format(exa(n)) + ' EH';
 }
 
-// Signing always shows every digit of the amount, including the raw hashes.
+// A single exact decimal shows every signed digit without a second raw count.
 export function quantity(n, asset = 'hashes') {
   return formatAmount(n, asset, false);
 }

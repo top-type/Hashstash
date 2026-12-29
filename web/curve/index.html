@@ -217,8 +217,8 @@
             <label id="market-field" hidden>Market<select id="market"></select></label>
           </div>
           <div class="amount-entry">
-            <label><span id="pay-unit">You pay</span><input id="amount" inputmode="decimal" required autocomplete="off" placeholder="0"></label>
-            <select id="swap-unit" aria-label="Payment unit" autocomplete="off"><option value="hashes">hashes</option><option value="eh">EH</option></select>
+            <label><span id="pay-unit">You pay · EH</span><input id="amount" inputmode="decimal" required autocomplete="off" placeholder="0"></label>
+            <!-- test --><select id="swap-unit" aria-label="Payment unit" autocomplete="off"><option value="hashes">hashes</option><option value="eh">EH</option></select><!-- end -->
           </div>
           <p class="hint" id="market-hint" hidden></p>
         </div>
@@ -232,7 +232,7 @@
           <div class="fields">
             <div class="amount-entry">
               <label><span id="out-unit">Minimum stash out</span><input id="minimum" inputmode="decimal" autocomplete="off" aria-describedby="minimum-hint"></label>
-              <select id="minimum-unit" aria-label="Minimum output unit" autocomplete="off" hidden><option value="hashes">hashes</option><option value="eh">EH</option></select>
+              <!-- test --><select id="minimum-unit" aria-label="Minimum output unit" autocomplete="off" hidden><option value="hashes">hashes</option><option value="eh">EH</option></select><!-- end -->
             </div>
             <label>Last valid block<input id="expiry" inputmode="numeric" autocomplete="off"></label>
           </div>

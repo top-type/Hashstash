@@ -1,6 +1,6 @@
-# Hashstash v0.4.3 bonding curve
+# Hashstash v0.4.4 bonding curve
 
-Hashstash v0.4.3 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
+Hashstash v0.4.4 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
 
 The CPU test network and [launch rehearsal](LAUNCH.md) both start empty. Each has its own genesis, chain ID, data directory, light wallet and signer. The [public chain](GENESIS.md) starts with its own empty ledger. Public commands use neither test flag.
 
@@ -49,7 +49,7 @@ The CPU node listens on loopback only. It uses HTTP 18442, P2P 18443 and Stratum
 
 ### Review a swap
 
-Choose **Buy stash** or **Sell stash** and enter an amount. For a funded address the spot preview shows the output before fees, any stash sold to cover fees and the net change after fees. The public wallet defaults to EH for hash amounts, including sell limits. Switching between hashes and EH converts the amount in place. One EH is 10¹⁸ hashes. The wallet marks rounded values with ≈. The signer shows every digit of the input, minimum and fees.
+Choose **Buy stash** or **Sell stash** and enter an amount. For a funded address the spot preview shows the output before fees, any stash sold to cover fees and the net change after fees. The public wallet uses EH for all hash amounts, including sell limits and fees. One EH is 10¹⁸ hashes. The wallet marks rounded values with ≈. The signer shows every digit of the input, minimum and fees.
 
 During a decision, read the proposal above the prices. **If approved** trades on Pass, **If rejected** trades on Fail and **Both markets** trades the same input on each side. The preview shows the estimated balances after fees, including existing market credits. It excludes any payment from the proposal. If the two outcomes leave you with identical balances, the wallet shows one result.
 
@@ -70,7 +70,7 @@ node src/cli.js --curve propose --backing 0.000000000000001 --premium 3000
 node src/cli.js --curve proposal 1
 ```
 
-The example spends 10,000 hashes on the initial curve and proposes a premium of 0.30%. Adjust the expiry, minimum and backing for the current block and balance. The CLI uses EH and whole stash with up to 18 decimal places. The wallet accepts hashes or EH for purchases, transfers, payments and backing. Fields labelled in hashes take whole hashes. Each asset has 10¹⁸ atomic units per displayed EH or stash.
+The example spends 10,000 hashes on the initial curve and proposes a premium of 0.30%. Adjust the expiry, minimum and backing for the current block and balance. The CLI uses EH and whole stash with up to 18 decimal places. The public wallet also uses EH. The local test wallet lets you switch between whole hashes and EH for small test amounts. Each asset has 10¹⁸ atomic units per displayed EH or stash.
 
 ## Sending hashes
 

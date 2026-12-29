@@ -1,21 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCurveWallets } from '../scripts/build-curve-wallets.js';
+import { buildCurveWallets, buildPublicWallets } from '../scripts/build-curve-wallets.js';
 import { encodeAddress, signTx, txId } from '../web/lib/hashstash.js';
 import { keyFromPassphrase } from '../web/lib/offline.js';
 import { CURVE_ID } from '../web/curve/network.js';
 import { hashUnits } from '../web/curve/wallet.js';
-import { compactNumber, displayAmount, quantity, describeRequest, makeRequest, readRequest } from '../web/curve/handoff.js';
+import { instructions, compactNumber, displayAmount, quantity, describeRequest, makeRequest, readRequest } from '../web/curve/handoff.js';
 
 const E = 10n ** 18n;
 
 test('public inputs default to EH and convert every digit, including the proposal floor and one hash', () => {
-  const input = { value: '', focus() {} }, selector = { value: 'hashes' };
-  const amount = hashUnits(input, selector, false, { publicCurve: true });
-  assert.equal(selector.value, 'eh');
+  const input = { value: '', focus() {} }, selector = { value: 'eh' };
+  const amount = hashUnits(input, selector);
+  const publicAmount = hashUnits(input, null);
+  const { light } = buildPublicWallets();
+  assert.doesNotMatch(light, /<select id="(?:swap|minimum)-unit"/);
+  assert.match(light, /You pay · EH/);
   assert.equal(input.value, '');
   for (const [eh, exact] of [['0.00034722261719285', 347222617192850n], ['1', E], ['0.000000000000000001', 1n]]) {
     input.value = eh;
+    assert.equal(publicAmount(), exact);
     assert.equal(amount(), exact);
     selector.value = 'hashes';
     selector.oninput();
@@ -32,7 +36,8 @@ test('public inputs default to EH and convert every digit, including the proposa
   assert.throws(amount);
   input.value = '0';
   assert.throws(amount, /positive/);
-  const fee = hashUnits(input, selector, true, { publicCurve: true });
+  assert.throws(publicAmount, /positive/);
+  const fee = hashUnits(input, null, true);
   assert.equal(fee(), 0n);
   input.value = '0.000005';
   assert.equal(fee(), 5000000000000n);
@@ -44,30 +49,41 @@ test('compact decimals round once, carry across display boundaries and flag only
     ['12345600', '12,345,600'], ['12345601', '≈ 12,345,600'],
     ['0.0000009999995', '≈ 0.000001'], ['0.0000000000426329', '4.26329 × 10⁻¹¹'],
     ['0.00000000004263299', '≈ 4.2633 × 10⁻¹¹'], ['-0.0000001', '-1 × 10⁻⁷'],
-    ['10000049999999999999999', '≈ 10,000,000,000,000,000,000,000'],
-    ['10000050000000000000000', '≈ 10,000,100,000,000,000,000,000'],
+    ['10000049999999999999999', '≈ 1 × 10²²'],
+    ['10000050000000000000000', '≈ 1.00001 × 10²²'],
   ]) assert.equal(compactNumber(input), expected, input);
 });
 
 test('read-only labels distinguish one hash, one stash atom and the exact EH boundary', () => {
-  assert.equal(displayAmount(1n), '1 hash');
-  assert.equal(displayAmount(0n), '0 hashes');
+  assert.equal(displayAmount(1n), '1 × 10⁻¹⁸ EH');
+  assert.equal(displayAmount(0n), '0 EH');
   assert.equal(displayAmount(1n, 'stash'), '1 × 10⁻¹⁸ stash');
   assert.equal(displayAmount(E / 1000n - 1n), '≈ 0.001 EH');
   assert.equal(displayAmount(E / 1000000n), '0.000001 EH');
-  assert.equal(displayAmount(999999n), '999,999 hashes');
+  assert.equal(displayAmount(999999n), '9.99999 × 10⁻¹³ EH');
   assert.equal(displayAmount(1000000n), '1 × 10⁻¹² EH');
-  assert.equal(quantity(1000000n), '0.000000000001 EH (1,000,000 hashes)');
+  assert.equal(quantity(1000000n), '0.000000000001 EH');
   assert.equal(displayAmount(5000000000000n), '0.000005 EH');
   assert.equal(displayAmount(347222617192850n), '≈ 0.000347223 EH');
-  assert.equal(quantity(347222617192850n), '0.00034722261719285 EH (347,222,617,192,850 hashes)');
+  assert.equal(quantity(347222617192850n), '0.00034722261719285 EH');
   assert.equal(displayAmount(E / 1000n), '0.001 EH');
   assert.equal(displayAmount(-E / 1000n), '-0.001 EH');
   assert.equal(displayAmount(E + 1n), '≈ 1 EH');
-  assert.equal(quantity(E + 1n), '1.000000000000000001 EH (1,000,000,000,000,000,001 hashes)');
+  assert.equal(quantity(E + 1n), '1.000000000000000001 EH');
   assert.equal(quantity(1n, 'stash'), '0.000000000000000001 stash');
   assert.equal(quantity((1n << 128n) - 1n, 'stash'), '340,282,366,920,938,463,463.374607431768211455 stash');
   assert.throws(() => quantity(Number.MAX_SAFE_INTEGER + 1), /exact integer/);
+});
+
+test('proposal browsing is compact while signed payment and rule values remain exact', () => {
+  const p = { payments: [{ amount: E + 1n, to: '21'.repeat(20) }], burn: 0n, policy: { storage: E - 1n } };
+  assert.match(instructions(p, displayAmount)[0], /^Pay ≈ 1 EH to hash1/);
+  assert.match(instructions(p, displayAmount)[1], /→ ≈ 1 EH$/);
+  assert.match(instructions(p)[0], /^Pay 1\.000000000000000001 EH to hash1/);
+  assert.match(instructions(p)[1], /→ 0\.999999999999999999 EH$/);
+  assert.equal(quantity(0n), '0 EH');
+  assert.equal(quantity(-1n), '-0.000000000000000001 EH');
+  assert.equal(quantity((1n << 128n) - 1n), '340,282,366,920,938,463,463.374607431768211455 EH');
 });
 
 test('conditional reviews preserve exact limits, signed proposal terms and both addresses', () => {
@@ -82,12 +98,12 @@ test('conditional reviews preserve exact limits, signed proposal terms and both 
     const lines = review.does.join('\n'), facts = Object.fromEntries(review.facts);
     assert.ok(lines.startsWith(market === 'pass' ? 'If approved' : 'If rejected'));
     assert.ok(lines.includes('Input 0.000000000000000001 stash'));
-    assert.ok(lines.includes('Minimum output 0.999999999999999999 EH (999,999,999,999,999,999 hashes)'));
-    assert.ok(lines.includes('1.000000000000000002 EH (1,000,000,000,000,000,002 hashes) from escrow'));
+    assert.ok(lines.includes('Minimum output 0.999999999999999999 EH'));
+    assert.ok(lines.includes('1.000000000000000002 EH from escrow'));
     assert.ok(lines.includes('Pay ' + quantity(E + 1n) + ' to ' + encodeAddress(trader.id)));
-    assert.ok(lines.includes('Burn 1 hash'));
+    assert.ok(lines.includes('Burn 0.000000000000000001 EH'));
     assert.doesNotMatch(lines, /≈|×/);
-    assert.equal(facts['Network fee'], '1 hash');
+    assert.equal(facts['Network fee'], '0.000000000000000001 EH');
     assert.equal(facts.From, encodeAddress(trader.id));
     assert.equal(facts['Proposed by'], encodeAddress(maker.id));
     assert.equal(facts['Proposal memo'], '"hi"');

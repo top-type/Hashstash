@@ -201,7 +201,7 @@ test('the public signer works offline, invalidates stale signatures and download
   element('request').value = publicRequest(fields, id);
   element('request').listeners.input();
   assert.equal(element('sign').disabled, false);
-  assert.equal(element('review').children[0].textContent, 'Send 5 hashes to ' + webAddress(fields.to));
+  assert.equal(element('review').children[0].textContent, 'Send 0.000000000000000005 EH to ' + webAddress(fields.to));
   assert.equal(element('review').children.some((node) => node.className === 'memo'), false);
   // A connectivity change updates the warning without changing what can be signed.
   network.onLine = true;
@@ -239,10 +239,10 @@ test('the public signer works offline, invalidates stale signatures and download
   await opening;
   assert.equal(element('request').value, request);
   assert.deepEqual(lines().slice(0, 4), [
-    ['does', 'Send 5 hashes to ' + webAddress(fields.to)],
+    ['does', 'Send 0.000000000000000005 EH to ' + webAddress(fields.to)],
     ['does', 'No expiry'],
     ['memo', '"' + LONG_WORDS + '"'],
-    ['fact', 'Network fee: 60 hashes'],
+    ['fact', 'Network fee: 0.00000000000000006 EH'],
   ]);
   assert.equal(element('review').children[2].tag, 'pre');
   assert.deepEqual(lines().slice(-4), [['fact', 'From: ' + from], ['fact', 'Nonce: 8'], ['fact', 'Account born at: 3'], ['fact', 'Chain: ' + PUBLIC_CHAIN_ID]]);

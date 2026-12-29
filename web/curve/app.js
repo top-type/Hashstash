@@ -136,16 +136,31 @@ function creditRows(lock, suffix = '', format = displayAmount) {
 
 function balances() {
   const values = $('balance'), commitments = $('obligations');
+  const expanded = !!values.querySelector('details[open]');
   values.replaceChildren();
   commitments.replaceChildren();
   $('current-memo').replaceChildren();
   storagePreview();
   if (!account) return;
   const locked = account.backing.reduce((n, b) => n + b.hashes, 0n);
-  const totals = el('div', 'curve-balances', metric('Available hashes', displayAmount(account.pending.hashes), 'hash'),
-    metric('Spendable stash', displayAmount(account.pending.stash, 'stash'), 'stash'));
-  if (locked) totals.append(metric('Backing locked', displayAmount(locked)));
-  values.append(totals);
+  const amounts = [
+    ['Available hashes', account.pending.hashes, 'hashes', 'hash'],
+    ['Spendable stash', account.pending.stash, 'stash', 'stash'],
+  ];
+  if (locked) amounts.push(['Backing locked', locked, 'hashes', '']);
+  const exact = [];
+  const metrics = amounts.map(([title, value, asset, color]) => {
+    const amount = displayAmount(value, asset);
+    const full = quantity(value, asset);
+    if (amount !== full) exact.push([title, full]);
+    return metric(title, amount, color);
+  });
+  values.append(el('div', 'curve-balances', ...metrics));
+  if (exact.length) {
+    const details = el('details', '', el('summary', '', 'Exact amounts'), facts(exact));
+    details.open = expanded;
+    values.append(details);
+  }
   if (!account.exists) values.append(label(profile.emptyAddress));
   if (account.waiting) values.append(label('A transaction is pending. Wait for the next block before signing again.'));
   $('current-memo').append(account.memo ? el('pre', '', memoShown(account.memo).text) : 'No memo set');
@@ -175,7 +190,7 @@ function marketView(status, active) {
     const link = el('a', '', 'Decision details →');
     link.href = '#governance';
     summary.replaceChildren(el('div', 'field-head', el('h2', '', 'Proposal ' + active.id), link),
-      ...instructions(active).map(line => el('p', '', line)));
+      ...instructions(active, displayAmount).map(line => el('p', '', line)));
     if (active.memo) summary.append(el('pre', '', memoShown(active.memo).text));
     summary.dataset.proposal = proposalId(active);
   }
@@ -196,7 +211,7 @@ function marketView(status, active) {
     const title = r ? names[k] : 'Spot price';
     $('markets').append(el('div', 'market-price', el('span', 'muted', title),
       el('strong', k === 'fail' ? 'hash' : 'stash', price(b.reserve, b.supply, c.ratio))));
-    $('policy').append(facts([[title + ' · reserve', quantity(b.reserve)], ['Outstanding', quantity(b.supply, 'stash')]]));
+    $('policy').append(facts([[title + ' · reserve', displayAmount(b.reserve)], ['Outstanding', displayAmount(b.supply, 'stash')]]));
   }
   const keys = Object.keys(POLICY_LABEL);
   const setting = k => k === 'ratio' ? c.target : c[k];
@@ -220,11 +235,16 @@ function marketView(status, active) {
 const buyAmount = hashUnits($('amount'), $('swap-unit'));
 
 function amountField(input, name, { allowZero = false } = {}) {
-  const label = input.parentElement, row = el('div', 'amount-entry');
+  input.inputMode = 'decimal';
+  const label = input.parentElement;
+  if (CURVE_NETWORK.publicCurve) {
+    label.firstChild.appendData(' · EH');
+    return hashUnits(input, null, allowZero);
+  }
+  const row = el('div', 'amount-entry');
   const selector = el('select', '', option('hashes', 'hashes'), option('EH', 'eh'));
   selector.setAttribute('aria-label', name + ' unit');
   selector.autocomplete = 'off';
-  input.inputMode = 'decimal';
   label.replaceWith(row);
   row.append(label, selector);
   return hashUnits(input, selector, allowZero);
@@ -310,10 +330,13 @@ function draftSwap({ tx, estimate } = swapQuote()) {
 }
 function preview(edit = 'refresh') {
   const panel = $('quote'), buy = $('side').value === 'buy';
-  $('pay-unit').textContent = buy ? 'You pay' : 'You sell · stash';
-  $('swap-unit').hidden = !buy;
-  $('out-unit').textContent = buy ? 'Minimum stash out' : 'Minimum output';
-  $('minimum-unit').hidden = buy;
+  const unit = CURVE_NETWORK.publicCurve ? ' · EH' : '';
+  $('pay-unit').textContent = buy ? 'You pay' + unit : 'You sell · stash';
+  $('out-unit').textContent = buy ? 'Minimum stash out' : 'Minimum output' + unit;
+  if (!CURVE_NETWORK.publicCurve) {
+    $('swap-unit').hidden = !buy;
+    $('minimum-unit').hidden = buy;
+  }
   const market = $('market').value;
   $('market-hint').textContent = market === 'both'
     ? 'You pay once to trade the same amount in both markets. Both must meet one minimum. By default it’s the lower quote, so the higher quote can fall to that level.'
@@ -335,7 +358,7 @@ function preview(edit = 'refresh') {
     panel.textContent = errorText(err);
     return;
   } finally {
-    updateSwapLimit($('minimum'), edit, draft?.estimate, $('minimum-unit').value);
+    updateSwapLimit($('minimum'), edit, draft?.estimate, $('minimum-unit')?.value ?? 'eh');
   }
   if (!draft) {
     showCurrent();
@@ -433,7 +456,7 @@ function draftProposal() {
 
 function proposalDetails(p) {
   const details = el('div', 'stack tight', el('h3', '', `Proposal ${p.id} · ${p.raise ? displayAmount(p.raise) : 'Rule change'}`),
-    ...instructions(p).map((line) => el('p', '', line)));
+    ...instructions(p, displayAmount).map((line) => el('p', '', line)));
   if (p.memo) details.append(el('pre', '', memoShown(p.memo).text));
   details.append(label('Proposed by ' + encodeAddress(p.proposer)));
   return details;
@@ -454,7 +477,7 @@ function candidateCard(p) {
 $('use-minimum').onclick = () => {
   const input = $('backing');
   if (!input.dataset.minimum || $('backing-floor').hidden) return;
-  const inEH = input.closest('.amount-entry').querySelector('select').value === 'eh';
+  const inEH = CURVE_NETWORK.publicCurve || input.closest('.amount-entry').querySelector('select').value === 'eh';
   input.value = inEH ? exa(input.dataset.minimum) : input.dataset.minimum;
   input.dispatchEvent(new Event('input', { bubbles: true }));
 };
@@ -563,7 +586,7 @@ async function refresh() {
     $('transfer-time').textContent = `Next block is ${status.height + 1}. The transfer expires after the block you enter.`;
     $('node-settings').hidden = !(location.hostname === '127.0.0.1' && view.peers[0].info.desktop === true);
     $('identity').replaceChildren(facts([['Node', view.peers.map(p => p.origin).join(' · ')], ['Chain', status.chainId], ['Block', status.tip],
-      ['State root', status.stateRoot ?? 'Waiting for first block'], ['Hash supply', quantity(status.hashes.circulating)]]));
+      ['State root', status.stateRoot ?? 'Waiting for first block'], ['Hash supply', displayAmount(status.hashes.circulating)]]));
     $('network-error').textContent = '';
     if (receipt) $('receipt').textContent = (receipt.status === 'confirmed' ? 'Included at block ' + receipt.height : receipt.status === 'pending' ? 'Pending' : 'Not confirmed') + ' · ' + receipt.id;
     balances();

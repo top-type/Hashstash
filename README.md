@@ -36,7 +36,7 @@ The light wallet checks block headers, account proofs and the [proposal list](CU
 
 **Transfers** have no expiry by default. Under **Wallet → Send**, set **Last valid block** to limit inclusion. A transfer valid through block 500 can be included in block 500. If still unconfirmed after that block, it expires without a charge. The signature covers the optional deadline. It adds eight transaction bytes.
 
-**Amounts** default to EH in the public wallet. Switch to hashes to see or enter the exact integer count. **Use minimum** fills the current proposal backing to the last hash. Changing the watched address clears unfinished transactions.
+**Amounts** in the public wallet use EH. One EH is 10¹⁸ hashes. The ≈ symbol marks rounded estimates and balances. Both wallets show the exact amount, fees and limits before signing. **Use minimum** fills the current proposal backing to the last hash. Changing the watched address clears unfinished transactions.
 
 **Swaps** expire after ten blocks by default. A blank minimum uses the quote at review. For **Both markets**, the lower quote sets one minimum for both sides. The higher quote can fall to that level. The 0.5% shortcut also uses the lower quote. Each market must meet the signed minimum before fees. See [trading orders](CURVE.md#trading-orders).
 
@@ -44,25 +44,25 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.3
+### Wallet files for v0.4.4
 
-[Light wallet](https://hashstash.org/releases/v0.4.3/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.3/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.4/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.4/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `af15a20b6c771ecf561490cce1f747468fbd27c562cadfc85fd7bcb247b33046`.
+**Light wallet SHA-256** is `c138e3ad17ef85269184b243aa5a0617db1853c9629910d057d210a69f15dc3c`.
 
-[Cold wallet source](cold/). **Its SHA-256** is `6696a725cd8be89ad779e0ded30ad19fdb78836f71c0b21f7bf0f20220940c5a`.
+[Cold wallet source](cold/). **Its SHA-256** is `d1aca4c84423a51e1bf5b9ebd2dfa589432b45a556bfec0f294a40fb87651d66`.
 
 Use the independently trusted [release key](RELEASING.md) to authenticate the checksums. Run `node scripts/build-curve-wallets.js --public` to reproduce both files.
 
 ### Fees
 
-At the starting rates, each transaction byte costs 5 TH. A plain transfer to an existing account costs 0.001205 EH. Opening an account adds 43 storage bytes at 0.02 EH per byte and a signed storage amount in the transaction. The combined fee for a plain first transfer is 0.861285 EH. An account memo pays storage fees only for added bytes. There is no recurring rent.
+At the starting rates, each transaction byte costs 0.000005 EH. A plain transfer to an existing account costs 0.001205 EH. Opening an account adds 43 storage bytes at 0.02 EH per byte and a signed storage amount in the transaction. The combined fee for a plain first transfer is 0.861285 EH. An account memo pays storage fees only for added bytes. There is no recurring rent.
 
 Spendable stash can cover a shortfall in fees. The payment amount itself must be available in hashes. The signer shows both fees. See [storage and transaction fees](CURVE.md#storage-and-transaction-fees).
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.3 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.3). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.4 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.4). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

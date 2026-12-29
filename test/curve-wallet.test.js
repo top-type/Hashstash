@@ -80,8 +80,8 @@ test('offline payment requests only allow hashes and bind the amount, recipient 
   assert.deepEqual(payment, { type: 'transfer', amount: 12000000000000000001n, to: other.id, memo: '6869' });
   const text = makeRequest({ ...base, ...payment }, key.id);
   const review = describeRequest(readRequest(text));
-  assert.deepEqual(review.does, ['Send 12.000000000000000001 EH (12,000,000,000,000,000,001 hashes) to ' + recipient, 'No expiry']);
-  assert.deepEqual(review.facts[0], ['Network fee', '300 hashes']);
+  assert.deepEqual(review.does, ['Send 12.000000000000000001 EH to ' + recipient, 'No expiry']);
+  assert.deepEqual(review.facts[0], ['Network fee', '0.0000000000000003 EH']);
   assert.match(review.facts[1][1], /fixed in hashes.*sells stash.*execution price.*all your remaining spendable stash/);
   assert.equal(review.memo, '"hi"');
   assert.throws(() => readRequest(text.replace('hashstash:curve:', 'hashstash:tx:')));
@@ -137,8 +137,8 @@ test('cold wallet binds both fees and accepts storage only for accounts and memo
     const request = makeRequest(fields, key.id);
     const review = describeRequest(readRequest(request));
     assert.match(review.facts[1][0], action.type === 'transfer' ? /new account/ : /memo growth/);
-    assert.equal(review.facts[1][1], '0.02 EH (20,000,000,000,000,000 hashes)');
-    assert.deepEqual(review.facts[2], ['Total fees', '0.0200000000000003 EH (20,000,000,000,000,300 hashes)']);
+    assert.equal(review.facts[1][1], '0.02 EH');
+    assert.deepEqual(review.facts[2], ['Total fees', '0.0200000000000003 EH']);
     const signed = signRequest(request, key);
     const hex = readAnswer(signed, request);
     assert.equal(signedTransaction(hex, CURVE_ID).storageFee, fields.storageFee);
@@ -168,7 +168,7 @@ test('curve signer pins its chain, validates the signed proposal and binds each 
   assert.throws(() => signRequest(edit(request, (b) => b.tx.minOut = '0'), key));
   assert.throws(() => makeRequest({ ...base, ...proposal, policy: { invalid: 1 } }, key.id));
   const lines = describeRequest(readRequest(request)).does.join(' ');
-  assert.match(lines, /Both markets.*32,000 hashes.*Minimum output.*block 40.*85%.*90 seconds.*0%.*5400 seconds.*Reverse buyback half-life → Off/);
+  assert.match(lines, /Both markets.*Input 0\.000000000000032 EH.*Minimum output.*block 40.*85%.*90 seconds.*0%.*5400 seconds.*Reverse buyback half-life → Off/);
   assert.match(lines, /credits first.*spendable immediately/);
   assert.match(lines, /Both markets must meet the same minimum before fees/);
   const pass = describeRequest(readRequest(edit(request, (b) => b.tx.market = 'pass')));
@@ -203,7 +203,7 @@ test('policy units, explicit zero settings and multi-recipient approvals are rea
     assert.throws(() => policyValue('reverseHalfLife', invalid));
   }
   assert.equal(policyValue('storage', '0'), 0n);
-  assert.equal(policyText('fee', 1n), '1 hash');
+  assert.equal(policyText('fee', 1n), '0.000000000000000001 EH');
   assert.equal(policyText('lead', 1), '1 second');
   assert.equal(policyText('window', 86400), '86400 seconds');
   assert.equal(policyValue('window', '1'), 1);
@@ -224,10 +224,10 @@ test('policy units, explicit zero settings and multi-recipient approvals are rea
   assert.throws(() => signRequest(edit(request, b => b.tx.raise = '11'), key));
   assert.throws(() => signRequest(edit(request, b => b.tx.burn = String((1n << 128n) - 1n)), key), /amount range/);
   const lines = describeRequest(readRequest(request)).does.join(' ');
-  assert.match(lines, /Pay 3 hashes.*Pay 6 hashes.*Burn 2 hashes/);
-  assert.match(lines, /Storage fee per new byte → 0 hashes/);
+  assert.match(lines, /Pay 0\.000000000000000003 EH.*Pay 0\.000000000000000006 EH.*Burn 0\.000000000000000002 EH/);
+  assert.match(lines, /Storage fee per new byte → 0 EH/);
   assert.throws(() => signRequest(edit(request, b => b.tx.steps = []), key));
-  assert.match(lines, /release 11 hashes from escrow.*Buyback half-life → 5400 seconds/);
+  assert.match(lines, /release 0\.000000000000000011 EH from escrow.*Buyback half-life → 5400 seconds/);
   assert.match(lines, /half the remaining pool/);
   assert.match(lines, /Reverse buyback half-life → Off/);
   assert.doesNotMatch(lines, /without selling stash/);
@@ -241,7 +241,7 @@ test('policy units, explicit zero settings and multi-recipient approvals are rea
   assert.equal(hex, signTx(tx, key, CURVE_ID));
   const backing = { ...base, type: 'back', amount: 10n, proposal: 1, key: txId(hex) };
   const backReview = describeRequest(readRequest(makeRequest(backing, key.id, hex)));
-  assert.match(backReview.does.join(' '), /buyback even if the proposal fails.*release 11 hashes.*Pay 3 hashes.*Pay 6 hashes.*Burn 2 hashes/);
+  assert.match(backReview.does.join(' '), /buyback even if the proposal fails.*release 0\.000000000000000011 EH.*Pay 0\.000000000000000003 EH.*Pay 0\.000000000000000006 EH.*Burn 0\.000000000000000002 EH/);
   const omitted = edit(request, b => delete b.tx.policy.reverseHalfLife);
   assert.doesNotMatch(describeRequest(readRequest(omitted)).does.join(' '), /Reverse buyback/);
   assert.throws(() => readAnswer(signRequest(request, key), omitted), /does not match/);
@@ -273,7 +273,7 @@ test('all fourteen exact settings retain their units through the browser, cold s
   const signed = signRequest(request, key);
   const parsed = signedTransaction(readAnswer(signed, request), CURVE_ID);
   assert.deepEqual(parsed.policy, policy);
-  assert.match(display.join(' '), /1,202,411,190,533,351,461,001,323,701,172,325,835 hashes.*429496.7295%.*0 seconds.*24573 seconds.*100%.*8191 seconds.*686 bytes/);
+  assert.match(display.join(' '), /1,202,411,190,533,351,461\.001323701172325835 EH.*429496\.7295%.*0 seconds.*24573 seconds.*100%.*8191 seconds.*686 bytes/);
   assert.throws(() => signRequest(edit(request, b => b.tx.policy.window--), key), /24573 seconds/);
   for (const name of POLICY_FIELDS) {
     const value = policy[name];
@@ -464,12 +464,12 @@ test('a full competition requires beating the least-backed candidate at review a
   assert.deepEqual(candidates.map(p => p.raise), [45n, 45n]);
   assert.equal(minimumBacking(view.status, candidates), 2001n);
   assert.throws(() => minimumBacking(view.status, candidates.slice(1)), /verified competition/);
-  await assert.rejects(prepare(wallet, address, { ...payment, backing: 2000n }), /2,001 hashes/);
+  await assert.rejects(prepare(wallet, address, { ...payment, backing: 2000n }), /0\.000000000000002001 EH/);
   const reviewed = await prepare(wallet, address, { ...payment, backing: 2001n });
   const second = candidates.find(p => p.id === 2);
   await send({ type: 'back', proposal: second.id, key: second.key, amount: 1200n }, other);
   const updated = await signingContext(wallet, address, reviewed.request.tx);
-  assert.throws(() => validate(reviewed.request, updated), /3,001 hashes/);
+  assert.throws(() => validate(reviewed.request, updated), /0\.000000000000003001 EH/);
   await send({ ...payment, backing: 3001n });
   assert.deepEqual((await wallet.sync()).ids, [2, 3]);
 });
@@ -702,7 +702,7 @@ test('both parties verify storage in receipts and the sender can pay both fees f
       assert.equal(entry.tx.type, 'transfer');
       assert.equal(entry.tx.amount, payment.amount);
       assert.equal(entry.tx.storageFee, 172000n);
-      assert.equal(transferLabel(entry.tx, user), '24,000 hashes ' +
+      assert.equal(transferLabel(entry.tx, user), '2.4 × 10⁻¹⁴ EH ' +
         (user === address ? 'to ' + recipient : 'from ' + address) + ' · No expiry');
     }
   }

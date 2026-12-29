@@ -10,7 +10,7 @@ const REQUEST = 'hashstash:curve:';
 const SIGNED = 'hashstash:curve-signed:';
 export const POLICY_LABEL = {
   ratio: 'Reserve target', adjustment: 'Ratio adjustment time', premium: 'Pass premium at a 90% reserve ratio',
-  halfLife: 'Buyback half-life', reverseHalfLife: 'Reverse buyback half-life',
+  halfLife: 'Buyback half-life', reverseHalfLife: 'Ongoing reserve burn half-life',
   storage: 'Storage fee per new byte', fee: 'Minimum fee per transaction byte',
   backing: 'Minimum backing as a share of the block reward', lead: 'Lead period', window: 'Decision duration',
   miners: 'Miner share of transaction fees', blocktime: 'Target block time', blocksize: 'Maximum block size',
@@ -141,7 +141,7 @@ export function makeRequest(tx, fromId, proposalHex) {
 export function instructions(p, format = quantity) {
   return [
     ...p.payments.map((v) => `Pay ${format(v.amount)} to ${encodeAddress(v.to)}`),
-    ...(p.burn ? [`Burn ${format(p.burn)}`] : []),
+    ...(p.burn ? [`One-time burn of ${format(p.burn)} at settlement`] : []),
     ...Object.entries(p.policy).map(([k, v]) => `${POLICY_LABEL[k]} → ${policyText(k, v, format)}`),
   ];
 }
@@ -213,7 +213,7 @@ export function describeRequest({ tx, from, chain, terms }) {
       : 'This proposal only changes rules.', ...instructions(tx));
   } else if (tx.type === 'back') does.push(`Back proposal ${tx.proposal} with ${quantity(tx.amount)}`);
   else if (tx.type === 'transfer') does.push(`Send ${quantity(tx.amount)} to ${encodeAddress(tx.to)}`, transferValidity(tx));
-  else if (tx.type === 'buyback') does.push(`Contribute ${quantity(tx.amount)} to the buyback pool. The pool feeds the reserve while stash is outstanding. Any excess stays in the pool for later.`);
+  else if (tx.type === 'buyback') does.push(`Contribute ${quantity(tx.amount)} to the buyback pool. You receive no stash. The pool holds the hashes until they can enter the reserve.`);
   else does.push(tx.memo ? 'Replace the public account memo' : 'Clear the public account memo');
   if (tx.type === 'propose' || tx.type === 'back') {
     does.push('If selected for trading, this backing goes to the buyback even if the proposal fails. Otherwise it is refunded.');
@@ -221,8 +221,8 @@ export function describeRequest({ tx, from, chain, terms }) {
   if (terms) does.push(terms.raise ? `If approved, release ${quantity(terms.raise)} from escrow.` : 'Signed proposal instructions if approved', ...instructions(terms));
   const policy = (terms ?? tx).policy;
   if (policy?.premium !== undefined) does.push('The effective premium scales with the reserve ratio.');
-  if (policy?.halfLife !== undefined) does.push('Each buyback half-life moves up to half the remaining pool into the reserve while stash is outstanding. Any excess stays in the pool for later.');
-  if (policy?.reverseHalfLife) does.push('Reverse buybacks burn reserve hashes gradually without selling stash. With no other flows, half the reserve burns in one reverse half-life.');
+  if (policy?.halfLife !== undefined) does.push('Each buyback half-life moves up to half the remaining pool into the reserve while stash is in circulation. Any excess stays in the pool for later.');
+  if (policy?.reverseHalfLife) does.push('After approval, the network will burn reserve hashes gradually without selling stash. With no other flows, half the reserve burns in one half-life.');
   const facts = [['Network fee', quantity(tx.fee)]];
   if (tx.storageFee) {
     const reason = tx.type === 'transfer' ? 'new account' : 'memo growth';

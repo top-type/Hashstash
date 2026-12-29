@@ -4,7 +4,7 @@ import { buildCurveWallets, buildPublicWallets } from '../scripts/build-curve-wa
 import { encodeAddress, signTx, txId } from '../web/lib/hashstash.js';
 import { keyFromPassphrase } from '../web/lib/offline.js';
 import { CURVE_ID } from '../web/curve/network.js';
-import { hashUnits } from '../web/curve/wallet.js';
+import { buybackPause, hashUnits } from '../web/curve/wallet.js';
 import { instructions, compactNumber, displayAmount, quantity, describeRequest, makeRequest, readRequest } from '../web/curve/handoff.js';
 
 const E = 10n ** 18n;
@@ -41,6 +41,16 @@ test('public inputs default to EH and convert every digit, including the proposa
   assert.equal(fee(), 0n);
   input.value = '0.000005';
   assert.equal(fee(), 5000000000000n);
+});
+
+test('pool status follows confirmed stash supply, independent of pending trades or the pool balance', () => {
+  const curve = supply => ({ spot: { supply } });
+  const status = { buyback: 4n * E, curve: curve(0n), nextBlock: { curve: curve(E) } };
+  assert.equal(buybackPause(status), 'Paused until stash is issued');
+  assert.equal(buybackPause({ ...status, buyback: 0n }), 'Paused until stash is issued');
+  assert.equal(buybackPause({ ...status, curve: curve(1n) }), '');
+  assert.equal(buybackPause({ ...status, curve: { ...curve(E), round: {} } }), '');
+  assert.equal(buybackPause({ ...status, curve: null }), '');
 });
 
 test('compact decimals round once, carry across display boundaries and flag only lost precision', () => {
@@ -101,7 +111,7 @@ test('conditional reviews preserve exact limits, signed proposal terms and both 
     assert.ok(lines.includes('Minimum output 0.999999999999999999 EH'));
     assert.ok(lines.includes('1.000000000000000002 EH from escrow'));
     assert.ok(lines.includes('Pay ' + quantity(E + 1n) + ' to ' + encodeAddress(trader.id)));
-    assert.ok(lines.includes('Burn 0.000000000000000001 EH'));
+    assert.ok(lines.includes('One-time burn of 0.000000000000000001 EH at settlement'));
     assert.doesNotMatch(lines, /≈|×/);
     assert.equal(facts['Network fee'], '0.000000000000000001 EH');
     assert.equal(facts.From, encodeAddress(trader.id));

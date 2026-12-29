@@ -1,6 +1,6 @@
-# Hashstash v0.4.4 bonding curve
+# Hashstash v0.4.5 bonding curve
 
-Hashstash v0.4.4 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
+Hashstash v0.4.5 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
 
 The CPU test network and [launch rehearsal](LAUNCH.md) both start empty. Each has its own genesis, chain ID, data directory, light wallet and signer. The [public chain](GENESIS.md) starts with its own empty ledger. Public commands use neither test flag.
 
@@ -132,7 +132,7 @@ The node reports the committed books in `/status` under `curve`. Its `nextBlock.
 
 ## The curve
 
-Let `R` be redeemable hashes, `S` be stash outstanding and `r` be the current reserve ratio, initially 0.90.
+Let `R` be redeemable hashes, `S` be the stash supply and `r` be the current reserve ratio, initially 0.90.
 
 | Quantity | Formula |
 |---|---|
@@ -140,7 +140,7 @@ Let `R` be redeemable hashes, `S` be stash outstanding and `r` be the current re
 | Stash minted for h hashes | `S × ((1 + h/R)^r − 1)` |
 | Hashes paid for s stash | `R × (1 − (1 − s/S)^(1/r))` |
 
-An empty curve starts at 100 stash for the first EH. A purchase of `h` EH from an empty curve returns `100 × h^r` stash at the current reserve ratio `r`, initially 0.90. A full redemption returns the remaining reserve. The next purchase starts from the same opening rule. With no stash outstanding, buybacks and reverse buybacks pause and a new proposal cannot open. Miners still receive the full expected work reward. Only mining creates hashes.
+An empty curve starts at 100 stash for the first EH. A purchase of `h` EH from an empty curve returns `100 × h^r` stash at the current reserve ratio `r`, initially 0.90. A full redemption returns the remaining reserve. The next purchase starts from the same opening rule. When the stash supply is zero, buybacks and reverse buybacks pause and a new proposal cannot open. Miners still receive the full expected work reward. Only mining creates hashes.
 
 The same [integer math](web/lib/curve.js) supplies node and wallet quotes. Small rational powers, including 9/10 and 10/9, use exact integer roots. Other exponents use conservative fixed-point bounds. Outputs round down. Zero outputs and amounts outside the wire range are rejected.
 
@@ -187,10 +187,12 @@ The first block reaching the deadline freezes the outcome before new trades. Spo
 
 ## Monetary policy
 
-Both flows use the same decay formula. With no new input and enough room for the scheduled amounts, half the balance remains after one half-life and a quarter after two. Governance sets each half-life in seconds.
+A proposal’s **One-time burn** works like a payment from escrow. On approval, the network destroys the specified amount at settlement. This leaves the ongoing burn rate unchanged unless the proposal also changes that setting.
+
+The buyback and ongoing reserve burn use the same decay formula. With no new input and enough room for the scheduled amounts, half the balance remains after one half-life and a quarter after two. Governance sets each half-life in seconds.
 
 * **Buyback.** The network’s share of fees, direct contributions and the selected proposal’s backing enter one pool. Hashes flow from that pool into the reserve. The initial half-life is six hours. With no new receipts, 100 EH in the pool becomes 50 EH after six hours and 25 EH after twelve.
-* **Reverse buyback.** The network burns hashes directly from the reserve. Reserve burns are off by default. If governance sets a one-year half-life, a reserve of 100 EH falls to 50 EH in one year with no other flows. Setting it back to zero stops burns.
+* **Reverse buyback.** The wallet calls this setting **Ongoing reserve burn half-life**. The network burns hashes directly from the reserve. Reserve burns are off by default. If governance sets a one-year half-life, a reserve of 100 EH falls to 50 EH in one year with no other flows. Setting it back to zero stops burns.
 
 Neither operation changes stash supply. Both pause when no stash is outstanding. On resumption, only new elapsed time counts.
 

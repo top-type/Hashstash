@@ -272,10 +272,11 @@
         <details>
           <summary id="advanced">Advanced</summary>
           <div class="stack">
-            <label>Burn<input id="burn" inputmode="decimal" placeholder="0" autocomplete="off"></label>
+            <label>One-time burn<input id="burn" inputmode="decimal" placeholder="0" autocomplete="off" aria-describedby="burn-hint"></label>
+            <p class="hint" id="burn-hint">If approved, the network burns this amount once at settlement.</p>
             <h3>Curve and storage settings</h3>
             <p class="hint">Enter the exact new values. Leave other fields blank. Adjustment time applies to a doubling or halving of the reserve ratio.</p>
-            <p class="hint">The buyback half-life sets how fast hashes enter the reserve. Anything the reserve cannot accept stays in the pool for later. The reverse half-life sets how fast reserve hashes burn. Enter 0 to turn reverse buybacks off.</p>
+            <p class="hint">The buyback half-life controls how fast hashes enter the reserve. The ongoing reserve burn removes hashes each block. Enter 0 for its half-life to turn it off.</p>
             <div class="fields" id="policy-inputs"></div>
             <h3>Network parameters</h3>
             <p class="hint">The decision must last at least three target block intervals. Enter 0 for the lead period to select at block end.</p>
@@ -293,7 +294,8 @@
     <div class="grid two">
       <form id="send" class="card">
         <h2>Send hashes</h2>
-        <label>Destination<select id="route" autocomplete="off"><option value="transfer">Another account</option><option value="buyback">Network buyback</option></select></label>
+        <label>Destination<select id="route" autocomplete="off"><option value="transfer">Another account</option><option value="buyback">Contribute to buyback pool</option></select></label>
+        <p class="hint" id="buyback-hint" hidden>Your hashes go directly to the pool. You receive no stash.</p>
         <label id="recipient-field">Recipient<input id="recipient" class="mono" placeholder="hash1…" spellcheck="false" required autocomplete="off"></label>
         <label>Amount<input id="transfer-amount" inputmode="decimal" required autocomplete="off"></label>
         <label>Memo<textarea rows="2" id="transfer-memo" placeholder="Optional"></textarea></label>

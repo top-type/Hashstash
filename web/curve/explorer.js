@@ -279,7 +279,8 @@ export function createExplorer({ $, el, line, standalone }) {
     home.hidden = !root;
     detail.hidden = root;
     refreshQueue();
-    if (last === key && !force) return;
+    // Different pending transactions can have the same queue count.
+    if (last === key && !force && !(history && source.info.mempool > 0)) return;
     const ticket = ++revision;
     last = key;
     if (!root && !browsed && (detail.dataset.route !== route || detail.dataset.hash !== view.tip.hash)) {

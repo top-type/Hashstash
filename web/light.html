@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0f">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ZnjLJTRjSFTB4ClLCW/T3mSvslwuAwUKgz+XvfR5KUQ='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-NhjknqeUJdPhQ4cEWSysO+DJrNgENDDFD2IiWtV+q/A='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
 
   <title>hashstash</title>
   <meta name="description" content="Hashstash is a proof-of-work blockchain with permissionless governance. Trade stash for hashes and decide on proposals in two markets.">
@@ -1128,7 +1128,7 @@ dialog.sheet::backdrop {
     <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
     <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
     <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
-    <small>Light wallet v0.4.10</small>
+    <small>Light wallet v0.4.11</small>
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">
@@ -3187,36 +3187,56 @@ async function withinGrace(pending) {
 // Prefer one server for reads, especially those that disclose an address.
 // If it stalls, let the next matching server try. Only a verified result
 // can win. Writes never use this helper.
-async function fromPeers(peers, read) {
-  if (peers.length === 1) return read(peers[0]);
+async function fromPeers(peers, read, discoveries = []) {
+  if (peers.length === 1 && !discoveries.length) return read(peers[0]);
   if (!peers.length) throw new Error('No node has the verified tip');
   const controller = new AbortController();
   const { signal } = controller;
   let next = 0;
   let pending = 0;
+  let discovering = discoveries.length;
   let timer;
+  let deadline;
   let failure;
   try {
     return await new Promise((resolve, reject) => {
+      // Discovery only appends eligible peers. A late arrival may join an
+      // unresolved read once the previous node has had its head start.
+      function discovered() {
+        discovering--;
+        if (timer === undefined) start();
+      }
+      for (const check of discoveries) check.then(discovered, discovered);
       async function start() {
+        if (signal.aborted) return;
+        clearTimeout(timer);
+        timer = undefined;
+        if (next === peers.length) {
+          if (pending) return;
+          if (!discovering) reject(failure);
+          // A failed read should not wait for the full status timeout.
+          else deadline ??= setTimeout(() => reject(failure), PEER_GRACE_MS);
+          return;
+        }
+        clearTimeout(deadline);
+        deadline = undefined;
         const peer = peers[next++];
         pending++;
-        if (next < peers.length) timer = setTimeout(start, PEER_GRACE_MS);
+        if (next < peers.length || discovering) timer = setTimeout(start, PEER_GRACE_MS);
         try {
           resolve(await read({ origin: peer.origin, request: (path) => peer.request(path, undefined, signal) }));
         } catch (error) {
           if (signal.aborted) return;
           if (!failure || error instanceof TipChanged) failure = error;
           pending--;
-          clearTimeout(timer);
-          if (next < peers.length) start();
-          else if (!pending) reject(failure);
+          start();
         }
       }
       start();
     });
   } finally {
     clearTimeout(timer);
+    clearTimeout(deadline);
     controller.abort();
   }
 }
@@ -3247,13 +3267,16 @@ class View {
     this.indexPeers = this.peers.filter(indexed);
     this.indexReady = new Promise(resolve => {
       if (this.indexPeers.length) resolve(true);
-      const checks = late.map(async poll => {
+      this.indexChecks = late.map(async poll => {
         const peer = await poll;
         if (!indexed(peer)) return;
         this.indexPeers.push(peer);
         resolve(true);
       });
-      Promise.allSettled(checks).then(() => resolve(false));
+      Promise.allSettled(this.indexChecks).then(() => {
+        this.indexChecks = [];
+        resolve(false);
+      });
     });
     this.proofs = proofs;
   }
@@ -3446,6 +3469,7 @@ class View {
     const full = this.indexPeers.length > 0;
     const peers = full ? this.indexPeers : this.peers;
     return fromPeers(origin ? peers.filter(p => p.origin === origin) : peers, async peer => {
+      this.requireCurrent();
       const data = await peer.request(path);
       if (data.tip !== this.tip.hash || data.tipHeight !== this.tip.height) {
         throw new TipChanged('Transaction history changed. Refresh and try again.');
@@ -3456,7 +3480,7 @@ class View {
       const result = await read(peer, data, full);
       this.requireCurrent();
       return result;
-    });
+    }, full && !origin ? this.indexChecks : []);
   }
 
   async item(peer, item, expected, queues = new Map()) {
@@ -4032,6 +4056,15 @@ const { isPolicyAmount, validateSetting, validateTiming } = module6;
 const { makeRequest, readRequest, policyText, POLICY_UNIT, displayAmount, quantity, transferValidity } = module14;
 const { CURVE_ID } = module1;
 
+// A nonempty queue can change without changing its size. Only reuse an
+// activity lookup while the same sources report an empty queue.
+function activityCacheKey(view, address) {
+  const full = !!view.indexPeers?.length;
+  const peers = full ? view.indexPeers : view.peers;
+  if (peers.some(peer => peer.info.mempool !== 0)) return null;
+  return [view.tip.hash, address, full, ...peers.map(peer => peer.origin)].join('|');
+}
+
 // The pool balance and pause state refer to the same confirmed block.
 function buybackPause(status) {
   return status.curve?.spot.supply === 0n ? 'Paused until stash is issued' : '';
@@ -4319,7 +4352,7 @@ async function prepare(wallet, address, draft) {
   return { text, request, ...validate(request, context), height: status.height };
 }
 
-return { buybackPause, hashes, hashUnits, policyValue, memoBytes, effectivePremiumText, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, settlement, swapBalances, afterSwap, estimateFeeSale, verifiedCandidates, minimumBacking, signingContext, validate, prepare };
+return { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, effectivePremiumText, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, settlement, swapBalances, afterSwap, estimateFeeSale, verifiedCandidates, minimumBacking, signingContext, validate, prepare };
 })();
 const module16 = (() => {
 const { afterSwap, settlement } = module15;
@@ -4853,76 +4886,109 @@ function memoPanel(el, title, memo) {
   return el('div', 'stack tight', el('span', 'hint', title), el('pre', '', memoShown(memo).text));
 }
 
-// The first page is always fresh. On the same branch, receipts below an
-// overlapping confirmed row are still valid. Never carry pending rows across
-// snapshots or pass the old node's cursor to a different node or tip.
-async function historyWindow(first, previous) {
+// Only confirmed rows survive a refresh. The caller checks the old tip is
+// still on this branch. Cursors always belong to the new snapshot and origin.
+async function historyWindow(first, previous, budget = 4) {
   const items = [...first.items];
   let next = first.nextPage;
   const state = { items, expanded: !!previous?.expanded, next };
-  if (!next || !state.expanded) return state;
+  if (!state.expanded) return state;
   const known = previous.items.filter(item => item.status === 'confirmed');
-  let at = -1;
-  for (;;) {
-    const tail = items.at(-1);
-    if (tail?.status === 'confirmed') at = known.findIndex(item => item.id === tail.id);
-    if (at >= 0 || !next || items.length >= previous.items.length) break;
-    const page = await next();
+  if (!known.length) return state;
+
+  // A refresh is bounded even for an account receiving thousands of payments.
+  // If an earlier refresh left a gap, only its continuous suffix can close it.
+  const start = previous.joinAt == null ? 0 : known.findIndex(row => row.id === previous.joinAt);
+  const suffix = new Set(known.slice(Math.max(0, start)).map(row => row.id));
+  const overlaps = () => items.at(-1)?.status === 'confirmed' && suffix.has(items.at(-1).id);
+  while (next && !overlaps() && --budget > 0) {
+    let page;
+    try { page = await next(); }
+    catch { break; } // Keep the current cursor available for a manual retry.
     items.push(...page.items);
     next = page.nextPage;
   }
   state.next = next;
-  if (!next || at < 0 || at === known.length - 1) return state;
   const visible = new Set(items.map(item => item.id));
-  const retained = known.slice(at + 1).filter(item => !visible.has(item.id));
+  const retained = known.filter(item => !visible.has(item.id));
+  if (!retained.length) return state;
+  const joined = overlaps();
+  const boundary = items.length;
   items.push(...retained);
-  // Only catch up the new cursor if the reader actually asks for more.
-  if (!previous.next && previous.origin === first.origin) state.next = null;
-  else {
-    const cached = new Set(retained.map(item => item.id));
-    state.next = async () => {
-      for (;;) {
-        const page = await next();
-        const unseen = page.items.filter(item => !cached.has(item.id));
-        if (unseen.length || !page.nextPage) return { items: unseen, nextPage: page.nextPage };
-        next = page.nextPage;
-      }
-    };
+  // Losing coverage must not turn a partial result into the end of history.
+  const endOrigin = previous.endOrigin ?? (!previous.next && previous.fullIndex !== false ? previous.origin : null);
+  if (!first.fullIndex || (!joined && next)) {
+    if (!joined) state.joinAt = retained.find(row => suffix.has(row.id))?.id;
+    state.endOrigin = endOrigin;
+    if (next) state.gap = boundary;
+    return state;
   }
+  if (!next || endOrigin === first.origin) {
+    state.next = null;
+    return state;
+  }
+  // Only advance past previously verified pages when the reader asks for more.
+  const cached = new Set(retained.map(item => item.id));
+  state.next = async () => {
+    for (;;) {
+      const page = await next();
+      const unseen = page.items.filter(item => !cached.has(item.id));
+      if (unseen.length || !page.nextPage) return { items: unseen, nextPage: page.nextPage };
+      next = page.nextPage;
+    }
+  };
   return state;
 }
 
-async function historyRows(activity, first, address, { el, txRow, retry, previous, session }) {
+async function advanceHistory(active) {
+  const page = await active.next();
+  if (!active.gap) return { items: [...active.items, ...page.items], next: page.nextPage, expanded: true };
+  const prefix = active.items.slice(0, active.gap);
+  const tail = await historyWindow({ ...page, origin: active.origin, fullIndex: true },
+    { ...active, items: active.items.slice(active.gap) }, 1);
+  return { ...tail, items: [...prefix, ...tail.items], gap: tail.gap ? prefix.length + tail.gap : null };
+}
+
+async function historyRows(activity, first, address, { el, txRow, retry, previous, session = {} }) {
   if (previous?.loading) await previous.loading;
   const state = await historyWindow(first, previous);
-  if (session) Object.assign(session, state, { origin: first.origin, fullIndex: first.fullIndex });
-  const rows = page => page.items.map(({ tx, height }) => txRow(tx, height ?? null, address));
-  activity.append(...rows(state));
-  if (!first.items.length) activity.append(el('p', 'muted', first.fullIndex ? 'No transactions found.' : 'No transactions in this window.'));
-  if (!first.fullIndex && (first.more || first.fromHeight > 1)) {
+  Object.assign(session, state, { origin: first.origin, fullIndex: first.fullIndex });
+  if (!state.items.length) activity.append(el('p', 'muted', first.fullIndex ? 'No transactions found.' : 'No transactions in this window.'));
+  if (!first.fullIndex && state.items.length > first.items.length) {
+    activity.append(el('p', 'hint', 'Full history unavailable. Keeping previously verified transactions. Some newer entries may be missing.'));
+  } else if (!first.fullIndex && (first.more || first.fromHeight > 1)) {
     const count = first.more ? 'Showing the latest ' + first.items.length + '. ' : '';
     activity.append(el('p', 'hint', count + 'For older transactions, use a wallet node with full indexing.'));
   }
-  if (!state.next) return;
-  const active = session ?? state;
-  const button = el('button', 'small', 'Load more');
+  const rows = el('div', 'stack tight');
+  const button = el('button', 'small');
   button.type = 'button';
   const note = el('span', 'hint');
   note.setAttribute('role', 'status');
   const controls = el('div', 'row', button, note);
-  activity.append(controls);
-  button.onclick = () => { active.loading = load(); };
+  const draw = () => {
+    const nodes = session.items.map(({ tx, height }) => txRow(tx, height ?? null, address));
+    button.textContent = session.gap ? 'Load missing transactions' : 'Load more';
+    if (session.next) nodes.splice(session.gap ?? nodes.length, 0, controls);
+    rows.replaceChildren(...nodes);
+  };
+  draw();
+  activity.append(rows);
+  button.onclick = () => { session.loading = load(); };
   async function load() {
     button.disabled = true;
     note.textContent = 'Checking transactions…';
     try {
-      const page = await active.next();
+      const update = await advanceHistory(session);
       if (!controls.isConnected) return;
-      controls.before(...rows(page));
-      active.items.push(...page.items);
-      active.expanded = true;
-      active.next = page.nextPage;
-      if (!active.next) controls.remove();
+      const gap = session.gap;
+      const count = session.items.length;
+      Object.assign(session, { gap: null, endOrigin: null, joinAt: null }, update);
+      if (gap) draw();
+      else {
+        controls.before(...session.items.slice(count).map(({ tx, height }) => txRow(tx, height ?? null, address)));
+        if (!session.next) controls.remove();
+      }
       note.textContent = '';
     } catch (error) {
       if (error.status === 409) {
@@ -4930,7 +4996,7 @@ async function historyRows(activity, first, address, { el, txRow, retry, previou
         retry();
       } else note.textContent = 'Could not verify this page. Try again.';
     } finally {
-      active.loading = null;
+      session.loading = null;
       button.disabled = false;
     }
   }
@@ -4971,6 +5037,9 @@ async function accountPage(view, address, ui) {
   } else {
     retry();
     activity.append(el('p', 'hint', 'Recent transactions could not be verified.'));
+    if (ui.previous?.expanded) {
+      await historyRows(activity, { items: [], nextPage: null, fullIndex: false }, address, ui);
+    }
   }
   return [...nodes, activity];
 }
@@ -5025,7 +5094,7 @@ async function transactionPage(view, id, { el, link, facts, line }) {
   return nodes;
 }
 
-return { historyWindow, accountPage, transactionPage };
+return { historyWindow, advanceHistory, accountPage, transactionPage };
 })();
 const module20 = (() => {
 const { decodeAddress, encodeAddress } = module0;
@@ -5309,7 +5378,8 @@ function createExplorer({ $, el, line, standalone }) {
     home.hidden = !root;
     detail.hidden = root;
     refreshQueue();
-    if (last === key && !force) return;
+    // Different pending transactions can have the same queue count.
+    if (last === key && !force && !(history && source.info.mempool > 0)) return;
     const ticket = ++revision;
     last = key;
     if (!root && !browsed && (detail.dataset.route !== route || detail.dataset.hash !== view.tip.hash)) {
@@ -5526,7 +5596,7 @@ const { ACCOUNT_BYTES, storageBytes } = module8;
 const { CURVE_NETWORK } = module1;
 const { setup } = module21;
 const { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } = module14;
-const { buybackPause, hashes, hashUnits, policyValue, effectivePremiumText, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } = module15;
+const { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, effectivePremiumText, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } = module15;
 
 const $ = (id) => document.getElementById(id);
 const signerName = document.body.dataset.signer;
@@ -6139,38 +6209,39 @@ function governance({ status, active }, candidates) {
   }
 }
 
-let lastHistory = '';
-async function history(view, id) {
-  const state = view.tip.hash + address;
-  if (lastHistory === state) return;
-  // An indexed peer may join this snapshot after recent activity has
-  // rendered. Upgrade the result once, without delaying the rest of the UI.
-  if (lastHistory === state + ':recent' && !view.indexPeers?.length) {
-    view.indexReady?.then(ready => {
-      if (ready && generation === id) history(view, id).catch(() => {});
-    });
-    return;
-  }
-  const [closed, recent] = await Promise.allSettled([
-    view.api('proposals?status=closed&limit=8'),
-    address ? view.api('activity/' + address + '?limit=8') : null,
-  ]);
+let decisionsTip = '', lastHistory = '';
+async function pastDecisions(view, id) {
+  if (decisionsTip === view.tip.hash) return;
+  const closed = await view.api('proposals?status=closed&limit=8');
   if (generation !== id) return;
-  const limited = address && recent.status === 'fulfilled' && !recent.value.fullIndex && view.indexReady;
-  lastHistory = recent.status === 'rejected' ? '' : limited ? state + ':recent' : state;
-  if (limited) view.indexReady.then(ready => {
-    if (ready && generation === id && lastHistory === state + ':recent') history(view, id).catch(() => {});
-  });
+  decisionsTip = view.tip.hash;
   $('history').replaceChildren();
-  if (closed.status === 'fulfilled' && closed.value.length) {
+  if (closed.length) {
     $('history').append(el('h2', '', 'Past decisions'), label('Reported by the node · historical outcomes are unverified'));
-    for (const p of closed.value.slice(0, 8)) {
+    for (const p of closed.slice(0, 8)) {
       const outcome = { approved: 'Approved', rejected: 'Rejected', dropped: 'Backing refunded' }[p.status] || 'Closed';
       $('history').append(el('p', '', `Proposal ${p.id} · ${outcome} · block ${p.resolved}`));
     }
   }
+}
+
+async function history(view, id) {
+  if (!address) return;
+  const key = activityCacheKey(view, address);
+  const upgrade = () => view.indexReady?.then(ready => {
+    if (ready && generation === id) history(view, id).catch(() => {});
+  });
+  if (key && lastHistory === key) {
+    if (!view.indexPeers.length) upgrade();
+    return;
+  }
+  const recent = await view.api('activity/' + address + '?limit=8');
+  if (generation !== id) return;
+  if (!recent.fullIndex) upgrade();
+  // A broadcast may reach the queue between the status and history reads.
+  lastHistory = recent.items.some(item => item.status === 'pending') ? null : key;
   $('activity').replaceChildren();
-  if (recent.status === 'fulfilled' && recent.value?.items.length) {
+  if (recent.items.length) {
     const heading = el('div', 'field-head', el('h2', '', 'Recent transactions'));
     if (CURVE_NETWORK.publicCurve) {
       const history = el('a', 'hint', 'View history →');
@@ -6178,7 +6249,7 @@ async function history(view, id) {
       heading.append(history);
     }
     $('activity').append(heading, label('Inclusion proves the request. Executed amounts and final payouts are not shown.'));
-    for (const item of recent.value.items) {
+    for (const item of recent.items) {
       const { tx } = item;
       const description = tx.type === 'transfer' ? transferLabel(tx, address)
         : tx.type === 'swap' ? tx.side + ' stash · ' + names[tx.market] : tx.type;
@@ -6213,6 +6284,7 @@ async function refresh() {
     governance(view, candidates);
     preview();
     profile.render?.(view, address);
+    pastDecisions(view, id).catch(() => {});
     history(view, id).catch(() => {});
   } catch (err) {
     if (generation !== id) return;
@@ -6360,6 +6432,7 @@ $('handoff').onsubmit = async (event) => {
     const { id } = await context.snapshot.broadcast(hex);
     if (request.from !== address) return;
     receiptId = id;
+    lastHistory = '';
     $('receipt').textContent = 'Submitted · ' + id;
     sending.clear();
     if (review === sending) dialog.close();

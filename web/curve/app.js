@@ -8,7 +8,7 @@ import { ACCOUNT_BYTES, storageBytes } from '../lib/storage.js';
 import { CURVE_NETWORK } from './network.js';
 import { setup } from './profile.js';
 import { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } from './handoff.js';
-import { buybackPause, hashes, hashUnits, policyValue, effectivePremiumText, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } from './wallet.js';
+import { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, effectivePremiumText, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } from './wallet.js';
 
 const $ = (id) => document.getElementById(id);
 const signerName = document.body.dataset.signer;
@@ -621,38 +621,39 @@ function governance({ status, active }, candidates) {
   }
 }
 
-let lastHistory = '';
-async function history(view, id) {
-  const state = view.tip.hash + address;
-  if (lastHistory === state) return;
-  // An indexed peer may join this snapshot after recent activity has
-  // rendered. Upgrade the result once, without delaying the rest of the UI.
-  if (lastHistory === state + ':recent' && !view.indexPeers?.length) {
-    view.indexReady?.then(ready => {
-      if (ready && generation === id) history(view, id).catch(() => {});
-    });
-    return;
-  }
-  const [closed, recent] = await Promise.allSettled([
-    view.api('proposals?status=closed&limit=8'),
-    address ? view.api('activity/' + address + '?limit=8') : null,
-  ]);
+let decisionsTip = '', lastHistory = '';
+async function pastDecisions(view, id) {
+  if (decisionsTip === view.tip.hash) return;
+  const closed = await view.api('proposals?status=closed&limit=8');
   if (generation !== id) return;
-  const limited = address && recent.status === 'fulfilled' && !recent.value.fullIndex && view.indexReady;
-  lastHistory = recent.status === 'rejected' ? '' : limited ? state + ':recent' : state;
-  if (limited) view.indexReady.then(ready => {
-    if (ready && generation === id && lastHistory === state + ':recent') history(view, id).catch(() => {});
-  });
+  decisionsTip = view.tip.hash;
   $('history').replaceChildren();
-  if (closed.status === 'fulfilled' && closed.value.length) {
+  if (closed.length) {
     $('history').append(el('h2', '', 'Past decisions'), label('Reported by the node · historical outcomes are unverified'));
-    for (const p of closed.value.slice(0, 8)) {
+    for (const p of closed.slice(0, 8)) {
       const outcome = { approved: 'Approved', rejected: 'Rejected', dropped: 'Backing refunded' }[p.status] || 'Closed';
       $('history').append(el('p', '', `Proposal ${p.id} · ${outcome} · block ${p.resolved}`));
     }
   }
+}
+
+async function history(view, id) {
+  if (!address) return;
+  const key = activityCacheKey(view, address);
+  const upgrade = () => view.indexReady?.then(ready => {
+    if (ready && generation === id) history(view, id).catch(() => {});
+  });
+  if (key && lastHistory === key) {
+    if (!view.indexPeers.length) upgrade();
+    return;
+  }
+  const recent = await view.api('activity/' + address + '?limit=8');
+  if (generation !== id) return;
+  if (!recent.fullIndex) upgrade();
+  // A broadcast may reach the queue between the status and history reads.
+  lastHistory = recent.items.some(item => item.status === 'pending') ? null : key;
   $('activity').replaceChildren();
-  if (recent.status === 'fulfilled' && recent.value?.items.length) {
+  if (recent.items.length) {
     const heading = el('div', 'field-head', el('h2', '', 'Recent transactions'));
     if (CURVE_NETWORK.publicCurve) {
       const history = el('a', 'hint', 'View history →');
@@ -660,7 +661,7 @@ async function history(view, id) {
       heading.append(history);
     }
     $('activity').append(heading, label('Inclusion proves the request. Executed amounts and final payouts are not shown.'));
-    for (const item of recent.value.items) {
+    for (const item of recent.items) {
       const { tx } = item;
       const description = tx.type === 'transfer' ? transferLabel(tx, address)
         : tx.type === 'swap' ? tx.side + ' stash · ' + names[tx.market] : tx.type;
@@ -695,6 +696,7 @@ async function refresh() {
     governance(view, candidates);
     preview();
     profile.render?.(view, address);
+    pastDecisions(view, id).catch(() => {});
     history(view, id).catch(() => {});
   } catch (err) {
     if (generation !== id) return;
@@ -842,6 +844,7 @@ $('handoff').onsubmit = async (event) => {
     const { id } = await context.snapshot.broadcast(hex);
     if (request.from !== address) return;
     receiptId = id;
+    lastHistory = '';
     $('receipt').textContent = 'Submitted · ' + id;
     sending.clear();
     if (review === sending) dialog.close();

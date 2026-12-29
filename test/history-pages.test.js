@@ -124,6 +124,90 @@ for (const delayed of ['status', 'headers']) {
   });
 }
 
+for (const delay of [280, 550]) {
+  test('stalled history and receipts can use a matching archive arriving at ' + delay + ' ms', async t => {
+    const { wallet, respond, calls, ids, path } = await fixture(t, ['first', 'archive', 'recent']);
+    const tick = clock(t);
+    const tx = 'tx/' + ids[0];
+    const stopped = [];
+    wallet.transport = async (origin, url, body, signal) => {
+      if (origin === 'archive' && url === 'status') await new Promise(resolve => setTimeout(resolve, delay));
+      if (origin === 'first' && (url === path || url === 'inclusion/' + ids[0])) {
+        return new Promise((_, reject) => signal.addEventListener('abort', () => {
+          stopped.push(url);
+          reject(signal.reason);
+        }));
+      }
+      return respond(origin, url, body, signal);
+    };
+    const sync = wallet.sync();
+    await tick(200);
+    const view = await sync;
+    assert.deepEqual(view.indexPeers.map(p => p.origin), ['first']);
+    const result = Promise.all([view.api(path), view.api(tx)]);
+    await tick(Math.max(200, delay - 200) - 1);
+    assert.ok(!calls.some(([origin, url]) => origin === 'archive' && (url === path || url === tx)));
+    await tick(1);
+    const [page, detail] = await result;
+    assert.equal(detail.tx.amount, 1n);
+    assert.equal(page.origin, 'archive');
+    assert.deepEqual(stopped.sort(), [path, 'inclusion/' + ids[0]]);
+    assert.ok(!calls.some(([origin, url]) => origin === 'recent' && (url === path || url === tx)));
+    calls.length = 0;
+    assert.equal((await page.nextPage()).items[0].id, ids[0]);
+    assert.ok(calls.every(([origin]) => origin === 'archive'));
+  });
+}
+
+test('an immediate failure waits briefly for a matching index, skipping stale and unrelated peers', async t => {
+  const { wallet, respond, calls, path, step } = await fixture(t, ['first', 'behind', 'stale', 'foreign', 'archive']);
+  const previous = await respond('behind', 'status');
+  step();
+  const tick = clock(t);
+  wallet.transport = async (origin, url, ...args) => {
+    if (origin === 'first' && url === path) throw new Error('Archive temporarily unavailable');
+    const data = await respond(origin, url, ...args);
+    if (origin !== 'first' && url === 'status') {
+      await new Promise(resolve => setTimeout(resolve, origin === 'archive' ? 280 : 240));
+      if (origin === 'behind') return previous;
+      if (origin === 'stale') data.fullIndex.height--;
+      if (origin === 'foreign') data.chainId = 'aa'.repeat(32);
+    }
+    return data;
+  };
+  const sync = wallet.sync();
+  await tick(200);
+  const history = (await sync).api(path);
+  await tick(80);
+  assert.equal((await history).origin, 'archive');
+  assert.deepEqual(calls.filter(([, url]) => url === path), [['archive', path]]);
+});
+
+test('healthy reads and pinned cursors never race a late peer; failure wait is bounded', async t => {
+  const { wallet, respond, calls, path, ids } = await fixture(t, ['first', 'archive', 'silent']);
+  const tick = clock(t);
+  wallet.transport = async (origin, url, ...args) => {
+    if (origin === 'silent') return new Promise(() => {});
+    if (origin === 'archive' && url === 'status') await new Promise(resolve => setTimeout(resolve, 280));
+    const data = await respond(origin, url, ...args);
+    if (url.startsWith('tx/')) throw new Error('Lookup failed');
+    if (url.includes('&cursor=')) throw new Error('Cursor unavailable');
+    return data;
+  };
+  const sync = wallet.sync();
+  await tick(200);
+  const view = await sync;
+  const page = await view.api(path);
+  assert.equal(page.origin, 'first');
+  const failed = assert.rejects(view.api('tx/' + ids[0]), /Lookup failed/);
+  await tick(80);
+  await assert.rejects(page.nextPage(), /Cursor unavailable/);
+  await tick(200);
+  await failed;
+  assert.deepEqual(calls.filter(([, url]) => url === path), [['first', path]]);
+  assert.deepEqual(calls.filter(([, url]) => url.includes('&cursor=')), [['first', path + '&cursor=p2']]);
+});
+
 test('wrong network, tip, height or index readiness never receive history lookups', async t => {
   const { wallet, calls, respond, step, path, ids } = await fixture(t,
     ['recent', 'foreign', 'behind', 'fork', 'height', 'stale', 'warming', 'disabled']);

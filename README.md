@@ -38,7 +38,7 @@ In [Explorer](https://hashstash.org/#explorer), search by block height, block ha
 
 The wallet derives difficulty, expected work and history charts from verified headers. It checks balances against the state commitment and confirmed transactions against their inclusion proofs. The node supplies miner addresses, block contents, fees and the list of matching transactions. Miner fees are the miner’s share, separate from the block reward.
 
-With a fully indexed node, you can search by transaction ID back to genesis. The wallet can use a slower indexed node even if a recent-only node answers first, provided both agree on the verified tip. Open an address and choose **Load more** to see older transactions. The Explorer keeps your place as blocks arrive and reloads the history if the chain reorganizes. Address history includes transactions signed by the account and direct transfers it received. Mining rewards and proposal settlements are separate.
+With a fully indexed node, you can search by transaction ID back to genesis. If a history lookup stalls, another indexed node with the same verified tip can answer it. Open an address and choose **Load more** to see older transactions. The Explorer keeps verified rows on screen if an index goes offline. After a large burst, choose **Load missing transactions** to fill any gap above those rows. A chain reorganization reloads the history. Address history includes transactions signed by the account and direct transfers it received. The wallet checks pending activity between blocks. Mining rewards and proposal settlements are separate.
 
 If you start a swap, proposal or backing before watching an address, select **Set up wallet to review**. Add your public address in the same tab to return to the draft. Check the updated quote and select Review when ready. Reloading the page clears drafts.
 
@@ -58,11 +58,11 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.10
+### Wallet files for v0.4.11
 
-[Light wallet](https://hashstash.org/releases/v0.4.10/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.10/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.11/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.11/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `ba6bb6e3398e675f69559f197afdb8a2292b8d5ec565f5d005e9a6d81d685253`.
+**Light wallet SHA-256** is `060dc00369178ebdb6f15a4c5b95f843cc8beaa9e8905a297d6c382b64c2ecf0`.
 
 [Cold wallet source](cold/). **Its SHA-256** is `9989d57c6bc7028f0b56bda9b9886fedbf1636679c908657d39d3a0f1618b235`.
 
@@ -76,7 +76,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.10 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.10). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.11 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.11). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

@@ -23,9 +23,9 @@ test('launch rehearsal wallets pin the launch genesis and rates without public f
   const { light, cold } = launch;
   assert.notEqual(launchId, CURVE_ID);
   assert.ok(light.includes("connect-src 'self' http://127.0.0.1:" + params.apiPort));
-  assert.ok(light.includes('data-origin="http://127.0.0.1:' + params.apiPort + '" data-signer="cold.html"'));
+  assert.ok(light.includes('data-origin="http://127.0.0.1:' + params.apiPort + '" data-signer="signer.html"'));
   assert.ok(light.includes('href="/light.html" download="light.html"'));
-  for (const id of ['choose-online', 'choose-cold', 'download-cold', 'sign-broadcast', 'lock']) assert.ok(light.includes('id="' + id + '"'));
+  for (const id of ['open-signer', 'download-signer', 'review-signer', 'broadcast']) assert.ok(light.includes('id="' + id + '"'));
   assert.ok(light.includes('id="transfer-expiry"'));
   assert.equal(Buffer.from(light.match(/<template id="signer">([^<]+)<\/template>/)[1], 'base64').toString(), cold);
   assert.ok(!cold.includes('connect-src'));
@@ -51,8 +51,8 @@ test('launch rehearsal wallets pin the launch genesis and rates without public f
 test('public files share a verified network and contain no rehearsal pins or data dependencies', () => {
   const { light, cold } = publicWallet;
   assert.equal(Buffer.from(light.match(/<template id="signer">([^<]+)<\/template>/)[1], 'base64').toString(), cold);
-  assert.ok(light.includes('id="download-cold"'));
-  assert.ok(light.includes('data-signer="cold.html"'));
+  assert.ok(light.includes('id="download-signer"'));
+  assert.ok(light.includes('data-signer="signer.html"'));
   assert.ok(light.includes('href="/light.html" download="light.html"'));
   assert.ok(light.includes('id="node-list"'));
   assert.ok(light.includes('Both public mining endpoints are offline.'));
@@ -63,7 +63,7 @@ test('public files share a verified network and contain no rehearsal pins or dat
   const signerCode = script(cold).replace(/^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(signerCode, /\bfetch\(|XMLHttpRequest|WebSocket|\bimport\(/);
   assert.match(cold, /dedicated computer that never connects to any network/);
-  assert.match(cold, /Online mode — Use only small amounts/);
+  assert.match(cold, /Running online\. Use a separate passphrase for small amounts only/);
   for (const html of [light, cold]) {
     assert.ok(html.includes(publicId));
     assert.ok(!html.includes(CURVE_ID) && !html.includes(launchId));
@@ -218,8 +218,8 @@ test('optional fields are collapsed while recipient and amount stay available', 
 test('passphrases stay out of submitted forms and opt out of login handling', () => {
   for (const { light, cold } of [buildCurveWallets(), launch, publicWallet]) {
     for (const html of [light, cold]) {
-      const fields = html.match(/<input[^>]*type="password"[^>]*>/g);
-      assert.equal(fields.length, html === light ? 2 : 1);
+      const fields = html.match(/<input[^>]*type="password"[^>]*>/g) ?? [];
+      assert.equal(fields.length, html === light ? 0 : 1);
       assert.doesNotMatch(html, /<form[^>]*>(?:(?!<\/form>)[\s\S])*type="password"/);
       for (const field of fields) assert.doesNotMatch(field, /\s(?:form|name|value)=/);
       // Browsers can ignore autocomplete="off" for password fields.
@@ -228,6 +228,9 @@ test('passphrases stay out of submitted forms and opt out of login handling', ()
         assert.ok(fields.every(field => field.includes(attr)), attr);
       }
     }
+    const digest = html => "'sha256-" + createHash('sha256').update(script(html)).digest('base64') + "'";
+    assert.equal(light.match(/script-src ([^;]+)/)[1], digest(light) + ' ' + digest(cold));
+    assert.equal(cold.match(/script-src ([^;]+)/)[1], digest(cold));
     const get = signer(cold);
     get('phrase').value = 'temporary test passphrase';
     get('phrase').input();

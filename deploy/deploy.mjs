@@ -36,7 +36,7 @@ const SERVER_FILES = [
   'install.sh', 'https.sh', 'hashstash.service', 'nginx.conf', 'nginx-https.conf', 'nginx-site.conf',
   'monitor.mjs', 'hashstash-monitor.service', 'hashstash-monitor.timer',
 ].map((name) => `deploy/${name}`);
-const PUBLIC_WEB = ['light.html', 'cold.html', 'node.html', 'verify.html', 'style.css',
+const PUBLIC_WEB = ['light.html', 'signer.html', 'node.html', 'verify.html', 'style.css',
   'intro.html', 'intro.mp4', 'intro.jpg', 'intro.vtt',
   'verify.css', 'logo-64.png', 'fonts', 'lib/curve.js', 'lib/curve-state.js', 'lib/curve-policy.js',
   'lib/curve-flow.js', 'lib/storage.js'].map(name => 'web/' + name);

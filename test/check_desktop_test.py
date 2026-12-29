@@ -19,7 +19,7 @@ FILES = {
     "src/node.js": b"node",
     "web/index.html": b"wallet",
     "web/light.html": b"wallet",
-    "web/cold.html": b"signer",
+    "web/signer.html": b"signer",
 }
 EXPECTED = {name: hashlib.sha256(data).hexdigest() for name, data in FILES.items()}
 
@@ -59,7 +59,8 @@ class DesktopConsistencyTest(unittest.TestCase):
             self.assertFalse(name.startswith(("web/curve/", "web/launch/")), name)
             self.assertFalse(name.endswith((".mp4", ".vtt")), name)
         self.assertNotIn("web/app.js", names)
-        for name in ("index.html", "light.html", "cold.html", "node.html", "verify.html"):
+        self.assertNotIn("web/cold.html", names)
+        for name in ("index.html", "light.html", "signer.html", "node.html", "verify.html"):
             self.assertIn("web/" + name, checker["WEB_FILES"])
         self.assertIn("src/public-genesis.js", names)
         # Every static local import must resolve inside the portable archive.
@@ -84,6 +85,7 @@ class DesktopConsistencyTest(unittest.TestCase):
             "stale video": entries + [("web/intro.mp4", b"earlier intro")],
             "stale dashboard": list({**FILES, "web/index.html": b"old panel"}.items()),
             "rehearsal page": entries + [("web/launch/light.html", b"test")],
+            "obsolete signer": entries + [("web/cold.html", b"signer")],
             "missing": entries[:-1],
             "extra": entries + [("web/old.html", b"obsolete")],
             "duplicate": entries + [("web/light.html", FILES["web/light.html"])],

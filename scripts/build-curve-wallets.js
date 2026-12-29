@@ -14,9 +14,12 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const file = (name) => path.join(root, name);
 const read = (name) => fs.readFileSync(name, 'utf8').replaceAll('\r\n', '\n');
 
-function render(template, script, style, connect = '') {
-  const hash = createHash('sha256').update(script).digest('base64');
-  const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'${connect}`;
+function render(template, script, style, connect = '', embeddedSigner = '') {
+  // A signer opened from a saved wallet inherits the wallet's CSP in its
+  // blob tab. Pin both exact scripts there. The signer itself allows only its own.
+  const scripts = [script, embeddedSigner].filter(Boolean)
+    .map(code => "'sha256-" + createHash('sha256').update(code).digest('base64') + "'").join(' ');
+  const policy = `default-src 'none'; script-src ${scripts}; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'${connect}`;
   const logo = 'data:image/png;base64,' + fs.readFileSync(file('web/logo-64.png')).toString('base64');
   const contents = { POLICY: policy, LOGO: logo, STYLE: style, SCRIPT: script };
   return template.replace(/^[ \t]+$/gm, '').replace(/\{\{([A-Z]+)\}\}/g, (_, k) => contents[k]);
@@ -84,13 +87,13 @@ import { readRequest, describeRequest, signRequest, openFile, saveFile } from '.
 const readHandoffFile = openFile, saveHandoffFile = saveFile;
 `;
   const script = bundle(signer, (name) => name === signer
-    ? prelude + (isPublic ? read(name) : read(name).replace('Online mode — Use only small amounts.', 'Online test mode.'))
+    ? prelude + (isPublic ? read(name) : read(name).replace('Running online. Use a separate passphrase for small amounts only.', 'Online test mode.'))
     : source(name));
   const walletTemplate = name => read(file(name))
     .replace(/<!-- (public|test) -->([\s\S]*?)<!-- end -->/g, (_, mode, content) => (mode === 'public') === isPublic ? content : '')
     .replaceAll('{{NETWORK}}', title);
   const template = walletTemplate('cold/cold.html')
-    .replaceAll('{{SIGNERNAME}}', isPublic ? 'Cold wallet' : title + ' signer');
+    .replaceAll('{{SIGNERNAME}}', isPublic ? 'Signer' : title + ' signer');
   const cold = render(template, script, read(file('cold/cold.css')));
   const page = walletTemplate('web/curve/index.html')
     .replaceAll('{{VERSION}}', JSON.parse(read(file('package.json'))).version)
@@ -99,7 +102,7 @@ const readHandoffFile = openFile, saveHandoffFile = saveFile;
     .replace('{{SIGNER}}', Buffer.from(cold).toString('base64'));
   const connect = isPublic ? "; connect-src 'self' https: http://localhost:* http://127.0.0.1:*"
     : '; connect-src ' + (network ? "'self' " : '') + origin;
-  const light = render(page, bundle(file('web/curve/app.js'), source), walletStyle(file('web')), connect);
+  const light = render(page, bundle(file('web/curve/app.js'), source), walletStyle(file('web')), connect, script);
   const incomplete = /\{\{[A-Z]+\}\}|<!-- (?:public|test|end) -->/;
   if (incomplete.test(cold) || incomplete.test(light)) throw new Error('Incomplete wallet template');
   return { light, cold };
@@ -116,7 +119,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(proces
   if (isPublic) wallets.index = wallets.light;
   fs.mkdirSync(dir, { recursive: true });
   for (const [name, html] of Object.entries(wallets)) {
-    const target = path.join(dir, (launch || isPublic ? '' : 'curve-') + name + '.html');
+    const target = path.join(dir, (launch || isPublic ? '' : 'curve-') + (name === 'cold' ? 'signer' : name) + '.html');
     fs.writeFileSync(target, html);
     console.log(createHash('sha256').update(html).digest('hex'), target);
   }

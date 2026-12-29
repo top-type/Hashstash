@@ -9,6 +9,11 @@ import { fileURLToPath } from 'node:url';
 const sha256 = (bytes) => createHash('sha256').update(bytes);
 
 // Keep this verifier standalone so it can check older releases as well.
+function signerFilename(tag) {
+  const [major, minor, patch] = tag.slice(1).split('.').map(Number);
+  return major === 0 && (minor < 4 || (minor === 4 && patch < 20)) ? 'cold.html' : 'signer.html';
+}
+
 export function desktopArchives(tag) {
   const [major, minor, patch] = tag.slice(1).split('.').map(Number);
   if (major === 0 && (minor < 2 || (minor === 2 && patch < 5))) return [];
@@ -62,7 +67,7 @@ export function verifyRelease(directory, version, fingerprint) {
   if (!source) throw invalid;
   const [archive, tag, commit] = source;
   if (version !== tag) throw new Error('unexpected release version ' + tag);
-  const names = ['cold.html', 'light.html', archive, ...desktopArchives(tag)];
+  const names = [signerFilename(tag), 'light.html', archive, ...desktopArchives(tag)];
   if (entries.length !== names.length || names.some((name, i) => entries[i].name !== name)) throw invalid;
   for (const { digest, name } of entries) {
     if (sha256(read(name)).digest('hex') !== digest) throw new Error('SHA-256 mismatch for ' + name);
@@ -76,7 +81,7 @@ if (import.meta.main ?? (entry && fs.existsSync(entry) && fileURLToPath(import.m
   try {
     if (process.argv.length !== 5) throw new Error('usage: node scripts/verify-release.mjs DIR vX.Y.Z SHA256:FINGERPRINT');
     const { version, commit } = verifyRelease(...process.argv.slice(2));
-    console.log('Verified Hashstash ' + version + ' (' + commit + '): cold.html, light.html, source archive' +
+    console.log('Verified Hashstash ' + version + ' (' + commit + '): ' + signerFilename(version) + ', light.html, source archive' +
       (desktopArchives(version).length ? ', Windows and Linux apps' : ''));
   } catch (err) {
     console.error(err.message);

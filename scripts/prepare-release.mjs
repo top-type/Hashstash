@@ -41,7 +41,7 @@ export function checkPublicBuild(blob = name => fs.readFileSync(path.join(root, 
     if (sha256(bytes) !== stated) throw new Error('missing or incorrect SHA-256 in README.md for ' + name);
     files.set(name, bytes);
   }
-  wallet('cold.html', cold, /\*\*Its SHA-256\*\* is `([0-9a-f]{64})`/.exec(readme)?.[1]);
+  wallet('signer.html', cold, /\*\*Its SHA-256\*\* is `([0-9a-f]{64})`/.exec(readme)?.[1]);
   wallet('light.html', light, /\*\*Light wallet SHA-256\*\* is `([0-9a-f]{64})`/.exec(readme)?.[1]);
   if (!files.get('light.html').equals(blob('web/index.html'))) throw new Error('web/index.html differs from web/light.html');
   return { id, files };

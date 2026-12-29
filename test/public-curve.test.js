@@ -137,8 +137,8 @@ test('two default nodes agree at genesis with P2P and HTTP active and no Stratum
       assert.equal(status.minimums.backing, String(BigInt(status.nextBlock.reward) / 100n));
       assert.deepEqual(await (await fetch(node.api + '/api/miners')).json(), []);
       assert.equal((await fetch(node.api + '/node')).status, 404);
-      for (const route of ['/', '/index.html', '/light.html', '/cold.html']) {
-        const file = route === '/cold.html' ? 'cold.html' : 'light.html';
+      for (const route of ['/', '/index.html', '/light.html', '/signer.html', '/cold.html']) {
+        const file = ['/signer.html', '/cold.html'].includes(route) ? 'signer.html' : 'light.html';
         const response = await fetch(node.api + route);
         assert.equal(response.status, 200);
         assert.equal(response.headers.get('x-frame-options'), 'DENY');

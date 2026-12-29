@@ -79,7 +79,7 @@ def native_app(stage, scratch, stem, offline_dir=None):
 
 
 def smoke(stage, scratch):
-    names = ["REHEARSAL.txt", "light.html", "cold.html", STEM + "-windows-x64.zip", STEM + "-linux-x64.tar.gz"]
+    names = ["REHEARSAL.txt", "light.html", "signer.html", STEM + "-windows-x64.zip", STEM + "-linux-x64.tar.gz"]
     sums = "".join(hashlib.sha256((stage / name).read_bytes()).hexdigest() + "  " + name + "\n"
                    for name in sorted(names))
     if sums.encode() != (stage / "SHA256SUMS").read_bytes():
@@ -90,7 +90,7 @@ def smoke(stage, scratch):
         assert status["desktop"] and status["height"] == status["peers"] == 0
         assert {p.name for p in user.iterdir()} == {"curve-rehearsal-v040-r2"}
         assert local("/") == local("/light.html") == (stage / "light.html").read_bytes()
-        assert local("/cold.html") == (stage / "cold.html").read_bytes()
+        assert local("/signer.html") == (stage / "signer.html").read_bytes()
         assert b"<title>Full node" in local("/node")
         settings = json.loads(local("/api/desktop"))
         assert settings["mode"] == "local" and settings["workers"] == 0

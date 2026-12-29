@@ -157,7 +157,7 @@ $('save-signed').addEventListener('click', () => {
 // Losing connectivity cannot turn a tab opened from the site into cold storage.
 function connection() {
   const online = window.location.protocol === 'file:' ? navigator.onLine : true;
-  if (online === true) $('offline').textContent = 'Online mode — Use only small amounts. Never enter your cold-storage passphrase here.';
+  if (online === true) $('offline').textContent = 'Running online. Use a separate passphrase for small amounts only. Never enter your cold wallet passphrase here.';
   else if (online === false) $('offline').textContent = 'Browser reports offline. This does not confirm an air gap.';
   else $('offline').textContent = 'Connection unknown. The browser cannot verify an air gap.';
   $('offline').classList.toggle('bad', online === true);

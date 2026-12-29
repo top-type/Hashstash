@@ -1,6 +1,5 @@
-// Both signing paths review the same request against a verified snapshot.
+// Only the separate signer handles passphrases. Verify its reply before broadcast.
 import { LightWallet } from '../lib/light.js';
-import { onlineSession, IDLE_MS } from './online.js';
 import { decodeAddress, encodeAddress, parseAmount, exa, txSize } from '../lib/hashstash.js';
 import { memoShown } from '../lib/offline.js';
 import { showImpact, decisionProgress } from './plot.js';
@@ -61,98 +60,26 @@ function reviewAction(button) {
   button.textContent = address ? button.dataset.review : 'Set up wallet →';
 }
 
-const online = onlineSession(() => {
-  if (review) $('review').close();
-  showAddress();
-});
-const phrase = $('online-phrase');
-const allowed = window.isSecureContext && window.top === window.self;
-if (!allowed) {
-  $('choose-online').disabled = true;
-  $('online-hint').textContent = 'Open directly over HTTPS or use the saved wallet.';
-}
-
-function passphraseEntry(field, button, error, accept) {
-  let timer, expires = 0;
-  function clear() {
-    clearTimeout(timer);
-    expires = 0;
-    field.value = '';
-    button.disabled = true;
-    error.textContent = '';
-  }
-  field.oninput = () => {
-    clearTimeout(timer);
-    error.textContent = '';
-    button.disabled = !field.value.length;
-    if (field.value) {
-      expires = Date.now() + IDLE_MS;
-      timer = setTimeout(clear, IDLE_MS);
-    }
-  };
-  field.onkeydown = event => {
-    if (event.key === 'Enter' && !event.isComposing) {
-      event.preventDefault();
-      if (!event.repeat) button.click();
-    }
-  };
-  button.onclick = () => {
-    if (!allowed || field.disabled || !field.value || Date.now() >= expires) return clear();
-    const value = field.value;
-    clear();
-    try { accept(value); }
-    catch { online.lock(); error.textContent = 'Could not open wallet.'; }
-  };
-  return clear;
-}
-const clearPhrase = passphraseEntry(phrase, $('online-open'), $('online-error'), value => {
-  if (!$('wallet').hidden) useAddress(online.open(value));
-});
-const clearReviewPhrase = passphraseEntry($('review-phrase'), $('review-unlock'), $('sign-error'), unlockReview);
-function chooseMode(mode) {
-  clearPhrase();
-  const entering = mode === 'online' && allowed;
-  phrase.disabled = !entering;
-  $('choose-online').setAttribute('aria-expanded', String(entering));
-  $('choose-cold').setAttribute('aria-expanded', String(mode === 'cold'));
-  $('online-setup').hidden = !entering;
-  $('cold-setup').hidden = mode !== 'cold';
-  $('address-label').hidden = $('watch').hidden = entering || $('start').hidden;
-  $('address-label').textContent = mode === 'cold' ? 'Public address from signer' : 'Public address';
-  $('watch-error').textContent = '';
-  if (entering) phrase.focus();
-}
-const setupTitle = $('wallet-title').textContent;
 function showAddress(edit = false) {
-  const signing = !!online.check();
-  $('wallet-title').textContent = address ? (edit ? 'Switch wallet' : 'Wallet') : setupTitle;
-  $('lock').hidden = !signing;
-  $('wallet-mode').hidden = !address || edit;
-  $('wallet-mode').textContent = signing ? 'Online' : 'Watch only';
-  $('wallet-mode').className = signing ? 'hash' : 'muted';
+  const setup = !address || edit;
+  $('signer-tools').open = setup;
+  $('watch').hidden = $('start').hidden = !setup;
   $('watching').hidden = !address || edit;
   $('balance').hidden = $('activity').hidden = edit;
   $('change-address').hidden = !address;
   $('watching-address').textContent = address;
   $('copy-address').textContent = 'Copy address';
-  $('change-address').textContent = edit ? 'Cancel' : 'Switch wallet';
+  $('change-address').textContent = edit ? 'Cancel' : 'Change address';
   $('address').value = address;
   $('change-address').setAttribute('aria-expanded', String(edit));
   $('wallet-actions').hidden = !address || edit;
-  $('start').hidden = !!address && !edit;
-  chooseMode();
   for (const button of document.querySelectorAll('button[data-review]')) reviewAction(button);
   $('watch-error').textContent = '';
   if (edit) $('address').select();
 }
 showAddress();
 $('address').oninput = () => { $('watch-error').textContent = ''; };
-$('change-address').onclick = () => {
-  const edit = $('start').hidden;
-  online.lock();
-  showAddress(edit);
-};
-$('lock').onclick = online.lock;
+$('change-address').onclick = () => showAddress($('watch').hidden);
 let copyTimer;
 $('copy-address').onclick = async () => {
   const value = address;
@@ -168,17 +95,7 @@ $('copy-address').onclick = async () => {
   clearTimeout(copyTimer);
   copyTimer = setTimeout(() => { $('copy-address').textContent = 'Copy address'; }, 1800);
 };
-$('choose-online').onclick = () => chooseMode($('online-setup').hidden ? 'online' : '');
-$('choose-cold').onclick = () => chooseMode($('cold-setup').hidden ? 'cold' : '');
-$('download-cold').onclick = () => $('save-signer').click();
-for (const name of ['pointerdown', 'keydown']) {
-  document.addEventListener(name, event => { if (event.isTrusted) online.touch(); }, true);
-}
-window.addEventListener('pagehide', () => { clearPhrase(); clearReviewPhrase(); online.lock(); });
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { clearPhrase(); clearReviewPhrase(); }
-  online.check();
-});
+$('download-signer').onclick = $('review-download').onclick = () => $('save-signer').click();
 
 function navigate() {
   const route = location.hash.replace(/^#\/?/, '');
@@ -195,7 +112,6 @@ function navigate() {
   profile.render?.(snapshot, address);
   window.scrollTo(0, 0);
   if (page !== 'wallet') {
-    clearPhrase();
     if (address && !$('start').hidden) showAddress();
     const origin = setupReturn;
     setupReturn = null;
@@ -208,7 +124,13 @@ function navigate() {
 }
 window.addEventListener('hashchange', navigate);
 navigate();
-if (location.protocol === 'file:') $('save-light').hidden = true;
+if (location.protocol === 'file:') {
+  $('save-light').hidden = true;
+  // The saved wallet can open its exact embedded signer without a second file.
+  const bytes = Uint8Array.from(atob($('signer').content.textContent.trim()), c => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'text/html' }));
+  $('open-signer').href = $('review-signer').href = url;
+}
 
 $('save-signer').onclick = () => {
   const a = el('a');
@@ -220,7 +142,6 @@ $('watch').onsubmit = (event) => {
   event.preventDefault();
   try {
     const next = encodeAddress(decodeAddress($('address').value.trim()));
-    online.lock();
     useAddress(next);
   } catch (error) { $('watch-error').textContent = errorText(error); }
 };
@@ -855,14 +776,12 @@ function action(form, draft) {
     }
     button.disabled = true;
     const sender = address;
-    const signer = online.check();
-    // A watch-only review can unlock its sender without changing the draft.
     const current = () => sender === address && pendingReviews.get(form) === current && form.isConnected;
     pendingReviews.set(form, current);
     try {
       const next = await prepare(wallet, sender, draft());
-      if (current() && signer === online.check() && !review) {
-        showReview({ ...next, signer, clear: () => { if (current()) clearDraft(form); } });
+      if (current() && !review) {
+        showReview({ ...next, clear: () => { if (current()) clearDraft(form); } });
       }
     } catch (error) { if (current()) note.textContent = errorText(error); }
     finally { button.disabled = false; }
@@ -901,57 +820,17 @@ function showReview(next) {
   if (storage.bytes) details.unshift(['Storage added', storage.bytes + ' B × ' + quantity(storage.rate) + '/B']);
   $('review-body').append(facts([...details, ...feeRows(feeSale)]),
     el('details', '', el('summary', '', 'Chain and nonce'), facts(metadata)));
-  $('request').value = next.signer ? '' : text;
+  $('request').value = text;
   $('reply').value = '';
-  $('handoff').hidden = true;
   $('handoff').querySelector('[role=alert]').textContent = '';
-  showOnlineEntry(false);
-  $('sign-broadcast').hidden = !next.signer;
-  $('sign-options').hidden = !!next.signer;
-  $('sign-online').hidden = !allowed;
   $('copy').textContent = 'Copy request';
   dialog.showModal();
 }
-function showOnlineEntry(open) {
-  clearReviewPhrase();
-  $('review-online').hidden = $('review-phrase').disabled = !open;
-  $('sign-online').setAttribute('aria-expanded', String(open));
-  if (open) $('review-phrase').focus();
-}
-function unlockReview(value) {
-  if (!allowed || !dialog.open || !review || review.signer || $('review-online').hidden ||
-      review.request.from !== address || online.check()) return;
-  if (!online.open(value, review.request.from)) {
-    $('sign-error').textContent = 'Passphrase doesn’t match this address.';
-    $('review-phrase').focus();
-    return;
-  }
-  review.signer = online.check();
-  showOnlineEntry(false);
-  $('request').value = '';
-  $('sign-options').hidden = true;
-  $('sign-broadcast').hidden = false;
-  showAddress();
-  $('sign-broadcast').scrollIntoView({ block: 'nearest' });
-}
 dialog.onclose = () => {
   review = null;
-  showOnlineEntry(false);
   $('request').value = $('reply').value = '';
 };
 $('cancel').onclick = () => dialog.close();
-$('sign-online').onclick = () => {
-  if (!allowed || !dialog.open || !review || review.signer || $('sign-options').hidden) return;
-  showOnlineEntry($('review-online').hidden);
-};
-$('sign-offline').onclick = () => {
-  if (!dialog.open || !review || review.signer || $('sign-options').hidden) return;
-  showOnlineEntry(false);
-  $('sign-options').hidden = true;
-  $('handoff').hidden = false;
-  $('request').focus();
-  $('request').select();
-};
 $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(review.text); $('copy').textContent = 'Copied'; }
   catch { $('request').focus(); $('request').select(); $('copy').textContent = 'Selected'; }
@@ -973,29 +852,19 @@ $('file').onchange = async () => {
 };
 $('handoff').onsubmit = async (event) => {
   event.preventDefault();
-  if (!review || review.signer || $('handoff').hidden) return;
-  await submitReview(false);
-};
-$('sign-broadcast').onclick = async () => {
-  if (!review?.signer) return;
-  await submitReview(true);
-};
-async function submitReview(direct) {
   const sending = review;
-  const submit = $(direct ? 'sign-broadcast' : 'broadcast');
-  if (!dialog.open || submit.disabled) return;
+  const submit = $('broadcast');
+  if (!sending || !dialog.open || submit.disabled) return;
   submit.disabled = true;
-  const error = direct ? $('sign-error') : $('handoff').querySelector('[role=alert]');
+  const error = $('handoff').querySelector('[role=alert]');
   error.textContent = '';
   try {
     const { request, text } = sending;
-    const signed = direct ? null : readAnswer($('reply').value, text);
+    const signed = readAnswer($('reply').value, text);
     const context = await signingContext(wallet, address, request.tx);
     validate(request, context);
-    if (!dialog.open || sending !== review || request.from !== address ||
-        (direct && sending.signer !== online.check())) throw new Error('Review cancelled');
-    const hex = direct ? readAnswer(sending.signer.sign(text), text) : signed;
-    const { id } = await context.snapshot.broadcast(hex);
+    if (!dialog.open || sending !== review || request.from !== address) throw new Error('Review cancelled');
+    const { id } = await context.snapshot.broadcast(signed);
     if (request.from !== address) return;
     receiptId = id;
     lastHistory = '';
@@ -1005,7 +874,7 @@ async function submitReview(direct) {
     refresh();
   } catch (err) { if (review === sending) error.textContent = errorText(err); }
   finally { submit.disabled = false; }
-}
+};
 
 async function poll() {
   await refresh();

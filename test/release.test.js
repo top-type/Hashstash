@@ -18,7 +18,7 @@ const windows = `Hashstash-v${version}-windows-x64.zip`;
 const linux = `Hashstash-v${version}-linux-x64.tar.gz`;
 const zip = Buffer.from([80, 75, 13, 10, 255]);
 const gzip = Buffer.from([31, 139, 0, 255]);
-const cold = file('web/cold.html');
+const signer = file('web/signer.html');
 const light = file('web/light.html');
 const tar = Buffer.from([0, 13, 10, 255]);
 const readme = file('README.md').toString();
@@ -44,7 +44,7 @@ function checkout(overrides = {}) {
     'rev-parse --verify HEAD': commit + '\n',
     [`cat-file blob ${commit}:package.json`]: file('package.json'),
     [`cat-file blob ${commit}:README.md`]: readme,
-    [`cat-file blob ${commit}:web/cold.html`]: cold,
+    [`cat-file blob ${commit}:web/signer.html`]: signer,
     [`cat-file blob ${commit}:web/light.html`]: light,
     [`cat-file blob ${commit}:web/index.html`]: light,
     [`archive --format=tar --prefix=Hashstash-v${version}/ ${commit}`]: tar,
@@ -81,14 +81,14 @@ test('unsigned downloads preserve exact bytes and a five-line LF manifest', (t) 
     assert.equal(fs.existsSync(dir), false);
   }
   const output = (name) => files.get(name);
-  assert.deepEqual([...files.keys()].sort(), ['cold.html', 'light.html', archive, windows, linux, 'SHA256SUMS'].sort());
-  assert.deepEqual(output('cold.html'), cold);
+  assert.deepEqual([...files.keys()].sort(), ['signer.html', 'light.html', archive, windows, linux, 'SHA256SUMS'].sort());
+  assert.deepEqual(output('signer.html'), signer);
   assert.deepEqual(output('light.html'), light);
   assert.deepEqual(output(archive), tar);
   assert.deepEqual(output(windows), zip);
   assert.deepEqual(output(linux), gzip);
   assert.equal(output('SHA256SUMS').toString(),
-    `${hash(cold)}  cold.html\n${hash(light)}  light.html\n${hash(tar)}  ${archive}\n` +
+    `${hash(signer)}  signer.html\n${hash(light)}  light.html\n${hash(tar)}  ${archive}\n` +
     `${hash(zip)}  ${windows}\n${hash(gzip)}  ${linux}\n`);
 });
 
@@ -119,7 +119,7 @@ test('reject uncommitted changes, a short commit, stale wallets and wrong or mis
   reject({ 'status --porcelain --untracked-files=normal': '?? local.txt\n' }, /clean Git checkout/);
   reject({ 'rev-parse --verify HEAD': 'abcdef' }, /commit ID/);
   reject({ [`cat-file blob ${commit}:web/index.html`]: Buffer.from('old homepage') }, /index.html differs/);
-  for (const [name, bytes] of [['cold.html', cold], ['light.html', light]]) {
+  for (const [name, bytes] of [['signer.html', signer], ['light.html', light]]) {
     reject({ [`cat-file blob ${commit}:web/${name}`]: bytes.subarray(1) }, /rebuild differs/);
     for (const replacement of ['0'.repeat(64), '']) {
       reject({ [`cat-file blob ${commit}:README.md`]: readme.replace(hash(bytes), replacement) }, /SHA-256/);

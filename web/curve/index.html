@@ -23,23 +23,12 @@
     .curve .watch :is(input,button) { min-width: 0; min-height: 42px; }
     .curve .wallet-link { font-size: 13px; }
     .curve .wallet-link:has(.muted) { color: var(--text); font-variant-numeric: tabular-nums; }
-    .curve .wallet-choices { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 20px 30px; margin-top: 10px; }
-    .curve .wallet-choices > div { align-content: start; gap: 8px; }
-    .curve .wallet-choices button[aria-expanded=true] { border-color: var(--hash); color: var(--hash); }
-    .curve .wallet-choices button { min-height: 44px; }
-    .curve #cold-setup { padding-block: 5px; }
-    .curve #online-setup { gap: 8px; padding-block: 5px; }
-    .curve #online-phrase, .curve #review-phrase { font-size: 16px; }
-    .curve #sign-options > button { flex: 1; min-height: 44px; }
-    .curve #sign-online[aria-expanded=true] { border-color: var(--hash); color: var(--hash); }
-    .curve #lock { color: var(--hash); min-height: 34px; }
-    .curve .top .wrap:has(#lock:not([hidden])) { column-gap: 12px; flex-wrap: wrap; }
-    .curve #wallet-mode { font-size: 13px; }
-    @media (max-width: 820px) {
-      .curve .top:has(#lock:not([hidden])) nav { order: 3; width: 100%; }
-      .curve .top:has(#lock:not([hidden])) .wrap { padding-block: 9px 0; }
-      .curve .top:has(#lock:not([hidden])) .tip { font-size: 11px; flex: 1; justify-content: flex-end; }
-    }
+    .curve #signer-tools { margin-block: 4px; }
+    .curve #signer-tools[open] > summary { color: var(--text); font-size: 17px; font-weight: 600; }
+    .curve .signer-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+    .curve .signer-actions > * { min-height: 44px; }
+    .curve #handoff .row { flex-wrap: wrap; }
+    .curve #handoff a { font-size: 13px; }
     .curve .watch-step { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 12px; }
     .curve .hint:empty, .curve #current-memo:empty { display: none; }
     .curve #transfer-validity:not(:focus-within) #transfer-time { visibility: hidden; }
@@ -108,8 +97,7 @@
     .curve .swap-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
     .curve .download-links { border-top: 1px solid var(--line); padding-top: 12px; }
     .curve .download-links button { border: 0; padding-inline: 0; background: none; color: var(--stash); font-weight: 400; }
-    .curve #wallet:not([hidden]):has(#start:not([hidden]) #download-cold) ~ .download-links { margin-top: 9px; padding-top: 17px; }
-    .curve #wallet:not([hidden]):has(#start:not([hidden]) #download-cold) ~ .download-links #save-signer { display: none; }
+    .curve #wallet:not([hidden]) ~ .download-links #save-signer { display: none; }
     .curve #wallet:not([hidden]):has(#start:not([hidden])) ~ .download-links a:not(:hover) { color: var(--muted); }
     .curve :is(.curve-balances, .markets) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 16px; }
     .curve .metric { display: grid; gap: 4px; }
@@ -283,8 +271,7 @@
       .curve nav { order: 3; width: 100%; }
       .curve .tip { margin-left: auto; }
       .curve .row > button { flex: 1 0 auto; }
-      .curve .wallet-choices { gap: 10px; margin-top: 7px; }
-      .curve #online-setup .watch, .curve #review-online .watch { grid-template-columns: 1fr; }
+      .curve .signer-actions > * { flex: 1 1 auto; }
       .curve .watch-step { margin-top: 10px; padding-top: 18px; }
       .curve .intro-link { font-size: 18px; padding-bottom: 14px; }
       .curve .download-links { gap: 4px 12px; }
@@ -299,7 +286,7 @@
     }
   </style>
 </head>
-<body class="curve" data-origin="{{ORIGIN}}" data-signer="{{PREFIX}}cold.html" style="margin-inline:auto">
+<body class="curve" data-origin="{{ORIGIN}}" data-signer="{{PREFIX}}signer.html" style="margin-inline:auto">
 <header class="top">
   <div class="wrap">
     <a class="brand" href="#/">hash<span class="s">stash</span></a>
@@ -312,7 +299,6 @@
       <a href="#mine" data-site>Mine</a><!-- end -->
     </nav>
     <span class="tip" id="tip" role="status">Checking headers…</span>
-    <button id="lock" class="small" type="button" hidden>Lock</button>
   </div>
 </header>
 <main class="wrap stack">
@@ -437,40 +423,24 @@
   </section>
   <section id="wallet" class="stack" hidden aria-labelledby="wallet-title">
     <div class="stack tight">
-      <div class="field-head"><h1 id="wallet-title">Create or open a wallet</h1>
-        <div class="row">
-          <span id="wallet-mode" role="status" hidden></span>
-          <button id="change-address" class="small" type="button" aria-controls="start watch" aria-expanded="false" hidden>Switch wallet</button>
-        </div>
+      <div class="field-head">
+        <h1 id="wallet-title">Wallet</h1>
+        <button id="change-address" class="small" type="button" aria-controls="start watch" aria-expanded="false" hidden>Change address</button>
       </div>
-      <div class="stack tight" id="start">
-        <p id="setup-return" class="stash" hidden></p>
-        <div class="wallet-choices">
-          <div class="stack tight">
-            <button id="choose-cold" type="button" aria-controls="cold-setup" aria-expanded="false">Cold wallet</button>
-            <p class="hint">Sign offline</p>
+      <p id="setup-return" class="stash" hidden></p>
+      <details id="signer-tools" open>
+        <summary>Signer</summary>
+        <div class="stack tight">
+          <p>Create an address or sign a transaction.</p>
+          <div class="signer-actions">
+            <button class="hash" id="download-signer" type="button">Download signer ↓</button>
+            <a class="button" id="open-signer" href="{{PREFIX}}signer.html" target="_blank" rel="noopener noreferrer">Open in browser ↗</a>
           </div>
-          <div class="stack tight">
-            <button id="choose-online" type="button" aria-controls="online-setup" aria-expanded="false">Online wallet</button>
-            <p id="online-hint" class="hint">Small amounts only</p>
-          </div>
+          <p class="hint">For cold storage, run the download on a dedicated computer that stays offline.</p>
         </div>
-        <div id="cold-setup" class="stack tight" hidden>
-          <div class="row"><button class="hash" id="download-cold" type="button">Download offline signer ↓</button></div>
-          <p class="hint">Verify the file and open it on a dedicated computer that stays offline. Bring back only your public address.</p>
-        </div>
-        <div id="online-setup" class="stack tight" hidden>
-          <p id="online-warning" class="hash">Never enter your cold wallet passphrase here.</p>
-          <div class="watch">
-            <input id="online-phrase" type="password" aria-label="Online wallet passphrase" aria-describedby="online-warning phrase-hint" placeholder="New or existing passphrase"
-              autocomplete="one-time-code" inputmode="text" autocorrect="off" autocapitalize="off" spellcheck="false"
-              data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" disabled>
-            <button id="online-open" class="hash" type="button" disabled>Open wallet</button>
-          </div>
-          <p class="hint" id="phrase-hint">Use a long, unique passphrase and back it up offline. Every character counts. Locks after 10 minutes idle.</p>
-          <p role="alert" id="online-error"></p>
-        </div>
-        <label class="watch-step" id="address-label" for="address">Public address</label>
+      </details>
+      <div id="start">
+        <label class="watch-step" for="address">Public address</label>
       </div>
       <div class="field-head" id="watching" hidden>
         <div class="address-line"><code id="watching-address" class="muted"></code></div>
@@ -591,7 +561,7 @@
   </section>
   <!-- end -->
   <div class="controls download-links">
-    <button id="save-signer" type="button" class="small">Save signer ↓</button>
+    <button id="save-signer" type="button" class="small">Download signer ↓</button>
     <a href="/light.html" download="{{PREFIX}}light.html" id="save-light">Save light wallet ↓</a>
     <!-- public --><a href="node.html" id="node-link" data-site>Full node</a>
     <a href="verify.html" data-site>Verify downloads</a>
@@ -606,26 +576,15 @@
   <div class="stack">
     <div class="field-head"><h2 id="review-title">Review transaction</h2><button class="small" id="cancel">Cancel</button></div>
     <div id="review-body" class="stack tight"></div>
-    <div class="row" id="sign-options" hidden>
-      <button id="sign-offline" type="button" aria-controls="handoff">Sign offline</button>
-      <button id="sign-online" type="button" aria-controls="review-online" aria-expanded="false" hidden>Sign online</button>
-    </div>
-    <div id="review-online" class="stack tight" hidden>
-      <p id="review-warning" class="hash">Never enter your cold wallet passphrase here.</p>
-      <div class="watch">
-        <input id="review-phrase" type="password" aria-label="Online wallet passphrase" aria-describedby="review-warning sign-error" placeholder="Online wallet passphrase"
-          autocomplete="one-time-code" inputmode="text" autocorrect="off" autocapitalize="off" spellcheck="false"
-          data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" disabled>
-        <button id="review-unlock" type="button" disabled>Continue</button>
-      </div>
-    </div>
-    <button class="hash" id="sign-broadcast" type="button" hidden>Sign and broadcast</button>
-    <p id="sign-error" role="alert"></p>
-    <form id="handoff" hidden>
+    <form id="handoff">
       <label>1. Request to sign<textarea class="mono" readonly id="request" rows="1"></textarea></label>
       <div class="row">
         <button type="button" class="small" id="copy">Copy request</button>
         <button type="button" class="small" id="save">Save request</button>
+      </div>
+      <div class="row">
+        <button type="button" class="small" id="review-download">Download signer ↓</button>
+        <a id="review-signer" href="{{PREFIX}}signer.html" target="_blank" rel="noopener noreferrer">Open signer ↗</a>
       </div>
       <label>2. Signed reply<textarea class="mono" id="reply" rows="2" required autocomplete="off" spellcheck="false" placeholder="Paste signed reply"></textarea></label>
       <input type="file" hidden id="file" accept=".txt,text/plain">

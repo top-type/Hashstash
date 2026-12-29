@@ -280,18 +280,19 @@ export class ApiServer {
       return plain(400, 'bad request path');
     }
     if (relative.endsWith('/')) relative += 'index.html';
+    if (relative === '/cold.html') relative = '/signer.html';
     if (!this.chain.params.publicCurve) {
       // Both wallets embed their own script hashes. Never fall back to a
       // different network if either of the staged artifacts is missing.
       const launch = this.chain.params.launch;
-      const cold = relative === '/cold.html' || (!launch && relative === '/curve-cold.html');
+      const cold = relative === '/signer.html' || (!launch && ['/curve-signer.html', '/curve-cold.html'].includes(relative));
       if (!cold && !['/index.html', '/light.html'].includes(relative) && (launch || relative !== '/curve.html')) return plain(404, 'not found');
       let html;
       if (launch) {
         try {
-          html = await fs.promises.readFile(path.join(this.webDir, 'launch', cold ? 'cold.html' : 'light.html'));
+          html = await fs.promises.readFile(path.join(this.webDir, 'launch', cold ? 'signer.html' : 'light.html'));
         } catch {
-          return plain(503, 'Launch rehearsal wallet missing. Install the matching light and cold wallets in web/launch/.');
+          return plain(503, 'Launch rehearsal wallet missing. Install the matching light wallet and signer in web/launch/.');
         }
       } else {
         const { buildCurveWallets } = await import('../scripts/build-curve-wallets.js');
@@ -309,7 +310,7 @@ export class ApiServer {
     if (relative.includes(String.fromCharCode(0)) || !file.startsWith(this.webDir + path.sep)) return plain(404, 'not found');
     // Curve source templates are build inputs, never production pages.
     const resource = path.relative(this.webDir, file).split(path.sep).join('/').toLowerCase();
-    if (resource.startsWith('curve/') || resource.startsWith('launch/') || ['curve.html', 'curve-cold.html'].includes(resource)) return plain(404, 'not found');
+    if (resource.startsWith('curve/') || resource.startsWith('launch/') || ['curve.html', 'curve-cold.html', 'curve-signer.html'].includes(resource)) return plain(404, 'not found');
     const type = WEB_TYPES[path.extname(file).toLowerCase()];
     if (!type) return plain(404, 'not found');
     let size;
@@ -331,7 +332,7 @@ export class ApiServer {
       'referrer-policy': 'no-referrer',
     };
     // Each standalone wallet authenticates its own embedded script in a meta policy.
-    const publicWallet = ['index.html', 'light.html', 'cold.html'].includes(resource);
+    const publicWallet = ['index.html', 'light.html', 'signer.html'].includes(resource);
     if (publicWallet) {
       headers['x-frame-options'] = 'DENY';
       headers['cache-control'] = 'no-store';

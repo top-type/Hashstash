@@ -1,4 +1,4 @@
-# Hashstash v0.4.19 launch rehearsal
+# Hashstash v0.4.20 launch rehearsal
 
 Use these profiles for local testing. The rehearsal starts empty and uses test funds. It has no Bitcoin anchor or automatic connection to public peers. Running the CLI without a profile selects the public v0.4.0 chain.
 
@@ -45,14 +45,14 @@ The initial work is approximately 50 EH a day at one block per minute. Miners re
 | Maximum block size | 16 KiB |
 | Concurrent candidates | 10 |
 
-[Ordinary transfers](CURVE.md#sending-hashes) have no expiry by default. Set **Last valid block** in **Wallet → Send** or add `--expiry HEIGHT` to `node src/cli.js --launch send ADDRESS AMOUNT` to limit when the transfer can be included. The specified block counts. The light wallet still defaults to ten blocks for swaps. The cold wallet shows the signed deadline or **No expiry**.
+[Ordinary transfers](CURVE.md#sending-hashes) have no expiry by default. Set **Last valid block** in **Wallet → Send hashes → Advanced** or add `--expiry HEIGHT` to `node src/cli.js --launch send ADDRESS AMOUNT` to limit when the transfer can be included. The specified block counts. The light wallet still defaults to ten blocks for swaps. The signer shows the signed deadline or **No expiry**.
 
 ## Build and verify the rehearsal
 
 Run `node --test` and `python -I -B test/check_desktop_test.py`. Build on Windows with the compiler and pinned Windows and Linux Node.js archives described in [the release guide](RELEASING.md). Use a new output directory outside the checkout.
 
 ```sh
-python -I -B scripts/build-desktop.py --rehearsal --out-dir ../Hashstash-v0.4.19-rehearsal
+python -I -B scripts/build-desktop.py --rehearsal --out-dir ../Hashstash-v0.4.20-rehearsal
 ```
 
 The builder checks the runtime digests, packages each full node with the same two prebuilt wallets, checks the archive contents and writes `SHA256SUMS`. These checksums are unsigned. From the output folder, `sha256sum -c SHA256SUMS` verifies the files. Extract the complete archive before launching the desktop app. Both app launchers select the rehearsal automatically. The top-level package keeps the currently published version, and `launchVersion` selects the staged version.

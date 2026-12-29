@@ -70,7 +70,7 @@ test('launch CLI has separate key and data paths and rejects a public listener e
   t.after(() => publicNode.close());
   await assert.rejects(run(cwd, 'status', '--api', url(publicNode)), /another chain/);
   await assert.rejects(run(cwd, 'balance', '--api', url(publicNode)), /another chain/);
-  for (const file of ['launch/light.html', 'launch/cold.html']) assert.equal((await fetch(url(publicNode) + '/' + file)).status, 404);
+  for (const file of ['launch/light.html', 'launch/signer.html', 'launch/cold.html']) assert.equal((await fetch(url(publicNode) + '/' + file)).status, 404);
 });
 
 test('launch node serves the staged wallets alone and requires explicit private peers', async t => {
@@ -103,8 +103,8 @@ test('launch node serves the staged wallets alone and requires explicit private 
   assert.equal(info.minimums.backing, String(BigInt(info.nextBlock.reward) / 100n));
   assert.match(await run(temp(t), 'status', '--api', base), /launch rehearsal/);
   const wallet = name => fs.readFileSync(new URL('../web/launch/' + name, import.meta.url));
-  for (const route of ['/', '/index.html', '/light.html', '/cold.html']) {
-    const file = wallet(route === '/cold.html' ? 'cold.html' : 'light.html');
+  for (const route of ['/', '/index.html', '/light.html', '/signer.html', '/cold.html']) {
+    const file = wallet(['/signer.html', '/cold.html'].includes(route) ? 'signer.html' : 'light.html');
     const r = await fetch(base + route);
     assert.equal(r.status, 200);
     assert.deepEqual(Buffer.from(await r.arrayBuffer()), file);

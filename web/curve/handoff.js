@@ -195,7 +195,7 @@ export function transferValidity(tx) {
   return tx.expiry === undefined ? 'No expiry' : 'Valid through block ' + tx.expiry;
 }
 
-export function describeRequest({ tx, from, chain, terms }) {
+export function describeRequest({ tx, from, chain, terms }, { signer = false } = {}) {
   const does = [];
   if (tx.type === 'swap') {
     const buy = tx.side === 'buy';
@@ -228,8 +228,9 @@ export function describeRequest({ tx, from, chain, terms }) {
     const reason = tx.type === 'transfer' ? 'new account' : 'memo growth';
     facts.push(['One-time storage fee · ' + reason, quantity(tx.storageFee)], ['Total fees', quantity(tx.fee + tx.storageFee)]);
   }
-  facts.push(['Automatic sale', 'If hashes run short for fees, the chain can sell all your available stash at the execution price.'],
-    ['From', from]);
+  // Only the Watcher has a balance and a quote for the fee sale.
+  if (signer && (tx.fee || tx.storageFee)) facts.push(['Fee source', 'Hashes, then available stash']);
+  facts.push(['From', from]);
   if (terms) facts.push(['Proposed by', terms.from], ['Proposal key', tx.key]);
   if (terms?.memo) facts.push(['Proposal memo', memoShown(terms.memo).text]);
   const metadata = [['Nonce', String(tx.nonce)], ['Account born at', String(tx.born)], ['Chain', chain]];

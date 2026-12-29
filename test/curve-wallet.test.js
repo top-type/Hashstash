@@ -134,7 +134,11 @@ test('offline payment requests only allow hashes and bind the amount, recipient 
   const review = describeRequest(readRequest(text));
   assert.deepEqual(review.does, ['Send 12.000000000000000001 EH to ' + recipient, 'No expiry']);
   assert.deepEqual(review.facts[0], ['Network fee', '0.0000000000000003 EH']);
-  assert.match(review.facts[1][1], /hashes run short for fees.*sell all your available stash.*execution price/);
+  assert.deepEqual(review.facts.slice(1), [['From', encodeAddress(key.id)]]);
+  const signing = describeRequest(readRequest(text), { signer: true });
+  assert.deepEqual(signing.facts[1], ['Fee source', 'Hashes, then available stash']);
+  const free = readRequest(makeRequest({ ...base, ...payment, fee: 0n }, key.id));
+  assert.ok(!describeRequest(free, { signer: true }).facts.some(([name]) => name === 'Fee source'));
   assert.equal(review.memo, '"hi"');
   assert.throws(() => readRequest(text.replace('hashstash:curve:', 'hashstash:tx:')));
   const signed = signRequest(text, key);

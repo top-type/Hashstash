@@ -359,8 +359,11 @@ function resultPanel(est, fee, sale, balances, minimum, expiry) {
     conditional ? names[leg.name] : 'Before fees', displayAmount(leg.result, est.output),
   ]);
   if (conditional) rows.push(['From balance', displayAmount(est.debit, est.input)]);
-  rows.push(['Network fee', displayAmount(fee)]);
-  if (sale) rows.push(['Stash sold for fee', displayAmount(sale.stash, 'stash')]);
+  // The review already shows exact fees below the quote.
+  if (minimum !== undefined) {
+    rows.push(['Network fee', displayAmount(fee)]);
+    if (sale) rows.push(['Stash sold for fees', displayAmount(sale.stash, 'stash')]);
+  }
   // A sell that covers its fee needs no account data to quote the net.
   // A buy can pay the fee from existing hashes or by selling some stash.
   const net = balances?.net;

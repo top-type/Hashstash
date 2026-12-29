@@ -77,15 +77,15 @@ During a decision, **Pass** and **Fail** share the same axes. If you have a posi
 
 Run `node scripts/build-curve-wallets.js --public` to reproduce both files from this checkout. The hashes below identify this source build. Use the signed checksums above for published downloads.
 
-**Light wallet SHA-256** is `f6752c9f1d1d83a254e0b9aa4d37904d951e4c0c1c8f890b13a34d999ac7c8e5`.
+**Light wallet SHA-256** is `4aff0c75a33e2fb3926563a9e8b051a3012fda0cfeb2818ded1b63577680ba3b`.
 
-[Signer source](cold/). **Its SHA-256** is `76818679fbbfa1bef971624c3a61f6f8026a4876094aa66fa3aa1305f71871f3`.
+[Signer source](cold/). **Its SHA-256** is `1333fe04248e5835cc6083163ba4c8575e463273ee991a4c65eb13b837735177`.
 
 ### Fees
 
 At the starting rates, each transaction byte costs 0.000005 EH. A plain transfer to an existing account costs 0.001205 EH. Opening an account adds 43 storage bytes at 0.02 EH per byte and a signed storage amount in the transaction. The combined fee for a plain first transfer is 0.861285 EH. An account memo pays storage fees only for added bytes. There is no recurring rent.
 
-If hashes run short for fees, the chain can sell available stash to cover the difference. The payment amount itself must be available in hashes. The signer shows both fees. See [storage and transaction fees](CURVE.md#storage-and-transaction-fees).
+Payments require hashes. Fees use hashes first, then the chain sells as much available stash as needed. See [storage and transaction fees](CURVE.md#storage-and-transaction-fees).
 
 ## Run it
 

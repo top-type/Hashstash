@@ -51,7 +51,16 @@ function duration(seconds) {
 }
 
 let address = '', snapshot, account, review, receiptId, generation = 0;
+// Keep only a reference to the originating form in this tab. Its inputs
+// stay in the DOM and follow the normal market and address reset rules.
+let setupReturn = null;
 try { address = encodeAddress(decodeAddress(localStorage.getItem(storageKey))); } catch { /* No saved local address. */ }
+
+function reviewAction(button) {
+  button.formNoValidate = !address;
+  button.textContent = address ? button.dataset.review : 'Set up wallet to review →';
+}
+
 function showAddress(edit = false) {
   $('wallet-title').textContent = address ? 'Wallet' : 'Set up your wallet';
   $('watching').hidden = !address;
@@ -63,6 +72,7 @@ function showAddress(edit = false) {
   $('open-signer').hidden = !address;
   $('wallet-actions').hidden = !address;
   $('start').hidden = !!address;
+  for (const button of document.querySelectorAll('button[data-review]')) reviewAction(button);
   $('watch-error').textContent = '';
   if (edit) $('address').select();
 }
@@ -87,6 +97,15 @@ function navigate() {
   }
   profile.render?.(snapshot, address);
   window.scrollTo(0, 0);
+  if (page !== 'wallet') {
+    const origin = setupReturn;
+    setupReturn = null;
+    $('setup-return').hidden = true;
+    // A reorg can replace a candidate while the wallet is being set up.
+    if (address && origin?.page === page && origin.form.isConnected && origin.form.getClientRects().length) {
+      origin.form.scrollIntoView({ block: 'nearest' });
+    }
+  }
 }
 window.addEventListener('hashchange', navigate);
 navigate();
@@ -129,6 +148,7 @@ $('watch').onsubmit = (event) => {
     $('current-memo').replaceChildren();
     if (!switching) preview();
     refresh();
+    if (!switching && setupReturn) location.replace('#' + setupReturn.page);
   } catch (error) { $('watch-error').textContent = errorText(error); }
 };
 
@@ -141,7 +161,8 @@ function creditRows(lock, suffix = '', format = displayAmount) {
 
 function walletLinks() {
   for (const link of document.querySelectorAll('.wallet-link')) {
-    if (!account) link.textContent = address ? 'Checking balance…' : 'Set up wallet →';
+    link.hidden = !address;
+    if (!account) link.textContent = address ? 'Checking balance…' : '';
     else link.replaceChildren(el('span', 'muted', 'Available  '), displayAmount(account.pending.hashes),
       ' · ', displayAmount(account.pending.stash, 'stash'), el('span', 'muted', ' →'));
   }
@@ -254,9 +275,10 @@ function marketView(status, active) {
   $('closing').textContent = active && !r ? `Proposal ${active.id} closes before the next block’s swaps. Trading returns to Spot.` : '';
   const mode = r ? proposalId(active) : 'spot';
   if ($('market').dataset.mode !== mode) {
+    const initialSpot = !$('market').dataset.mode && mode === 'spot';
     $('market').dataset.mode = mode;
     $('market').replaceChildren(...(r ? ['both', 'pass', 'fail'] : ['spot']).map((k) => option(names[k], k)));
-    clearDraft($('swap'));
+    if (!initialSpot) clearDraft($('swap'));
   }
   if (!c) {
     $('markets').append(label('Waiting for the first block.'));
@@ -690,10 +712,22 @@ function clearDraft(form) {
 function action(form, draft) {
   const note = form.querySelector('[role=alert]');
   const button = form.querySelector('button:not([type=button])');
+  if (form.id !== 'send' && form.id !== 'profile') {
+    button.dataset.review = button.textContent;
+    reviewAction(button);
+  }
   form.addEventListener('input', () => { pendingReviews.delete(form); note.textContent = ''; });
   form.onsubmit = async (event) => {
     event.preventDefault();
     note.textContent = '';
+    if (!address) {
+      const page = form === $('swap') ? 'trade' : 'governance';
+      setupReturn = { page, form };
+      $('setup-return').textContent = 'After you watch an address, you’ll return to ' + (page === 'trade' ? 'Trade.' : 'Governance.');
+      $('setup-return').hidden = false;
+      location.hash = 'wallet';
+      return;
+    }
     button.disabled = true;
     const sender = address;
     const current = () => sender === address && pendingReviews.get(form) === current && form.isConnected;

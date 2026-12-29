@@ -53,6 +53,18 @@ test('Overview comes first and setup stays inside Wallet on the website and in b
   }
 });
 
+test('Explorer presents a single verified block table with UTC timestamps and separate search and reset actions', () => {
+  for (const html of [hostedHome(), fs.readFileSync(new URL('../web/light.html', import.meta.url), 'utf8')]) {
+    const explorer = html.match(/<section [^>]*id="explorer"[\s\S]*?<\/section>/)[0];
+    assert.match(explorer, /<table [^>]*aria-label="Verified blocks">/);
+    assert.match(explorer, /<th scope="col">Height<\/th>.*Block hash.*Time · UTC/);
+    assert.match(explorer, /<tbody id="recent-blocks">/);
+    assert.match(explorer, /<input id="block-height"[^>]+aria-label="Block height"/);
+    assert.match(explorer, /<button id="latest" type="button"/);
+    assert.match(explorer, /<button id="older"[^>]*hidden/);
+  }
+});
+
 test('the public intro plays on demand and has optional captions', () => {
   const intro = fs.readFileSync(new URL('../web/intro.html', import.meta.url), 'utf8');
   assert.match(intro, /<video controls playsinline preload="none" poster="intro\.jpg"/);

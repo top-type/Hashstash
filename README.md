@@ -58,11 +58,11 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.11
+### Wallet files for v0.4.12
 
-[Light wallet](https://hashstash.org/releases/v0.4.11/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.11/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.12/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.12/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `060dc00369178ebdb6f15a4c5b95f843cc8beaa9e8905a297d6c382b64c2ecf0`.
+**Light wallet SHA-256** is `82f721da19c7acf62acbe7477a2ba01c5ea494e5c956d2d4325550aa394a2169`.
 
 [Cold wallet source](cold/). **Its SHA-256** is `9989d57c6bc7028f0b56bda9b9886fedbf1636679c908657d39d3a0f1618b235`.
 
@@ -76,7 +76,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.11 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.11). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.12 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.12). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

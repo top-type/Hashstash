@@ -23,18 +23,8 @@
     .curve .watch :is(input,button) { min-width: 0; min-height: 42px; }
     .curve .wallet-link { font-size: 13px; }
     .curve .wallet-link:has(.muted) { color: var(--text); font-variant-numeric: tabular-nums; }
-    .curve #signer-tools { margin-block: 4px; }
-    .curve #signer-tools[open] > summary, .curve #watcher-title { color: var(--text); font: 600 17px/1.5 var(--sans); letter-spacing: 0; }
-    .curve #signer-tools:not([open]) + #watcher-title { margin-top: 0; padding-top: 0; border: 0; }
-    .curve .signer-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-    .curve .signer-actions > * { min-height: 44px; }
-    .curve #handoff .row { flex-wrap: wrap; }
-    .curve #handoff a { font-size: 13px; }
-    .curve .watch-step { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 12px; }
     .curve .hint:empty, .curve #current-memo:empty { display: none; }
     .curve #transfer-validity:not(:focus-within) #transfer-time { visibility: hidden; }
-    .curve .address-line { min-width: 0; flex: 1 1 160px; }
-    .curve .address-line code { display: block; user-select: all; }
     .curve .markets { gap: 10px 36px; }
     .curve .market-price { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; justify-content: space-between; }
     .curve .market-price strong { font: 600 clamp(17px, 2.1vw, 22px)/1.25 var(--display); }
@@ -99,7 +89,6 @@
     .curve .download-links { border-top: 1px solid var(--line); padding-top: 12px; }
     .curve .download-links button { border: 0; padding-inline: 0; background: none; color: var(--stash); font-weight: 400; }
     .curve #wallet:not([hidden]) ~ .download-links #save-signer { display: none; }
-    .curve #wallet:not([hidden]):has(#start:not([hidden])) ~ .download-links a:not(:hover) { color: var(--muted); }
     .curve :is(.curve-balances, .markets) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 16px; }
     .curve .metric { display: grid; gap: 4px; }
     .curve .metric strong { font: 600 clamp(18px, 2vw, 24px)/1.2 var(--display); letter-spacing: -.03em; }
@@ -272,19 +261,15 @@
       .curve nav { order: 3; width: 100%; }
       .curve .tip { margin-left: auto; }
       .curve .row > button { flex: 1 0 auto; }
-      .curve .signer-actions > * { flex: 1 1 auto; }
-      .curve .watch-step { margin-top: 10px; padding-top: 18px; }
       .curve .intro-link { font-size: 18px; padding-bottom: 14px; }
       .curve .download-links { gap: 4px 12px; }
       .curve .download-links a { display: inline-flex; align-items: center; min-height: 36px; }
-      .curve #watch button { min-height: 44px; }
-      .curve #balance .curve-balances { gap: 8px; }
-      .curve #balance .metric { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; }
       .curve .markets { grid-template-columns: 1fr; }
       .curve .markets { gap: 10px; }
       .curve #quote .receive { font-size: 15px; }
       .curve #swap .fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); }
     }
+{{WALLET_STYLE}}
   </style>
 </head>
 <body class="curve" data-origin="{{ORIGIN}}" data-signer="{{PREFIX}}signer.html" style="margin-inline:auto">
@@ -423,38 +408,40 @@
     <div id="history" class="stack tight"></div>
   </section>
   <section id="wallet" class="stack" hidden aria-labelledby="wallet-title">
-    <div class="stack tight">
-      <div class="field-head">
-        <h1 id="wallet-title">Wallet</h1>
-        <button id="change-address" class="small" type="button" aria-controls="start watch" aria-expanded="false" hidden>Change address</button>
-      </div>
-      <p id="setup-return" class="stash" hidden></p>
+    <h1 class="visually-hidden" id="wallet-title">Wallet</h1>
+    <p id="setup-return" class="stash" hidden></p>
+    <div class="wallet-core">
       <details id="signer-tools" open>
         <summary>Signer</summary>
-        <div class="stack tight">
+        <div class="signer-body">
           <p>Create an address and sign transactions.</p>
           <div class="signer-actions">
-            <button class="hash" id="download-signer" type="button">Download signer ↓</button>
-            <a class="button" id="open-signer" href="{{PREFIX}}signer.html" target="_blank" rel="noopener noreferrer">Open in browser ↗</a>
+            <button id="download-signer" type="button">Download signer</button>
+            <a id="open-signer" href="{{PREFIX}}signer.html" target="_blank" rel="noopener noreferrer">Open in browser ↗</a>
           </div>
           <p class="hint">For cold storage, run the download on a dedicated computer that stays offline.</p>
         </div>
       </details>
-      <h2 class="watch-step" id="watcher-title">Watcher</h2>
-      <div id="start" class="stack tight">
-        <p id="watcher-info">View balances, prepare transactions and broadcast them once signed.</p>
-        <label for="address">Public address</label>
+      <div class="watcher">
+        <h2 id="watcher-title">Watcher</h2>
+        <div id="start">
+          <p id="watcher-info">View balances, prepare transactions and broadcast them once signed.</p>
+          <label class="visually-hidden" for="address">Public address</label>
+        </div>
+        <div class="address-actions">
+          <div id="watching" hidden>
+            <code id="watching-address"></code>
+            <button id="copy-address" class="small" type="button">Copy address</button>
+          </div>
+          <button id="change-address" class="small" type="button" aria-controls="start watch" aria-expanded="false" hidden>Change address</button>
+        </div>
+        <form id="watch" class="watch">
+          <input id="address" aria-label="Public address" aria-describedby="watcher-info watch-error" required autocomplete="off" placeholder="Public address · hash1…" spellcheck="false">
+          <button>Watch address</button>
+        </form>
+        <p role="alert" id="watch-error"></p>
+        <div id="balance" class="stack"></div>
       </div>
-      <div class="field-head" id="watching" hidden>
-        <div class="address-line"><code id="watching-address" class="muted"></code></div>
-        <button id="copy-address" class="small" type="button">Copy address</button>
-      </div>
-      <form id="watch" class="watch">
-        <input id="address" aria-label="Public address" aria-describedby="watcher-info watch-error" required autocomplete="off" class="mono" placeholder="hash1…" spellcheck="false">
-        <button>Watch address</button>
-      </form>
-      <p role="alert" id="watch-error"></p>
-      <div id="balance" class="stack"></div>
     </div>
     <div id="wallet-actions" class="stack" hidden>
       <form id="send" class="card">
@@ -568,10 +555,12 @@
     <a href="/light.html" download="{{PREFIX}}light.html" id="save-light">Save light wallet ↓</a>
     <!-- public --><a href="node.html" id="node-link" data-site>Full node</a>
     <a href="verify.html" data-site>Verify downloads</a>
-    <a href="api/status" data-site>API</a>
-    <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
-    <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
-    <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
+    <span class="community">
+      <a href="api/status" data-site>API</a>
+      <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
+      <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
+      <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
+    </span>
     <small>Light wallet v{{VERSION}}</small><!-- end -->
   </div>
 </main>
@@ -580,16 +569,20 @@
     <div class="field-head"><h2 id="review-title">Review transaction</h2><button class="small" id="cancel">Cancel</button></div>
     <div id="review-body" class="stack tight"></div>
     <form id="handoff">
-      <label>1. Open this request in the Signer<textarea class="mono" readonly id="request" rows="1"></textarea></label>
-      <div class="row">
-        <button type="button" class="small" id="copy">Copy request</button>
-        <button type="button" class="small" id="save">Save request</button>
+      <div class="request-step">
+        <details id="request-source">
+          <summary>1. Open this request in the Signer<span>View text</span><span>Hide text</span></summary>
+          <textarea class="mono" readonly id="request" rows="3" aria-label="Request to sign"></textarea>
+        </details>
+        <div class="request-actions">
+          <button type="button" class="small" id="copy">Copy request</button>
+          <button type="button" class="small" id="save">Save request</button>
+          <button type="button" class="small" id="review-download">Download signer ↓</button>
+          <a id="review-signer" href="{{PREFIX}}signer.html" target="_blank" rel="noopener noreferrer">Open signer ↗</a>
+        </div>
       </div>
-      <div class="row">
-        <button type="button" class="small" id="review-download">Download signer ↓</button>
-        <a id="review-signer" href="{{PREFIX}}signer.html" target="_blank" rel="noopener noreferrer">Open signer ↗</a>
-      </div>
-      <label>2. Return the signed reply here<textarea class="mono" id="reply" rows="2" required autocomplete="off" spellcheck="false" placeholder="Paste signed reply"></textarea></label>
+      <label for="reply">2. Return the signed reply here</label>
+      <textarea class="mono" id="reply" rows="2" required autocomplete="off" spellcheck="false" placeholder="Paste signed reply"></textarea>
       <input type="file" hidden id="file" accept=".txt,text/plain">
       <div class="row">
         <button type="button" id="open" class="small">Open reply</button>

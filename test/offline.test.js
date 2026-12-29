@@ -165,7 +165,7 @@ test('the public signer works offline, invalidates stale signatures and download
   const handlers = {};
   const location = { protocol: 'file:' };
   run(document, { location, addEventListener(name, fn) { handlers[name] = fn; } }, network, (fn) => timers.push(fn), () => {}, urls);
-  assert.match(built, /<h1>Signer<\/h1>/);
+  assert.match(built, /<h1><svg aria-hidden="true"[\s\S]*?<\/svg>Signer<\/h1>/);
   assert.match(built, /id="offline" class="bad" role="status" aria-atomic="true">Connection unknown/);
   const main = /<main[^>]*>([\s\S]*?)<\/main>/.exec(built)[1];
   const help = /<details>([\s\S]*?)<\/details>/.exec(main)[1];

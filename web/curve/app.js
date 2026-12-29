@@ -820,6 +820,7 @@ function showReview(next) {
   if (storage.bytes) details.unshift(['Storage added', storage.bytes + ' B × ' + quantity(storage.rate) + '/B']);
   $('review-body').append(facts([...details, ...feeRows(feeSale)]),
     el('details', '', el('summary', '', 'Chain and nonce'), facts(metadata)));
+  $('request-source').open = false;
   $('request').value = text;
   $('reply').value = '';
   $('handoff').querySelector('[role=alert]').textContent = '';
@@ -832,8 +833,18 @@ dialog.onclose = () => {
 };
 $('cancel').onclick = () => dialog.close();
 $('copy').onclick = async () => {
-  try { await navigator.clipboard.writeText(review.text); $('copy').textContent = 'Copied'; }
-  catch { $('request').focus(); $('request').select(); $('copy').textContent = 'Selected'; }
+  const current = review;
+  if (!current) return;
+  try {
+    await navigator.clipboard.writeText(current.text);
+    if (review === current) $('copy').textContent = 'Copied';
+  } catch {
+    if (review !== current || !dialog.open) return;
+    $('request-source').open = true;
+    $('request').focus();
+    $('request').select();
+    $('copy').textContent = 'Selected';
+  }
 };
 const handoffError = (error) => { $('handoff').querySelector('[role=alert]').textContent = errorText(error); };
 $('save').onclick = () => {

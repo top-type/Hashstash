@@ -11,7 +11,7 @@ const short = (n, digits = 6) => {
   if (n === null) return '—';
   if (!n) return '0';
   const rounded = Number(n.toPrecision(digits));
-  return rounded >= 1e6 || rounded < 0.0001 ? rounded.toExponential() : String(rounded);
+  return rounded >= 1e9 || rounded < 0.000001 ? rounded.toExponential() : String(rounded);
 };
 
 function tag(type, cls, ...content) {

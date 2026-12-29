@@ -2,7 +2,7 @@
 // offers mining setup and outbound links. A local dashboard stays on its node.
 import { PUBLIC_NODES, nodeOrigins } from '../lib/light.js';
 import { decodeAddress, encodeAddress } from '../lib/hashstash.js';
-import { displayAmount, quantity } from './handoff.js';
+import { displayAmount } from './handoff.js';
 import { CURVE_NETWORK } from './network.js';
 
 const primary = [PUBLIC_NODES[0], 'https://www.hashstash.org', 'https://144.202.10.107'];
@@ -43,7 +43,7 @@ function miningRows(results, tip) {
   }
   const first = history[0];
   if (first && history.every(r => r.blocksFound === first.blocksFound && r.totalEarned === first.totalEarned)) {
-    rows.push(['Blocks found', String(first.blocksFound)], ['Total earned', quantity(BigInt(first.totalEarned))]);
+    rows.push(['Blocks found', String(first.blocksFound)], ['Total earned', displayAmount(first.totalEarned)]);
   }
   return rows;
 }

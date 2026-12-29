@@ -54,7 +54,12 @@ test('local wallet pins consensus and builds two separate self-contained pages',
   assert.equal(params.curveLead, 21600);
   assert.equal(params.curveWindow, 86400);
   assert.equal(params.curveReverseHalfLife, 0);
-  assert.match(light, /Enter 0 to turn reverse buybacks off/);
+  assert.match(light, /Enter 0 for its half-life to turn it off/);
+  assert.match(light, /One-time burn<input id="burn"/);
+  assert.match(light, /value="buyback">Contribute to buyback pool/);
+  assert.match(light, /No price yet/);
+  assert.match(light, /The first purchase sets the price/);
+  assert.doesNotMatch(light, /No stash outstanding|Stash outstanding|Network buyback|Reverse buyback half-life/);
   assert.match(cold, /One-time storage fee/);
   assert.match(light, /connect-src http:\/\/127\.0\.0\.1:18555/);
   assert.match(buildCurveWallets(18555, '::1').light, /connect-src http:\/\/localhost:18555/);
@@ -63,7 +68,7 @@ test('local wallet pins consensus and builds two separate self-contained pages',
   assert.equal(Buffer.from(light.match(/<template id="signer">([^<]+)<\/template>/)[1], 'base64').toString(), cold);
   for (const html of [light, cold]) {
     assert.match(html, /Buyback half-life/);
-    assert.match(html, /Reverse buyback half-life/);
+    assert.match(html, /Ongoing reserve burn half-life/);
     assert.doesNotMatch(html, /Reverse buyback per day|reverse rate burns/);
     assert.doesNotMatch(html, /following period|Collected for next period|Buyback and reverse buyback period/);
     assert.ok(html.includes(CURVE_ID));
@@ -116,7 +121,9 @@ test('ordinary transfer expiry is optional, precisely signed and never carries o
   assert.throws(() => draftPayment('buyback', '', '1', '', '12'), /Only a transfer/);
   const contribution = makeRequest({ ...base, ...draftPayment('buyback', '', '1', '') }, key.id);
   assert.throws(() => signRequest(edit(contribution, b => b.tx.expiry = 12), key));
-  assert.doesNotMatch(describeRequest(readRequest(contribution)).does.join(' '), /expiry|through block/);
+  const contributionText = describeRequest(readRequest(contribution)).does.join(' ');
+  assert.doesNotMatch(contributionText, /expiry|through block/);
+  assert.match(contributionText, /Contribute 0\.000000000000000001 EH to the buyback pool\. You receive no stash\./);
   for (const storage of [{}, { storageFee: 172000n }]) {
     const tx = { ...base, ...storage, ...draft(' 9007199254740991 ') };
     const text = makeRequest(tx, key.id);
@@ -168,7 +175,7 @@ test('curve signer pins its chain, validates the signed proposal and binds each 
   assert.throws(() => signRequest(edit(request, (b) => b.tx.minOut = '0'), key));
   assert.throws(() => makeRequest({ ...base, ...proposal, policy: { invalid: 1 } }, key.id));
   const lines = describeRequest(readRequest(request)).does.join(' ');
-  assert.match(lines, /Both markets.*Input 0\.000000000000032 EH.*Minimum output.*block 40.*85%.*90 seconds.*0%.*5400 seconds.*Reverse buyback half-life → Off/);
+  assert.match(lines, /Both markets.*Input 0\.000000000000032 EH.*Minimum output.*block 40.*85%.*90 seconds.*0%.*5400 seconds.*Ongoing reserve burn half-life → Off/);
   assert.match(lines, /credits first.*spendable immediately/);
   assert.match(lines, /Both markets must meet the same minimum before fees/);
   const pass = describeRequest(readRequest(edit(request, (b) => b.tx.market = 'pass')));
@@ -224,12 +231,12 @@ test('policy units, explicit zero settings and multi-recipient approvals are rea
   assert.throws(() => signRequest(edit(request, b => b.tx.raise = '11'), key));
   assert.throws(() => signRequest(edit(request, b => b.tx.burn = String((1n << 128n) - 1n)), key), /amount range/);
   const lines = describeRequest(readRequest(request)).does.join(' ');
-  assert.match(lines, /Pay 0\.000000000000000003 EH.*Pay 0\.000000000000000006 EH.*Burn 0\.000000000000000002 EH/);
+  assert.match(lines, /Pay 0\.000000000000000003 EH.*Pay 0\.000000000000000006 EH.*One-time burn of 0\.000000000000000002 EH at settlement/);
   assert.match(lines, /Storage fee per new byte → 0 EH/);
   assert.throws(() => signRequest(edit(request, b => b.tx.steps = []), key));
   assert.match(lines, /release 0\.000000000000000011 EH from escrow.*Buyback half-life → 5400 seconds/);
   assert.match(lines, /half the remaining pool/);
-  assert.match(lines, /Reverse buyback half-life → Off/);
+  assert.match(lines, /Ongoing reserve burn half-life → Off/);
   assert.doesNotMatch(lines, /without selling stash/);
   assert.throws(() => signRequest(edit(request, b => b.tx.policy.release = 5400), key));
   assert.throws(() => signRequest(edit(request, b => b.tx.policy.reverse = '1'), key));
@@ -241,7 +248,7 @@ test('policy units, explicit zero settings and multi-recipient approvals are rea
   assert.equal(hex, signTx(tx, key, CURVE_ID));
   const backing = { ...base, type: 'back', amount: 10n, proposal: 1, key: txId(hex) };
   const backReview = describeRequest(readRequest(makeRequest(backing, key.id, hex)));
-  assert.match(backReview.does.join(' '), /buyback even if the proposal fails.*release 0\.000000000000000011 EH.*Pay 0\.000000000000000003 EH.*Pay 0\.000000000000000006 EH.*Burn 0\.000000000000000002 EH/);
+  assert.match(backReview.does.join(' '), /buyback even if the proposal fails.*release 0\.000000000000000011 EH.*Pay 0\.000000000000000003 EH.*Pay 0\.000000000000000006 EH.*One-time burn of 0\.000000000000000002 EH at settlement/);
   const omitted = edit(request, b => delete b.tx.policy.reverseHalfLife);
   assert.doesNotMatch(describeRequest(readRequest(omitted)).does.join(' '), /Reverse buyback/);
   assert.throws(() => readAnswer(signRequest(request, key), omitted), /does not match/);
@@ -267,7 +274,7 @@ test('all fourteen exact settings retain their units through the browser, cold s
   assert.deepEqual(Object.keys(POLICY_LABEL).sort(), [...POLICY_FIELDS].sort());
   const request = makeRequest({ ...base, ...proposal, policy }, key.id);
   const display = describeRequest(readRequest(request)).does;
-  assert.match(display.join(' '), /Reverse buyback half-life → 4294967295 seconds.*burn reserve hashes gradually without selling stash/);
+  assert.match(display.join(' '), /Ongoing reserve burn half-life → 4294967295 seconds.*burn reserve hashes gradually without selling stash/);
   assert.throws(() => policyValue('fee', String(policy.fee + 1n)), /governance trade/);
   assert.throws(() => signRequest(edit(request, b => b.tx.policy.fee = String(policy.fee + 1n)), key), /governance trade/);
   const signed = signRequest(request, key);

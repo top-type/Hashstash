@@ -5,6 +5,11 @@ import { isPolicyAmount, validateSetting, validateTiming } from '../lib/curve-po
 import { makeRequest, readRequest, policyText, POLICY_UNIT, displayAmount, quantity, transferValidity } from './handoff.js';
 import { CURVE_ID } from './network.js';
 
+// The pool balance and pause state refer to the same confirmed block.
+export function buybackPause(status) {
+  return status.curve?.spot.supply === 0n ? 'Paused until stash is issued' : '';
+}
+
 export function hashes(input, optional = false) {
   const text = input.trim();
   if (!text && optional) return 0n;

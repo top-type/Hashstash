@@ -17,19 +17,22 @@ import { sha256, toHex } from '../src/util.js';
 const PARAMS = scaled({ initialBits: 0x2000ffff });
 const miner = keyFromSeed(seedFromPassphrase('seed:site'));
 
-test('only the hosted navigation adds the intro, preserving the signed wallet script and policy', () => {
+test('the hosted site replaces the wallet version with the intro and preserves the signed script and policy', () => {
   const home = hostedHome();
   const wallet = fs.readFileSync(new URL('../web/light.html', import.meta.url), 'utf8');
   assert.doesNotMatch(wallet, /intro\.html/);
+  assert.match(wallet, /<small>Light wallet v\d+\.\d+\.\d+<\/small>/);
+  assert.doesNotMatch(home, /Light wallet v/);
   assert.equal(home.slice(0, home.indexOf('<body')), wallet.slice(0, wallet.indexOf('<body')));
   assert.equal(home.slice(home.indexOf('<script>')), wallet.slice(wallet.indexOf('<script>')));
   const top = home.slice(0, home.indexOf('id="start"'));
   assert.match(top, /href="intro\.html"/);
-  assert.doesNotMatch(top, /Verify downloads|Full node|Light wallet v/);
+  assert.doesNotMatch(top, /Verify downloads|Full node/);
   const footer = home.slice(home.indexOf('class="controls download-links"'), home.indexOf('</main>'));
   assert.match(footer, /href="\/light\.html" download="light\.html"/);
   assert.match(footer, /href="verify\.html"/);
   assert.match(footer, /href="node\.html"/);
+  assert.match(footer, /href="api\/status"/);
   assert.doesNotMatch(home, /<video|intro\.mp4/);
 });
 

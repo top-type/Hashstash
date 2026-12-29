@@ -98,7 +98,7 @@ function draw(host, { series, ratio, example }) {
     text(position, b + 19, label);
     lastEnd = position + half + 8;
   }
-  text((l + r) / 2, height - 3, 'Stash outstanding').classList.add('axis-title');
+  text((l + r) / 2, height - 3, 'Stash supply').classList.add('axis-title');
   for (const { name, anchor, before, after, leg } of series) {
     // Higher sampling density at the origin where the slope can be infinite.
     const path = (from, to) => {
@@ -195,13 +195,13 @@ export function showImpact(host, curve, estimate = null, sale = null) {
   key.append(tag('span', '', 'EH per stash'));
   const header = tag('div', 'field-head', tag('h3', '', title), key);
   const plot = tag('div', 'curve-plot');
-  add(plot, 'svg', { role: 'img', 'aria-label': title + ' · price in EH per stash by outstanding supply' });
+  add(plot, 'svg', { role: 'img', 'aria-label': title + ' · price in EH per stash by stash supply' });
   const tip = tag('div', 'readout');
   tip.hidden = true;
   tip.setAttribute('aria-hidden', 'true');
   plot.append(tip);
   host.replaceChildren(header, plot);
-  if (example) host.append(tag('span', 'caption', 'No live price yet. A first buy of 1 EH would mint 100 stash before fees.'));
+  if (example) host.append(tag('span', 'caption', 'The first purchase sets the price. A first buy of 1 EH would mint 100 stash before fees.'));
   for (const s of series) {
     if (!estimate) continue;
     const change = priceChange(s.before, s.after);

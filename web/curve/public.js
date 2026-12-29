@@ -3,6 +3,7 @@
 import { PUBLIC_NODES, nodeOrigins } from '../lib/light.js';
 import { decodeAddress, encodeAddress } from '../lib/hashstash.js';
 import { displayAmount } from './handoff.js';
+import { buybackPause } from './wallet.js';
 import { CURVE_NETWORK } from './network.js';
 
 const primary = [PUBLIC_NODES[0], 'https://www.hashstash.org', 'https://144.202.10.107'];
@@ -100,8 +101,9 @@ export function setup({ $, el, facts, refresh }) {
     const { tip, chain, status } = current;
     $('network-totals').replaceChildren(...[
       ['Height', String(tip.height)], ['Hash supply', displayAmount(status.hashes.circulating)],
-      ['Next reward', displayAmount(status.nextBlock.reward)], ['Buyback', displayAmount(status.buyback)],
-    ].map(([name, n]) => el('div', 'metric', el('span', '', name), el('strong', '', n))));
+      ['Next reward', displayAmount(status.nextBlock.reward)], ['Buyback pool', displayAmount(status.buyback), buybackPause(status)],
+    ].map(([name, n, note]) => el('div', 'metric', el('span', '', name), el('strong', '', n),
+      ...(note ? [el('span', '', note)] : []))));
     const top = Math.min(start ?? tip.height, tip.height);
     const end = Math.max(0, top - 9);
     const blocks = [];

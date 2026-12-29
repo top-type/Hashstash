@@ -24,7 +24,11 @@ A payment can cover a retroactive reward, an investment or payouts from a separa
 
 ### Buybacks
 
-The network collects a share of transaction fees, storage fees, winning proposal backing and direct payments to the buyback pool. The pool moves hashes into the reserve continuously, starting with a six-hour half-life. Reverse buybacks remove and burn hashes from the reserve when enabled. They start switched off. Neither operation changes a holder’s stash balance. See [monetary policy](CURVE.md#monetary-policy).
+A share of transaction fees, storage fees and the selected proposal’s backing enter the buyback pool. Anyone can add hashes under **Wallet → Send hashes → Contribute to buyback pool**. No recipient address is needed. You receive no stash for a contribution.
+
+The pool feeds the reserve with an initial half-life of six hours. If no stash is in circulation, the pool holds its balance until a purchase creates stash.
+
+Under **Governance → Advanced**, a **one-time burn** destroys a fixed amount at settlement if the proposal passes. The **ongoing reserve burn half-life** controls how quickly the network burns hashes from the reserve over time. This setting starts at zero (off). See [monetary policy](CURVE.md#monetary-policy).
 
 ## The wallet
 
@@ -44,13 +48,13 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.4
+### Wallet files for v0.4.5
 
-[Light wallet](https://hashstash.org/releases/v0.4.4/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.4/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.5/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.5/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `c138e3ad17ef85269184b243aa5a0617db1853c9629910d057d210a69f15dc3c`.
+**Light wallet SHA-256** is `fdc8d6f75a833bb59ad5bda735dc99624bc3f749980210cc0f448bfdbdb2c006`.
 
-[Cold wallet source](cold/). **Its SHA-256** is `d1aca4c84423a51e1bf5b9ebd2dfa589432b45a556bfec0f294a40fb87651d66`.
+[Cold wallet source](cold/). **Its SHA-256** is `e1157fd54a75ca2aabe59ed4e01686fb466ca28f4e191a2eb82e19510c14648d`.
 
 Use the independently trusted [release key](RELEASING.md) to authenticate the checksums. Run `node scripts/build-curve-wallets.js --public` to reproduce both files.
 
@@ -62,7 +66,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.4 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.4). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.5 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.5). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

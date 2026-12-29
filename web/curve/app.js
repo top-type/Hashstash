@@ -8,7 +8,7 @@ import { ACCOUNT_BYTES, storageBytes } from '../lib/storage.js';
 import { CURVE_NETWORK } from './network.js';
 import { setup } from './profile.js';
 import { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } from './handoff.js';
-import { hashes, hashUnits, policyValue, effectivePremiumText, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } from './wallet.js';
+import { buybackPause, hashes, hashUnits, policyValue, effectivePremiumText, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } from './wallet.js';
 
 const $ = (id) => document.getElementById(id);
 const signerName = document.body.dataset.signer;
@@ -36,7 +36,7 @@ function errorText(error) {
   return error instanceof Error ? error.message : String(error);
 }
 function price(h, s, ratio = 1000000) {
-  if (!s) return 'No stash outstanding';
+  if (!s) return 'No price yet';
   // EH and stash have the same scale. These rounded prices are labels only.
   const digits = 8 + Math.max(0, String(s).length - String(h).length);
   const n = h * 1000000n * 10n ** BigInt(digits) / (s * BigInt(ratio));
@@ -211,7 +211,7 @@ function marketView(status, active) {
     const title = r ? names[k] : 'Spot price';
     $('markets').append(el('div', 'market-price', el('span', 'muted', title),
       el('strong', k === 'fail' ? 'hash' : 'stash', price(b.reserve, b.supply, c.ratio))));
-    $('policy').append(facts([[title + ' · reserve', displayAmount(b.reserve)], ['Outstanding', displayAmount(b.supply, 'stash')]]));
+    $('policy').append(facts([[title + ' · reserve', displayAmount(b.reserve)], ['Stash supply', displayAmount(b.supply, 'stash')]]));
   }
   const keys = Object.keys(POLICY_LABEL);
   const setting = k => k === 'ratio' ? c.target : c[k];
@@ -221,8 +221,9 @@ function marketView(status, active) {
     if (POLICY_UNIT[k] === 'seconds' && n) return duration(n);
     return policyText(k, n);
   };
-  $('policy').append(label('Revenue enters the buyback pool immediately. Each half-life, up to half the remaining pool enters the reserve. Any excess stays in the pool for later. Reverse buybacks burn reserve hashes without selling stash. Both pause when no stash is outstanding.'), facts([
-    ['Buyback pool at block ' + status.height, displayAmount(status.buyback)],
+  const pool = [displayAmount(status.buyback), buybackPause(status)].filter(Boolean).join(' · ');
+  $('policy').append(label('Revenue enters the buyback pool immediately. Each half-life, up to half the remaining pool enters the reserve. The ongoing burn removes hashes from the reserve when enabled. Both pause when the stash supply is zero.'), facts([
+    ['Buyback pool at block ' + status.height, pool],
     ['Effective Pass premium next block', effectivePremiumText(c.premium, c.ratio)],
     ...keys.map((k) => [POLICY_LABEL[k], current(k)]),
   ]));
@@ -408,7 +409,7 @@ function addPayment() {
 }
 $('another').onclick = addPayment;
 addPayment();
-const burnAmount = amountField($('burn'), 'Burn', { allowZero: true });
+const burnAmount = amountField($('burn'), 'One-time burn', { allowZero: true });
 const policyAmounts = new Map();
 for (const [k, text] of Object.entries(POLICY_LABEL)) {
   const box = el('input');
@@ -435,7 +436,7 @@ $('propose').oninput = () => {
     for (const row of $('payments').children) {
       if (row.querySelector('[name=payAmount]').value.trim()) total += paymentAmounts.get(row)();
     }
-    $('requested').textContent = 'Request ' + displayAmount(total) + (burn ? ' · burn ' + displayAmount(burn) : '');
+    $('requested').textContent = 'Request ' + displayAmount(total) + (burn ? ' · one-time burn ' + displayAmount(burn) : '');
   } catch { $('requested').textContent = 'Check the requested amounts'; }
 };
 function draftProposal() {
@@ -621,6 +622,7 @@ function clearDraft(form) {
     preview();
   } else if (form.id === 'send') {
     const buyback = $('route').value === 'buyback';
+    $('buyback-hint').hidden = !buyback;
     $('recipient-field').hidden = $('recipient').disabled = buyback;
     $('transfer-validity').hidden = $('transfer-expiry').disabled = buyback;
     storagePreview();

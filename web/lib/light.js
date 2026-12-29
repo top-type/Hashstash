@@ -48,6 +48,13 @@ async function request(origin, path, body, signal) {
 
 const PEER_GRACE_MS = 200;
 
+async function withinGrace(pending) {
+  let timer;
+  const grace = new Promise(resolve => { timer = setTimeout(resolve, PEER_GRACE_MS); });
+  try { await Promise.race([pending, grace]); }
+  finally { clearTimeout(timer); }
+}
+
 // Prefer one server for reads, especially those that disclose an address.
 // If it stalls, let the next matching server try. Only a verified result
 // can win. Writes never use this helper.
@@ -96,14 +103,28 @@ async function retryTip(read) {
 // A response cannot swap the account or proposal between pages. All proofs in
 // this view, even if served by different peers, must lead to one exact header.
 class View {
-  constructor(chain, tip, params, proofs) {
+  constructor(chain, tip, params, proofs, late) {
     this.chain = chain;
     this.tip = { ...tip, chainId: params.chainId };
     this.params = params;
     this.peers = tip.peers;
-    this.indexPeers = this.peers.filter(peer => {
+    const indexed = peer => {
       const index = peer.info.fullIndex;
-      return index?.enabled === true && index.ready === true && index.height === tip.height;
+      return peer.chainId === params.chainId && peer.height === tip.height && peer.tip === tip.hash &&
+        index?.enabled === true && index.ready === true && index.height === tip.height;
+    };
+    // A prepared peer arriving after sync may serve the history of this exact
+    // tip. Never add it to the snapshot's proof, signing or broadcast peers.
+    this.indexPeers = this.peers.filter(indexed);
+    this.indexReady = new Promise(resolve => {
+      if (this.indexPeers.length) resolve(true);
+      const checks = late.map(async poll => {
+        const peer = await poll;
+        if (!indexed(peer)) return;
+        this.indexPeers.push(peer);
+        resolve(true);
+      });
+      Promise.allSettled(checks).then(() => resolve(false));
     });
     this.proofs = proofs;
   }
@@ -286,6 +307,12 @@ class View {
   // Choose a node for an entire lookup, including its receipts. A recent-only
   // node cannot tell us that an old transaction is missing from a full index.
   async indexed(path, origin, read) {
+    // Only history gets extra time for discovery. All lookups on this view
+    // share one bounded wait even if another node never answers.
+    if (!origin && !this.indexPeers.length) {
+      this.indexGrace ??= withinGrace(this.indexReady);
+      await this.indexGrace;
+    }
     this.requireCurrent();
     const full = this.indexPeers.length > 0;
     const peers = full ? this.indexPeers : this.peers;
@@ -342,7 +369,7 @@ class View {
       // origin or retain the race's short-lived AbortSignal for the next read.
       const continuation = { origin: peer.origin, cursor: data.next, seen };
       const nextPage = full && data.more ? () => this.history(path, address, continuation) : null;
-      return { ...data, fullIndex: full, items, nextPage };
+      return { ...data, fullIndex: full, items, nextPage, origin: peer.origin };
     });
   }
 
@@ -450,18 +477,17 @@ export class LightWallet {
       }
       replies[index] = peer;
       if (collected) this.lateTips.set(origin, peer.tip);
+      return peer;
     });
     const all = Promise.allSettled(polls);
     try { await Promise.any(polls); }
     catch { throw headerError ?? new Error(reported ? 'No node reported this network.' : 'Cannot reach any wallet node'); }
-    let timer;
-    const grace = new Promise((resolve) => { timer = setTimeout(resolve, PEER_GRACE_MS); });
-    await Promise.allSettled([Promise.race([all, grace]), ...polls.filter((_, i) => waitFor[i])]);
-    clearTimeout(timer);
+    await Promise.allSettled([withinGrace(all), ...polls.filter((_, i) => waitFor[i])]);
     collected = true;
     for (;;) {
       const peers = replies.filter(Boolean);
-      try { return await this.load(peers); }
+      const late = polls.filter((_, i) => !replies[i]);
+      try { return await this.load(peers, late); }
       catch (error) {
         // A failed fast response must not exclude a later, valid one. Each
         // pass needs at least one new peer. Never wait for every straggler.
@@ -474,10 +500,10 @@ export class LightWallet {
     }
   }
 
-  async load(peers) {
+  async load(peers, late = []) {
     const tip = await this.chain.sync(peers);
     const proofs = this.current?.tip.hash === tip.hash ? this.current.proofs : new Map();
-    const view = await new View(this.chain, tip, this.params, proofs).load();
+    const view = await new View(this.chain, tip, this.params, proofs, late).load();
     this.current = view;
     return view;
   }

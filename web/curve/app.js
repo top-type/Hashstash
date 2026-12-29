@@ -625,12 +625,24 @@ let lastHistory = '';
 async function history(view, id) {
   const state = view.tip.hash + address;
   if (lastHistory === state) return;
+  // An indexed peer may join this snapshot after recent activity has
+  // rendered. Upgrade the result once, without delaying the rest of the UI.
+  if (lastHistory === state + ':recent' && !view.indexPeers?.length) {
+    view.indexReady?.then(ready => {
+      if (ready && generation === id) history(view, id).catch(() => {});
+    });
+    return;
+  }
   const [closed, recent] = await Promise.allSettled([
     view.api('proposals?status=closed&limit=8'),
     address ? view.api('activity/' + address + '?limit=8') : null,
   ]);
   if (generation !== id) return;
-  lastHistory = state;
+  const limited = address && recent.status === 'fulfilled' && !recent.value.fullIndex && view.indexReady;
+  lastHistory = recent.status === 'rejected' ? '' : limited ? state + ':recent' : state;
+  if (limited) view.indexReady.then(ready => {
+    if (ready && generation === id && lastHistory === state + ':recent') history(view, id).catch(() => {});
+  });
   $('history').replaceChildren();
   if (closed.status === 'fulfilled' && closed.value.length) {
     $('history').append(el('h2', '', 'Past decisions'), label('Reported by the node · historical outcomes are unverified'));

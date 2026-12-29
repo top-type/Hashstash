@@ -67,6 +67,7 @@ test('history and old transaction receipts prefer the indexed peer even when lis
   const { view, ids, calls, path } = await fixture(t);
   const page = await view.api(path);
   assert.equal(page.fullIndex, true);
+  assert.equal(page.origin, 'archive');
   assert.deepEqual(page.items.map(x => x.tx.amount), [3n, 2n]);
   const older = await page.nextPage();
   assert.equal(older.nextPage, null);
@@ -78,6 +79,120 @@ test('history and old transaction receipts prefer the indexed peer even when lis
   assert.ok(calls.some(([, url]) => url === path + '&cursor=p2'));
   assert.ok(calls.some(([, url]) => url === 'inclusions?ids=' + ids[0]));
   assert.ok(calls.some(([, url]) => url === 'inclusion/' + ids[0]));
+});
+
+// Keep the network clock independent of mining, proof checks and CI load.
+function clock(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  return async ms => {
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+}
+
+for (const delayed of ['status', 'headers']) {
+  test('a matching archive with late ' + delayed + ' serves the first history lookup only', async t => {
+    const { wallet, calls, path, respond, step, ids, owner } = await fixture(t, ['recent', 'archive', 'silent']);
+    const tick = clock(t);
+    step();
+    wallet.transport = async (origin, url, ...args) => {
+      if (origin === 'silent') return new Promise(() => {});
+      if (origin === 'archive' && url.startsWith(delayed)) await new Promise(resolve => setTimeout(resolve, 280));
+      return respond(origin, url, ...args);
+    };
+    const sync = wallet.sync();
+    await tick(200);
+    const view = await sync;
+    assert.deepEqual(view.indexPeers, []);
+    const history = view.api(path);
+    const tx = view.api('tx/' + ids[0]);
+    await view.signing(owner, { type: 'buyback', amount: 1n });
+    assert.ok(!calls.some(([, url]) => url === path || url.startsWith('tx/')));
+    await tick(80);
+    assert.equal(await view.indexReady, true);
+    const page = await history;
+    assert.equal(page.origin, 'archive');
+    assert.equal(page.fullIndex, true);
+    assert.equal((await page.nextPage()).items[0].id, ids[0]);
+    assert.equal((await tx).tx.amount, 1n);
+    assert.deepEqual(view.status.sources, ['recent']);
+    assert.deepEqual(view.peers.map(p => p.origin), ['recent']);
+    calls.length = 0;
+    await view.signing(owner, { type: 'buyback', amount: 1n });
+    assert.ok(calls.length && calls.every(([origin]) => origin === 'recent'));
+  });
+}
+
+test('wrong network, tip, height or index readiness never receive history lookups', async t => {
+  const { wallet, calls, respond, step, path, ids } = await fixture(t,
+    ['recent', 'foreign', 'behind', 'fork', 'height', 'stale', 'warming', 'disabled']);
+  const old = await respond('behind', 'status');
+  step();
+  const tick = clock(t);
+  wallet.transport = async (origin, url, ...args) => {
+    const data = await respond(origin, url, ...args);
+    if (url !== 'status' || origin === 'recent') return data;
+    await new Promise(resolve => setTimeout(resolve, 280));
+    if (origin === 'foreign') data.chainId = 'ab'.repeat(32);
+    if (origin === 'behind') return old;
+    if (origin === 'fork') data.tip = 'cd'.repeat(32);
+    if (origin === 'height') data.fullIndex.height = --data.height;
+    if (origin === 'stale') data.fullIndex.height--;
+    if (origin === 'warming') data.fullIndex.ready = false;
+    if (origin === 'disabled') data.fullIndex.enabled = false;
+    return data;
+  };
+  const sync = wallet.sync();
+  await tick(200);
+  const view = await sync;
+  const history = view.api(path);
+  await tick(80);
+  assert.equal(await view.indexReady, false);
+  assert.equal((await history).fullIndex, false);
+  assert.equal((await view.api('tx/' + ids[0])).tx.amount, 1n);
+  assert.deepEqual(view.indexPeers, []);
+  assert.ok(calls.every(([origin, url]) => origin === 'recent' || url === 'status' || url.startsWith('headers?')));
+});
+
+test('a silent peer costs one bounded history wait and a later match remains available', async t => {
+  const { wallet, respond, path, ids } = await fixture(t);
+  const tick = clock(t);
+  const stalled = Promise.withResolvers();
+  wallet.transport = async (origin, url, ...args) => {
+    if (origin === 'archive' && url === 'status') await stalled.promise;
+    return respond(origin, url, ...args);
+  };
+  const sync = wallet.sync();
+  await tick(200);
+  const view = await sync;
+  const history = view.api(path);
+  await tick(200);
+  assert.equal((await history).origin, 'recent');
+  assert.equal((await view.api('tx/' + ids[0])).fullIndex, false);
+  stalled.resolve();
+  assert.equal(await view.indexReady, true);
+  assert.equal((await view.api(path)).origin, 'archive');
+  assert.equal((await view.api('tx/' + ids[0])).fullIndex, true);
+});
+
+test('a tip change during index discovery cancels the lookup before revealing the address', async t => {
+  const { wallet, respond, calls, path, step } = await fixture(t);
+  const tick = clock(t);
+  wallet.transport = async (origin, url, ...args) => {
+    const data = await respond(origin, url, ...args);
+    if (origin === 'archive' && url === 'status') await new Promise(resolve => setTimeout(resolve, 280));
+    return data;
+  };
+  const sync = wallet.sync();
+  await tick(200);
+  const rejected = assert.rejects((await sync).api(path), TipChanged);
+  step();
+  wallet.transport = respond;
+  await wallet.sync();
+  await tick(80);
+  await rejected;
+  assert.ok(!calls.some(([, url]) => url === path));
 });
 
 test('failover is allowed before choosing a cursor, never when continuing it', async t => {

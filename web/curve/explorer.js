@@ -46,6 +46,7 @@ export function explorerBlock(view, height, summary) {
 }
 
 export function createExplorer({ $, el, line, standalone }) {
+  let browsed, indexedRoute;
   let current, start = null, revision = 0, lookup = 0, last = '', request = 0, queueKey = '';
   const home = $('explorer-home'), detail = $('explorer-detail'), error = $('block-error');
   const link = (path, text, cls = '') => {
@@ -219,17 +220,37 @@ export function createExplorer({ $, el, line, standalone }) {
         (type === 'block' && /^(0|[1-9]\d{0,14})$/.test(id) && Number(id) <= view.tip.height));
     if (rest.length || !valid) throw new Error('Invalid explorer link');
     const retry = () => { if (ticket === revision) last = ''; };
+    const previous = browsed;
+    const session = type === 'account' ? { route, height: view.tip.height, hash: view.tip.hash } : null;
     const nodes = type === 'block' ? await blockPage(view, id, retry) : type === 'tx' ?
-      await transactionPage(view, id, ui) : await accountPage(view, id, { ...ui, retry });
+      await transactionPage(view, id, ui) : await accountPage(view, id, { ...ui, retry, previous, session });
     if (ticket !== revision) return;
     view.requireCurrent();
     if (type !== 'block') nodes.unshift(el('h2', '', type === 'tx' ? 'Transaction' : 'Account'));
+    // Keep the first visible transaction in place even if new rows came in
+    // above it. At the top of the page, leave the newest activity visible.
+    const anchor = previous && window.scrollY > 0 &&
+      Array.from(detail.querySelectorAll('.tx-row')).find(row => row.getBoundingClientRect().bottom > 0);
+    const top = anchor && anchor.getBoundingClientRect().top;
+    const focus = previous && detail.contains(document.activeElement) ? document.activeElement : null;
     detail.replaceChildren(link('explorer', '← Blocks'), ...nodes);
+    if (focus) {
+      const target = focus.tagName === 'BUTTON'
+        ? Array.from(detail.querySelectorAll('button')).find(b => b.getAttribute('aria-label') === focus.getAttribute('aria-label'))
+        : Array.from(detail.querySelectorAll('a')).find(a => a.hash === focus.hash);
+      target?.focus({ preventScroll: true });
+    }
+    if (anchor) {
+      const row = Array.from(detail.querySelectorAll('.tx-row')).find(r => r.firstChild.hash === anchor.firstChild.hash);
+      if (row) window.scrollBy(0, row.getBoundingClientRect().top - top);
+    }
+    browsed = session?.items ? session : previous;
   }
 
-  function render(view, force = false) {
+  function render(view, force = false, discovered = false) {
     current = view;
     if (!view || $('explorer').hidden) {
+      browsed = indexedRoute = null;
       last = '';
       queueKey = '';
       revision++; request++; lookup++;
@@ -238,6 +259,20 @@ export function createExplorer({ $, el, line, standalone }) {
     const route = location.hash.replace(/^#\/?/, '');
     const root = route === 'explorer';
     const history = route.startsWith('tx/') || route.startsWith('account/');
+    if (browsed && (route !== browsed.route || view.tip.height < browsed.height ||
+        view.chain.hashAt(browsed.height) !== browsed.hash)) browsed = null;
+    if (history && !discovered && !view.indexPeers?.length && view.indexReady) {
+      // A slower archive can upgrade a recent-only lookup after the initial
+      // grace period. Don't flash back to recent-only on every later poll.
+      const hold = indexedRoute === route && (browsed?.fullIndex || detail.dataset.hash === view.tip.hash);
+      view.indexReady.then(ready => {
+        if ((ready || hold) && view === current && route === location.hash.replace(/^#\/?/, '')) {
+          render(view, force, true);
+        }
+      });
+      if (hold) return;
+    }
+    indexedRoute = history && view.indexPeers?.length ? route : null;
     const source = history && view.indexPeers?.length ? view.indexPeers[0] : view.peers[0];
     const key = [route, view.tip.hash, source.origin, root && start,
       history && !!view.indexPeers?.length, history && source.info.mempool].join('|');
@@ -247,11 +282,11 @@ export function createExplorer({ $, el, line, standalone }) {
     if (last === key && !force) return;
     const ticket = ++revision;
     last = key;
-    if (!root && (detail.dataset.route !== route || detail.dataset.hash !== view.tip.hash)) {
+    if (!root && !browsed && (detail.dataset.route !== route || detail.dataset.hash !== view.tip.hash)) {
       detail.dataset.route = route;
-      detail.dataset.hash = view.tip.hash;
       detail.replaceChildren(link('explorer', '← Blocks'), el('p', 'hint', 'Checking…'));
     }
+    if (!root) detail.dataset.hash = view.tip.hash;
     (root ? listing(view, ticket) : record(view, route, ticket)).catch(() => {
       if (ticket !== revision) return;
       last = '';

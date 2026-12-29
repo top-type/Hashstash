@@ -64,6 +64,10 @@ test('desktop shows the installed version and chain ID on a separate node panel'
   const { url, close } = await setup(t);
   try {
     const html = await (await fetch(url)).text();
+    const panelHead = await fetch(url + 'node', { method: 'HEAD', redirect: 'error' });
+    assert.equal(panelHead.status, 200);
+    assert.match(panelHead.headers.get('content-type'), /^text\/html/);
+    assert.equal(await panelHead.text(), '');
     const panel = await (await fetch(url + 'node')).text();
     assert.ok(panel.includes('Full node v' + version));
     assert.match(panel, /id="chain"/);
@@ -131,6 +135,7 @@ test('desktop controls stay on the exact local origin and are absent on CLI node
     assert.equal((await fetch(base + 'api/desktop/peers')).status, 404);
     assert.equal((await fetch(base + 'api/desktop/index')).status, 404);
     assert.equal((await fetch(base + 'node')).status, 404);
+    assert.equal((await fetch(base + 'node', { method: 'HEAD' })).ok, false);
     assert.equal((await (await fetch(base + 'api/status')).json()).desktop, false);
   } finally { await cli.close(); }
 });

@@ -5,7 +5,7 @@ import { Script, runInNewContext } from 'node:vm';
 import { buildCurveWallets, buildLaunchWallets, buildPublicWallets } from '../scripts/build-curve-wallets.js';
 import { genesis } from '../src/block.js';
 import { getLaunchParams, getPublicParams } from '../src/params.js';
-import { walletNodes } from '../web/curve/public.js';
+import { setupNodeControls, walletNodes } from '../web/curve/public.js';
 import { PUBLIC_NODES } from '../web/lib/light.js';
 import { displayHash } from '../src/pow.js';
 import { keyFromPassphrase, toBase64Url } from '../web/lib/offline.js';
@@ -52,6 +52,8 @@ test('public files share a verified network and contain no rehearsal pins or dat
   const { light, cold } = publicWallet;
   assert.equal(Buffer.from(light.match(/<template id="signer">([^<]+)<\/template>/)[1], 'base64').toString(), cold);
   assert.ok(light.includes('id="download-cold"'));
+  assert.ok(light.includes('data-signer="cold.html"'));
+  assert.ok(light.includes('href="/light.html" download="light.html"'));
   assert.ok(light.includes('id="node-list"'));
   assert.ok(light.includes('Both public mining endpoints are offline.'));
   assert.ok(light.includes('id="transfer-expiry"'));
@@ -92,6 +94,87 @@ test('public wallets use both peers, custom endpoints persist, and desktop traff
   assert.deepEqual(walletNodes(new URL('https://private.example/')).origins, ['https://private.example']);
   for (const endpoint of ['http://127.0.0.1:8442', 'http://localhost:9444', 'http://[::1]:8442']) {
     assert.deepEqual(walletNodes(new URL(endpoint), primary).origins, [endpoint]);
+  }
+});
+
+function nodeControls(url, fetch) {
+  const fields = new Map();
+  function $(id) {
+    if (!fields.has(id)) fields.set(id, { hidden: id === 'node-settings' });
+    return fields.get(id);
+  }
+  const values = new Map();
+  const browser = {
+    location: new URL(url), fetch, reloads: 0,
+    localStorage: {
+      getItem: key => values.get(key),
+      setItem: (key, value) => values.set(key, value),
+      removeItem: key => values.delete(key),
+    },
+  };
+  browser.location.reload = () => browser.reloads++;
+  const open = () => setupNodeControls($, browser);
+  return { $, browser, open };
+}
+
+test('restore defaults clears a saved override and reconnects immediately even with an empty input', () => {
+  for (const url of [...PUBLIC_NODES, 'file:///test/light.html']) {
+    const { $, browser, open } = nodeControls(url);
+    const { defaults } = open();
+    $('node-list').value = 'https://private.example/api';
+    $('node-form').onsubmit({ preventDefault() {} });
+    assert.equal(browser.reloads, 1);
+    assert.deepEqual(open().origins, ['https://private.example']);
+    $('node-list').value = '';
+    $('reset-nodes').onclick();
+    assert.equal(browser.reloads, 2);
+    assert.equal($('node-list').value, defaults.join('\n'));
+    assert.deepEqual(open().origins, defaults);
+  }
+});
+
+test('a failed node reset leaves the saved preference intact and reports the error', () => {
+  const { $, browser, open } = nodeControls(PUBLIC_NODES[0]);
+  open();
+  $('node-list').value = 'https://private.example';
+  $('node-form').onsubmit({ preventDefault() {} });
+  browser.localStorage.removeItem = () => { throw new Error('Storage unavailable'); };
+  $('reset-nodes').onclick();
+  assert.equal($('node-error').textContent, 'Storage unavailable');
+  assert.equal(browser.reloads, 1);
+  assert.deepEqual(open().origins, ['https://private.example']);
+});
+
+test('only the local desktop can reveal settings before a wallet snapshot', async () => {
+  const requests = [];
+  const fetch = async (path, options) => {
+    requests.push({ path, options });
+    return new Response(null, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  };
+  for (const url of [...PUBLIC_NODES, 'file:///test/light.html', 'http://localhost:8442', 'https://127.0.0.1']) {
+    nodeControls(url, fetch).open();
+  }
+  assert.equal(requests.length, 0);
+  const desktop = 'http://127.0.0.1:8442';
+  const { $, open } = nodeControls(desktop, fetch);
+  open();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 1);
+  const [{ path, options }] = requests;
+  assert.equal(path, '/node');
+  assert.equal(options.method, 'HEAD');
+  assert.equal(options.mode, 'same-origin');
+  assert.equal(options.redirect, 'error');
+  assert.equal($('node-settings').hidden, false);
+  assert.equal($('node-form').hidden, true);
+  for (const response of [new Response(null, { status: 404 }), new Response(null, { headers: { 'Content-Type': 'application/json' } }), null]) {
+    const cli = nodeControls(desktop, async () => {
+      if (!response) throw new Error('Offline');
+      return response;
+    });
+    cli.open();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(cli.$('node-settings').hidden, true);
   }
 });
 

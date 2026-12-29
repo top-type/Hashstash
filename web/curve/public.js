@@ -64,36 +64,55 @@ async function workerStats(peer, address) {
   return { name };
 }
 
-export function setup({ $, el, facts, refresh }) {
+export function setupNodeControls($, browser) {
+  const { location } = browser;
   const key = 'hashstash-nodes-' + CURVE_NETWORK.chainId;
   let saved = '';
-  try { saved = localStorage.getItem(key); } catch { /* Private browsing. */ }
-  const { origins, defaults, local, standalone } = walletNodes(location, saved);
+  try { saved = browser.localStorage.getItem(key); } catch { /* Private browsing. */ }
+  const nodes = walletNodes(location, saved);
+  $('pinned-node').hidden = !nodes.local;
+  $('node-form').hidden = nodes.local;
+  if (nodes.local) {
+    // The desktop panel can be available before the wallet verifies its first block.
+    if (location.protocol === 'http:' && location.hostname === '127.0.0.1') {
+      browser.fetch('/node', {
+        method: 'HEAD', mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(3000),
+      }).then(response => {
+        if (response.status === 200 && /^text\/html(?:;|$)/i.test(response.headers.get('content-type'))) {
+          $('node-settings').hidden = false;
+        }
+      }).catch(() => { /* A verified snapshot can still identify the desktop app. */ });
+    }
+    return nodes;
+  }
+  const list = $('node-list');
+  list.value = nodes.origins.join('\n');
+  const defaults = nodes.defaults.join('\n');
+  function reconnect(value) {
+    try {
+      const choices = nodeOrigins(value).join('\n');
+      if (choices === defaults) browser.localStorage.removeItem(key);
+      else browser.localStorage.setItem(key, choices);
+      // Drop old requests and reviews before reconnecting to another node.
+      list.value = choices;
+      location.reload();
+    } catch (error) { $('node-error').textContent = error.message; }
+  }
+  $('reset-nodes').onclick = () => reconnect(defaults);
+  $('node-form').onsubmit = event => {
+    event.preventDefault();
+    reconnect(list.value);
+  };
+  return nodes;
+}
+
+export function setup({ $, el, facts, refresh }) {
+  const { origins, local, standalone } = setupNodeControls($, window);
   if (standalone) {
     for (const link of document.querySelectorAll('[data-site]')) link.hidden = true;
     $('create-wallet').textContent = 'Open saved signer ↗';
   }
   $('download-cold').onclick = () => $('save-signer').click();
-  $('pinned-node').hidden = !local;
-  $('node-form').hidden = local;
-  const list = $('node-list');
-  list.value = origins.join('\n');
-  $('reset-nodes').onclick = () => {
-    list.value = defaults.join('\n');
-    $('node-error').textContent = '';
-    list.focus();
-  };
-  $('node-form').onsubmit = event => {
-    event.preventDefault();
-    if (local) return;
-    try {
-      const choices = nodeOrigins(list.value).join('\n');
-      if (choices === defaults.join('\n')) localStorage.removeItem(key);
-      else localStorage.setItem(key, choices);
-      // Drop old requests and reviews before reconnecting to another node.
-      location.reload();
-    } catch (error) { $('node-error').textContent = error.message; }
-  };
 
   let payout = '', lookupId = 0, shown = '';
   const explorer = createExplorer({ $, el, line, standalone });

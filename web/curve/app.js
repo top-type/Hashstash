@@ -1,10 +1,10 @@
-// All spending and swap information comes from the same
-// verified header and state. The page never accepts a passphrase.
+// Both signing paths review the same request against a verified snapshot.
 import { LightWallet } from '../lib/light.js';
+import { onlineSession, IDLE_MS } from './online.js';
 import { decodeAddress, encodeAddress, parseAmount, exa, txSize } from '../lib/hashstash.js';
 import { memoShown } from '../lib/offline.js';
 import { showImpact, decisionProgress } from './plot.js';
-import { ACCOUNT_BYTES, storageBytes } from '../lib/storage.js';
+import { storageBytes } from '../lib/storage.js';
 import { CURVE_NETWORK } from './network.js';
 import { setup } from './profile.js';
 import { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } from './handoff.js';
@@ -58,28 +58,125 @@ try { address = encodeAddress(decodeAddress(localStorage.getItem(storageKey))); 
 
 function reviewAction(button) {
   button.formNoValidate = !address;
-  button.textContent = address ? button.dataset.review : 'Set up wallet to review →';
+  button.textContent = address ? button.dataset.review : 'Set up wallet →';
 }
 
+const online = onlineSession(() => {
+  if (review) $('review').close();
+  showAddress();
+});
+const phrase = $('online-phrase');
+const allowed = window.isSecureContext && window.top === window.self;
+if (!allowed) {
+  $('choose-online').disabled = true;
+  $('online-hint').textContent = 'Open directly over HTTPS or use the saved wallet.';
+}
+
+let phraseTimer, phraseExpiry = 0;
+function clearPhrase() {
+  clearTimeout(phraseTimer);
+  phraseExpiry = 0;
+  phrase.value = '';
+  $('online-open').disabled = true;
+  $('online-error').textContent = '';
+}
+function chooseMode(mode) {
+  clearPhrase();
+  const entering = mode === 'online' && allowed;
+  phrase.disabled = !entering;
+  $('choose-online').setAttribute('aria-expanded', String(entering));
+  $('choose-cold').setAttribute('aria-expanded', String(mode === 'cold'));
+  $('online-setup').hidden = !entering;
+  $('cold-setup').hidden = mode !== 'cold';
+  $('address-label').hidden = $('watch').hidden = entering || $('start').hidden;
+  $('address-label').textContent = mode === 'cold' ? 'Public address from signer' : 'Public address';
+  $('watch-error').textContent = '';
+  if (entering) phrase.focus();
+}
 const setupTitle = $('wallet-title').textContent;
 function showAddress(edit = false) {
-  $('wallet-title').textContent = address ? 'Wallet' : setupTitle;
-  $('watching').hidden = !address;
+  const signing = !!online.check();
+  $('wallet-title').textContent = address ? (edit ? 'Switch wallet' : 'Wallet') : setupTitle;
+  $('lock').hidden = !signing;
+  $('wallet-mode').hidden = !address || edit;
+  $('wallet-mode').textContent = signing ? 'Online' : 'Watch only';
+  $('wallet-mode').className = signing ? 'hash' : 'muted';
+  $('watching').hidden = !address || edit;
+  $('balance').hidden = $('activity').hidden = edit;
+  $('change-address').hidden = !address;
   $('watching-address').textContent = address;
-  $('change-address').textContent = edit ? 'Cancel' : 'Change address';
+  $('copy-address').textContent = 'Copy address';
+  $('change-address').textContent = edit ? 'Cancel' : 'Switch wallet';
   $('address').value = address;
-  $('watch').hidden = !!address && !edit;
   $('change-address').setAttribute('aria-expanded', String(edit));
-  $('open-signer').hidden = !address;
-  $('wallet-actions').hidden = !address;
-  $('start').hidden = !!address;
+  $('wallet-actions').hidden = !address || edit;
+  $('start').hidden = !!address && !edit;
+  chooseMode();
   for (const button of document.querySelectorAll('button[data-review]')) reviewAction(button);
   $('watch-error').textContent = '';
   if (edit) $('address').select();
 }
 showAddress();
 $('address').oninput = () => { $('watch-error').textContent = ''; };
-$('change-address').onclick = () => showAddress($('watch').hidden);
+$('change-address').onclick = () => {
+  const edit = $('start').hidden;
+  online.lock();
+  showAddress(edit);
+};
+$('lock').onclick = online.lock;
+let copyTimer;
+$('copy-address').onclick = async () => {
+  const value = address;
+  if (!value) return;
+  try {
+    await navigator.clipboard.writeText(value);
+    if (address === value) $('copy-address').textContent = 'Copied';
+  } catch {
+    if (address !== value) return;
+    window.getSelection()?.selectAllChildren($('watching-address'));
+    $('copy-address').textContent = 'Selected';
+  }
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => { $('copy-address').textContent = 'Copy address'; }, 1800);
+};
+$('choose-online').onclick = () => chooseMode($('online-setup').hidden ? 'online' : '');
+$('choose-cold').onclick = () => chooseMode($('cold-setup').hidden ? 'cold' : '');
+$('download-cold').onclick = () => $('save-signer').click();
+phrase.oninput = () => {
+  clearTimeout(phraseTimer);
+  $('online-open').disabled = !phrase.value.length;
+  if (phrase.value) {
+    phraseExpiry = Date.now() + IDLE_MS;
+    phraseTimer = setTimeout(clearPhrase, IDLE_MS);
+  }
+};
+phrase.onkeydown = event => {
+  if (event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    $('online-open').click();
+  }
+};
+$('online-open').onclick = () => {
+  if (!allowed || phrase.disabled || !phrase.value || $('wallet').hidden) return;
+  if (Date.now() >= phraseExpiry) return clearPhrase();
+  try {
+    const next = online.open(phrase.value);
+    clearPhrase();
+    useAddress(next);
+  } catch {
+    online.lock();
+    clearPhrase();
+    $('online-error').textContent = 'Could not open wallet.';
+  }
+};
+for (const name of ['pointerdown', 'keydown']) {
+  document.addEventListener(name, event => { if (event.isTrusted) online.touch(); }, true);
+}
+window.addEventListener('pagehide', () => { clearPhrase(); online.lock(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearPhrase();
+  online.check();
+});
 
 function navigate() {
   const route = location.hash.replace(/^#\/?/, '');
@@ -96,6 +193,8 @@ function navigate() {
   profile.render?.(snapshot, address);
   window.scrollTo(0, 0);
   if (page !== 'wallet') {
+    clearPhrase();
+    if (address && !$('start').hidden) showAddress();
     const origin = setupReturn;
     setupReturn = null;
     $('setup-return').hidden = true;
@@ -107,17 +206,7 @@ function navigate() {
 }
 window.addEventListener('hashchange', navigate);
 navigate();
-if (location.protocol === 'file:') {
-  $('save-light').hidden = true;
-  // A saved pair can create addresses even when the local node is offline.
-  for (const link of document.querySelectorAll('a[href$="/cold.html"]')) link.href = './' + signerName;
-  const hint = 'Keep ' + signerName + ' next to this file.';
-  if (CURVE_NETWORK.publicCurve) {
-    $('signer-hint').textContent = hint + ' Use a separate passphrase for small tests. Never enter your cold wallet passphrase online.';
-  } else {
-    $('start').append(label(hint + ' Use Save signer below to get a copy.'));
-  }
-}
+if (location.protocol === 'file:') $('save-light').hidden = true;
 
 $('save-signer').onclick = () => {
   const a = el('a');
@@ -129,31 +218,36 @@ $('watch').onsubmit = (event) => {
   event.preventDefault();
   try {
     const next = encodeAddress(decodeAddress($('address').value.trim()));
-    if (next === address) return showAddress();
-    const switching = !!address;
-    address = next;
-    try { localStorage.setItem(storageKey, address); } catch { /* Private browsing. */ }
-    showAddress();
-    account = null;
-    if (switching) {
-      $('route').value = 'transfer';
-      $('side').value = 'buy';
-      $('market').selectedIndex = 0;
-      for (const form of document.querySelectorAll('#send, #profile, #swap, #propose, #candidates form')) clearDraft(form);
-    }
-    receiptId = null;
-    $('receipt').textContent = '';
-    lastHistory = '';
-    $('balance').replaceChildren('Verifying address…');
-    walletLinks();
-    $('activity').replaceChildren();
-    $('obligations').replaceChildren();
-    $('current-memo').replaceChildren();
-    if (!switching) preview();
-    refresh();
-    if (!switching && setupReturn) location.replace('#' + setupReturn.page);
+    online.lock();
+    useAddress(next);
   } catch (error) { $('watch-error').textContent = errorText(error); }
 };
+
+function useAddress(next) {
+  if (next === address) return showAddress();
+  const switching = !!address;
+  address = next;
+  try { localStorage.setItem(storageKey, address); } catch { /* Private browsing. */ }
+  showAddress();
+  account = null;
+  if (switching) {
+    $('route').value = 'transfer';
+    $('side').value = 'buy';
+    $('market').selectedIndex = 0;
+    for (const form of document.querySelectorAll('#send, #profile, #swap, #propose, #candidates form')) clearDraft(form);
+  }
+  receiptId = null;
+  $('receipt').textContent = '';
+  lastHistory = '';
+  $('balance').replaceChildren('Verifying address…');
+  walletLinks();
+  $('activity').replaceChildren();
+  $('obligations').replaceChildren();
+  $('current-memo').replaceChildren();
+  if (!switching) preview();
+  refresh();
+  if (!switching && setupReturn) location.replace('#' + setupReturn.page);
+}
 
 function creditRows(lock, suffix = '', format = displayAmount) {
   return markets.map((name) => {
@@ -201,13 +295,13 @@ function balances() {
   }
   if (!account.exists) values.append(label(profile.emptyAddress));
   if (account.waiting) values.append(label('A transaction is pending. Wait for the next block before signing again.'));
-  $('current-memo').append(account.memo ? el('pre', '', memoShown(account.memo).text) : 'No memo set');
+  if (account.memo) $('current-memo').append(el('pre', '', memoShown(account.memo).text));
+  $('profile-memo').placeholder = account.memo ? 'Leave blank to clear' : 'Write a memo';
   const lock = account.pending.locked[0];
   if (lock) {
     const trading = account.pending.curve?.round;
     commitments.append(el('h3', '', trading ? 'Your market credits' : 'Awaiting settlement'), facts(creditRows(lock)),
-      label(trading ? 'Trade each credit in its own market. Only the winner’s remaining credits settle into your balance.'
-        : 'The winning credits become spendable after the closing block.'));
+      label(trading ? 'Only the winning market’s credits settle.' : 'Available after the closing block.'));
   }
 }
 
@@ -263,14 +357,14 @@ function marketView(status, active) {
   const c = tradeCurve();
   decisionProgress($('trade-progress'), c?.round ? status : {}, duration);
   $('markets').replaceChildren();
-  $('ratio').textContent = c ? 'Next block · reserve ratio ' + policyText('ratio', c.ratio) : '';
+  $('ratio').textContent = c ? policyText('ratio', c.ratio) + ' reserve ratio · next block' : '';
   const r = c?.round;
   $('market-field').hidden = $('market-hint').hidden = !r;
   const summary = $('trade-proposal');
   summary.hidden = !r;
   if (!r && summary.childElementCount) summary.replaceChildren();
   if (r && (!summary.childElementCount || summary.dataset.proposal !== proposalId(active))) {
-    const link = el('a', '', 'Decision details →');
+    const link = el('a', '', 'Details →');
     link.href = '#governance';
     summary.replaceChildren(el('div', 'field-head', el('h2', '', 'Proposal ' + active.id), link),
       ...instructions(active, displayAmount).map(line => el('p', '', line)));
@@ -360,10 +454,7 @@ function resultPanel(est, fee, sale, balances, minimum, expiry) {
   for (const node of netOut === undefined ? values.slice(0, est.legs.length) : values.slice(-1)) {
     node.className = 'receive ' + (est.output === 'stash' ? 'stash' : 'hash');
   }
-  const panel = el('div', 'stack tight', label(conditional ? 'Estimated output before fees' : 'Estimate'), amounts);
-  if (!conditional && netOut === undefined && !account?.pending.exists) {
-    panel.append(label('Watch a funded address to see the net amount after fees.'));
-  }
+  const panel = el('div', 'stack tight', label(conditional ? 'Estimate · before fees' : 'Estimate'), amounts);
   if (conditional && balances) {
     const show = b => displayAmount(b.hashes) + '\n' + displayAmount(b.stash, 'stash');
     const same = balances.pass && balances.pass.hashes === balances.fail.hashes && balances.pass.stash === balances.fail.stash;
@@ -373,8 +464,8 @@ function resultPanel(est, fee, sale, balances, minimum, expiry) {
       [names.fail, show(balances.fail)],
     ];
     panel.append(el('div', 'stack tight separated balance-projection',
-      el('strong', '', 'Estimated balances after fees'), facts(values),
-      label('Includes existing credits. Excludes proposal payouts and other transactions.')));
+      el('strong', '', 'Balances after fees'), facts(values),
+      label('Includes credits · excludes payouts and other transactions')));
     if (!balances.pass) panel.append(label('This trade would empty a market and reject the proposal.'));
   }
   if (minimum !== undefined) {
@@ -401,9 +492,9 @@ function draftSwap({ tx, estimate } = swapQuote()) {
   tx.expiry = Number(hashes($('expiry').value || String(snapshot.tip.height + 10)));
   if (!tx.minOut || tx.minOut > estimate.minimum) {
     const quote = tx.market === 'both' ? 'lower quote' : 'current quote';
-    throw new Error('Check Advanced. The minimum must be positive and no higher than the ' + quote + '.');
+    throw new Error('Minimum must be positive and no higher than the ' + quote + '.');
   }
-  if (!Number.isSafeInteger(tx.expiry) || tx.expiry <= snapshot.tip.height) throw new Error('Choose a future block under Advanced.');
+  if (!Number.isSafeInteger(tx.expiry) || tx.expiry <= snapshot.tip.height) throw new Error('Choose a future block under Minimum and expiry.');
   return tx;
 }
 function preview(edit = 'refresh') {
@@ -424,8 +515,8 @@ function preview(edit = 'refresh') {
     $('minimum-unit').hidden = buy;
   }
   $('market-hint').textContent = market === 'both'
-    ? 'You pay once to trade the same amount in both markets. Both must meet one minimum. By default it’s the lower quote, so the higher quote can fall to that level.'
-    : 'The trade counts only if the proposal is ' + (market === 'pass' ? 'approved' : 'rejected') + '. You pay the fee either way.';
+    ? 'Pay once. Both markets share the same minimum.'
+    : 'Fee applies either way.';
   $('minimum').placeholder = market === 'both' ? 'Lower quote' : 'Exact quote';
   $('allow').textContent = market === 'both' ? 'Set minimum 0.5% below lower quote' : 'Set minimum 0.5% below quote';
   $('allow').disabled = true;
@@ -446,7 +537,7 @@ function preview(edit = 'refresh') {
   }
   if (!draft) {
     showCurrent();
-    panel.replaceChildren(label('Enter an amount to see what you’ll receive and the network fee.'));
+    panel.replaceChildren(facts([['You receive', '—'], ['Network fee', '—']]));
     return;
   }
   const { curve, estimate } = draft;
@@ -576,7 +667,7 @@ function governance({ status, active }, candidates) {
   $('backing-hint').hidden = g.competing < g.maxCandidates;
   $('backing-hint').textContent = minimum >= 1n << 128n
     ? 'The current competition cannot be outbid.'
-    : 'The minimum includes the amount needed to replace the least-backed proposal.';
+    : 'Includes the amount to outbid the lowest backing.';
   $('decision').replaceChildren();
   $('selection').hidden = !!active;
   $('propose').hidden = !!active;
@@ -595,16 +686,15 @@ function governance({ status, active }, candidates) {
     const closing = !status.nextBlock.curve.round;
     const remaining = Math.max(0, r.duration + r.opened - g.clock);
     const rows = [['Time left', closing ? 'Closes next block' : duration(remaining)],
-      ...markets.map(k => [k === 'pass' ? 'Pass price' : 'Fail price', price(r[k].reserve, r[k].supply, status.curve.ratio)])];
+      ...markets.map(k => [k === 'pass' ? 'Pass · approve' : 'Fail · reject', price(r[k].reserve, r[k].supply, status.curve.ratio)])];
     if (active.raise) rows.push(['In escrow', `${displayAmount(r.escrow)} of ${displayAmount(active.raise)}`]);
-    const trade = el('a', '', closing ? 'Trade on Spot →' : 'Trade these outcomes →');
+    const trade = el('a', '', closing ? 'Trade on Spot →' : 'Trade →');
     trade.href = '#trade';
     const chart = el('div', 'impact separated'), progress = el('div', 'progress-view stack tight');
     chart.id = 'decision-impact';
     progress.id = 'decision-progress';
     $('decision').append(el('div', 'card stack', proposalDetails(active), facts(rows), chart, progress,
-      label('Pass is the market for approval. Fail is the market for rejection.' +
-        (active.raise ? ' Approval also requires the full payment in escrow.' : '')), trade));
+      ...(active.raise ? [label('Approval requires full escrow.')] : []), trade));
     decisionProgress(progress, status, duration);
     showImpact(chart, status.curve);
   } else {
@@ -633,7 +723,7 @@ async function pastDecisions(view, id) {
   decisionsTip = view.tip.hash;
   $('history').replaceChildren();
   if (closed.length) {
-    $('history').append(el('h2', '', 'Past decisions'), label('Reported by the node · historical outcomes are unverified'));
+    $('history').append(el('h2', '', 'Past decisions'), label('Node reports · unverified'));
     for (const p of closed.slice(0, 8)) {
       const outcome = { approved: 'Approved', rejected: 'Rejected', dropped: 'Backing refunded' }[p.status] || 'Closed';
       $('history').append(el('p', '', `Proposal ${p.id} · ${outcome} · block ${p.resolved}`));
@@ -664,7 +754,7 @@ async function history(view, id) {
       history.href = '#/account/' + address;
       heading.append(history);
     }
-    $('activity').append(heading, label('Inclusion proves the request. Executed amounts and final payouts are not shown.'));
+    $('activity').append(heading, label('Requests only · excludes fills and payouts'));
     for (const item of recent.items) {
       const { tx } = item;
       const description = tx.type === 'transfer' ? transferLabel(tx, address)
@@ -688,7 +778,7 @@ async function refresh() {
     snapshot = view;
     const status = view.status;
     $('tip').textContent = status.height ? 'Verified · block ' + status.height : profile.genesis;
-    $('transfer-time').textContent = `Next block is ${status.height + 1}. The transfer expires after the block you enter.`;
+    $('transfer-time').textContent = 'Next block · ' + (status.height + 1);
     if (CURVE_NETWORK.publicCurve) $('node-settings').hidden = !(location.hostname === '127.0.0.1' && view.peers[0].info.desktop === true);
     $('identity').replaceChildren(facts([['Node', view.peers.map(p => p.origin).join(' · ')], ['Chain', status.chainId], ['Block', status.tip],
       ['State root', status.stateRoot ?? 'Waiting for first block'], ['Hash supply', displayAmount(status.hashes.circulating)]]));
@@ -731,7 +821,6 @@ function clearDraft(form) {
     $('buyback-hint').hidden = !buyback;
     $('recipient-field').hidden = $('recipient').disabled = buyback;
     $('transfer-validity').hidden = $('transfer-expiry').disabled = buyback;
-    storagePreview();
   } else if (form.id === 'profile') storagePreview();
 }
 function action(form, draft) {
@@ -748,32 +837,30 @@ function action(form, draft) {
     if (!address) {
       const page = form === $('swap') ? 'trade' : 'governance';
       setupReturn = { page, form };
-      $('setup-return').textContent = 'After you watch an address, you’ll return to ' + (page === 'trade' ? 'Trade.' : 'Governance.');
+      $('setup-return').textContent = 'Resume your ' + (page === 'trade' ? 'trade' : 'proposal') + ' after setup.';
       $('setup-return').hidden = false;
       location.hash = 'wallet';
       return;
     }
     button.disabled = true;
     const sender = address;
-    const current = () => sender === address && pendingReviews.get(form) === current && form.isConnected;
+    const signer = online.check();
+    const current = () => sender === address && signer === online.check() && pendingReviews.get(form) === current && form.isConnected;
     pendingReviews.set(form, current);
     try {
       const next = await prepare(wallet, sender, draft());
-      if (current()) showReview({ ...next, clear: () => { if (current()) clearDraft(form); } });
+      if (current()) showReview({ ...next, signer, clear: () => { if (current()) clearDraft(form); } });
     } catch (error) { if (current()) note.textContent = errorText(error); }
     finally { button.disabled = false; }
   };
 }
 function storagePreview() {
   const rate = snapshot?.status.curve?.storage;
-  $('account-cost').textContent = rate && $('route').value === 'transfer'
-    ? `Opening a new account adds a one-time fee of ${displayAmount(BigInt(ACCOUNT_BYTES) * rate)}.` : '';
   const memo = memoBytes($('profile-memo').value);
-  const bytes = storageBytes({ type: 'setmemo', memo }, undefined, account?.memo);
+  const bytes = storageBytes({ type: 'setmemo', memo }, undefined, account?.pending.memo);
   const memoCost = $('memo-cost');
-  if (!rate || !account?.exists) memoCost.textContent = '';
-  else if (!bytes) memoCost.textContent = `Only added bytes cost storage fees · ${displayAmount(rate)} per byte.`;
-  else memoCost.textContent = `One-time storage fee · ${bytes} new ${bytes === 1 ? 'byte' : 'bytes'} × ${displayAmount(rate)} = ${displayAmount(BigInt(bytes) * rate)}`;
+  memoCost.textContent = rate && account?.exists && bytes
+    ? 'Storage fee · ' + displayAmount(BigInt(bytes) * rate) : '';
 }
 $('profile-memo').oninput = storagePreview;
 $('route').onchange = () => clearDraft($('send'));
@@ -787,7 +874,7 @@ action($('profile'), () => ({ type: 'setmemo', memo: memoBytes($('profile-memo')
 const dialog = $('review');
 function showReview(next) {
   const { request, estimate, height, text, storage, feeSale } = next;
-  const { does, memo, facts: details } = describeRequest(request);
+  const { does, memo, facts: details, metadata } = describeRequest(request);
   review = next;
   $('review-body').replaceChildren(...does.map((line) => el('p', '', line)));
   if (estimate) $('review-body').append(label('Quote for block ' + (height + 1)),
@@ -795,12 +882,15 @@ function showReview(next) {
   if (memo) $('review-body').append(el('pre', '', memo));
   if (next.memoAtRisk) $('review-body').append(el('p', 'error', 'These fees could empty your account. If it closes at block end, the memo disappears with it.'));
   if (storage.bytes) details.unshift(['Storage added', storage.bytes + ' B × ' + quantity(storage.rate) + '/B']);
-  $('review-body').append(facts([...details, ...feeRows(feeSale)]));
-  $('request').value = text;
+  $('review-body').append(facts([...details, ...feeRows(feeSale)]),
+    el('details', '', el('summary', '', 'Chain and nonce'), facts(metadata)));
+  $('request').value = next.signer ? '' : text;
   $('reply').value = '';
   $('handoff').hidden = true;
   $('handoff').querySelector('[role=alert]').textContent = '';
-  $('continue').hidden = false;
+  $('sign-error').textContent = '';
+  $('sign-broadcast').hidden = !next.signer;
+  $('continue').hidden = !!next.signer;
   $('copy').textContent = 'Copy request';
   dialog.showModal();
 }
@@ -810,6 +900,7 @@ dialog.onclose = () => {
 };
 $('cancel').onclick = () => dialog.close();
 $('continue').onclick = () => {
+  if (!review || review.signer) return;
   $('continue').hidden = true;
   $('handoff').hidden = false;
   $('request').focus();
@@ -836,15 +927,28 @@ $('file').onchange = async () => {
 };
 $('handoff').onsubmit = async (event) => {
   event.preventDefault();
+  if (!review || review.signer) return;
+  await submitReview(false);
+};
+$('sign-broadcast').onclick = async () => {
+  if (!review?.signer) return;
+  await submitReview(true);
+};
+async function submitReview(direct) {
   const sending = review;
-  $('broadcast').disabled = true;
-  handoffError('');
+  const submit = $(direct ? 'sign-broadcast' : 'broadcast');
+  if (!dialog.open || submit.disabled) return;
+  submit.disabled = true;
+  const error = direct ? $('sign-error') : $('handoff').querySelector('[role=alert]');
+  error.textContent = '';
   try {
     const { request, text } = sending;
-    const hex = readAnswer($('reply').value, text);
+    const signed = direct ? null : readAnswer($('reply').value, text);
     const context = await signingContext(wallet, address, request.tx);
     validate(request, context);
-    if (!dialog.open || sending !== review || request.from !== address) throw new Error('Review cancelled');
+    if (!dialog.open || sending !== review || request.from !== address ||
+        (direct && sending.signer !== online.check())) throw new Error('Review cancelled');
+    const hex = direct ? readAnswer(sending.signer.sign(text), text) : signed;
     const { id } = await context.snapshot.broadcast(hex);
     if (request.from !== address) return;
     receiptId = id;
@@ -853,9 +957,9 @@ $('handoff').onsubmit = async (event) => {
     sending.clear();
     if (review === sending) dialog.close();
     refresh();
-  } catch (error) { if (review === sending) handoffError(error); }
-  finally { $('broadcast').disabled = false; }
-};
+  } catch (err) { if (review === sending) error.textContent = errorText(err); }
+  finally { submit.disabled = false; }
+}
 
 async function poll() {
   await refresh();

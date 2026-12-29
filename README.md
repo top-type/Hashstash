@@ -40,15 +40,17 @@ The wallet derives difficulty, expected work and history charts from verified he
 
 With a fully indexed node, you can search by transaction ID back to genesis. If a history lookup stalls, another indexed node with the same verified tip can answer it. Open an address and choose **Load more** to see older transactions. The Explorer keeps verified rows on screen if an index goes offline. After a large burst, choose **Load missing transactions** to fill any gap above those rows. A chain reorganization reloads the history. Address history includes transactions signed by the account and direct transfers it received. The wallet checks pending activity between blocks. Mining rewards and proposal settlements are separate.
 
-If you start a swap, proposal or backing before watching an address, select **Set up wallet to review**. Add your public address in the same tab to return to the draft. Check the updated quote and select Review when ready. Reloading the page clears drafts.
+If you start a swap, proposal or backing first, select **Set up wallet**. Open a wallet or watch an address in the same tab to resume the draft. Check the updated quote before review. Reloading clears drafts.
 
-The light wallet checks block headers, account proofs and the [proposal list](CURVE.md#verifying-the-competition). The signer creates your address and signs transactions. Both setup options use the same signer.
+Open **Wallet** on the [website](https://hashstash.org/#wallet), in the [saved light wallet](https://hashstash.org/light.html) or in the full node app. The light wallet verifies headers, account proofs and the [proposal list](CURVE.md#verifying-the-competition).
 
-1. Open **Wallet** in the [online wallet](https://hashstash.org/#wallet) or [saved light wallet](https://hashstash.org/light.html). If you already have a public address, skip to step 2.
-   - **Download for offline use** saves `cold.html`. For cold storage, [verify the download](RELEASING.md) and use a dedicated computer that stays offline. Choose a long, unique passphrase that nobody else can guess. Keep a backup offline. Reopening the same address requires exactly the same text, including spaces.
-   - **Open in browser** is for small tests with a separate passphrase. Never enter your cold wallet passphrase online. In a saved light wallet, **Open saved signer** uses the `cold.html` file in the same folder.
-2. Under **Watch an address**, paste the public `hash1…` address from the signer and select **Watch address**. The saved wallet connects to the public nodes by default. On **Overview**, open **Verified network and wallet nodes** to choose your own. **Restore defaults** reconnects immediately.
-3. Prepare a transaction, move the request to the signer and check the recipient, amounts, fees and any limits. Return the signed reply to the light wallet for broadcast. Only the public address, request and signed reply need to move between computers.
+- **Cold wallet** downloads the offline signer, `cold.html`. [Verify the file](RELEASING.md) and open it on a dedicated computer that stays offline. Create or reopen your address there. Copy the public `hash1…` address into the light wallet and select **Watch address**. To spend, select **Sign offline**, take the request to the signer, check the details and sign. Bring the signed reply back to the light wallet to broadcast.
+- **Online wallet** is for small amounts. Use a separate passphrase. The browser opens the address locally. Check the recipient, amounts, fees and limits before choosing **Sign and broadcast**. A compromised site, browser or device could capture the passphrase and spend the entire balance. **Never enter your cold wallet passphrase online.**
+- **Watch address** works with any public address. You can check balances and prepare transactions without a passphrase.
+
+Your passphrase determines your address. Use a long, unique passphrase nobody else can guess and back it up offline. Every character counts, including spaces. Check that you can reproduce the address before sending funds.
+
+The online wallet holds the signing key in memory for this tab. **Lock**, **Switch wallet**, leaving the page or ten minutes of inactivity ends the session. The browser remembers the public address for watching. To reopen, choose **Switch wallet → Online wallet**. To change nodes, open **Overview → Network and nodes**.
 
 **Transfers** have no expiry by default. Under **Wallet → Send**, set **Last valid block** to limit inclusion. A transfer valid through block 500 can be included in block 500. If still unconfirmed after that block, it expires without a charge. The signature covers the optional deadline. It adds eight transaction bytes.
 
@@ -60,13 +62,13 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.16
+### Wallet files for v0.4.17
 
-[Light wallet](https://hashstash.org/releases/v0.4.16/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.16/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.17/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.17/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `0aa1e31885483eb598d9bd05871e26130df2bf28280717cb175e90fcd595bed1`.
+**Light wallet SHA-256** is `65de65a4c617818ad32895293b5bb3bfb21d1b47d5a9c0b37535b166139621e7`.
 
-[Cold wallet source](cold/). **Its SHA-256** is `bb15f1060264f7c248d33702af8b8511cff85fbd28632852fbdaab6fa4349d16`.
+[Cold wallet source](cold/). **Its SHA-256** is `1cf9c7d0287dc0e7fea6a614fb47b494d35eac2ad782dc59a1fc741dc5288308`.
 
 Use the independently trusted [release key](RELEASING.md) to authenticate the checksums. Run `node scripts/build-curve-wallets.js --public` to reproduce both files.
 
@@ -78,7 +80,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.16 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.16). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.17 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.17). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

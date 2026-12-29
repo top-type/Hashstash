@@ -19,13 +19,28 @@
     .curve .tip { white-space: normal; }
     .curve :is(form, label, .card, .fields, .row > *, section) { min-width: 0; }
     .curve :is(div,p,span,code,dd,pre) { overflow-wrap: anywhere; }
-    .curve .watch { grid-template-columns: minmax(0,1fr) max-content; gap: 10px; }
+    .curve .watch { display: grid; grid-template-columns: minmax(0,1fr) max-content; gap: 10px; }
     .curve .watch :is(input,button) { min-width: 0; min-height: 42px; }
     .curve .wallet-link { font-size: 13px; }
     .curve .wallet-link:has(.muted) { color: var(--text); font-variant-numeric: tabular-nums; }
     .curve .wallet-choices { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 20px 30px; margin-top: 10px; }
     .curve .wallet-choices > div { align-content: start; gap: 8px; }
-    .curve .watch-step { border-top: 1px solid var(--line); padding-top: 21px; margin-top: 14px; }
+    .curve .wallet-choices button[aria-expanded=true] { border-color: var(--hash); color: var(--hash); }
+    .curve .wallet-choices button { min-height: 44px; }
+    .curve #cold-setup { padding-block: 5px; }
+    .curve #online-setup { gap: 8px; padding-block: 5px; }
+    .curve #online-phrase { font-size: 16px; }
+    .curve #lock { color: var(--hash); min-height: 34px; }
+    .curve .top .wrap:has(#lock:not([hidden])) { column-gap: 12px; flex-wrap: wrap; }
+    .curve #wallet-mode { font-size: 13px; }
+    @media (max-width: 820px) {
+      .curve .top:has(#lock:not([hidden])) nav { order: 3; width: 100%; }
+      .curve .top:has(#lock:not([hidden])) .wrap { padding-block: 9px 0; }
+      .curve .top:has(#lock:not([hidden])) .tip { font-size: 11px; flex: 1; justify-content: flex-end; }
+    }
+    .curve .watch-step { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 12px; }
+    .curve .hint:empty, .curve #current-memo:empty { display: none; }
+    .curve #transfer-validity:not(:focus-within) #transfer-time { visibility: hidden; }
     .curve .address-line { min-width: 0; flex: 1 1 160px; }
     .curve .address-line code { display: block; user-select: all; }
     .curve .markets { gap: 10px 36px; }
@@ -109,6 +124,7 @@
     .curve #candidates form button, .curve #older { justify-self: start; }
     .curve #wallet-actions form { align-content: start; }
     .curve #proposal-fields { max-width: 900px; }
+    .curve #decision dl { grid-template-columns: minmax(105px, 1fr) minmax(0, 2fr); }
     .curve pre { white-space: pre-wrap; padding: 12px; border: 1px solid var(--line); max-height: 170px; overflow: auto; margin: 0; }
     .curve [role=alert] { color: var(--error); }
     .curve :empty:is([role=alert], [role=status], .empty, .stack) { display: none; }
@@ -260,7 +276,8 @@
       .curve nav { order: 3; width: 100%; }
       .curve .tip { margin-left: auto; }
       .curve .row > button { flex: 1 0 auto; }
-      .curve .wallet-choices { grid-template-columns: minmax(0, 1fr); gap: 19px; margin-top: 7px; }
+      .curve .wallet-choices { gap: 10px; margin-top: 7px; }
+      .curve #online-setup .watch { grid-template-columns: 1fr; }
       .curve .watch-step { margin-top: 10px; padding-top: 18px; }
       .curve .intro-link { font-size: 18px; padding-bottom: 14px; }
       .curve .download-links { gap: 4px 12px; }
@@ -288,6 +305,7 @@
       <a href="#mine" data-site>Mine</a><!-- end -->
     </nav>
     <span class="tip" id="tip" role="status">Checking headers…</span>
+    <button id="lock" class="small" type="button" hidden>Lock</button>
   </div>
 </header>
 <main class="wrap stack">
@@ -311,11 +329,11 @@
       <div id="overview-proposals" class="stack tight"></div>
     </div>
     <a id="node-settings" href="/node" class="desktop-link" hidden>Node settings →</a>
-    <details class="card" id="network-control"><summary>Verified network and wallet nodes</summary>
+    <details class="card" id="network-control"><summary>Network and nodes</summary>
       <div id="identity"></div>
       <form id="node-form" class="stack tight separated node-form">
         <label>Wallet nodes<textarea id="node-list" class="mono" rows="3" required autocomplete="off" spellcheck="false"></textarea></label>
-        <p class="hint">One HTTPS address per line. Local nodes can use HTTP. The nodes you query can see your public address.</p>
+        <p class="hint">One HTTPS URL per line. Local HTTP allowed. Nodes see your public address.</p>
         <div class="row"><button type="submit" class="small">Save and reconnect</button>
           <button id="reset-nodes" type="button" class="small">Restore defaults</button></div>
         <div id="node-error" role="alert"></div>
@@ -351,7 +369,7 @@
       <div id="impact" class="impact separated"></div>
       <div id="trade-progress" class="progress-view stack tight separated"></div>
       <details id="trade-limits" class="separated">
-        <summary>Advanced · minimum and expiry</summary>
+        <summary>Minimum and expiry</summary>
         <div class="stack tight">
           <div class="fields">
             <div class="amount-entry">
@@ -361,7 +379,7 @@
             <label>Last valid block<input id="expiry" inputmode="numeric" autocomplete="off"></label>
           </div>
           <div class="row"><button id="allow" type="button" class="small" disabled>Set minimum 0.5% below quote</button></div>
-          <p id="minimum-hint" class="hint">The minimum applies before fees. The 0.5% shortcut recalculates when you edit the amount. Leave expiry blank for ten blocks.</p>
+          <p id="minimum-hint" class="hint">Minimum before fees. Editing the amount updates the 0.5% limit. Default expiry · 10 blocks.</p>
         </div>
       </details>
       <button class="hash">Review swap</button>
@@ -370,8 +388,9 @@
   </section>
   <section id="governance" class="stack" hidden aria-labelledby="gov-title">
     <div class="field-head"><h1 id="gov-title">Governance</h1><a class="wallet-link" href="#wallet" hidden></a></div>
-    <details id="selection" hidden><summary>How proposals enter trading</summary>
+    <details id="selection" hidden><summary>Proposal rules</summary>
       <p id="selection-rule" class="hint"></p>
+      <p class="hint">The Pass reserve funds payments at settlement if approved. For a rule change alone, leave payments blank.</p>
     </details>
     <div id="decision" class="stack"></div>
     <div id="candidates" class="stack"></div>
@@ -379,11 +398,8 @@
       <div class="field-head"><h2>New proposal</h2><span id="requested" class="mono"></span></div>
       <p id="proposal-gate" role="status">Checking the reserve…</p>
       <fieldset id="proposal-fields" disabled>
-        <details><summary>How payments work</summary>
-          <p class="hint">The Pass reserve sets aside hashes during trading. Payments go out at settlement if approved. Leave payments blank to change a rule alone.</p>
-        </details>
         <div id="payments" class="stack tight"></div>
-        <div class="row"><button type="button" id="another" class="small">Another payment</button></div>
+        <div class="row"><button type="button" id="another" class="small">+ Add payment</button></div>
         <div class="stack tight">
           <label>Your backing<input id="backing" inputmode="decimal" placeholder="0" autocomplete="off" aria-describedby="backing-minimum backing-hint" required></label>
           <div class="backing-floor" hidden id="backing-floor">
@@ -397,13 +413,12 @@
           <summary id="advanced">Advanced</summary>
           <div class="stack">
             <label>One-time burn<input id="burn" inputmode="decimal" placeholder="0" autocomplete="off" aria-describedby="burn-hint"></label>
-            <p class="hint" id="burn-hint">If approved, the network burns this amount once at settlement.</p>
+            <p class="hint" id="burn-hint">Burns at settlement if approved.</p>
             <h3>Curve and storage settings</h3>
-            <p class="hint">Enter the exact new values. Leave other fields blank. Adjustment time applies to a doubling or halving of the reserve ratio.</p>
-            <p class="hint">The buyback half-life controls how fast hashes enter the reserve. The ongoing reserve burn removes hashes each block. Enter 0 for its half-life to turn it off.</p>
+            <p class="hint">Adjustment time covers a doubling or halving of the reserve ratio. Buybacks add to the reserve. Ongoing burns remove hashes each block (0 = off).</p>
             <div class="fields" id="policy-inputs"></div>
             <h3>Network parameters</h3>
-            <p class="hint">The decision must last at least three target block intervals. Enter 0 for the lead period to select at block end.</p>
+            <p class="hint">Minimum duration · three target block intervals. A zero lead period selects at block end.</p>
             <div class="fields" id="network-inputs"></div>
           </div>
         </details>
@@ -416,31 +431,41 @@
   <section id="wallet" class="stack" hidden aria-labelledby="wallet-title">
     <div class="stack tight">
       <div class="field-head"><h1 id="wallet-title">Create or open a wallet</h1>
-        <a id="open-signer" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer" hidden>Open signer ↗</a>
+        <div class="row">
+          <span id="wallet-mode" role="status" hidden></span>
+          <button id="change-address" class="small" type="button" aria-controls="start watch" aria-expanded="false" hidden>Switch wallet</button>
+        </div>
       </div>
       <div class="stack tight" id="start">
         <p id="setup-return" class="stash" hidden></p>
-        <!-- public --><p class="muted">Choose where to run the signer. It creates your address and signs transactions.</p>
         <div class="wallet-choices">
           <div class="stack tight">
-            <button class="hash" id="download-cold" type="button" aria-describedby="offline-hint">Download for offline use ↓</button>
-            <p class="hint" id="offline-hint">For cold storage, verify the download and open it on a dedicated computer that stays offline.</p>
+            <button id="choose-cold" type="button" aria-controls="cold-setup" aria-expanded="false">Cold wallet</button>
+            <p class="hint">Sign offline</p>
           </div>
           <div class="stack tight">
-            <a class="button" id="create-wallet" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer" aria-describedby="signer-hint">Open in browser ↗</a>
-            <p class="hint" id="signer-hint">For small tests, use a separate passphrase. Never enter your cold wallet passphrase online.</p>
+            <button id="choose-online" type="button" aria-controls="online-setup" aria-expanded="false">Online wallet</button>
+            <p id="online-hint" class="hint">Small amounts only</p>
           </div>
-        </div><!-- end -->
-        <!-- test --><p class="muted">Use the signer to create a wallet. Your passphrase stays in the signer.</p>
-        <a class="button hash" id="create-wallet" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer">Create wallet ↗</a><!-- end -->
-        <div class="watch-step stack tight">
-          <h2>Watch an address</h2>
-          <p class="muted">Paste the public address from your signer to see your balance and prepare transactions.</p>
         </div>
+        <div id="cold-setup" class="stack tight" hidden>
+          <div class="row"><button class="hash" id="download-cold" type="button">Download offline signer ↓</button></div>
+          <p class="hint">Verify the file and open it on a dedicated computer that stays offline. Bring back only your public address.</p>
+        </div>
+        <div id="online-setup" class="stack tight" hidden>
+          <p id="online-warning" class="hash">Never enter your cold wallet passphrase here.</p>
+          <div class="watch">
+            <input id="online-phrase" type="password" aria-label="Online wallet passphrase" aria-describedby="online-warning phrase-hint" placeholder="New or existing passphrase" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" disabled>
+            <button id="online-open" class="hash" type="button" disabled>Open wallet</button>
+          </div>
+          <p class="hint" id="phrase-hint">Use a long, unique passphrase and back it up offline. Every character counts. Locks after 10 minutes idle.</p>
+          <p role="alert" id="online-error"></p>
+        </div>
+        <label class="watch-step" id="address-label" for="address">Public address</label>
       </div>
       <div class="field-head" id="watching" hidden>
         <div class="address-line"><code id="watching-address" class="muted"></code></div>
-        <button id="change-address" class="small" type="button" aria-controls="watch" aria-expanded="false">Change address</button>
+        <button id="copy-address" class="small" type="button">Copy address</button>
       </div>
       <form id="watch" class="watch">
         <input id="address" aria-label="Public address" aria-describedby="watch-error" required autocomplete="off" class="mono" placeholder="hash1…" spellcheck="false">
@@ -458,19 +483,21 @@
         <label>Amount<input id="transfer-amount" inputmode="decimal" required autocomplete="off"></label>
         <label>Memo<textarea rows="2" id="transfer-memo" placeholder="Optional"></textarea></label>
         <div id="transfer-validity" class="stack tight">
-          <label>Last valid block (optional)<input id="transfer-expiry" inputmode="numeric" autocomplete="off" placeholder="No expiry" aria-describedby="transfer-time"></label>
-          <p id="transfer-time" class="hint">The transfer can be included through this block. Leave blank for no expiry.</p>
+          <div class="field-head">
+            <label for="transfer-expiry">Last valid block</label>
+            <span id="transfer-time" class="hint"></span>
+          </div>
+          <input id="transfer-expiry" inputmode="numeric" autocomplete="off" placeholder="No expiry" aria-describedby="transfer-time">
         </div>
-        <p class="hint" id="account-cost"></p>
         <button class="hash">Review payment</button>
         <p role="alert"></p>
       </form>
       <form id="profile" class="card">
-        <h2>Account memo</h2>
+        <h2>Public account memo</h2>
         <div class="muted" id="current-memo"></div>
-        <label>New memo<textarea rows="3" id="profile-memo" placeholder="Leave blank to clear"></textarea></label>
+        <textarea rows="3" id="profile-memo" aria-label="New account memo" placeholder="Write a memo"></textarea>
         <p class="hint" id="memo-cost"></p>
-        <button>Review account memo</button>
+        <button>Review memo</button>
         <p role="alert"></p>
       </form>
     </div>
@@ -525,11 +552,11 @@
   <section class="stack" id="mine" hidden aria-labelledby="mine-title">
     <h1 id="mine-title">Mine hashes</h1>
     <div class="card stack">
-      <h2>Connect a Bitcoin ASIC</h2>
+      <h2>Bitcoin ASIC · Stratum v1</h2>
       <strong class="hash" id="mining-paused" hidden>Both public mining endpoints are offline.</strong>
-      <p>Choose Stratum v1 and set the second pool as failover. Use your public <code>hash1…</code> address as the username on both. An optional <code>.rig1</code> suffix identifies your machine.</p>
       <div class="stack tight" id="pools"></div>
-      <details><summary>Rewards and running your own node</summary>
+      <details><summary>Workers, rewards and solo mining</summary>
+      <p class="hint">Use the same payout address on both pools. Add <code>.rig1</code> to identify a miner. Shares reset on reconnect.</p>
       <p class="hint">Mining is solo. A block on the active chain pays its full work reward plus the miner’s share of transaction fees. Shares track your hashrate.</p>
       <p class="hint" id="mine-settings">To mine through your own node, open the <a href="node.html">full node app</a> and configure Stratum under Overview → Node settings.</p>
       </details>
@@ -542,7 +569,6 @@
         <span id="miner-error" role="alert"></span>
       </form>
       <div id="miner-report" class="stack tight" role="status"></div>
-      <p class="hint">Your selected nodes report worker activity. Shares reset on reconnect. Never enter your passphrase in a miner.</p>
     </div>
   </section>
   <!-- end -->
@@ -562,17 +588,16 @@
   <div class="stack">
     <div class="field-head"><h2 id="review-title">Review transaction</h2><button class="small" id="cancel">Cancel</button></div>
     <div id="review-body" class="stack tight"></div>
-    <button class="hash" id="continue">Continue to signing</button>
+    <button class="hash" id="sign-broadcast" type="button" hidden>Sign and broadcast</button>
+    <p id="sign-error" role="alert"></p>
+    <button class="hash" id="continue">Sign offline</button>
     <form id="handoff" hidden>
-      <h3>1. Sign the request in the signer</h3>
-      <label>Request<textarea class="mono" readonly id="request" rows="2"></textarea></label>
+      <label>1. Request to sign<textarea class="mono" readonly id="request" rows="1"></textarea></label>
       <div class="row">
         <button type="button" class="small" id="copy">Copy request</button>
         <button type="button" class="small" id="save">Save request</button>
-        <a href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer">Open signer ↗</a>
       </div>
-      <h3>2. Return the signed reply</h3>
-      <label>Signed reply<textarea class="mono" id="reply" rows="3" required autocomplete="off" spellcheck="false"></textarea></label>
+      <label>2. Signed reply<textarea class="mono" id="reply" rows="2" required autocomplete="off" spellcheck="false" placeholder="Paste signed reply"></textarea></label>
       <input type="file" hidden id="file" accept=".txt,text/plain">
       <div class="row">
         <button type="button" id="open" class="small">Open reply</button>

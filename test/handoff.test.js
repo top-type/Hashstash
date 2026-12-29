@@ -7,6 +7,8 @@ import { makeRequest, readRequest, signRequest, openFile, readAnswer } from '../
 import { signingContext, validate } from '../web/curve/wallet.js';
 import { CURVE_ID, CURVE_NETWORK } from '../web/curve/network.js';
 import { LightWallet } from '../web/lib/light.js';
+import { onlineSession, IDLE_MS } from '../web/curve/online.js';
+import { keyFromPassphrase } from '../web/lib/offline.js';
 import { TipChanged } from '../web/lib/stateproof.js';
 
 const key = keyFromSeed('04'.repeat(57));
@@ -16,7 +18,7 @@ const requestFor = amount => makeRequest({ ...fields, amount }, key.id);
 const page = fs.readFileSync(new URL('../web/curve/app.js', import.meta.url), 'utf8');
 
 test('first watch returns to the draft without preparing a transaction or bypassing later validation', async () => {
-  const handlers = ['reviewAction', 'action'].map(name =>
+  const handlers = ['reviewAction', 'action', 'useAddress'].map(name =>
     page.match(new RegExp('^function ' + name + '\\([\\s\\S]*?^}', 'm'))[0]).join('\n');
   const watch = /^\$\('watch'\)\.onsubmit = [\s\S]+?^};/m.exec(page)[0];
   for (const [id, target] of [['swap', 'trade'], ['propose', 'governance'], ['', 'governance']]) {
@@ -31,6 +33,7 @@ test('first watch returns to the draft without preparing a transaction or bypass
       let address = '', setupReturn, account, lastHistory, receiptId;
       const showAddress = () => reviewAction(button);
       const noop = () => {};
+      const online = { lock: noop };
       const refresh = noop, preview = noop, walletLinks = noop, errorText = String;
       const localStorage = { setItem: noop }, storageKey = 'watch';
       ${handlers}
@@ -39,7 +42,7 @@ test('first watch returns to the draft without preparing a transaction or bypass
     `)($, form, button, location, () => { calls++; }, encodeAddress, decodeAddress);
     const submit = { preventDefault() {} };
     assert.equal(button.formNoValidate, true);
-    assert.match(button.textContent, /Set up wallet to review/);
+    assert.equal(button.textContent, 'Set up wallet →');
     await form.onsubmit(submit);
     assert.equal(location.hash, 'wallet');
     assert.equal(note.textContent, '');
@@ -74,16 +77,18 @@ test('handoff files reject the wrong kind, unreadable files and oversized files 
   assert.equal(reads, 0);
 });
 
-test('Wallet offers one signer for offline or browser use and exports its exact bytes', () => {
+test('cold download matches the signed file and online entry is separate and inactive by default', () => {
   const { light, cold } = buildPublicWallets();
   const setup = light.match(/<section id="wallet"[^>]*>([\s\S]*?)<\/section>/)[1];
-  assert.match(setup, /Create or open a wallet[\s\S]*Choose where to run the signer/);
-  assert.match(setup, /id="download-cold"[^>]*>Download for offline use[\s\S]*dedicated computer that stays offline/);
-  assert.match(setup, /id="create-wallet" href="\/cold\.html"[^>]*>Open in browser[\s\S]*separate passphrase/);
-  assert.match(setup, /Never enter your cold wallet passphrase online/);
-  assert.match(cold, /Wallet → Watch an address[\s\S]*Watch address[\s\S]*Never paste your passphrase there/);
+  assert.match(setup, /Create or open a wallet[\s\S]*class="wallet-choices"/);
+  assert.doesNotMatch(setup, /Choose where to run the signer|Paste the public address/);
+  assert.match(setup, /id="download-cold"[^>]*>Download offline signer[\s\S]*dedicated computer that stays offline/);
+  assert.match(setup, /id="choose-online"[\s\S]*id="online-setup"[^>]*hidden/);
+  assert.match(setup, /Never enter your cold wallet passphrase here/);
+  assert.match(setup, /id="online-phrase" type="password"[^>]*autocomplete="off"[^>]*disabled/);
+  assert.match(cold, /Wallet → Watch address[\s\S]*Never paste your passphrase there/);
   assert.doesNotMatch(light, /watch-existing|Watch existing address/);
-  assert.doesNotMatch(light, /<input[^>]+type="password"/);
+  assert.doesNotMatch(light, /<a [^>]*href="[^"]*cold\.html"/);
   const content = light.match(/<template id="signer">([^<]+)<\/template>/)[1];
   let saved;
   const link = { click() { saved = this; } };
@@ -103,13 +108,13 @@ test('watching a public address needs no setup click and changing it can be canc
     return controls.get(id);
   }
   $('wallet-title').textContent = 'Create or open a wallet';
-  const setup = page.slice(page.indexOf('const setupTitle ='), page.indexOf('function navigate()'));
-  const show = new Function('$', 'document', 'let address = ""; ' + setup + '\nreturn next => { address = next; showAddress(); };')(
+  const setup = page.slice(page.indexOf('let phraseTimer'), page.indexOf("for (const name of ['pointerdown'"));
+  const show = new Function('$', 'document', 'let address = ""; const phrase = $("online-phrase"), allowed = true, online = {check:()=>null,lock() {}}; ' + setup + '\nreturn next => { address = next; showAddress(); };')(
     $, { querySelectorAll: () => [] });
   assert.equal($('watch').hidden, false);
   assert.equal($('start').hidden, false);
   assert.equal($('wallet-actions').hidden, true);
-  assert.equal($('create-wallet').onclick, undefined);
+  assert.equal($('online-phrase').disabled, true);
   show(from);
   assert.equal($('watch').hidden, true);
   assert.equal($('start').hidden, true);
@@ -127,7 +132,7 @@ test('watching a public address needs no setup click and changing it can be canc
 
 // Exercise the real submit handler and snapshot checks. Substitute display
 // elements and the account that the node would prove after the offline step.
-function dialogFixture() {
+function dialogFixture(online = null) {
   const state = {
     status: { chainId: CURVE_ID, governance: {}, curve: { storage: 0n }, minimums: { feePerByte: 1n },
       nextBlock: { maxTxBytes: 5000 } },
@@ -161,7 +166,7 @@ function dialogFixture() {
     },
   };
   const text = requestFor(fields.amount);
-  const review = { request: readRequest(text), text, clear() {} };
+  const review = { request: readRequest(text), text, signer: online?.check(), clear() {} };
   const elements = new Map();
   const $ = id => {
     if (!elements.has(id)) elements.set(id, { value: '', querySelector: () => $('error') });
@@ -169,15 +174,69 @@ function dialogFixture() {
   };
   const dialog = { open: true, close() { this.open = false; this.onclose(); } };
   const env = {
-    $, dialog, wallet, address: from, review, openFile, readAnswer, signingContext, validate,
+    $, dialog, wallet, online, address: from, review, openFile, readAnswer, signingContext, validate,
     saveFile: (data, kind) => { assert.equal(data, text); assert.equal(kind, 'request'); },
     errorText: e => e.message ?? e, refresh() {}, receiptId: null,
   };
   const handlers = page.slice(page.indexOf('dialog.onclose ='), page.indexOf('async function poll()'));
   new Function(...Object.keys(env), handlers)(...Object.values(env));
   return { $, state, dialog, posts, text, signed: signRequest(text, key),
+    direct: () => $('sign-broadcast').onclick(),
     submit: () => $('handoff').onsubmit({ preventDefault() {} }) };
 }
+
+test('online session signs only for its address and old handles stay revoked after lock, reopen or idle', t => {
+  let time = 10, locks = 0;
+  const session = onlineSession(() => { locks++; }, () => time);
+  t.after(() => session.lock());
+  const phrase = '  temporary fixture Ω  ';
+  const expected = keyFromPassphrase(phrase);
+  const text = makeRequest(fields, expected.id);
+  assert.equal(session.check(), null);
+  assert.equal(session.open(phrase), encodeAddress(expected.id));
+  const first = session.check();
+  assert.equal(first.sign(text), signRequest(text, expected));
+  assert.throws(() => first.sign(requestFor(1n)), /different address/);
+  assert.deepEqual(Object.keys(first), ['address', 'sign']);
+  session.lock();
+  assert.equal(session.check(), null);
+  session.open(phrase);
+  assert.throws(() => first.sign(text), /locked/);
+  time += IDLE_MS - 1;
+  session.touch();
+  const second = session.check();
+  time += 2;
+  assert.equal(second.sign(text), signRequest(text, expected));
+  time += IDLE_MS;
+  session.touch();
+  assert.throws(() => second.sign(text), /locked/);
+  assert.equal(locks, 2);
+});
+
+test('direct signing checks the fresh state and session before signing exactly once', async () => {
+  for (const scenario of ['confirmed', 'stale', 'cancelled', 'locked', 'replaced', 'wrong signer']) {
+    let count = 0;
+    let active = { sign(text) {
+      count++;
+      return signRequest(text, scenario === 'wrong signer' ? keyFromSeed('05'.repeat(57)) : key);
+    } };
+    const { $, state, posts, direct, submit, dialog } = dialogFixture({ check: () => active });
+    await submit();
+    assert.equal(count, 0);
+    if (scenario === 'stale') state.account.nextNonce++;
+    const pending = direct();
+    if (scenario === 'cancelled') $('cancel').onclick();
+    if (scenario === 'locked') active = null;
+    if (scenario === 'replaced') active = { ...active };
+    await Promise.all([pending, direct()]);
+    assert.equal(count, ['confirmed', 'wrong signer'].includes(scenario) ? 1 : 0, scenario);
+    assert.deepEqual(posts, scenario === 'confirmed' ? [signTx(fields, key, CURVE_ID)] : [], scenario);
+    if (scenario === 'confirmed') assert.equal(dialog.open, false);
+  }
+  const watch = dialogFixture();
+  await watch.direct();
+  assert.deepEqual(watch.posts, []);
+});
 
 test('import never broadcasts and the dialog checks pasted edits against the original request', async () => {
   const { $, posts, signed, dialog, submit } = dialogFixture();

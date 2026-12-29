@@ -86,34 +86,22 @@ const readHandoffFile = openFile, saveHandoffFile = saveFile;
   const script = bundle(signer, (name) => name === signer
     ? prelude + (isPublic ? read(name) : read(name).replace('Online mode — Use only small amounts.', 'Online test mode.'))
     : source(name));
-  const signerTemplate = read(file('cold/cold.html'));
-  const template = (isPublic ? signerTemplate
-    .replace('<title>Wallet', '<title>Cold wallet')
-    .replace('<h1>Wallet</h1>', '<h1>Cold wallet</h1>')
-    .replace('Every character counts, including spaces.', 'Use a long, unique passphrase that nobody else can guess. Every character counts, including spaces.')
-    : signerTemplate
-    .replace('<title>Wallet', '<title>' + title + ' signer')
-    .replace('<h1>Wallet</h1>', '<h1>' + title + ' signer</h1>')
-    .replace(/<p id="air-gap">[\s\S]*?<\/details>/, `<p id="air-gap"><strong>${title} · test funds only.</strong> Use a separate test passphrase. For cold storage, keep the signer on a computer that never connects to a network.</p>`)
-    .replace('Every character counts, including spaces.', 'Choose a long, unique test passphrase. To reopen your wallet, enter it exactly, including spaces. A different passphrase creates a different address.'))
-    .replace('id="phrase-label">Passphrase', 'id="phrase-label">Create wallet or reopen with your passphrase')
-    .replace('>Your address</span>', '>Your public address</span>')
-    .replace(/(<button id="copy-address".*\n *<\/div>)/, `$1
-      <p class="note">In the light wallet, go to <strong>Wallet → Watch an address</strong>. Paste your public address and select <strong>Watch address</strong>. Never paste your passphrase there.</p>`)
-    .replace('Take the signed reply back to the site.', 'Return the signed reply to the light wallet.');
-  const cold = render(template, script, read(file('cold/cold.css')));
-  const page = read(file('web/curve/index.html'))
+  const walletTemplate = name => read(file(name))
     .replace(/<!-- (public|test) -->([\s\S]*?)<!-- end -->/g, (_, mode, content) => (mode === 'public') === isPublic ? content : '')
+    .replaceAll('{{NETWORK}}', title);
+  const template = walletTemplate('cold/cold.html')
+    .replaceAll('{{SIGNERNAME}}', isPublic ? 'Cold wallet' : title + ' signer');
+  const cold = render(template, script, read(file('cold/cold.css')));
+  const page = walletTemplate('web/curve/index.html')
     .replaceAll('{{VERSION}}', JSON.parse(read(file('package.json'))).version)
-    .replaceAll('{{NETWORK}}', title)
     .replaceAll('{{PREFIX}}', prefix)
-    .replaceAll('{{SIGNERURL}}', (network ? '' : origin) + '/cold.html')
     .replaceAll('{{ORIGIN}}', origin)
     .replace('{{SIGNER}}', Buffer.from(cold).toString('base64'));
   const connect = isPublic ? "; connect-src 'self' https: http://localhost:* http://127.0.0.1:*"
     : '; connect-src ' + (network ? "'self' " : '') + origin;
   const light = render(page, bundle(file('web/curve/app.js'), source), walletStyle(file('web')), connect);
-  if (/\{\{[A-Z]+\}\}|<!-- (?:public|test|end) -->/.test(light)) throw new Error('Incomplete light wallet template');
+  const incomplete = /\{\{[A-Z]+\}\}|<!-- (?:public|test|end) -->/;
+  if (incomplete.test(cold) || incomplete.test(light)) throw new Error('Incomplete wallet template');
   return { light, cold };
 }
 

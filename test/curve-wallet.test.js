@@ -53,11 +53,11 @@ test('local wallet pins consensus and builds two separate self-contained pages',
   assert.equal(params.curveLead, 21600);
   assert.equal(params.curveWindow, 86400);
   assert.equal(params.curveReverseHalfLife, 0);
-  assert.match(light, /Enter 0 for its half-life to turn it off/);
+  assert.match(light, /Ongoing burns remove hashes each block \(0 = off\)/);
   assert.match(light, /One-time burn<input id="burn"/);
   assert.match(light, /value="buyback">Contribute to buyback pool/);
   assert.match(light, /No price yet/);
-  assert.match(light, /The first purchase sets the price/);
+  assert.match(light, /First buy example · 1 EH → 100 stash before fees/);
   assert.doesNotMatch(light, /No stash outstanding|Stash outstanding|Network buyback|Reverse buyback half-life/);
   assert.match(cold, /One-time storage fee/);
   assert.match(light, /connect-src http:\/\/127\.0\.0\.1:18555/);
@@ -134,7 +134,7 @@ test('offline payment requests only allow hashes and bind the amount, recipient 
   const review = describeRequest(readRequest(text));
   assert.deepEqual(review.does, ['Send 12.000000000000000001 EH to ' + recipient, 'No expiry']);
   assert.deepEqual(review.facts[0], ['Network fee', '0.0000000000000003 EH']);
-  assert.match(review.facts[1][1], /fixed in hashes.*sells stash.*execution price.*all your remaining spendable stash/);
+  assert.match(review.facts[1][1], /hashes run short for fees.*sell all your spendable stash.*execution price/);
   assert.equal(review.memo, '"hi"');
   assert.throws(() => readRequest(text.replace('hashstash:curve:', 'hashstash:tx:')));
   const signed = signRequest(text, key);
@@ -226,7 +226,7 @@ test('curve signer pins its chain, validates the signed proposal and binds each 
   assert.match(lines, /credits first.*spendable immediately/);
   assert.match(lines, /Both markets must meet the same minimum before fees/);
   const pass = describeRequest(readRequest(edit(request, (b) => b.tx.market = 'pass')));
-  assert.match(pass.does.join(' '), /trade its proceeds again in that market/);
+  assert.match(pass.does.join(' '), /trade the proceeds again in that market.*Fees apply either way/);
   assert.equal(readAnswer(signed, request), signTx(tx, key, CURVE_ID));
   for (const [k, v] of Object.entries({ side: 'sell', amount: '1900', minOut: '2', market: 'fail', proposal: 2, expiry: 41, fee: '400' })) {
     assert.throws(() => readAnswer(signed, edit(request, (b) => b.tx[k] = v)), /does not match/);

@@ -110,9 +110,7 @@ export function setup({ $, el, facts, refresh }) {
   const { origins, local, standalone } = setupNodeControls($, window);
   if (standalone) {
     for (const link of document.querySelectorAll('[data-site]')) link.hidden = true;
-    $('create-wallet').textContent = 'Open saved signer ↗';
   }
-  $('download-cold').onclick = () => $('save-signer').click();
 
   let payout = '', lookupId = 0, shown = '';
   const explorer = createExplorer({ $, el, line, standalone });
@@ -157,13 +155,14 @@ export function setup({ $, el, facts, refresh }) {
     $('mining-paused').hidden = !pools.every(p => p && !p.info.mining);
     const labels = pools.map((peer, i) => {
       const note = peer ? peer.info.mining ? '' : ' · offline' : ' · status unknown';
-      return 'Pool ' + (i + 1) + ' · ' + poolNames[i] + note;
+      return (i ? 'Failover' : 'Primary') + ' · ' + poolNames[i] + note;
     });
     const id = labels.join() + who;
     if (shown !== id) {
       shown = id;
-      const login = who ? line('Username', who) : el('p', 'muted', 'Watch your address or enter one below to copy the username.');
-      $('pools').replaceChildren(...labels.map((label, i) => line(label, 'stratum+tcp://' + poolHosts[i] + ':3333')), login, line('Password', 'x'));
+      const login = who ? line('Username', who) : el('p', 'muted', 'Username · your hash1… payout address');
+      $('pools').replaceChildren(...labels.map((label, i) => line(label, 'stratum+tcp://' + poolHosts[i] + ':3333')), login,
+        line('Password', 'x'), el('p', 'hint', 'Never enter your passphrase in a miner.'));
       $('miner-report').textContent = who ? 'Checking miners…' : '';
     }
     if (who) Promise.all(view.peers.map(peer => workerStats(peer, who))).then(results => {

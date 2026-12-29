@@ -25,7 +25,7 @@ test('launch rehearsal wallets pin the launch genesis and rates without public f
   assert.ok(light.includes("connect-src 'self' http://127.0.0.1:" + params.apiPort));
   assert.ok(light.includes('data-origin="http://127.0.0.1:' + params.apiPort + '" data-signer="cold.html"'));
   assert.ok(light.includes('href="/light.html" download="light.html"'));
-  assert.ok(light.includes('id="create-wallet" href="/cold.html"'));
+  for (const id of ['choose-online', 'choose-cold', 'download-cold', 'sign-broadcast', 'lock']) assert.ok(light.includes('id="' + id + '"'));
   assert.ok(light.includes('id="transfer-expiry"'));
   assert.equal(Buffer.from(light.match(/<template id="signer">([^<]+)<\/template>/)[1], 'base64').toString(), cold);
   assert.ok(!cold.includes('connect-src'));

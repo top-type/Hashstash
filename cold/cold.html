@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#090b0f">
 <meta http-equiv="Content-Security-Policy" content="{{POLICY}}">
-<title>Wallet · Hashstash</title>
+<title>{{SIGNERNAME}} · Hashstash</title>
 <link rel="icon" href="{{LOGO}}">
 <style>
 {{STYLE}}
@@ -15,40 +15,40 @@
 <header>
   <div class="wrap">
     <div class="brand">hash<span>stash</span></div>
-    <h1>Wallet</h1>
+    <h1>{{SIGNERNAME}}</h1>
   </div>
 </header>
 <main class="wrap">
   <p id="offline" role="status" aria-atomic="true">Connection unknown. The browser cannot verify an air gap.</p>
-  <p id="air-gap">
-    <strong>For cold storage,</strong> use a separate passphrase on a dedicated computer that never connects to any network.
-    Malware can record it offline and send it later if you reconnect.
-  </p>
+  <!-- public -->
+  <p id="air-gap"><strong>For cold storage,</strong> use a separate passphrase on a dedicated computer that never connects to any network.</p>
   <details>
-    <summary>How to use the wallet and verify a download</summary>
-    <p>For cold storage, use a dedicated air-gapped computer. Before entering your passphrase, verify the signature on <code>SHA256SUMS</code> with an independently confirmed Hashstash release key. Check this file’s SHA-256 against the entry for <code>cold.html</code>. See <code>hashstash.org/verify.html</code> on a separate device.</p>
+    <summary>Safety and verification</summary>
+    <p>Malware can record your passphrase offline and send it later if you reconnect.</p>
     <ul>
-      <li>Choose a long, unpredictable passphrase and keep a backup offline. The key is SHAKE256 of the passphrase, exactly as typed.</li>
-      <li>Retype a new passphrase and compare the full address before sending anything to it.</li>
-      <li>Paste your public address into the site to watch your balance and prepare transactions.</li>
-      <li>Paste a request here or open its file. Review the details and fee, sign, then return the signed reply to the site for broadcast.</li>
-      <li>For cold storage, keep the passphrase on the air-gapped computer. Only your public address and signed replies go back to the online computer.</li>
+      <li>Before entering your passphrase, verify the signature on <code>SHA256SUMS</code> with an independently confirmed Hashstash release key. Check this file’s SHA-256 against the entry for <code>cold.html</code>. See <code>hashstash.org/verify.html</code> on a separate device.</li>
+      <li>The key is SHAKE256 of the passphrase, exactly as typed. Anyone who guesses it can spend your funds. If you lose it, you lose access.</li>
+      <li>Before receiving funds, retype the passphrase and compare the full address.</li>
+      <li>Prepare requests in the light wallet and sign them here. Only your public address and signed replies go back to the online computer.</li>
     </ul>
-  </details>
+  </details><!-- end -->
+  <!-- test -->
+  <p id="air-gap"><strong>{{NETWORK}} · test funds only.</strong> Use a separate test passphrase. For cold storage, keep the signer on a computer that never connects to a network.</p><!-- end -->
 
   <section aria-labelledby="phrase-label">
     <h2 id="phrase-label">Passphrase</h2>
     <div class="row">
-      <input id="phrase" aria-labelledby="phrase-label" aria-describedby="offline air-gap phrase-note" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter your passphrase">
+      <input id="phrase" aria-labelledby="phrase-label" aria-describedby="offline air-gap phrase-note" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="New or existing">
       <button id="show" aria-controls="phrase" type="button">Show</button>
     </div>
-    <p class="note" id="phrase-note">Every character counts, including spaces. Keep a backup offline.</p>
+    <p class="note" id="phrase-note">Choose a long, unique passphrase nobody else can guess. Spaces count. Keep a backup offline.</p>
     <div id="address-box" hidden>
-      <span class="label">Your address</span>
+      <span class="label">Your public address</span>
       <div class="row">
         <code id="address"></code>
         <button id="copy-address" type="button" aria-label="Copy address">Copy</button>
       </div>
+      <p class="note">Light wallet → Wallet → Watch address. Never paste your passphrase there.</p>
     </div>
   </section>
 
@@ -56,12 +56,12 @@
     <div class="row">
       <h2 id="request-label">Review request</h2>
       <input id="request-file" type="file" accept=".txt,text/plain" hidden>
-      <button id="open-request" type="button">Open request</button>
+      <button id="open-request" type="button">Open file</button>
     </div>
-    <textarea id="request" aria-labelledby="request-label" rows="3" autocomplete="off" spellcheck="false" placeholder="Paste a request or open its .txt file"></textarea>
+    <textarea id="request" aria-labelledby="request-label" rows="3" autocomplete="off" spellcheck="false" placeholder="Paste a request from the light wallet"></textarea>
     <div id="review" aria-live="polite"></div>
     <div class="row actions">
-      <p class="note" id="sign-note">Check all details and the fee before signing.</p>
+      <p class="note" id="sign-note">Check all details and the fee.</p>
       <button id="sign" aria-describedby="sign-note" type="button" disabled>Sign transaction</button>
     </div>
   </section>
@@ -71,9 +71,9 @@
     <div class="row actions">
       <code id="signed" tabindex="0" aria-label="Signed transaction"></code>
       <button id="copy-signed" type="button" aria-label="Copy signed reply">Copy</button>
-      <button id="save-signed" type="button">Save signed reply</button>
+      <button id="save-signed" type="button" aria-label="Save signed reply">Save</button>
     </div>
-    <p class="note">Take the signed reply back to the site. Anyone with this reply can broadcast the transaction.</p>
+    <p class="note">Return the reply to the light wallet. Anyone with it can broadcast the transaction.</p>
     <span role="alert" class="error" id="save-error" hidden></span>
   </section>
 </main>

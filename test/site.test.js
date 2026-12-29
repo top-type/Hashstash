@@ -44,11 +44,11 @@ test('Overview comes first and setup stays inside Wallet on the website and in b
     for (const id of ['overview-totals', 'overview-chart', 'overview-proposals']) assert.ok(overview.includes('id="' + id + '"'));
     assert.equal(overview.includes('href="intro.html"'), body.includes('href="intro.html"'));
     const wallet = body.match(/<section id="wallet"[\s\S]*?<\/section>/)[0];
-    for (const id of ['start', 'choose-cold', 'download-cold', 'choose-online', 'online-phrase', 'watch', 'address', 'balance', 'wallet-actions']) {
+    for (const id of ['start', 'signer-tools', 'download-signer', 'open-signer', 'watch', 'address', 'balance', 'wallet-actions']) {
       assert.ok(wallet.includes('id="' + id + '"'));
       assert.ok(!body.replace(wallet, '').includes('id="' + id + '"'));
     }
-    assert.match(wallet, /id="choose-cold"[\s\S]*id="choose-online"[\s\S]*for="address">Public address[\s\S]*id="watch"/);
+    assert.match(wallet, /id="download-signer"[\s\S]*id="open-signer"[\s\S]*for="address">Public address[\s\S]*id="watch"/);
     assert.doesNotMatch(wallet, /<form id="watch"[^>]*hidden|<input id="address"[^>]*hidden|watch-existing/);
     assert.match(wallet, /<input id="address" aria-label="Public address"/);
     assert.match(body, /id="save-light">Save light wallet/);
@@ -149,12 +149,8 @@ test('the node serves the site, and the API both at the top and under /api', asy
     assert.ok(html === await (await get('/light.html')).text());
     assert.match(html, /http-equiv="Content-Security-Policy" content="default-src 'none'/);
     assert.doesNotMatch(html, /<script[^>]+src=|<video|\.mp4/);
-    assert.equal((html.match(/<input[^>]+type="password"/g) || []).length, 2);
-    assert.match(html, /id="review-online"[^>]+hidden[\s\S]*id="review-phrase" type="password"[^>]*disabled/);
-    assert.match(html, /id="online-setup"[^>]+hidden[\s\S]*id="online-phrase" type="password"[^>]*disabled/);
-    assert.doesNotMatch(html, /<form[^>]*>(?:(?!<\/form>)[\s\S])*type="password"/);
-    const signer = fs.readFileSync(new URL('../web/curve/online.js', import.meta.url), 'utf8');
-    assert.doesNotMatch(signer, /fetch\(|localStorage|sessionStorage|indexedDB|XMLHttpRequest|WebSocket/);
+    assert.doesNotMatch(html, /type="password"|onlineSession|sign-broadcast/);
+    assert.match(html, /id="handoff">[\s\S]*id="request"[\s\S]*id="reply"[\s\S]*id="broadcast"/);
     assert.equal((await get('/lib/online.js')).status, 404);
     assert.equal((await get('/lib/hashstash.js')).status, 200);
     for (const font of ['space-grotesk', 'inter']) {
@@ -172,11 +168,12 @@ test('the node serves the site, and the API both at the top and under /api', asy
     assert.doesNotMatch(await (await get('/style.css')).text(), /\.webp/);
 
     // The cold wallet carries its own policy, stricter than the site's, so the site's is not put on top of it.
-    const cold = await get('/cold.html');
+    const cold = await get('/signer.html');
     assert.equal(cold.headers.get('content-security-policy'), null);
     const bytes = Buffer.from(await cold.arrayBuffer());
     assert.match(bytes.toString(), /http-equiv="Content-Security-Policy" content="default-src 'none'/);
-    assert.deepEqual(bytes, fs.readFileSync(new URL('../web/cold.html', import.meta.url)));
+    assert.deepEqual(Buffer.from(await (await get('/cold.html')).arrayBuffer()), bytes);
+    assert.deepEqual(bytes, fs.readFileSync(new URL('../web/signer.html', import.meta.url)));
 
     for (const path of ['/status', '/api/status', '/api']) {
       const status = await (await get(path)).json();

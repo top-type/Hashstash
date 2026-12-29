@@ -89,7 +89,7 @@ test('verify all three downloads and reject malformed manifests even when signed
   }
 });
 
-test('require both signed full node downloads in order starting with v0.2.5', { skip }, (t) => {
+test('require both apps from v0.2.5 and the exact signer filename for each release', { skip }, (t) => {
   const { dir, write, pin, sign } = fixture(t);
   const commit = 'b'.repeat(40);
   function line(name) {
@@ -101,9 +101,13 @@ test('require both signed full node downloads in order starting with v0.2.5', { 
     write('SHA256SUMS', text);
     write('SHA256SUMS.sig', sign(Buffer.from(text), 'hashstash-release'));
   }
-  for (const version of ['v0.2.4', 'v0.2.5', 'v0.2.10', 'v0.3.0', 'v0.4.0', 'v1.0.0']) {
+  for (const [version, signer] of [
+    ['v0.2.4', 'cold.html'], ['v0.2.5', 'cold.html'], ['v0.2.10', 'cold.html'],
+    ['v0.3.0', 'cold.html'], ['v0.4.0', 'cold.html'], ['v0.4.19', 'cold.html'],
+    ['v0.4.20', 'signer.html'], ['v0.5.0', 'signer.html'], ['v1.0.0', 'signer.html'],
+  ]) {
     const verify = () => verifyRelease(dir, version, pin);
-    const base = line('cold.html') + line('light.html') + line(`Hashstash-${version}-${commit}.tar`);
+    const base = line(signer) + line('light.html') + line(`Hashstash-${version}-${commit}.tar`);
     const win = `Hashstash-${version}-windows-x64.zip`;
     const nix = `Hashstash-${version}-linux-x64.tar.gz`;
     const windows = line(win);
@@ -114,7 +118,15 @@ test('require both signed full node downloads in order starting with v0.2.5', { 
     assert.throws(verify, /unexpected SHA256SUMS/);
     publish(legacy ? base : full);
     assert.deepEqual(verify(), { version, commit });
-    if (version !== 'v0.2.5' && version !== 'v0.4.0') continue;
+    if (version === 'v0.4.19' || version === 'v0.4.20') {
+      const other = line(signer === 'cold.html' ? 'signer.html' : 'cold.html');
+      publish(other + full.slice(full.indexOf('\n') + 1));
+      assert.throws(verify, /unexpected SHA256SUMS/);
+      publish(other + full);
+      assert.throws(verify, /unexpected SHA256SUMS/);
+    }
+    if (version !== 'v0.2.5' && version !== 'v0.4.0' && version !== 'v0.4.20') continue;
+    publish(full);
     for (const name of [win, nix]) {
       write(name, 'corrupt');
       assert.throws(verify, /SHA-256 mismatch/);

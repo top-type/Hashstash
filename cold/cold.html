@@ -19,14 +19,13 @@
   </div>
 </header>
 <main class="wrap">
-  <p id="offline" role="status" aria-atomic="true">Connection unknown. The browser cannot verify an air gap.</p>
   <!-- public -->
   <p id="air-gap"><strong>For cold storage,</strong> use a separate passphrase on a dedicated computer that never connects to any network.</p>
   <details>
     <summary>Safety and verification</summary>
     <p>Malware can record your passphrase offline and send it later if you reconnect.</p>
     <ul>
-      <li>Before entering your passphrase, verify the signature on <code>SHA256SUMS</code> with an independently confirmed Hashstash release key. Check this file’s SHA-256 against the entry for <code>cold.html</code>. See <code>hashstash.org/verify.html</code> on a separate device.</li>
+      <li>Before entering your passphrase, verify the signature on <code>SHA256SUMS</code> with an independently confirmed Hashstash release key. Check this file’s SHA-256 against the entry for <code>signer.html</code>. See <code>hashstash.org/verify.html</code> on a separate device.</li>
       <li>The key is SHAKE256 of the passphrase, exactly as typed. Anyone who guesses it can spend your funds. If you lose it, you lose access.</li>
       <li>Before receiving funds, retype the passphrase and compare the full address.</li>
       <li>Prepare requests in the light wallet and sign them here. Only your public address and signed replies go back to the online computer.</li>
@@ -36,6 +35,7 @@
   <p id="air-gap"><strong>{{NETWORK}} · test funds only.</strong> Use a separate test passphrase. For cold storage, keep the signer on a computer that never connects to a network.</p><!-- end -->
 
   <section aria-labelledby="phrase-label">
+    <p id="offline" class="bad" role="status" aria-atomic="true">Connection unknown. The browser cannot verify an air gap.</p>
     <h2 id="phrase-label">Passphrase</h2>
     <div class="row">
       <input id="phrase" aria-labelledby="phrase-label" aria-describedby="offline air-gap phrase-note" type="password" placeholder="New or existing"

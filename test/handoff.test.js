@@ -2,12 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildPublicWallets } from '../scripts/build-curve-wallets.js';
-import { decodeAddress, encodeAddress, keyFromSeed, signTx, txId } from '../web/lib/hashstash.js';
+import { decodeAddress, encodeAddress, signTx, txId } from '../web/lib/hashstash.js';
 import { makeRequest, readRequest, signRequest, openFile, readAnswer } from '../web/curve/handoff.js';
 import { signingContext, validate } from '../web/curve/wallet.js';
 import { CURVE_ID, CURVE_NETWORK } from '../web/curve/network.js';
 import { LightWallet } from '../web/lib/light.js';
-import { onlineSession, IDLE_MS } from '../web/curve/online.js';
 import { keyFromPassphrase } from '../web/lib/offline.js';
 import { TipChanged } from '../web/lib/stateproof.js';
 
@@ -34,7 +33,6 @@ test('first watch returns to the draft without preparing a transaction or bypass
       let address = '', setupReturn, account, lastHistory, receiptId;
       const showAddress = () => reviewAction(button);
       const noop = () => {};
-      const online = { lock: noop };
       const refresh = noop, preview = noop, walletLinks = noop, errorText = String;
       const localStorage = { setItem: noop }, storageKey = 'watch';
       ${handlers}
@@ -78,26 +76,23 @@ test('handoff files reject the wrong kind, unreadable files and oversized files 
   assert.equal(reads, 0);
 });
 
-test('cold download matches the signed file and online entry is separate and inactive by default', () => {
+test('one signer opens separately or downloads byte-for-byte, with no passphrase entry in the wallet', () => {
   const { light, cold } = buildPublicWallets();
-  const setup = light.match(/<section id="wallet"[^>]*>([\s\S]*?)<\/section>/)[1];
-  assert.match(setup, /Create or open a wallet[\s\S]*class="wallet-choices"/);
-  assert.doesNotMatch(setup, /Choose where to run the signer|Paste the public address/);
-  assert.match(setup, /id="download-cold"[^>]*>Download offline signer[\s\S]*dedicated computer that stays offline/);
-  assert.match(setup, /id="choose-online"[\s\S]*id="online-setup"[^>]*hidden/);
-  assert.match(setup, /Never enter your cold wallet passphrase here/);
-  assert.match(setup, /id="online-phrase" type="password"[^>]*disabled/);
+  for (const id of ['open-signer', 'review-signer']) {
+    assert.ok(light.includes('id="' + id + '" href="signer.html" target="_blank" rel="noopener noreferrer"'));
+  }
+  assert.match(light, /id="signer-tools" open>[\s\S]*Create an address or sign a transaction/);
+  assert.match(light, /id="download-signer"[^>]*>Download signer[\s\S]*dedicated computer that stays offline/);
   assert.match(cold, /Wallet → Watch address[\s\S]*Never paste your passphrase there/);
-  assert.doesNotMatch(light, /watch-existing|Watch existing address/);
-  assert.doesNotMatch(light, /<a [^>]*href="[^"]*cold\.html"/);
+  assert.doesNotMatch(light, /type="password"|onlineSession|sign-broadcast|review-phrase/);
   const content = light.match(/<template id="signer">([^<]+)<\/template>/)[1];
   let saved;
   const link = { click() { saved = this; } };
   const elements = { signer: { content: { textContent: content } }, 'save-signer': {} };
   const save = /^\$\('save-signer'\)\.onclick = [\s\S]+?^};/m.exec(page)[0];
-  new Function('$', 'el', 'signerName', save)(id => elements[id], () => link, 'cold.html');
+  new Function('$', 'el', 'signerName', save)(id => elements[id], () => link, 'signer.html');
   elements['save-signer'].onclick();
-  assert.equal(saved.download, 'cold.html');
+  assert.equal(saved.download, 'signer.html');
   assert.ok(saved.href.startsWith('data:text/html;base64,'));
   assert.ok(Buffer.from(saved.href.split(',')[1], 'base64').toString('utf8') === cold);
 });
@@ -108,15 +103,15 @@ test('watching a public address needs no setup click and changing it can be canc
     if (!controls.has(id)) controls.set(id, { setAttribute(k, v) { this[k] = v; }, select() { this.selected = true; } });
     return controls.get(id);
   }
-  $('wallet-title').textContent = 'Create or open a wallet';
-  const setup = 'function unlockReview() {}\n' + page.slice(page.indexOf('function passphraseEntry'), page.indexOf("for (const name of ['pointerdown'"));
-  const show = new Function('$', 'document', 'let address = ""; const phrase = $("online-phrase"), allowed = true, online = {check:()=>null,lock() {}}; ' + setup + '\nreturn next => { address = next; showAddress(); };')(
+  const setup = page.slice(page.indexOf('function showAddress'), page.indexOf('let copyTimer'));
+  const show = new Function('$', 'document', 'let address = ""; ' + setup + '\nreturn next => { address = next; showAddress(); };')(
     $, { querySelectorAll: () => [] });
   assert.equal($('watch').hidden, false);
   assert.equal($('start').hidden, false);
   assert.equal($('wallet-actions').hidden, true);
-  assert.equal($('online-phrase').disabled, true);
+  assert.equal($('signer-tools').open, true);
   show(from);
+  assert.equal($('signer-tools').open, false);
   assert.equal($('watch').hidden, true);
   assert.equal($('start').hidden, true);
   assert.equal($('wallet-actions').hidden, false);
@@ -133,7 +128,7 @@ test('watching a public address needs no setup click and changing it can be canc
 
 // Exercise the real submit handler and snapshot checks. Substitute display
 // elements and the account that the node would prove after the offline step.
-function dialogFixture(online = null, allowed = true) {
+function dialogFixture() {
   const state = {
     status: { chainId: CURVE_ID, governance: {}, curve: { storage: 0n }, minimums: { feePerByte: 1n },
       nextBlock: { maxTxBytes: 5000 } },
@@ -167,7 +162,7 @@ function dialogFixture(online = null, allowed = true) {
     },
   };
   const text = requestFor(fields.amount);
-  const review = { request: readRequest(text), text, signer: online?.check(), clear() {} };
+  const review = { request: readRequest(text), text, clear() {} };
   const elements = new Map();
   const $ = id => {
     if (!elements.has(id)) elements.set(id, {
@@ -178,120 +173,22 @@ function dialogFixture(online = null, allowed = true) {
   };
   const dialog = { open: true, close() { this.open = false; this.onclose(); } };
   const env = {
-    $, dialog, wallet, online, address: from, review, openFile, readAnswer, signingContext, validate,
+    $, dialog, wallet, address: from, review, openFile, readAnswer, signingContext, validate,
     saveFile: (data, kind) => { assert.equal(data, text); assert.equal(kind, 'request'); },
-    errorText: e => e.message ?? e, refresh() {}, receiptId: null, allowed, showAddress() {}, IDLE_MS,
+    errorText: e => e.message ?? e, refresh() {}, receiptId: null,
   };
-  const input = page.slice(page.indexOf('function passphraseEntry'), page.indexOf('const clearPhrase =')) +
-    page.slice(page.indexOf('const clearReviewPhrase ='), page.indexOf('function chooseMode'));
-  const handlers = page.slice(page.indexOf('function showOnlineEntry'), page.indexOf('async function poll()'));
-  new Function(...Object.keys(env), input + handlers + '\nshowOnlineEntry(false);')(...Object.values(env));
+  const handlers = page.slice(page.indexOf('dialog.onclose ='), page.indexOf('async function poll()'));
+  new Function(...Object.keys(env), handlers)(...Object.values(env));
   return { $, state, dialog, posts, text, signed: signRequest(text, key),
-    direct: () => $('sign-broadcast').onclick(),
     submit: () => $('handoff').onsubmit({ preventDefault() {} }) };
 }
 
-test('a watched address can resume signing without switching the sender or sending on Enter', async t => {
-  const session = onlineSession(() => {});
-  t.after(() => session.lock());
-  const { $, dialog, posts, direct, submit } = dialogFixture(session);
-  const field = $('review-phrase');
-  const enter = value => {
-    field.value = value;
-    field.oninput();
-    field.onkeydown({ key: 'Enter', preventDefault() {} });
-    assert.equal(field.value, '');
-    assert.equal($('review-unlock').disabled, true);
-  };
-  $('sign-online').click();
-  enter(testPhrase.trim());
-  assert.match($('sign-error').textContent, /match this address/);
-  assert.equal(session.check(), null);
-  assert.equal(dialog.open, true);
-  await direct();
-  enter(testPhrase);
-  assert.equal(session.check().address, from);
-  assert.equal(field.disabled, true);
-  assert.equal($('sign-broadcast').hidden, false);
-  assert.equal($('sign-options').hidden, true);
-  await submit();
-  assert.deepEqual(posts, []);
-  await Promise.all([direct(), direct()]);
+test('signed replies still require explicit broadcast and cannot submit twice', async () => {
+  const { $, posts, signed, submit } = dialogFixture();
+  $('reply').value = signed;
+  assert.equal(posts.length, 0);
+  await Promise.all([submit(), submit()]);
   assert.deepEqual(posts, [signTx(fields, key, CURVE_ID)]);
-  assert.equal(dialog.open, false);
-  assert.equal(session.check().address, from);
-});
-
-test('review clears unfinished secrets on offline selection or cancellation and refuses insecure unlocks', t => {
-  const session = onlineSession(() => {});
-  t.after(() => session.lock());
-  for (const route of ['sign-offline', 'cancel', 'insecure']) {
-    const { $, posts } = dialogFixture(session, route !== 'insecure');
-    const field = $('review-phrase');
-    $('sign-online').click();
-    assert.equal(field.disabled, route === 'insecure');
-    field.value = testPhrase;
-    field.oninput();
-    if (route !== 'insecure') $(route).click();
-    $('review-unlock').click();
-    assert.equal(field.value, '');
-    assert.equal(field.disabled, true);
-    assert.equal(session.check(), null);
-    assert.deepEqual(posts, []);
-  }
-});
-
-test('online session signs only for its address and old handles stay revoked after lock, reopen or idle', t => {
-  let time = 10, locks = 0;
-  const session = onlineSession(() => { locks++; }, () => time);
-  t.after(() => session.lock());
-  const phrase = '  temporary fixture Ω  ';
-  const expected = keyFromPassphrase(phrase);
-  const text = makeRequest(fields, expected.id);
-  assert.equal(session.check(), null);
-  assert.equal(session.open(phrase), encodeAddress(expected.id));
-  const first = session.check();
-  assert.equal(first.sign(text), signRequest(text, expected));
-  assert.throws(() => first.sign(requestFor(1n)), /different address/);
-  assert.deepEqual(Object.keys(first), ['address', 'sign']);
-  session.lock();
-  assert.equal(session.check(), null);
-  session.open(phrase);
-  assert.throws(() => first.sign(text), /locked/);
-  time += IDLE_MS - 1;
-  session.touch();
-  const second = session.check();
-  time += 2;
-  assert.equal(second.sign(text), signRequest(text, expected));
-  time += IDLE_MS;
-  session.touch();
-  assert.throws(() => second.sign(text), /locked/);
-  assert.equal(locks, 2);
-});
-
-test('direct signing checks the fresh state and session before signing exactly once', async () => {
-  for (const scenario of ['confirmed', 'stale', 'cancelled', 'locked', 'replaced', 'wrong signer']) {
-    let count = 0;
-    let active = { sign(text) {
-      count++;
-      return signRequest(text, scenario === 'wrong signer' ? keyFromSeed('05'.repeat(57)) : key);
-    } };
-    const { $, state, posts, direct, submit, dialog } = dialogFixture({ check: () => active });
-    await submit();
-    assert.equal(count, 0);
-    if (scenario === 'stale') state.account.nextNonce++;
-    const pending = direct();
-    if (scenario === 'cancelled') $('cancel').onclick();
-    if (scenario === 'locked') active = null;
-    if (scenario === 'replaced') active = { ...active };
-    await Promise.all([pending, direct()]);
-    assert.equal(count, ['confirmed', 'wrong signer'].includes(scenario) ? 1 : 0, scenario);
-    assert.deepEqual(posts, scenario === 'confirmed' ? [signTx(fields, key, CURVE_ID)] : [], scenario);
-    if (scenario === 'confirmed') assert.equal(dialog.open, false);
-  }
-  const watch = dialogFixture();
-  await watch.direct();
-  assert.deepEqual(watch.posts, []);
 });
 
 test('import never broadcasts and the dialog checks pasted edits against the original request', async () => {

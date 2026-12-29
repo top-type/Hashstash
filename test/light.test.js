@@ -398,6 +398,6 @@ test('the standalone wallet is reproducible and carries the exact signer and exe
   const script = html.match(/<script>([\s\S]+)<\/script>/)[1];
   assert.ok(html.includes("script-src 'sha256-" + createHash('sha256').update(script).digest('base64') + "'"));
   new Script(script);
-  assert.equal(Buffer.from(html.match(/<template id="signer">([^<]+)<\/template>/)[1], 'base64').toString('utf8'), file('web/cold.html'));
+  assert.equal(Buffer.from(html.match(/<template id="signer">([^<]+)<\/template>/)[1], 'base64').toString('utf8'), file('web/signer.html'));
   assert.doesNotMatch(html, /<script[^>]* src=|<link rel="stylesheet"/);
 });

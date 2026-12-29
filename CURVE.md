@@ -1,6 +1,6 @@
-# Hashstash v0.4.19 bonding curve
+# Hashstash v0.4.20 bonding curve
 
-Hashstash v0.4.19 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
+Hashstash v0.4.20 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
 
 The CPU test network and [launch rehearsal](LAUNCH.md) both start empty. Each has its own genesis, chain ID, data directory, light wallet and signer. The [public chain](GENESIS.md) starts with its own empty ledger. Public commands use neither test flag.
 
@@ -33,10 +33,10 @@ node src/cli.js --curve node
 
 Open [the local light wallet](http://127.0.0.1:18442). It verifies headers and state proofs. Use only test passphrases on this local chain.
 
-1. Choose **Wallet → Online wallet** to open a test address and sign directly in the tab. For separate signing, choose **Cold wallet** and download the signer. Open it separately and copy its public address into **Watch address**.
+1. Under **Wallet → Signer**, choose **Open in browser** or **Download signer**. Copy the public address from the signer to the light wallet and choose **Watch address**.
 2. Receive test hashes from another local account or mine to this address. The light wallet remembers the public address in your browser.
 
-Use **Save light wallet** and **Save signer** to keep local copies. You can also build them with `node scripts/build-curve-wallets.js data/curve-wallets`. For separate signing, exchange request and reply files between `curve-light.html` and `curve-cold.html`. Trading requires a running local node.
+Use **Save light wallet** and **Download signer** to keep local copies. You can also build them with `node scripts/build-curve-wallets.js data/curve-wallets`. For separate signing, exchange request and reply files between `curve-light.html` and `curve-signer.html`. Trading requires a running local node.
 
 For local CPU mining, use a second terminal. Replace `ADDRESS` with the test address. Stop each process with Ctrl+C.
 
@@ -220,7 +220,7 @@ During a decision the smaller of the two capacities applies to both outcomes. Th
 
 A proposal specifies the values it wants to change. Other settings keep their current values. The closing block uses the old settings. If Pass wins, the chain applies the approved settings together at the end of that block. The next interval uses the new buyback settings. The reserve ratio moves toward the approved target at up to one doubling or halving per adjustment period.
 
-For example, `node src/cli.js --curve propose --backing 0.000000000000001 --window 43200 --miners 600000` puts 1,000 hashes behind a proposal for a 12-hour decision window and a 60% miner share of ordinary fees. The light wallet and cold signer show the exact proposed settings. The wallet uses percentages where the CLI uses parts per million (PPM).
+For example, `node src/cli.js --curve propose --backing 0.000000000000001 --window 43200 --miners 600000` puts 1,000 hashes behind a proposal for a 12-hour decision window and a 60% miner share of ordinary fees. The light wallet and signer show the exact proposed settings. The wallet uses percentages where the CLI uses parts per million (PPM).
 
 | CLI setting | Initial value | Meaning |
 |---|---:|---|

@@ -165,8 +165,8 @@ test('the public signer works offline, invalidates stale signatures and download
   const handlers = {};
   const location = { protocol: 'file:' };
   run(document, { location, addEventListener(name, fn) { handlers[name] = fn; } }, network, (fn) => timers.push(fn), () => {}, urls);
-  assert.match(built, /<h1>Cold wallet<\/h1>/);
-  assert.match(built, /id="offline" role="status" aria-atomic="true">Connection unknown/);
+  assert.match(built, /<h1>Signer<\/h1>/);
+  assert.match(built, /id="offline" class="bad" role="status" aria-atomic="true">Connection unknown/);
   const main = /<main[^>]*>([\s\S]*?)<\/main>/.exec(built)[1];
   const help = /<details>([\s\S]*?)<\/details>/.exec(main)[1];
   const visible = main.replace(/<details>[\s\S]*?<\/details>/, '');
@@ -174,11 +174,11 @@ test('the public signer works offline, invalidates stale signatures and download
   assert.match(guidance, /dedicated computer that never connects to any network/);
   assert.match(help, /Malware can record your passphrase offline and send it later if you reconnect/);
   assert.match(help, /retype the passphrase and compare the full address/);
-  assert.match(visible, /id="offline"[\s\S]*id="air-gap"[\s\S]*id="phrase"[^>]*aria-describedby="offline air-gap phrase-note"/);
+  assert.match(visible, /id="air-gap"[\s\S]*id="offline"[\s\S]*id="phrase"[^>]*aria-describedby="offline air-gap phrase-note"/);
   assert.match(visible, /id="phrase-note">[^<]*long, unique passphrase[^<]*Spaces count[^<]*backup offline/);
   assert.match(visible, /Anyone with it can broadcast the transaction/);
   assert.match(element('offline').textContent, /Connection unknown/);
-  const onlineWarning = 'Online mode — Use only small amounts. Never enter your cold-storage passphrase here.';
+  const onlineWarning = 'Running online. Use a separate passphrase for small amounts only. Never enter your cold wallet passphrase here.';
   network.onLine = true;
   handlers.online();
   assert.equal(element('offline').textContent, onlineWarning);
@@ -283,12 +283,12 @@ test('the public signer works offline, invalidates stale signatures and download
 });
 
 test('the README matches the cold wallet and the signer directs users to verify signed checksums', () => {
-  const kept = fs.readFileSync(fileURLToPath(new URL('../web/cold.html', import.meta.url)));
+  const kept = fs.readFileSync(fileURLToPath(new URL('../web/signer.html', import.meta.url)));
   assert.ok(kept.equals(Buffer.from(buildPublicWallets().cold)), 'regenerate with node scripts/build-curve-wallets.js --public');
   const readme = fs.readFileSync(fileURLToPath(new URL('../README.md', import.meta.url)), 'utf8');
   const stated = /(\*\*Its SHA-256\*\* is `)([0-9a-f]{64})(`)/.exec(readme);
   assert.ok(stated, 'README.md no longer states the SHA-256 of the cold wallet');
-  assert.equal(stated[2], createHash('sha256').update(kept).digest('hex'), 'README.md states another SHA-256 than web/cold.html has');
+  assert.equal(stated[2], createHash('sha256').update(kept).digest('hex'), 'README.md states another SHA-256 than web/signer.html has');
   // A checkout that changed the file's line endings would change its hash.
   assert.equal(kept.includes(13), false);
   assert.match(kept.toString('utf8'), /verify the signature on <code>SHA256SUMS<\/code>.*independently confirmed.*hashstash\.org\/verify\.html/);

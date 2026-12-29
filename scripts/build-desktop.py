@@ -78,7 +78,7 @@ def verified_runtime(directory, name):
 def rehearsal_sources():
     # Worktree-only rehearsal. Never package arbitrary untracked files or depend
     # on having a production index, signer, build script or Git on the user's PC.
-    if REHEARSAL != "0.4.19-rehearsal":
+    if REHEARSAL != "0.4.20-rehearsal":
         raise ValueError("Update the rehearsal identity before building another version")
     paths = [*LAUNCHERS, "web/logo-64.png", *CHECKS["NODE_FILES"]]
     files = {name: (ROOT / name).read_bytes() for name in paths}
@@ -102,10 +102,10 @@ def rehearsal_sources():
     """], cwd=ROOT))
     if wallets["id"] != REHEARSAL_ID:
         raise ValueError("Unexpected rehearsal chain ID")
-    for key in ("light", "cold"):
+    for key, filename in (("light", "light.html"), ("cold", "signer.html")):
         if REHEARSAL_ID not in wallets[key]:
             raise ValueError(f"{key} wallet lacks the rehearsal chain ID")
-        files[f"web/launch/{key}.html"] = wallets[key].encode()
+        files[f"web/launch/{filename}"] = wallets[key].encode()
     files["REHEARSAL.txt"] = (f"Hashstash v{REHEARSAL} | UNSIGNED | test funds only\n"
                                f"Chain ID {REHEARSAL_ID}\n"
                                "Extract the full app before starting it. Dashboard http://127.0.0.1:8442/\n"
@@ -206,7 +206,7 @@ def main():
         if args.rehearsal:
             stage = work / "rehearsal"
             stage.mkdir()
-            for name in ("light.html", "cold.html"):
+            for name in ("light.html", "signer.html"):
                 (stage / name).write_bytes(files["web/launch/" + name])
             (stage / "REHEARSAL.txt").write_bytes(files["REHEARSAL.txt"])
             for package in (win, nix):

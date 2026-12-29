@@ -467,7 +467,9 @@ test('local CLI and HTTP exercise spot, proposal, conditional swaps, proofs and 
   assert.ok(light.includes('connect-src ' + url));
   assert.equal(await (await fetch(url + '/curve.html')).text(), light);
   assert.equal(await (await fetch(url + '/light.html')).text(), light);
-  const cold = await (await fetch(url + '/cold.html')).text();
+  const cold = await (await fetch(url + '/signer.html')).text();
+  assert.equal(await (await fetch(url + '/cold.html')).text(), cold);
+  assert.equal(await (await fetch(url + '/curve-signer.html')).text(), cold);
   assert.ok(cold.includes('Local curve signer'));
   assert.ok(!cold.includes('connect-src ' + url));
   assert.equal(await (await fetch(url + '/curve-cold.html')).text(), cold);

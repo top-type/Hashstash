@@ -25,7 +25,7 @@ NODE_MODULES = """activity api bech32 block chain cli coinbase commands consensu
 NODE_FILES = tuple("src/" + name + ".js" for name in NODE_MODULES) + tuple(
     "web/lib/" + name + ".js" for name in ("curve", "curve-flow", "curve-state", "curve-policy", "storage"))
 WEB_FILES = tuple("web/" + name for name in (
-    "index.html", "light.html", "cold.html", "node.html", "verify.html", "logo-64.png",
+    "index.html", "light.html", "signer.html", "node.html", "verify.html", "logo-64.png",
     "style.css", "verify.css", "fonts/inter.woff2", "fonts/inter-LICENSE.txt",
     "fonts/space-grotesk.woff2", "fonts/space-grotesk-LICENSE.txt",
 ))
@@ -113,7 +113,7 @@ def check(directory, unsigned, live):
         subprocess.run(["node", "scripts/verify-release.mjs", str(directory), version, RELEASE_KEY],
                        cwd=ROOT, check=True)
     expected = {name: file_hash(ROOT / name) for name in APP_FILES}
-    for wallet in ("light.html", "cold.html"):
+    for wallet in ("light.html", "signer.html"):
         if file_hash(directory / wallet) != expected["web/" + wallet]:
             raise ValueError(f"Standalone {wallet} differs from the checkout")
     check_app(directory / f"Hashstash-{version}-windows-x64.zip", expected)

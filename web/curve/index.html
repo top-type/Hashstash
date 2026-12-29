@@ -19,12 +19,13 @@
     .curve .tip { white-space: normal; }
     .curve :is(form, label, .card, .fields, .row > *, section) { min-width: 0; }
     .curve :is(div,p,span,code,dd,pre) { overflow-wrap: anywhere; }
-    .curve .watch { grid-template-columns: minmax(0,1fr) auto; align-items: end; }
-    .curve .watch button { min-height: 40px; }
+    .curve .watch { grid-template-columns: minmax(0,1fr) max-content; gap: 10px; }
+    .curve .watch :is(input,button) { min-width: 0; min-height: 42px; }
     .curve .wallet-link { font-size: 13px; }
     .curve .wallet-link:has(.muted) { color: var(--text); font-variant-numeric: tabular-nums; }
-    .curve #start .row { gap: 10px; }
-    .curve .intro-copy { max-width: 58ch; }
+    .curve .wallet-choices { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 20px 30px; margin-top: 10px; }
+    .curve .wallet-choices > div { align-content: start; gap: 8px; }
+    .curve .watch-step { border-top: 1px solid var(--line); padding-top: 21px; margin-top: 14px; }
     .curve .address-line { min-width: 0; flex: 1 1 160px; }
     .curve .address-line code { display: block; user-select: all; }
     .curve .markets { gap: 10px 36px; }
@@ -90,6 +91,9 @@
     .curve .swap-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
     .curve .download-links { border-top: 1px solid var(--line); padding-top: 12px; }
     .curve .download-links button { border: 0; padding-inline: 0; background: none; color: var(--stash); font-weight: 400; }
+    .curve #wallet:not([hidden]):has(#start:not([hidden]) #download-cold) ~ .download-links { margin-top: 9px; padding-top: 17px; }
+    .curve #wallet:not([hidden]):has(#start:not([hidden]) #download-cold) ~ .download-links #save-signer { display: none; }
+    .curve #wallet:not([hidden]):has(#start:not([hidden])) ~ .download-links a:not(:hover) { color: var(--muted); }
     .curve :is(.curve-balances, .markets) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 16px; }
     .curve .metric { display: grid; gap: 4px; }
     .curve .metric strong { font: 600 clamp(18px, 2vw, 24px)/1.2 var(--display); letter-spacing: -.03em; }
@@ -104,7 +108,6 @@
     .curve #swap > button, .curve #proposal-fields > button, .curve #wallet-actions button,
     .curve #candidates form button, .curve #older { justify-self: start; }
     .curve #wallet-actions form { align-content: start; }
-    .curve #watch { max-width: 640px; }
     .curve #proposal-fields { max-width: 900px; }
     .curve pre { white-space: pre-wrap; padding: 12px; border: 1px solid var(--line); max-height: 170px; overflow: auto; margin: 0; }
     .curve [role=alert] { color: var(--error); }
@@ -257,12 +260,12 @@
       .curve nav { order: 3; width: 100%; }
       .curve .tip { margin-left: auto; }
       .curve .row > button { flex: 1 0 auto; }
-      .curve .watch { grid-template-columns: minmax(0, 1fr); }
+      .curve .wallet-choices { grid-template-columns: minmax(0, 1fr); gap: 19px; margin-top: 7px; }
+      .curve .watch-step { margin-top: 10px; padding-top: 18px; }
       .curve .intro-link { font-size: 18px; padding-bottom: 14px; }
       .curve .download-links { gap: 4px 12px; }
       .curve .download-links a { display: inline-flex; align-items: center; min-height: 36px; }
       .curve #watch button { min-height: 44px; }
-      .curve #start .row > * { flex: 1 1 100%; }
       .curve #balance .curve-balances { gap: 8px; }
       .curve #balance .metric { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; }
       .curve .markets { grid-template-columns: 1fr; }
@@ -411,29 +414,37 @@
     <div id="history" class="stack tight"></div>
   </section>
   <section id="wallet" class="stack" hidden aria-labelledby="wallet-title">
-    <div class="field-head"><h1 id="wallet-title">Set up your wallet</h1>
-      <a id="open-signer" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer" hidden>Open signer ↗</a>
-    </div>
-    <div class="stack tight" aria-label="Watch address">
+    <div class="stack tight">
+      <div class="field-head"><h1 id="wallet-title">Create or open a wallet</h1>
+        <a id="open-signer" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer" hidden>Open signer ↗</a>
+      </div>
       <div class="stack tight" id="start">
         <p id="setup-return" class="stash" hidden></p>
-        <!-- test --><p class="muted intro-copy">Use the signer to create a wallet. Bring just the public address back here. Your passphrase stays in the signer.</p><!-- end -->
-        <!-- public --><p class="muted intro-copy">Create an address in the cold wallet, then paste the public address here. Sign transactions in the cold wallet.</p>
-        <p class="hint">For cold storage, verify the download and use a dedicated computer that never goes online. Use a separate passphrase for small online tests.</p><!-- end -->
-        <div class="row">
-          <!-- public --><button class="hash" id="download-cold" type="button">Download cold wallet ↓</button><!-- end -->
-          <!-- test --><a class="button hash" id="create-wallet" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer">Create wallet ↗</a><!-- end -->
-          <button id="watch-existing" type="button" aria-controls="watch" aria-expanded="false">Watch existing address</button>
-          <!-- public --><a id="create-wallet" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer">Open signer in browser ↗</a><!-- end -->
+        <!-- public --><p class="muted">Choose where to run the signer. It creates your address and signs transactions.</p>
+        <div class="wallet-choices">
+          <div class="stack tight">
+            <button class="hash" id="download-cold" type="button" aria-describedby="offline-hint">Download for offline use ↓</button>
+            <p class="hint" id="offline-hint">For cold storage, verify the download and open it on a dedicated computer that stays offline.</p>
+          </div>
+          <div class="stack tight">
+            <a class="button" id="create-wallet" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer" aria-describedby="signer-hint">Open in browser ↗</a>
+            <p class="hint" id="signer-hint">For small tests, use a separate passphrase. Never enter your cold wallet passphrase online.</p>
+          </div>
+        </div><!-- end -->
+        <!-- test --><p class="muted">Use the signer to create a wallet. Your passphrase stays in the signer.</p>
+        <a class="button hash" id="create-wallet" href="{{SIGNERURL}}" target="_blank" rel="noopener noreferrer">Create wallet ↗</a><!-- end -->
+        <div class="watch-step stack tight">
+          <h2>Watch an address</h2>
+          <p class="muted">Paste the public address from your signer to see your balance and prepare transactions.</p>
         </div>
       </div>
       <div class="field-head" id="watching" hidden>
         <div class="address-line"><code id="watching-address" class="muted"></code></div>
-        <button id="change-address" class="small" type="button">Change address</button>
+        <button id="change-address" class="small" type="button" aria-controls="watch" aria-expanded="false">Change address</button>
       </div>
-      <form id="watch" class="watch" hidden>
-        <label>Public address<input id="address" required autocomplete="off" class="mono" placeholder="hash1…" spellcheck="false"></label>
-        <button class="hash">Watch address</button>
+      <form id="watch" class="watch">
+        <input id="address" aria-label="Public address" aria-describedby="watch-error" required autocomplete="off" class="mono" placeholder="hash1…" spellcheck="false">
+        <button>Watch address</button>
       </form>
       <p role="alert" id="watch-error"></p>
       <div id="balance" class="stack"></div>
@@ -537,7 +548,7 @@
   <!-- end -->
   <div class="controls download-links">
     <button id="save-signer" type="button" class="small">Save signer ↓</button>
-    <a href="/light.html" download="{{PREFIX}}light.html" id="save-light">Save wallet ↓</a>
+    <a href="/light.html" download="{{PREFIX}}light.html" id="save-light">Save light wallet ↓</a>
     <!-- public --><a href="node.html" id="node-link" data-site>Full node</a>
     <a href="verify.html" data-site>Verify downloads</a>
     <a href="api/status" data-site>API</a>

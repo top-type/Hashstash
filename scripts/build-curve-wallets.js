@@ -99,7 +99,7 @@ const readHandoffFile = openFile, saveHandoffFile = saveFile;
     .replace('id="phrase-label">Passphrase', 'id="phrase-label">Create wallet or reopen with your passphrase')
     .replace('>Your address</span>', '>Your public address</span>')
     .replace(/(<button id="copy-address".*\n *<\/div>)/, `$1
-      <p class="note">In the light wallet, choose <strong>Wallet → Watch existing address</strong> and paste your public address. Never paste your passphrase there.</p>`)
+      <p class="note">In the light wallet, go to <strong>Wallet → Watch an address</strong>. Paste your public address and select <strong>Watch address</strong>. Never paste your passphrase there.</p>`)
     .replace('Take the signed reply back to the site.', 'Return the signed reply to the light wallet.');
   const cold = render(template, script, read(file('cold/cold.css')));
   const page = read(file('web/curve/index.html'))

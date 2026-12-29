@@ -61,14 +61,15 @@ function reviewAction(button) {
   button.textContent = address ? button.dataset.review : 'Set up wallet to review →';
 }
 
+const setupTitle = $('wallet-title').textContent;
 function showAddress(edit = false) {
-  $('wallet-title').textContent = address ? 'Wallet' : 'Set up your wallet';
+  $('wallet-title').textContent = address ? 'Wallet' : setupTitle;
   $('watching').hidden = !address;
   $('watching-address').textContent = address;
   $('change-address').textContent = edit ? 'Cancel' : 'Change address';
   $('address').value = address;
-  $('watch').hidden = !edit;
-  $('watch-existing').setAttribute('aria-expanded', String(edit));
+  $('watch').hidden = !!address && !edit;
+  $('change-address').setAttribute('aria-expanded', String(edit));
   $('open-signer').hidden = !address;
   $('wallet-actions').hidden = !address;
   $('start').hidden = !!address;
@@ -77,11 +78,7 @@ function showAddress(edit = false) {
   if (edit) $('address').select();
 }
 showAddress();
-$('create-wallet').onclick = () => showAddress(true);
-$('watch-existing').onclick = () => {
-  if ($('watch').hidden) showAddress(true);
-  $('address').focus();
-};
+$('address').oninput = () => { $('watch-error').textContent = ''; };
 $('change-address').onclick = () => showAddress($('watch').hidden);
 
 function navigate() {
@@ -114,7 +111,12 @@ if (location.protocol === 'file:') {
   $('save-light').hidden = true;
   // A saved pair can create addresses even when the local node is offline.
   for (const link of document.querySelectorAll('a[href$="/cold.html"]')) link.href = './' + signerName;
-  $('start').append(label('Keep ' + signerName + ' next to this file. Use Save signer below to get a copy.'));
+  const hint = 'Keep ' + signerName + ' next to this file.';
+  if (CURVE_NETWORK.publicCurve) {
+    $('signer-hint').textContent = hint + ' Use a separate passphrase for small tests. Never enter your cold wallet passphrase online.';
+  } else {
+    $('start').append(label(hint + ' Use Save signer below to get a copy.'));
+  }
 }
 
 $('save-signer').onclick = () => {

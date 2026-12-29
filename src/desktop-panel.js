@@ -30,7 +30,19 @@ function panel() {
     $('connections').textContent = status.peers;
     $('workers').textContent = mining.workers;
     $('endpoint').textContent = mining.listening ? mining.endpoint : 'Offline';
-    $('warnings').textContent = [mining.warning, connections.warning].filter(Boolean).join(' ');
+    $('warnings').textContent = [mining.warning, connections.warning, mining.indexWarning].filter(Boolean).join(' ');
+    const { enabled, failed, ready, height } = status.fullIndex;
+    const pending = mining.fullIndex !== enabled;
+    const indexed = height.toLocaleString('en-US');
+    $('index-status').textContent = !enabled ? 'Recent blocks only' : failed ? 'Index unavailable' :
+      ready ? 'Indexed through block ' + indexed : height >= status.height ? 'Updating index…' :
+      'Indexing ' + indexed + ' of ' + status.height.toLocaleString('en-US');
+    $('index-toggle').textContent = pending ? 'Cancel change' : enabled ? 'Disable full history' : 'Enable full history';
+    $('index-toggle').onclick = () => change('/index', { fullIndex: !mining.fullIndex });
+    $('index-note').textContent = pending
+      ? 'Choose Stop node below and reopen the app to ' + (mining.fullIndex ? 'enable full history.' : 'disable full history. The index stays on disk.')
+      : 'Index transactions and address activity from every block. Uses extra disk space. Changes apply on restart.';
+    $('index-repair').hidden = !failed || !mining.fullIndex;
     const current = JSON.stringify([mining.interfaces, mining.mode, mining.lanAddress, mining.publicAddress]);
     if (reset || current !== modes) {
       modes = current;
@@ -153,7 +165,7 @@ header,li{justify-content:space-between}header strong{font-size:1.45rem;letter-s
 h1{margin:2rem 0 0;font-size:2rem;letter-spacing:-.04em}h2{font-size:1.2rem;margin:0 0 .6rem}
 section{border-top:1px solid #252b35;margin-top:1.5rem;padding-top:1.5rem}
 a{color:#90c4ff}p,small,ul{color:#a0acbe}code{overflow-wrap:anywhere}ul{list-style:none;padding:0}li{margin:.6rem 0}
-.stats{gap:1rem 3rem}.stats strong{display:block;font-size:1.3rem}fieldset{border:none;padding:0;margin:0;min-width:0}
+.stats{gap:1rem 3rem}.stats strong{display:block;font-size:1.3rem}.stats h2{margin:0}fieldset{border:none;padding:0;margin:0;min-width:0}
 input,select,button{font:inherit;padding:.6rem .8rem;background:#12161d;color:inherit;border:1px solid #38404e;border-radius:8px;max-width:100%}
 input,select{flex:1 1 16rem;min-width:0}button{cursor:pointer;color:#90c4ff}button:hover{background:#1b212c}button:disabled{opacity:.6}
 [role=alert],#stop{color:#ff9aa5}label{display:block;margin:.7rem 0}
@@ -168,6 +180,12 @@ input,select{flex:1 1 16rem;min-width:0}button{cursor:pointer;color:#90c4ff}butt
 <label for="address">${publicNetwork ? 'Hostname or IP address, optionally followed by a port' : 'Loopback or private IP address and port'}</label>
 <form id="add"><input id="address" required autocomplete="off" maxlength="260" placeholder="${publicNetwork ? 'node.example:8443' : '192.168.1.20:8443'}"><button>Add peer</button></form>
 ${publicNetwork ? '<button id="restore" type="button" hidden>Restore default peers</button>' : ''}</section>
+<section>
+<div class="stats"><h2>Explorer history</h2><span id="index-status" role="status">…</span><button id="index-toggle" type="button">Enable full history</button></div>
+<small id="index-note" role="status"></small>
+<p id="index-repair" role="alert" hidden>To rebuild the index, stop the node. Move <code>full-index.sqlite</code> and any
+<code>full-index.sqlite-*</code> files out of the chain data folder, then reopen the app.</p>
+</section>
 <section><h2>Mining server</h2><code id="endpoint"></code>
 <p>Use your wallet address as the worker name. LAN access lets miners on your private network connect.</p>
 <label for="mode">Listen on</label><form id="mining"><select id="mode"></select>

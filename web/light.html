@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0f">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-N8VzgivSUYp3t8J1gdWIV7TU7Wz9G94xbaHMG5Ozcp8='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8jUvCkehr1AHKUWz9StkhYuFO2cTXIH0R96SmUsPNNA='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
 
   <title>hashstash</title>
   <meta name="description" content="Hashstash is a proof-of-work blockchain with permissionless governance. Trade stash for hashes and decide on proposals in two markets.">
@@ -1128,7 +1128,7 @@ dialog.sheet::backdrop {
     <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
     <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
     <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
-    <small>Light wallet v0.4.8</small>
+    <small>Light wallet v0.4.9</small>
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">
@@ -3230,6 +3230,10 @@ class View {
     this.tip = { ...tip, chainId: params.chainId };
     this.params = params;
     this.peers = tip.peers;
+    this.indexPeers = this.peers.filter(peer => {
+      const index = peer.info.fullIndex;
+      return index?.enabled === true && index.ready === true && index.height === tip.height;
+    });
     this.proofs = proofs;
   }
 
@@ -3408,49 +3412,85 @@ class View {
     return p;
   }
 
-  async item(item, expected, queues = new Map()) {
+  // Choose a node for an entire lookup, including its receipts. A recent-only
+  // node cannot tell us that an old transaction is missing from a full index.
+  async indexed(path, origin, read) {
+    this.requireCurrent();
+    const full = this.indexPeers.length > 0;
+    const peers = full ? this.indexPeers : this.peers;
+    return fromPeers(origin ? peers.filter(p => p.origin === origin) : peers, async peer => {
+      const data = await peer.request(path);
+      if (data.tip !== this.tip.hash || data.tipHeight !== this.tip.height) {
+        throw new TipChanged('Transaction history changed. Refresh and try again.');
+      }
+      if (full && (data.fullIndex !== true || (this.tip.height && data.fromHeight !== 1))) {
+        throw new Error('Full history is unavailable');
+      }
+      const result = await read(peer, data, full);
+      this.requireCurrent();
+      return result;
+    });
+  }
+
+  async item(peer, item, expected, queues = new Map()) {
     if (item.id !== expected || !/^[0-9a-f]{64}$/.test(expected)) throw new Error('Wrong transaction ID');
-    if (item.status === 'unknown') return { ...item, tx: null };
+    if (item.status === 'unknown') return { id: expected, status: 'unknown', tx: null };
     if (item.status === 'pending') {
       const address = item.tx.from;
       decodeAddress(address);
-      return fromPeers(this.peers, async (peer) => {
-        const name = peer.origin + '/' + address;
-        if (!queues.has(name)) queues.set(name, peer.request('pending/' + address));
-        const queue = await queues.get(name);
-        const raw = queue.transactions.find((hex) => txId(hex) === expected);
-        if (!raw) throw new Error('The transaction left the queue. Refresh to check it again');
-        return { id: expected, status: 'pending', tx: signedTransaction(raw, this.tip.chainId), confirmations: 0 };
-      });
+      if (!queues.has(address)) queues.set(address, peer.request('pending/' + address));
+      const queue = await queues.get(address);
+      const raw = queue.transactions.find((hex) => txId(hex) === expected);
+      if (!raw) throw new Error('The transaction left the queue. Refresh to check it again');
+      return { id: expected, status: 'pending', tx: signedTransaction(raw, this.tip.chainId), confirmations: 0 };
     }
     if (item.status !== 'confirmed') throw new Error('Invalid transaction status');
-    return fromPeers(this.peers, async (peer) => receipt(await peer.request('inclusion/' + expected), expected, this.chain, this.tip));
+    return receipt(await peer.request('inclusion/' + expected), expected, this.chain, this.tip);
   }
 
-  async history(path, address) {
-    const data = await this.read(path);
-    const ids = data.items.map((item) => item.id);
-    if (ids.length > 100 || new Set(ids).size !== ids.length || ids.some((id) => !/^[0-9a-f]{64}$/.test(id))) {
-      throw new Error('Invalid transaction index');
-    }
+  async history(path, address, previous) {
+    const query = new URLSearchParams(path.split('?')[1]);
+    if (query.has('cursor')) throw new Error('Use the preceding history page');
+    const limit = Math.min(100, Math.max(1, Number(query.get('limit') ?? 20)));
+    if (!Number.isSafeInteger(limit)) throw new Error('Invalid transaction page size');
+    const url = previous ? path + (path.includes('?') ? '&' : '?') + 'cursor=' + previous.cursor : path;
+    return this.indexed(url, previous?.origin, async (peer, data, full) => {
+      if (data.address !== address || !Array.isArray(data.items) || data.items.length > limit ||
+          typeof data.more !== 'boolean') throw new Error('Invalid transaction page');
+      const seen = previous?.seen ?? new Set();
+      const ids = data.items.map(item => item.id);
+      if (new Set(ids).size !== ids.length || ids.some(id => typeof id !== 'string' ||
+          !/^[0-9a-f]{64}$/.test(id) || seen.has(id))) throw new Error('Invalid transaction index');
+      if (full && data.more && (!ids.length || typeof data.next !== 'string' ||
+          !/^[a-zA-Z0-9_-]{1,200}$/.test(data.next) || data.next === previous?.cursor)) {
+        throw new Error('Invalid transaction cursor');
+      }
+      const items = await this.historyItems(peer, data, address);
+      for (const id of ids) seen.add(id);
+      // The first read may race peers. Never forward a cursor to another
+      // origin or retain the race's short-lived AbortSignal for the next read.
+      const continuation = { origin: peer.origin, cursor: data.next, seen };
+      const nextPage = full && data.more ? () => this.history(path, address, continuation) : null;
+      return { ...data, fullIndex: full, items, nextPage };
+    });
+  }
+
+  async historyItems(peer, data, address) {
     const found = new Map();
     const confirmed = data.items.filter((item) => item.status === 'confirmed').map((item) => item.id);
     for (let i = 0; i < confirmed.length; i += 20) {
       const batch = confirmed.slice(i, i + 20);
-      const rows = await fromPeers(this.peers, async (peer) => {
-        const { receipts } = await peer.request('inclusions?ids=' + batch.join(','));
-        return batch.map((id) => receipt(receipts[id], id, this.chain, this.tip));
-      });
-      for (const row of rows) found.set(row.id, row);
+      const { receipts } = await peer.request('inclusions?ids=' + batch.join(','));
+      for (const id of batch) found.set(id, receipt(receipts[id], id, this.chain, this.tip));
     }
     const queues = new Map();
     const items = [];
     for (const item of data.items) {
-      const row = found.get(item.id) ?? await this.item(item, item.id, queues);
+      const row = found.get(item.id) ?? await this.item(peer, item, item.id, queues);
       if (!row.tx || (row.tx.from !== address && row.tx.to !== address)) throw new Error('Unrelated transaction in account history');
       items.push(row);
     }
-    return { ...data, address, items };
+    return items;
   }
 
   read(path) {
@@ -3463,8 +3503,10 @@ class View {
     if (name === 'account') return this.account(id);
     if (name === 'activity') return this.history(path, id);
     if (name === 'tx') {
-      const item = await this.read(path);
-      return { fromHeight: item.fromHeight, tipHeight: this.tip.height, ...await this.item(item, id) };
+      return this.indexed(path, null, async (peer, item, fullIndex) => ({
+        fromHeight: item.fromHeight, tipHeight: item.tipHeight, tip: item.tip, fullIndex,
+        ...await this.item(peer, item, id),
+      }));
     }
     if (name === 'proposal') return this.proposal(Number(id));
     if (name === 'proposals') {
@@ -4774,8 +4816,7 @@ const { memoShown } = module13;
 const { POLICY_LABEL, policyText, quantity } = module14;
 const { settlement } = module15;
 
-// Nodes index a limited part of the chain. A receipt proves inclusion, but
-// the range of the index and the absence of a transaction are never proven.
+// A receipt proves inclusion. Index coverage is reported by the node.
 function coverage({ fromHeight, tipHeight, tip }, view) {
   if (tipHeight !== view.tip.height || tip !== view.tip.hash || !Number.isSafeInteger(fromHeight) ||
       fromHeight < 1 || fromHeight > tipHeight) return 'the node’s recent blocks';
@@ -4784,6 +4825,43 @@ function coverage({ fromHeight, tipHeight, tip }, view) {
 
 function memoPanel(el, title, memo) {
   return el('div', 'stack tight', el('span', 'hint', title), el('pre', '', memoShown(memo).text));
+}
+
+function historyRows(activity, first, address, { el, txRow, retry }) {
+  const rows = page => page.items.map(({ tx, height }) => txRow(tx, height ?? null, address));
+  activity.append(...rows(first));
+  if (!first.items.length) activity.append(el('p', 'muted', first.fullIndex ? 'No transactions found.' : 'No transactions in this window.'));
+  if (!first.fullIndex && (first.more || first.fromHeight > 1)) {
+    const count = first.more ? 'Showing the latest ' + first.items.length + '. ' : '';
+    activity.append(el('p', 'hint', count + 'For older transactions, use a wallet node with full indexing.'));
+  }
+  if (!first.nextPage) return;
+  let next = first.nextPage;
+  const button = el('button', 'small', 'Load more');
+  button.type = 'button';
+  const note = el('span', 'hint');
+  note.setAttribute('role', 'status');
+  const controls = el('div', 'row', button, note);
+  activity.append(controls);
+  button.onclick = async () => {
+    button.disabled = true;
+    note.textContent = 'Checking transactions…';
+    try {
+      const page = await next();
+      if (!controls.isConnected) return;
+      controls.before(...rows(page));
+      next = page.nextPage;
+      if (!next) controls.remove();
+      note.textContent = '';
+    } catch (error) {
+      if (error.status === 409) {
+        note.textContent = 'History changed. Refreshing…';
+        retry();
+      } else note.textContent = 'Could not verify this page. Try again.';
+    } finally {
+      button.disabled = false;
+    }
+  };
 }
 
 async function accountPage(view, address, { el, link, facts, line, txRow, retry }) {
@@ -4812,12 +4890,11 @@ async function accountPage(view, address, { el, link, facts, line, txRow, retry 
     });
     nodes.push(el('div', 'stack tight separated', el('h2', '', 'Market credits · proposal ' + lock.proposal), facts(credits)));
   }
-  const activity = el('div', 'stack tight separated', el('h2', '', 'Recent transactions'));
+  const activity = el('div', 'stack tight separated', el('h2', '', recent?.fullIndex ? 'Transactions' : 'Recent transactions'));
   if (recent) {
-    activity.append(el('p', 'hint', 'Outgoing transactions and direct transfers received · ' + coverage(recent, view) + ' and pending'));
-    for (const { tx, height } of recent.items.slice(0, 20)) activity.append(txRow(tx, height ?? null, address));
-    if (!recent.items.length) activity.append(el('p', 'muted', 'No transactions in this window.'));
-    if (recent.more === true) activity.append(el('p', 'hint', 'Showing the latest 20.'));
+    const scope = recent.fullIndex ? 'Full index' : coverage(recent, view) + ' and pending';
+    activity.append(el('p', 'hint', 'Outgoing transactions and direct transfers received · ' + scope));
+    historyRows(activity, recent, address, { el, txRow, retry });
   } else {
     retry();
     activity.append(el('p', 'hint', 'Recent transactions could not be verified.'));
@@ -4829,8 +4906,9 @@ async function transactionPage(view, id, { el, link, facts, line }) {
   const item = await view.api('tx/' + id);
   const nodes = [line('Transaction ID', id)];
   if (item.status === 'unknown') {
+    if (item.fullIndex) return [...nodes, el('p', '', 'This node didn’t find the transaction in its full index or pending queue.')];
     nodes.push(el('p', '', 'The node didn’t find this ID in its queue or in ' + coverage(item, view) + '.'),
-      el('p', 'hint', 'Older transactions can fall outside this search.'));
+      el('p', 'hint', 'For older transactions, use a wallet node with full indexing.'));
     return nodes;
   }
   const { tx } = item;
@@ -5116,8 +5194,10 @@ function createExplorer({ $, el, line, standalone }) {
     }
     const route = location.hash.replace(/^#\/?/, '');
     const root = route === 'explorer';
-    const key = [route, view.tip.hash, view.peers[0].origin, root && start,
-      !root && (route.startsWith('tx/') || route.startsWith('account/')) && view.status.mempool].join('|');
+    const history = route.startsWith('tx/') || route.startsWith('account/');
+    const source = history && view.indexPeers?.length ? view.indexPeers[0] : view.peers[0];
+    const key = [route, view.tip.hash, source.origin, root && start,
+      history && !!view.indexPeers?.length, history && source.info.mempool].join('|');
     home.hidden = !root;
     detail.hidden = root;
     refreshQueue();
@@ -5971,7 +6051,13 @@ async function history(view, id) {
   }
   $('activity').replaceChildren();
   if (recent.status === 'fulfilled' && recent.value?.items.length) {
-    $('activity').append(el('h2', '', 'Recent transactions'), label('Inclusion proves the request. Executed amounts and final payouts are not shown.'));
+    const heading = el('div', 'field-head', el('h2', '', 'Recent transactions'));
+    if (CURVE_NETWORK.publicCurve) {
+      const history = el('a', 'hint', 'View history →');
+      history.href = '#/account/' + address;
+      heading.append(history);
+    }
+    $('activity').append(heading, label('Inclusion proves the request. Executed amounts and final payouts are not shown.'));
     for (const item of recent.value.items) {
       const { tx } = item;
       const description = tx.type === 'transfer' ? transferLabel(tx, address)

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { LightWallet } from '../web/lib/light.js';
 import { ApiServer } from '../src/api.js';
 import { Chain } from '../src/chain.js';
 import { encodeAddress, keyFromSeed, seedFromPassphrase } from '../src/keys.js';
@@ -237,4 +238,170 @@ test('recent coverage follows the height and byte limits and never calls an olde
   const after = recent.activity(address(bob), 10);
   assert.deepEqual([after.fromHeight, after.items, after.more], [chain.tip.height, [], false]);
   assert.equal(recent.status(large).status, 'unknown');
+});
+
+async function ready(api) {
+  for (let i = 0; i < 200 && !api.fullIndex.ready; i++) {
+    assert.ok(!api.fullIndex.failed, 'full index failed');
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(api.fullIndex.ready, true);
+}
+
+const query = (api, url) => {
+  const [route, search] = url.split('?');
+  return api.route({ method: 'GET' }, route.split('/'), new URLSearchParams(search));
+};
+
+test('full transaction search and light wallet proofs reach past recent history, then resume from disk', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-full-'));
+  const params = { initialBits: 0x207fffff };
+  let chain = open(params, dir);
+  let api;
+  t.after(async () => {
+    await api?.close();
+    chain.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  mine(chain);
+  const first = send(chain, transfer(bob, 1n));
+  const second = send(chain, transfer(bob, 1n));
+  mine(chain);
+  const other = send(chain, transfer(alice, 1n), bob);
+  while (chain.tip.height < 1443) mine(chain);
+  const small = new ApiServer({ chain });
+  assert.equal((await query(small, 'tx/' + first)).status, 'unknown');
+  assert.equal((await query(small, 'status')).fullIndex.enabled, false);
+  assert.equal(fs.existsSync(path.join(dir, 'full-index.sqlite')), false);
+  await small.close();
+  api = new ApiServer({ chain, fullIndex: true });
+  assert.equal((await query(api, 'status')).fullIndex.ready, false);
+  assert.equal((await query(api, 'tx/' + first)).status, 'unknown');
+  await new Promise(resolve => setImmediate(resolve));
+  const partial = api.fullIndex.height;
+  assert.ok(partial > 0 && partial < chain.tip.height);
+  await api.close();
+  api = new ApiServer({ chain, fullIndex: true });
+  assert.equal(api.fullIndex.height, partial);
+  await ready(api);
+  const origin = 'http://127.0.0.1:' + await api.listen();
+  const wallet = new LightWallet({ origins: [origin], params: { ...chain.params, chainId: displayHash(chain.chainId) }, cache: false });
+  const view = await wallet.sync();
+  const confirmed = await view.api('tx/' + first);
+  assert.equal(confirmed.status, 'confirmed');
+  assert.equal(confirmed.height, 2);
+  assert.equal(confirmed.tx.amount, 1n);
+  assert.equal(confirmed.confirmations, 1442);
+  const page = await view.api('activity/' + address(bob) + '?limit=2');
+  assert.equal(page.fullIndex, true);
+  assert.deepEqual(page.items.map(row => row.id), [other, second]);
+  const tail = await page.nextPage();
+  assert.deepEqual(tail.items.map(row => row.id), [first]);
+  assert.equal(tail.nextPage, null);
+  await api.close();
+  chain.close();
+  chain = open(params, dir);
+  const reads = t.mock.method(chain, 'rawBlock');
+  api = new ApiServer({ chain, fullIndex: true });
+  assert.equal(api.fullIndex.ready, true);
+  assert.equal(reads.mock.callCount(), 0);
+  const result = await query(api, 'tx/' + second);
+  assert.equal(result.height, 2);
+  assert.equal(reads.mock.callCount(), 1);
+  assert.equal((await query(api, 'tx/' + 'ad'.repeat(32))).status, 'unknown');
+  assert.equal(reads.mock.callCount(), 1);
+});
+
+test('full history pages cross pending and confirmed rows without duplicates or stale cursors', async t => {
+  const chain = open();
+  const api = new ApiServer({ chain, fullIndex: true });
+  t.after(async () => { await api.close(); chain.close(); });
+  mine(chain);
+  const first = send(chain, transfer(alice, 1n));
+  const second = send(chain, transfer(bob, 2n));
+  mine(chain);
+  const third = send(chain, transfer(carol, 3n));
+  mine(chain);
+  await ready(api);
+  const pending = send(chain, transfer(bob, 4n));
+  const path = 'activity/' + address(alice) + '?limit=1';
+  const head = await query(api, path);
+  assert.equal(head.items[0].id, pending);
+  send(chain, transfer(bob, 5n)); // appending does not shift older rows
+  const ids = [];
+  for (let page = head; page; page = page.next ? await query(api, path + '&cursor=' + page.next) : null) {
+    ids.push(...page.items.map(x => x.id));
+    assert.equal(page.more, !!page.next);
+    assert.ok(ids.length <= 4);
+  }
+  assert.deepEqual(ids, [pending, third, second, first]);
+  for (const cursor of ['', '3', head.next + '&cursor=' + head.next, '199_0_' + head.tip]) {
+    await assert.rejects(query(api, path + '&cursor=' + cursor), { status: 400 });
+  }
+  mine(chain);
+  await ready(api);
+  await assert.rejects(query(api, path + '&cursor=' + head.next), { status: 409 });
+  const bobHistory = await query(api, 'activity/' + address(bob));
+  assert.deepEqual(bobHistory.items.map(x => x.tx.amount), [5n, 4n, 2n]);
+});
+
+test('full index drops orphaned txs and receipts across live and offline reorgs', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-reorg-'));
+  const a = open({}, dir), b = open();
+  let api = new ApiServer({ chain: a, fullIndex: true });
+  t.after(async () => {
+    await api.close();
+    a.close();
+    b.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  b.receive(mine(a));
+  const displaced = send(a, transfer(bob, 10n));
+  const returning = send(a, transfer(carol, 15n));
+  mine(a);
+  await ready(api);
+  assert.equal((await query(api, 'inclusion/' + displaced)).height, 2);
+  const replacement = send(b, { type: 'buyback', amount: 1n });
+  a.receive(mine(b, bob));
+  a.receive(mine(b, bob));
+  assert.equal(api.fullIndex.ready, false);
+  await ready(api);
+  assert.equal((await query(api, 'tx/' + displaced)).status, 'unknown');
+  await assert.rejects(query(api, 'inclusion/' + displaced), { status: 404 });
+  assert.equal((await query(api, 'tx/' + returning)).status, 'pending');
+  assert.equal((await query(api, 'tx/' + replacement)).height, 2);
+  assert.deepEqual((await query(api, 'activity/' + address(bob))).items, []);
+  await api.close();
+  // Reopen the old DB against a different chain of equal height and genesis.
+  const c = open();
+  c.receive(a.rawBlock(1));
+  const newTx = send(c, transfer(carol, 9n));
+  mine(c, carol);
+  mine(c, carol);
+  c.dataDir = dir;
+  api = new ApiServer({ chain: c, fullIndex: true });
+  assert.equal(api.fullIndex.ready, false);
+  await ready(api);
+  assert.equal((await query(api, 'tx/' + replacement)).status, 'unknown');
+  assert.equal((await query(api, 'tx/' + newTx)).height, 2);
+  c.close();
+});
+
+test('an unreadable optional index leaves block production and recent history operational', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hashstash-index-'));
+  const chain = open({}, dir);
+  const file = path.join(dir, 'full-index.sqlite');
+  fs.writeFileSync(file, 'not a database');
+  const api = new ApiServer({ chain, fullIndex: true });
+  t.after(async () => {
+    await api.close();
+    chain.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  assert.equal((await query(api, 'status')).fullIndex.failed, true);
+  mine(chain);
+  const id = send(chain, transfer(bob, 8n));
+  mine(chain);
+  assert.equal((await query(api, 'tx/' + id)).height, 2);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'not a database');
 });

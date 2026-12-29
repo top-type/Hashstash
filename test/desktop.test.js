@@ -69,6 +69,8 @@ test('desktop shows the installed version and chain ID on a separate node panel'
     assert.match(panel, /id="chain"/);
     assert.match(panel, /Restore default peers/);
     assert.match(panel, /Check public reachability/);
+    assert.match(panel, /Enable full history/);
+    assert.match(panel, /full-index\.sqlite/);
     assert.doesNotMatch(panel, /Launch rehearsal|Test balances/);
     assert.equal(await (await fetch(url + 'index.html')).text(), html);
     const head = await fetch(url, { method: 'HEAD' });
@@ -127,9 +129,83 @@ test('desktop controls stay on the exact local origin and are absent on CLI node
     const base = 'http://' + local + ':' + cli.api.port + '/';
     assert.equal((await fetch(base + 'api/desktop')).status, 404);
     assert.equal((await fetch(base + 'api/desktop/peers')).status, 404);
+    assert.equal((await fetch(base + 'api/desktop/index')).status, 404);
     assert.equal((await fetch(base + 'node')).status, 404);
     assert.equal((await (await fetch(base + 'api/status')).json()).desktop, false);
   } finally { await cli.close(); }
+});
+
+test('full history is opt-in and only an authenticated local desktop can schedule it', async t => {
+  const { post, endpoint, info, node, file, close } = await setup(t);
+  const indexFile = path.join(path.dirname(file), 'explorer.json');
+  const change = (body, headers) => post(body, headers, '/index');
+  try {
+    assert.equal(info.fullIndex, false);
+    assert.equal((await fetch(endpoint + '/index')).status, 405);
+    for (const headers of [{ origin: 'null' }, { 'sec-fetch-site': 'cross-site' }, { 'x-forwarded-for': lan }]) {
+      assert.equal((await change({ fullIndex: true }, headers)).status, 404);
+    }
+    assert.equal((await change({ fullIndex: true }, { 'x-hashstash-token': 'bad' })).status, 403);
+    for (const body of [{}, { fullIndex: 1 }, { fullIndex: 'true' }, { fullIndex: true, mode: 'public' }]) {
+      assert.equal((await change(body)).status, 400);
+    }
+    assert.equal(fs.existsSync(indexFile), false);
+    t.mock.method(node.stratum, 'miners', () => [{}]);
+    for (const fullIndex of [true, false]) {
+      assert.deepEqual(await (await change({ fullIndex })).json(), { fullIndex });
+      assert.deepEqual(JSON.parse(fs.readFileSync(indexFile)), { fullIndex });
+      assert.equal((await (await fetch(endpoint)).json()).fullIndex, fullIndex);
+    }
+    assert.equal(node.stratum.port, info.port);
+    assert.equal(node.stratum.server.listening, true);
+    assert.equal(fs.existsSync(file), false);
+  } finally { await close(); }
+});
+
+test('enabling and disabling full history applies at restart, leaving the current node running', async t => {
+  const first = await setup(t);
+  const status = async app => (await (await fetch(app.url + 'api/status')).json()).fullIndex;
+  const db = path.join(first.node.chain.dataDir, 'full-index.sqlite');
+  try {
+    assert.equal((await status(first)).enabled, false);
+    assert.equal((await first.post({ fullIndex: true }, undefined, '/index')).status, 200);
+    assert.equal((await status(first)).enabled, false);
+    assert.equal(fs.existsSync(db), false);
+  } finally { await first.close(); }
+  const second = await first.start();
+  try {
+    assert.equal(second.info.fullIndex, true);
+    assert.deepEqual(await status(second), { enabled: true, ready: true, height: 0 });
+    assert.equal((await second.post({ fullIndex: false }, undefined, '/index')).status, 200);
+    assert.equal((await status(second)).enabled, true);
+  } finally { await second.close(); }
+  const third = await first.start();
+  try {
+    assert.equal(third.info.fullIndex, false);
+    assert.equal((await status(third)).enabled, false);
+    assert.equal(fs.existsSync(db), true);
+  } finally { await third.close(); }
+});
+
+test('failed history writes leave settings unchanged and invalid files keep indexing off', async t => {
+  const app = await setup(t);
+  const dir = path.dirname(app.file);
+  const indexFile = path.join(dir, 'explorer.json');
+  try {
+    fs.mkdirSync(indexFile);
+    assert.equal((await app.post({ fullIndex: true }, undefined, '/index')).status, 409);
+    assert.equal((await (await fetch(app.endpoint)).json()).fullIndex, false);
+    assert.equal(fs.readdirSync(dir).some(f => f.endsWith('.tmp')), false);
+    fs.rmdirSync(indexFile);
+    fs.writeFileSync(indexFile, '{"fullIndex":"true"}');
+  } finally { await app.close(); }
+  const other = await app.start();
+  try {
+    assert.equal(other.info.fullIndex, false);
+    assert.match(other.info.indexWarning, /history setting/);
+    assert.equal((await other.post({ fullIndex: false }, undefined, '/index')).status, 200);
+    assert.equal((await (await fetch(other.endpoint)).json()).indexWarning, '');
+  } finally { await other.close(); }
 });
 
 test('desktop peer changes are local, authenticated and validated before dialling', async (t) => {
@@ -222,21 +298,26 @@ test('failed peer writes preserve live targets and invalid settings never silent
   } finally { await restarted.close(); }
 });
 
-test('offline desktop startup ignores saved peers and listener settings without rewriting them', async t => {
+test('offline desktop startup ignores saved peers, listener and index settings without rewriting them', async t => {
   const app = await setup(t);
   await app.close();
   const peerFile = path.join(path.dirname(app.file), 'peers.json');
+  const indexFile = path.join(path.dirname(app.file), 'explorer.json');
   const peers = JSON.stringify(['127.0.0.1:8443']);
   const mining = JSON.stringify({ mode: 'public', publicAddress: internet, addresses: [lan, internet] });
   fs.writeFileSync(peerFile, peers);
+  fs.writeFileSync(indexFile, '{"fullIndex":true}');
   fs.writeFileSync(app.file, mining);
   const offline = await app.start({ offline: true, peers: ['127.0.0.1:9443'] });
   try {
     assert.equal(offline.info.mode, 'local');
+    assert.equal(offline.info.fullIndex, false);
     assert.equal(offline.node.stratum.host, local);
     assert.deepEqual(offline.node.p2p.configuredPeers(), []);
     assert.equal((await offline.post({ action: 'restore' }, undefined, '/peers')).status, 409);
     assert.equal((await offline.post({ mode: 'local' })).status, 409);
+    assert.equal((await offline.post({ fullIndex: false }, undefined, '/index')).status, 409);
+    assert.equal(fs.readFileSync(indexFile, 'utf8'), '{"fullIndex":true}');
     assert.equal(fs.readFileSync(peerFile, 'utf8'), peers);
     assert.equal(fs.readFileSync(app.file, 'utf8'), mining);
   } finally { await offline.close(); }

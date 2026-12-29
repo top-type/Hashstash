@@ -36,7 +36,7 @@ Under **Governance → Advanced**, a **one-time burn** destroys a fixed amount a
 
 In [Explorer](https://hashstash.org/#explorer), search by block height, block hash, transaction ID or address. Select a height to see the block, a miner to see its account, or expand a row to see the full hash and exact amounts. Times are in UTC.
 
-The wallet derives difficulty, expected work and history charts from verified headers. It checks balances against the state commitment and confirmed transactions against their inclusion proofs. The node supplies miner addresses, block contents, fees and the list of recent transactions. Miner fees are the miner’s share, separate from the block reward. An older transaction can fall outside the searchable index. Look up its block directly if you know the height.
+The wallet derives difficulty, expected work and history charts from verified headers. It checks balances against the state commitment and confirmed transactions against their inclusion proofs. The node supplies miner addresses, block contents, fees and the list of matching transactions. Miner fees are the miner’s share, separate from the block reward. With a fully indexed node, you can search by transaction ID back to genesis. Open an address and choose **Load more** to see older transactions. Address history includes transactions signed by the account and direct transfers it received. Mining rewards and proposal settlements are separate.
 
 If you start a swap, proposal or backing before watching an address, select **Set up wallet to review**. Add your public address in the same tab to return to the draft. Check the updated quote and select Review when ready. Reloading the page clears drafts.
 
@@ -56,11 +56,11 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.8
+### Wallet files for v0.4.9
 
-[Light wallet](https://hashstash.org/releases/v0.4.8/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.8/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.9/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.9/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `a5f56109a479deaa54b063d57b0949045cab30eb490d1c4689bda3f3c1266f8d`.
+**Light wallet SHA-256** is `f0eea98c49b994834b856b2b5f5c1d2c8376abaadcd881adc7c719423f921066`.
 
 [Cold wallet source](cold/). **Its SHA-256** is `9989d57c6bc7028f0b56bda9b9886fedbf1636679c908657d39d3a0f1618b235`.
 
@@ -74,13 +74,25 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.8 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.8). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.9 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.9). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum
 ```
 
 Open [the local wallet](http://127.0.0.1:8442). The node stores data in `data/curve-main-v040` by default. It checks the public chain from [genesis](GENESIS.md). Peer connections use port 8443. Set `--peer HOST:PORT` to select a peer, or `--no-peers` to disable outgoing connections. Keep the API on loopback.
+
+### Optional full history
+
+By default a node searches pending transactions and the latest 1,440 blocks or 4 MiB of block data, whichever fills first. It always includes the newest block. Older blocks remain available by height or hash.
+
+In the full node app, open **Node settings → Enable full history**, then choose **Stop node** and reopen the app. For the command line, add `--full-index` to your usual node command with Node.js 22.13+ or 24 LTS.
+
+```sh
+node src/cli.js node --full-index --no-stratum
+```
+
+The index uses extra disk space. The node serves recent history while it indexes existing blocks in the background. Check progress in Node settings or `/api/status` under `fullIndex`. Turning indexing off leaves the database on disk for reuse. To rebuild, stop the node and move only `full-index.sqlite` and its `full-index.sqlite-*` sidecar files out of the chain data directory, then start with indexing enabled. The block files contain everything needed to rebuild.
 
 ```sh
 node src/cli.js status
@@ -114,6 +126,8 @@ For your own node, use the desktop mining controls or start the CLI without `--n
 ## HTTP API
 
 Read the current [status](https://hashstash.org/api/status) and [recent blocks](https://hashstash.org/api/blocks). The public API uses `/api/`. The local API also accepts paths without that prefix. See [src/api.js](src/api.js) for the routes and response fields. Amounts use integer strings in atomic units. A block commits to both the transactions it includes and the resulting ledger state.
+
+`GET /api/tx/<id>` and `/api/inclusion/<id>` use the full active chain when `fullIndex.ready` is true. For address history start with `/api/activity/<address>?limit=20`. If `next` is present, pass its value as `cursor` to the same node for the next page. Restart at the first page if the chain tip changes. A recent-only lookup returning `unknown` does not establish that a transaction failed.
 
 ## Development
 

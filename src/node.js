@@ -95,6 +95,7 @@ export async function startNode({
   stratumHost = '127.0.0.1',
   stratumPort = params.stratumPort,
   noStratum = false,
+  fullIndex = false,
   publicStratum,
   desktop,
   p2pHost = '127.0.0.1',
@@ -134,7 +135,7 @@ export async function startNode({
     chain = new Chain({ params, dataDir, log });
     p2p = new PeerNetwork({ chain, host: p2pHost, port: p2pPort, peers, seeds, log });
     stratum = noStratum ? null : new StratumServer({ chain, host: stratumHost, port: stratumPort, startDifficulty, log });
-    api = new ApiServer({ chain, stratum, publicStratum, desktop, p2p, host: apiHost, port: apiPort });
+    api = new ApiServer({ chain, fullIndex, log, stratum, publicStratum, desktop, p2p, host: apiHost, port: apiPort });
     if (stratum) await stratum.listen();
     await api.listen();
     await p2p.listen();

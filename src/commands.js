@@ -36,6 +36,7 @@ function curveHelp(params) {
   --p2p-host HOST             peer listener (default 127.0.0.1)
   --stratum-host HOST         mining listener (default 127.0.0.1)
   --no-stratum                do not start a mining listener
+  --full-index                index all transactions and address history on disk
   --api-host HOST             wallet and API listener (default 127.0.0.1)
   --p2p-port N | --stratum-port N | --api-port N
   HASHSTASH_PUBLIC_STRATUM    advertised public IP:PORT for miners`
@@ -105,7 +106,7 @@ Use --api-port PORT to select another local node. Amounts accept up to
 set network rules if the proposal passes.`;
 }
 
-const BOOLEAN_FLAGS = new Set(['all', 'version-rolling', 'help', 'clear', 'curve', 'launch', 'no-peers', 'no-stratum']);
+const BOOLEAN_FLAGS = new Set(['all', 'version-rolling', 'help', 'clear', 'curve', 'launch', 'no-peers', 'no-stratum', 'full-index']);
 const REPEATABLE = new Set(['peer', 'seed', 'pay']);
 // What each command takes: how many words after its name at most, and which options on
 // top of the common ones. Anything else is refused, so a slip of the keyboard is not
@@ -137,7 +138,7 @@ const COMMANDS = {
   sell: [1, SWAP_OPTIONS],
   swap: [2, SWAP_OPTIONS],
 };
-const PUBLIC_COMMANDS = { ...COMMANDS, node: [0, [...COMMANDS.node[1], 'no-peers', 'no-stratum']] };
+const PUBLIC_COMMANDS = { ...COMMANDS, node: [0, [...COMMANDS.node[1], 'no-peers', 'no-stratum', 'full-index']] };
 
 function parseArgs(argv) {
   const positional = [];
@@ -156,7 +157,7 @@ function parseArgs(argv) {
     else {
       value = argv[++i];
       // Never swallow a network selector or a disabled listener as a missing option value.
-      if (value === undefined || ['--curve', '--launch', '--no-peers', '--no-stratum'].includes(value)) {
+      if (value === undefined || ['--curve', '--launch', '--no-peers', '--no-stratum', '--full-index'].includes(value)) {
         throw new Error(`--${name} needs a value`);
       }
     }
@@ -606,6 +607,7 @@ function main(params) {
         stratumHost: opt('stratum-host', '127.0.0.1'),
         stratumPort: Number(opt('stratum-port', params.stratumPort)),
         noStratum,
+        fullIndex: !!opt('full-index'),
         publicStratum: noStratum || !params.publicCurve ? undefined : process.env.HASHSTASH_PUBLIC_STRATUM,
         p2pHost: opt('p2p-host', '127.0.0.1'),
         p2pPort: Number(opt('p2p-port', params.p2pPort)),
@@ -1003,7 +1005,7 @@ function main(params) {
 export async function runCli(argv, params) {
   try {
     args = parseArgs(argv);
-    for (const flag of ['curve', 'launch', 'no-peers', 'no-stratum']) {
+    for (const flag of ['curve', 'launch', 'no-peers', 'no-stratum', 'full-index']) {
       if (args.flags.has(flag) && opt(flag) !== true) throw new Error(`--${flag} does not take a value`);
     }
     if (opt('curve') && opt('launch')) throw new Error('choose either --curve or --launch');

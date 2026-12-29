@@ -69,7 +69,9 @@ node deploy/monitor.mjs init /var/lib/hashstash-curve-v040
 node deploy/monitor.mjs data /var/lib/hashstash-curve-v040
 ```
 
-Use explicit peers in `HASHSTASH_PEERS` in `/etc/default/hashstash` or the built-in defaults. Open TCP 8443 for peers. Keep the API on loopback and serve the site and API over HTTPS using the configuration in `deploy/`. The home page and signed standalone light wallet have identical bytes. Their embedded content policy pins the script hash.
+Use explicit peers in `HASHSTASH_PEERS` in `/etc/default/hashstash` or the built-in defaults. Open TCP 8443 for peers. Keep the API on loopback and serve the site and API over HTTPS using the configuration in `deploy/`.
+
+The full node dashboard uses the signed light wallet unchanged. Both deployment commands generate a hosted home page with an intro link and move the download tools to the footer. Run `node deploy/site.mjs` to reproduce its HTML for monitoring. The hosted page keeps the wallet's embedded script and content security policy. Check the signed wallet checksum against `/light.html`.
 
 The service defaults to `HASHSTASH_MINING=--no-stratum`. Keep port 3333 closed at the firewall. Set `HASHSTASH_WAIT_FOR_FIRST_BLOCK=1`, `HASHSTASH_MIN_HPS=0` and `HASHSTASH_CHECK_STRATUM=paused` while staging. Verify `node deploy/monitor.mjs preflight`, connected peers, the chain ID, zero accounts, height zero, matching state roots and `mining: null` before opening mining. Restart the service after changing its environment.
 

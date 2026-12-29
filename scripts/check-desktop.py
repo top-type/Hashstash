@@ -123,7 +123,10 @@ def check(directory, unsigned, live):
     if live:
         # Runtime-only modules under web/lib do not belong to the public site.
         urls = {"/" + k[4:]: expected[k] for k in WEB_FILES}
-        urls["/"] = expected["web/index.html"]
+        home = subprocess.check_output(["node", "deploy/site.mjs"], cwd=ROOT)
+        urls["/"] = urls["/index.html"] = hashlib.sha256(home).hexdigest()
+        for name in ("intro.html", "intro.jpg", "intro.mp4", "intro.vtt"):
+            urls["/" + name] = file_hash(ROOT / "web" / name)
         files = [line.split("  ")[1] for line in (directory / "SHA256SUMS").read_text().splitlines()]
         for name in files + ["SHA256SUMS", "SHA256SUMS.sig", "hashstash-release.pub"]:
             urls[f"/releases/{version}/{name}"] = file_hash(directory / name)

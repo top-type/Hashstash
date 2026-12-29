@@ -33,7 +33,7 @@ body {
 }
 
 .wrap {
-  width: min(780px, 100% - clamp(32px, 7vw, 96px));
+  width: min(640px, 100% - clamp(32px, 7vw, 96px));
   margin-inline: auto;
 }
 
@@ -41,8 +41,8 @@ header { border-bottom: 1px solid var(--line); }
 header .wrap {
   display: flex;
   align-items: center;
-  min-height: 58px;
-  gap: clamp(24px, 4vw, 60px);
+  min-height: 62px;
+  justify-content: space-between;
 }
 
 .brand { color: var(--accent); font: 700 26px/1 system-ui, sans-serif; letter-spacing: -0.06em; }
@@ -52,14 +52,15 @@ h1 {
   align-self: stretch;
   display: flex;
   align-items: center;
-  border-bottom: 2px solid var(--accent);
-  margin-bottom: -1px;
+  gap: 8px;
   font-size: 14px;
   letter-spacing: -0.015em;
   font-weight: 550;
 }
 
-main { padding: 20px 0 40px; }
+main { padding: 30px 0 48px; }
+h1 svg { color: var(--hash); }
+#air-gap, details, .note { font-size: 13px; }
 #air-gap {
   margin-top: 6px;
   color: var(--muted);
@@ -70,26 +71,23 @@ main { padding: 20px 0 40px; }
   align-items: baseline;
   gap: 10px;
   color: var(--muted);
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 500;
 }
 
-#offline.bad { color: var(--hash); }
-#offline { margin-bottom: 6px; }
-#offline::before {
-  content: '';
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
+#offline.bad {
+  color: #ffb181;
+  background: #ff85260d;
+  border-left: 2px solid var(--hash);
+  border-radius: 0 6px 6px 0;
+  padding: 11px 14px;
 }
-
+#offline { margin-bottom: 10px; }
 details, .note { color: var(--muted); }
 summary {
   width: fit-content;
   padding-block: 10px;
-  color: var(--stash);
+  color: #afbed0;
   cursor: pointer;
   font-weight: 550;
 }
@@ -106,12 +104,13 @@ section {
 }
 
 section + section {
-  margin-top: 18px;
+  margin-top: 24px;
+  padding-top: 22px;
   border-top: 1px solid var(--line);
 }
 
 h2 {
-  font-size: 19px;
+  font-size: 17px;
   line-height: 1.2;
   letter-spacing: -0.03em;
   font-weight: 650;
@@ -126,8 +125,8 @@ h2 {
 
 .actions { flex-wrap: wrap; }
 input, textarea, button {
-  border: 1px solid #38404e;
-  border-radius: 6px;
+  border: 1px solid #303845;
+  border-radius: 8px;
   color: var(--text);
   min-height: 44px;
 }
@@ -136,7 +135,7 @@ input, textarea {
   min-width: 0;
   width: 100%;
   padding: 10px 12px;
-  background: #0e1218;
+  background: #10141a;
   font: 14px/1.5 var(--mono);
   resize: vertical;
 }
@@ -150,14 +149,22 @@ input::placeholder, textarea::placeholder {
 
 button {
   padding: 8px 14px;
-  background: #1b212c;
-  font: 600 14px/1.35 system-ui, sans-serif;
+  background: #181e26;
+  font: 550 13px/1.35 system-ui, sans-serif;
   letter-spacing: -0.015em;
   cursor: pointer;
 }
 
 button:hover:enabled { border-color: var(--muted); }
-#show { min-width: 76px; }
+#show { min-width: 72px; }
+#open-request {
+  padding-inline: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--stash);
+}
+#open-request:hover:enabled { color: var(--text); }
+#request:not(:focus) { color: var(--muted); }
 #sign {
   padding-inline: 20px;
   color: #170c02;
@@ -166,7 +173,7 @@ button:hover:enabled { border-color: var(--muted); }
 }
 
 #sign:enabled:hover { background: #ffb16d; }
-button:disabled { opacity: 0.45; cursor: default; }
+button:disabled { opacity: 0.6; cursor: default; }
 
 .label {
   font-size: 11px;
@@ -184,15 +191,15 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
   max-height: 150px;
   overflow: auto;
   padding: 12px;
-  background: #0e1218;
+  background: #10141a;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
 #copy-signed { margin-left: auto; }
 #review { overflow-wrap: anywhere; }
 .does { font-weight: 550; }
-.does:first-child { font-size: 17px; font-weight: 650; }
+.does:first-child { font-size: 15px; font-weight: 600; }
 .does + .does { margin-top: 8px; }
 
 /* Keep sender-authored text separate from transaction facts. */
@@ -202,8 +209,8 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
   overflow: auto;
   font: 14px/1.5 var(--mono);
   white-space: pre-wrap;
-  border: 1px solid #38404e;
-  border-radius: 6px;
+  border: 1px solid #303845;
+  border-radius: 8px;
   padding: 12px;
 }
 
@@ -217,7 +224,7 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
 
 .does + .fact, .memo + .fact { margin-top: 16px; }
 .fact span:first-child { color: var(--muted); }
-.fact span:last-child { font-family: var(--mono); }
+#review .fact span:last-child { overflow-wrap: anywhere; }
 .does + .fact span:last-child, .memo + .fact span:last-child {
   font-size: 16px;
   font-weight: 600;
@@ -228,7 +235,7 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
   background: #ff9aa514;
   border: 1px solid #ff9aa566;
   padding: 10px 14px;
-  border-radius: 6px;
+  border-radius: 8px;
   overflow-wrap: anywhere;
 }
 
@@ -244,7 +251,6 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
 
 @media (max-width: 370px) {
   .row:has(h2) { flex-wrap: wrap; }
-  #open-request { width: 100%; }
 }
 
 </style>
@@ -253,7 +259,9 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
 <header>
   <div class="wrap">
     <div class="brand">hash<span>stash</span></div>
-    <h1>Launch rehearsal signer</h1>
+    <h1><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 14a6.2 6.2 0 1 0-4-4l-8 8v4h4v-3h3v-3h3z"/><circle cx="17" cy="7" r="1"/>
+    </svg>Launch rehearsal signer</h1>
   </div>
 </header>
 <main class="wrap">
@@ -287,7 +295,7 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
       <input id="request-file" type="file" accept=".txt,text/plain" hidden>
       <button id="open-request" type="button">Open file</button>
     </div>
-    <textarea id="request" aria-labelledby="request-label" rows="3" autocomplete="off" spellcheck="false" placeholder="Paste a request from the Watcher"></textarea>
+    <textarea id="request" aria-labelledby="request-label" rows="2" autocomplete="off" spellcheck="false" placeholder="Paste a request from the Watcher"></textarea>
     <div id="review" aria-live="polite"></div>
     <div class="row actions">
       <p class="note" id="sign-note">Check all details and the fee.</p>

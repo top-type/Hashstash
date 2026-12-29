@@ -131,7 +131,7 @@ test('watching a public address needs no setup click and changing it can be canc
 
 // Exercise the real submit handler and snapshot checks. Substitute display
 // elements and the account that the node would prove after the offline step.
-function dialogFixture() {
+function dialogFixture(clipboard) {
   const state = {
     status: { chainId: CURVE_ID, governance: {}, curve: { storage: 0n }, minimums: { feePerByte: 1n },
       nextBlock: { maxTxBytes: 5000 } },
@@ -177,6 +177,7 @@ function dialogFixture() {
   const dialog = { open: true, close() { this.open = false; this.onclose(); } };
   const env = {
     $, dialog, wallet, address: from, review, openFile, readAnswer, signingContext, validate,
+    navigator: { clipboard },
     saveFile: (data, kind) => { assert.equal(data, text); assert.equal(kind, 'request'); },
     errorText: e => e.message ?? e, refresh() {}, receiptId: null,
   };
@@ -185,6 +186,38 @@ function dialogFixture() {
   return { $, state, dialog, posts, text, signed: signRequest(text, key),
     submit: () => $('handoff').onsubmit({ preventDefault() {} }) };
 }
+
+test('the request stays collapsed unless manual copying is needed', async () => {
+  const copies = [];
+  const ready = dialogFixture({ writeText: async text => copies.push(text) });
+  await ready.$('copy').onclick();
+  assert.deepEqual(copies, [ready.text]);
+  assert.equal(ready.$('copy').textContent, 'Copied');
+  assert.ok(!ready.$('request-source').open);
+
+  const { $ } = dialogFixture();
+  const calls = [];
+  $('request').focus = () => calls.push(['focus', $('request-source').open]);
+  $('request').select = () => calls.push(['select', $('request-source').open]);
+  await $('copy').onclick();
+  assert.deepEqual(calls, [['focus', true], ['select', true]]);
+  assert.equal($('copy').textContent, 'Selected');
+});
+
+test('a late clipboard result cannot reveal a request after cancellation', async () => {
+  for (const success of [true, false]) {
+    const pending = Promise.withResolvers();
+    const { $, dialog } = dialogFixture({ writeText: () => pending.promise });
+    $('copy').textContent = 'Copy request';
+    const copy = $('copy').onclick();
+    dialog.close();
+    if (success) pending.resolve();
+    else pending.reject(new Error('Clipboard access denied'));
+    await copy;
+    assert.ok(!$('request-source').open);
+    assert.equal($('copy').textContent, 'Copy request');
+  }
+});
 
 test('signed replies still require explicit broadcast and cannot submit twice', async () => {
   const { $, posts, signed, submit } = dialogFixture();

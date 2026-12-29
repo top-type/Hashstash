@@ -96,6 +96,7 @@ const readHandoffFile = openFile, saveHandoffFile = saveFile;
     .replaceAll('{{SIGNERNAME}}', isPublic ? 'Signer' : title + ' signer');
   const cold = render(template, script, read(file('cold/cold.css')));
   const page = walletTemplate('web/curve/index.html')
+    .replace('{{WALLET_STYLE}}', read(file('web/curve/wallet.css')))
     .replaceAll('{{VERSION}}', JSON.parse(read(file('package.json'))).version)
     .replaceAll('{{PREFIX}}', prefix)
     .replaceAll('{{ORIGIN}}', origin)

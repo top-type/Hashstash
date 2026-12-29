@@ -15,7 +15,9 @@
 <header>
   <div class="wrap">
     <div class="brand">hash<span>stash</span></div>
-    <h1>{{SIGNERNAME}}</h1>
+    <h1><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 14a6.2 6.2 0 1 0-4-4l-8 8v4h4v-3h3v-3h3z"/><circle cx="17" cy="7" r="1"/>
+    </svg>{{SIGNERNAME}}</h1>
   </div>
 </header>
 <main class="wrap">
@@ -60,7 +62,7 @@
       <input id="request-file" type="file" accept=".txt,text/plain" hidden>
       <button id="open-request" type="button">Open file</button>
     </div>
-    <textarea id="request" aria-labelledby="request-label" rows="3" autocomplete="off" spellcheck="false" placeholder="Paste a request from the Watcher"></textarea>
+    <textarea id="request" aria-labelledby="request-label" rows="2" autocomplete="off" spellcheck="false" placeholder="Paste a request from the Watcher"></textarea>
     <div id="review" aria-live="polite"></div>
     <div class="row actions">
       <p class="note" id="sign-note">Check all details and the fee.</p>

@@ -50,7 +50,11 @@ Open **Wallet** on the [website](https://hashstash.org/#wallet), in the [saved l
 
 Your passphrase determines your address. Use a long, unique passphrase nobody else can guess and back it up offline. Every character counts, including spaces. Check that you can reproduce the address before sending funds.
 
-The online wallet holds the signing key in memory for this tab. **Lock**, **Switch wallet**, leaving the page or ten minutes of inactivity ends the session. The browser remembers the public address for watching. To reopen, choose **Switch wallet → Online wallet**. To change nodes, open **Overview → Network and nodes**.
+The browser remembers your public address. The signing key stays in this tab’s memory until you lock, switch wallets, reload, leave the page or spend ten minutes idle.
+
+In **Watch only**, review a transaction and choose **Sign offline** or **Sign online**. For online signing, enter the passphrase for the address you’re watching and select **Continue**. A match unlocks the tab. Only **Sign and broadcast** sends the transaction. For a cold wallet, always choose **Sign offline**.
+
+To change nodes, open **Overview → Network and nodes**.
 
 **Transfers** need a recipient and amount. Open **Advanced** under **Send hashes** to add a payment memo, set a last valid block or edit your public account memo separately. Transfers have no expiry by default. A transfer valid through block 500 can be included in block 500. If still unconfirmed after that block, it expires without a charge. The signature covers the optional deadline. It adds eight transaction bytes.
 
@@ -64,11 +68,11 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.18
+### Wallet files for v0.4.19
 
-[Light wallet](https://hashstash.org/releases/v0.4.18/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.18/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.19/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.19/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `0927123c217b5a4d89a9df240ae63bf25a247e3e730ad8710b08bd54934584be`.
+**Light wallet SHA-256** is `607f0574eeb58ae987e850614975f60ca1cf05cfe3e0ea731493366bafb46838`.
 
 [Cold wallet source](cold/). **Its SHA-256** is `131653cb5658e26bbc05f8b34aac691fe78ea653b65adfc8113f5da97d4d9ca4`.
 
@@ -82,7 +86,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.18 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.18). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.19 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.19). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

@@ -41,9 +41,15 @@ export function onlineSession(onLock, clock = Date.now) {
     return handle;
   }
 
-  function open(phrase) {
+  function open(phrase, expectedAddress) {
+    const next = keyFromPassphrase(phrase);
+    // A review may unlock its sender, but must never switch wallets.
+    if (expectedAddress !== undefined && encodeAddress(next.id) !== expectedAddress) {
+      next.seed.fill(0);
+      return null;
+    }
     lock();
-    key = keyFromPassphrase(phrase);
+    key = next;
     current = newHandle();
     deadline = clock() + IDLE_MS;
     touch();

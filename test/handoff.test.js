@@ -11,7 +11,8 @@ import { onlineSession, IDLE_MS } from '../web/curve/online.js';
 import { keyFromPassphrase } from '../web/lib/offline.js';
 import { TipChanged } from '../web/lib/stateproof.js';
 
-const key = keyFromSeed('04'.repeat(57));
+const testPhrase = ' disposable signing test Ω ';
+const key = keyFromPassphrase(testPhrase);
 const from = encodeAddress(key.id);
 const fields = { type: 'buyback', amount: 100n, nonce: 0, born: 2, fee: 221n, memo: null };
 const requestFor = amount => makeRequest({ ...fields, amount }, key.id);
@@ -108,7 +109,7 @@ test('watching a public address needs no setup click and changing it can be canc
     return controls.get(id);
   }
   $('wallet-title').textContent = 'Create or open a wallet';
-  const setup = page.slice(page.indexOf('let phraseTimer'), page.indexOf("for (const name of ['pointerdown'"));
+  const setup = 'function unlockReview() {}\n' + page.slice(page.indexOf('function passphraseEntry'), page.indexOf("for (const name of ['pointerdown'"));
   const show = new Function('$', 'document', 'let address = ""; const phrase = $("online-phrase"), allowed = true, online = {check:()=>null,lock() {}}; ' + setup + '\nreturn next => { address = next; showAddress(); };')(
     $, { querySelectorAll: () => [] });
   assert.equal($('watch').hidden, false);
@@ -132,7 +133,7 @@ test('watching a public address needs no setup click and changing it can be canc
 
 // Exercise the real submit handler and snapshot checks. Substitute display
 // elements and the account that the node would prove after the offline step.
-function dialogFixture(online = null) {
+function dialogFixture(online = null, allowed = true) {
   const state = {
     status: { chainId: CURVE_ID, governance: {}, curve: { storage: 0n }, minimums: { feePerByte: 1n },
       nextBlock: { maxTxBytes: 5000 } },
@@ -169,21 +170,76 @@ function dialogFixture(online = null) {
   const review = { request: readRequest(text), text, signer: online?.check(), clear() {} };
   const elements = new Map();
   const $ = id => {
-    if (!elements.has(id)) elements.set(id, { value: '', querySelector: () => $('error') });
+    if (!elements.has(id)) elements.set(id, {
+      value: '', querySelector: () => $('error'), setAttribute() {}, focus() {}, select() {}, scrollIntoView() {},
+      click() { if (!this.disabled) this.onclick(); },
+    });
     return elements.get(id);
   };
   const dialog = { open: true, close() { this.open = false; this.onclose(); } };
   const env = {
     $, dialog, wallet, online, address: from, review, openFile, readAnswer, signingContext, validate,
     saveFile: (data, kind) => { assert.equal(data, text); assert.equal(kind, 'request'); },
-    errorText: e => e.message ?? e, refresh() {}, receiptId: null,
+    errorText: e => e.message ?? e, refresh() {}, receiptId: null, allowed, showAddress() {}, IDLE_MS,
   };
-  const handlers = page.slice(page.indexOf('dialog.onclose ='), page.indexOf('async function poll()'));
-  new Function(...Object.keys(env), handlers)(...Object.values(env));
+  const input = page.slice(page.indexOf('function passphraseEntry'), page.indexOf('const clearPhrase =')) +
+    page.slice(page.indexOf('const clearReviewPhrase ='), page.indexOf('function chooseMode'));
+  const handlers = page.slice(page.indexOf('function showOnlineEntry'), page.indexOf('async function poll()'));
+  new Function(...Object.keys(env), input + handlers + '\nshowOnlineEntry(false);')(...Object.values(env));
   return { $, state, dialog, posts, text, signed: signRequest(text, key),
     direct: () => $('sign-broadcast').onclick(),
     submit: () => $('handoff').onsubmit({ preventDefault() {} }) };
 }
+
+test('a watched address can resume signing without switching the sender or sending on Enter', async t => {
+  const session = onlineSession(() => {});
+  t.after(() => session.lock());
+  const { $, dialog, posts, direct, submit } = dialogFixture(session);
+  const field = $('review-phrase');
+  const enter = value => {
+    field.value = value;
+    field.oninput();
+    field.onkeydown({ key: 'Enter', preventDefault() {} });
+    assert.equal(field.value, '');
+    assert.equal($('review-unlock').disabled, true);
+  };
+  $('sign-online').click();
+  enter(testPhrase.trim());
+  assert.match($('sign-error').textContent, /match this address/);
+  assert.equal(session.check(), null);
+  assert.equal(dialog.open, true);
+  await direct();
+  enter(testPhrase);
+  assert.equal(session.check().address, from);
+  assert.equal(field.disabled, true);
+  assert.equal($('sign-broadcast').hidden, false);
+  assert.equal($('sign-options').hidden, true);
+  await submit();
+  assert.deepEqual(posts, []);
+  await Promise.all([direct(), direct()]);
+  assert.deepEqual(posts, [signTx(fields, key, CURVE_ID)]);
+  assert.equal(dialog.open, false);
+  assert.equal(session.check().address, from);
+});
+
+test('review clears unfinished secrets on offline selection or cancellation and refuses insecure unlocks', t => {
+  const session = onlineSession(() => {});
+  t.after(() => session.lock());
+  for (const route of ['sign-offline', 'cancel', 'insecure']) {
+    const { $, posts } = dialogFixture(session, route !== 'insecure');
+    const field = $('review-phrase');
+    $('sign-online').click();
+    assert.equal(field.disabled, route === 'insecure');
+    field.value = testPhrase;
+    field.oninput();
+    if (route !== 'insecure') $(route).click();
+    $('review-unlock').click();
+    assert.equal(field.value, '');
+    assert.equal(field.disabled, true);
+    assert.equal(session.check(), null);
+    assert.deepEqual(posts, []);
+  }
+});
 
 test('online session signs only for its address and old handles stay revoked after lock, reopen or idle', t => {
   let time = 10, locks = 0;

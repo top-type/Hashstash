@@ -218,13 +218,14 @@ test('optional fields are collapsed while recipient and amount stay available', 
 test('passphrases stay out of submitted forms and opt out of login handling', () => {
   for (const { light, cold } of [buildCurveWallets(), launch, publicWallet]) {
     for (const html of [light, cold]) {
-      const [field] = html.match(/<input[^>]*type="password"[^>]*>/g);
+      const fields = html.match(/<input[^>]*type="password"[^>]*>/g);
+      assert.equal(fields.length, html === light ? 2 : 1);
       assert.doesNotMatch(html, /<form[^>]*>(?:(?!<\/form>)[\s\S])*type="password"/);
-      assert.doesNotMatch(field, /\s(?:form|name|value)=/);
+      for (const field of fields) assert.doesNotMatch(field, /\s(?:form|name|value)=/);
       // Browsers can ignore autocomplete="off" for password fields.
       for (const attr of ['autocomplete="one-time-code"', 'inputmode="text"', 'spellcheck="false"',
         'autocorrect="off"', 'autocapitalize="off"', 'data-1p-ignore', 'data-lpignore="true"', 'data-bwignore', 'data-form-type="other"']) {
-        assert.ok(field.includes(attr), attr);
+        assert.ok(fields.every(field => field.includes(attr)), attr);
       }
     }
     const get = signer(cold);

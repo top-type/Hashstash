@@ -81,12 +81,6 @@ export function tradePosition(position, market, side, amount, passOut, failOut) 
   return { debit, immediate, lock };
 }
 
-// A sale can round down to zero whole hashes. Voluntary swaps reject that result.
-export function redemptionValue({ reserve, supply }, ratio, amount) {
-  if (amount <= 0n || amount > supply) throw new Error('sell exceeds outstanding stash');
-  return reserve - power(reserve, supply - amount, supply, PPM, BigInt(ratio), true);
-}
-
 export function quote(book, ratio, side, amount) {
   if (!Number.isInteger(ratio) || ratio < 1 || ratio >= 1000000) throw new Error('invalid reserve ratio');
   if (typeof amount !== 'bigint' || amount <= 0n || amount > MAX_AMOUNT) throw new Error('invalid swap input');
@@ -99,79 +93,11 @@ export function quote(book, ratio, side, amount) {
       : power(s, h + amount, h, r, PPM) - s;
     if (s + out > MAX_AMOUNT) throw new Error('stash supply exceeds the curve amount range');
   } else if (side === 'sell') {
-    out = redemptionValue(book, ratio, amount);
+    if (amount > s) throw new Error('sell exceeds outstanding stash');
+    out = h - power(h, s - amount, s, PPM, r, true);
   } else throw new Error('unknown swap side');
   if (out <= 0n || out > MAX_AMOUNT) throw new Error('swap output is zero or outside the amount range');
   return out;
-}
-
-// Stash required for a given redemption, rounded up. Used to cover a fee shortfall.
-export function stashForHashes(book, ratio, hashes) {
-  const { reserve: h, supply: s } = book;
-  return hashes >= h ? s : s - power(s, h - hashes, h, BigInt(ratio), PPM);
-}
-
-// A hash-denominated bill is a redemption for a target output. Each book
-// sells only what its price requires. Keep overpayment from rounding with
-// the owner. The caller rejects fees that cannot be covered in full.
-function chargeLeg(book, ratio, due, available) {
-  const needed = stashForHashes(book, ratio, due);
-  let stash = needed > available ? available : needed;
-  let hashes = stash ? redemptionValue(book, ratio, stash) : 0n;
-  // A fixed-point inverse and its conservative forward quote can straddle
-  // an integer boundary. Check the actual proceeds before using the quote.
-  if (hashes < due && stash < available && stash < book.supply) {
-    hashes = redemptionValue(book, ratio, ++stash);
-  }
-  return { stash, hashes };
-}
-
-// Fees may sell at most the spendable stash
-// explicitly available after reserving the transaction's principal.
-export function chargeQuote(curve, hashesNeeded, stashAvailable) {
-  const result = { stash: 0n, hashes: 0n, passStash: 0n, passHashes: 0n, failStash: 0n, failHashes: 0n };
-  if (hashesNeeded <= 0n || stashAvailable <= 0n) return result;
-  const { ratio, round, spot } = curve;
-  if (!round || curve.settling) return { ...result, ...chargeLeg(spot, ratio, hashesNeeded, stashAvailable) };
-  const pass = chargeLeg(round.pass, ratio, hashesNeeded, stashAvailable);
-  const fail = chargeLeg(round.fail, ratio, hashesNeeded, stashAvailable);
-  result.stash = pass.stash > fail.stash ? pass.stash : fail.stash;
-  result.hashes = pass.hashes < fail.hashes ? pass.hashes : fail.hashes;
-  result.passStash = result.stash - pass.stash;
-  result.failStash = result.stash - fail.stash;
-  result.passHashes = pass.hashes - result.hashes;
-  result.failHashes = fail.hashes - result.hashes;
-  return result;
-}
-
-// Net refunds against the opposite credit without altering either book's
-// quoted sale. A matching amount is already certain in both outcomes.
-export function settleCharge(position, sale) {
-  const lock = {};
-  for (const k of ['passHashes', 'passStash', 'failHashes', 'failStash']) {
-    lock[k] = (position?.[k] ?? 0n) + sale[k];
-  }
-  function release(asset) {
-    const a = 'pass' + asset, b = 'fail' + asset;
-    const common = lock[a] < lock[b] ? lock[a] : lock[b];
-    lock[a] -= common;
-    lock[b] -= common;
-    return common;
-  }
-  return { stash: sale.stash - release('Stash'), hashes: sale.hashes + release('Hashes'), lock };
-}
-
-// Mutate only the supplied books. The node records any conditional excess
-// in the trader's claim. The wallet calls this on its own projection.
-export function applyChargeToBooks(curve, sale) {
-  function redeem(book, stash, hashes) {
-    book.supply -= stash;
-    changeReserve(book, -hashes);
-  }
-  if (curve.round && !curve.settling) {
-    redeem(curve.round.pass, sale.stash - sale.passStash, sale.hashes + sale.passHashes);
-    redeem(curve.round.fail, sale.stash - sale.failStash, sale.hashes + sale.failHashes);
-  } else redeem(curve.spot, sale.stash, sale.hashes);
 }
 
 // Keep rounding from a partial hash between blocks. A half-life of zero

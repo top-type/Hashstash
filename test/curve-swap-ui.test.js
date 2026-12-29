@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAmount } from '../web/lib/hashstash.js';
-import { quoteSwap, relaxedMinimum, updateSwapLimit, swapBalances, estimateFeeSale } from '../web/curve/wallet.js';
+import { parseAmount, txSize } from '../web/lib/hashstash.js';
+import { quoteSwap, relaxedMinimum, updateSwapLimit, swapBalances, checkFunds, maximumAmount } from '../web/curve/wallet.js';
 
 test('the 0.5% minimum follows edited amounts but a refresh cannot silently lower it', () => {
   const field = { value: '', dataset: {} };
@@ -36,6 +36,56 @@ test('the 0.5% minimum follows edited amounts but a refresh cannot silently lowe
 const book = { supply: 100000n, reserve: 100000n };
 const curve = { ratio: 900000, round: { pass: book, fail: { ...book, reserve: 120000n } } };
 
+function funds(hashes, stash = 0n, locked = []) {
+  const pending = { exists: true, born: 1, hashes, stash, memo: null, locked };
+  return {
+    account: { pending, nextNonce: 0 },
+    status: { curve: { storage: 20000000000000000n }, minimums: { feePerByte: 1n }, nextBlock: { maxTxBytes: 16384, curve } },
+  };
+}
+
+test('Max accounts for the recipient, storage field, memo and optional deadline down to the last hash', () => {
+  const E = 10n ** 18n, rate = 5000000000000n;
+  const context = funds(E);
+  context.status.minimums.feePerByte = rate;
+  const to = '33'.repeat(20);
+  const pay = { type: 'transfer', to, amount: 1n };
+  assert.throws(() => maximumAmount(pay, context), /verified recipient/);
+  for (const exists of [true, false]) {
+    context.account.recipient = { id: to, exists };
+    const storageFee = exists ? 0n : 43n * context.status.curve.storage;
+    for (const tx of [pay, { ...pay, memo: 'aa55', expiry: 99 }]) {
+      const fee = BigInt(txSize(storageFee ? { ...tx, storageFee } : tx)) * rate;
+      const amount = maximumAmount(tx, context);
+      assert.equal(amount + fee + storageFee, E);
+      assert.throws(() => checkFunds(context.account.pending, { ...tx, amount: amount + 1n, fee, storageFee }), /more to cover/);
+    }
+  }
+  const buyback = { type: 'buyback', amount: 1n };
+  assert.equal(maximumAmount(buyback, context), E - BigInt(txSize(buyback)) * rate);
+});
+
+test('Max uses credits only in their own market and never implicitly sells stash', () => {
+  const tx = { type: 'swap', side: 'buy', amount: 1n, minOut: 1n, expiry: 10 };
+  const ctx = funds(2000n, 8000n, [{ passHashes: 670n, failStash: 50n }]);
+  const order = { ...tx, proposal: 1, key: 'a1'.repeat(32) };
+  for (const market of ['pass', 'fail', 'both']) {
+    const buy = { ...order, market };
+    assert.equal(maximumAmount(buy, ctx), 2000n - BigInt(txSize(buy)) + (market === 'pass' ? 670n : 0n));
+    assert.equal(maximumAmount({ ...buy, side: 'sell' }, ctx), market === 'fail' ? 8050n : 8000n);
+  }
+  const empty = funds(0n, 8000n);
+  const sell = { ...order, side: 'sell', market: 'both' };
+  assert.equal(maximumAmount(sell, empty), 8000n);
+  assert.throws(() => maximumAmount({ ...sell, market: 'pass' }, empty), /more to cover/);
+  empty.account.pending.curve = { ratio: curve.ratio, spot: book };
+  const spot = { ...tx, market: 'spot' };
+  assert.throws(() => maximumAmount(spot, empty), /Insufficient hashes/);
+  assert.equal(maximumAmount({ ...spot, side: 'sell' }, empty), 8000n);
+  empty.account.pending.hashes = 2000n;
+  assert.equal(maximumAmount(spot, empty), 2000n - BigInt(txSize(spot)));
+});
+
 test('Both uses one lower quote for either direction, including the 0.5% shortcut in EH or hashes', () => {
   const E = 10n ** 18n;
   const pass = { supply: 1000n * E, reserve: 1000n * E };
@@ -55,14 +105,14 @@ test('Both uses one lower quote for either direction, including the 0.5% shortcu
   }
 });
 
-test('spot net amounts include the fee, any automatic stash sale, and surplus from rounding', () => {
+test('spot net amounts include the fee exactly once, with no implicit sale', () => {
   const market = { ratio: 900000, spot: book };
   const fee = 283n, amount = 800n;
   for (const side of ['buy', 'sell']) {
     const tx = { type: 'swap', market: 'spot', side, amount, fee };
     const estimate = quoteSwap(market, null, tx);
     const pending = { hashes: 2000n, stash: 8000n, locked: [] };
-    const noSale = swapBalances(pending, market, tx, estimate, null);
+    const noSale = swapBalances(pending, market, tx, estimate);
     const gross = estimate.legs[0].result;
     assert.deepEqual(noSale.net, side === 'buy'
       ? { hashes: -amount - fee, stash: gross }
@@ -72,11 +122,8 @@ test('spot net amounts include the fee, any automatic stash sale, and surplus fr
   const pending = { hashes: amount, stash: 0n, locked: [] };
   const expensive = { ...market, spot: { ...book, reserve: 1000000n } };
   const est = quoteSwap(expensive, null, tx);
-  const sale = estimateFeeSale(pending, expensive, tx, est);
-  assert.ok(sale.stash > 0n && sale.hashes > fee);
-  const result = swapBalances(pending, expensive, tx, est, sale);
-  assert.deepEqual(result.net, { hashes: -amount + sale.hashes - fee, stash: est.minimum - sale.stash });
-  assert.equal(result.spendable.stash, result.net.stash);
+  assert.throws(() => checkFunds(pending, tx, est), /cover the network fee/);
+  checkFunds({ ...pending, hashes: amount + fee }, tx, est);
 });
 
 test('conditional balances include existing credits, one net debit and one fee', () => {
@@ -85,7 +132,7 @@ test('conditional balances include existing credits, one net debit and one fee',
     for (const side of ['buy', 'sell']) {
       const tx = { type: 'swap', market, side, amount: 800n, fee: 283n };
       const est = quoteSwap(curve, pending.locked[0], tx);
-      const result = swapBalances(pending, curve, tx, est, null);
+      const result = swapBalances(pending, curve, tx, est);
       for (const name of ['pass', 'fail']) {
         const leg = est.legs.find(leg => leg.name === name);
         const sign = side === 'buy' ? 1n : -1n;
@@ -98,18 +145,14 @@ test('conditional balances include existing credits, one net debit and one fee',
   }
 });
 
-test('fee sales use each market’s change and full redemption leaves only rejection possible', () => {
+test('unfunded buys fail, full redemption leaves only rejection possible', () => {
   const pending = { hashes: 800n, stash: 8000n, locked: [] };
   const tx = { type: 'swap', market: 'pass', side: 'buy', amount: 800n, fee: 283n };
   const est = quoteSwap(curve, null, tx);
-  const sale = estimateFeeSale(pending, curve, tx, est);
-  const result = swapBalances(pending, curve, tx, est, sale);
-  assert.ok(sale.stash > 0n);
-  assert.equal(result.pass.stash, pending.stash - sale.stash + sale.lock.passStash);
-  assert.equal(result.fail.hashes, sale.hashes - tx.fee + sale.lock.failHashes);
+  assert.throws(() => checkFunds(pending, tx, est), /cover the network fee/);
   const exit = { ...tx, side: 'sell', amount: book.supply };
   const full = { ...pending, stash: book.supply };
-  const end = swapBalances(full, curve, exit, quoteSwap(curve, null, exit), null);
+  const end = swapBalances(full, curve, exit, quoteSwap(curve, null, exit));
   assert.equal(end.pass, null);
   assert.deepEqual(end.fail, { hashes: full.hashes - tx.fee, stash: full.stash });
 });

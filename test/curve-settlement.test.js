@@ -2,52 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { genesis } from '../src/block.js';
 import { State, startBlock, applyTx, finishBlock, audit } from '../src/consensus.js';
-import { advanceCurve, decide, feeSale, initialCurve, openCurve } from '../src/curve-market.js';
+import { advanceCurve, decide, initialCurve, openCurve } from '../src/curve-market.js';
 import { keyFromSeed } from '../src/keys.js';
 import { getCurveParams } from '../src/params.js';
 import { bitsToTarget } from '../src/pow.js';
 import { signTx, decodeTx, txSize } from '../src/tx.js';
 import { toHex } from '../src/util.js';
-import { applyChargeToBooks, chargeQuote, settleCharge } from '../web/lib/curve.js';
-
-test('fee redemption only uses available stash and can release newly matched credits', () => {
-  // Each outcome has 20 spendable atoms. The other 100 belong only to
-  // Pass. It takes 19 atoms on Pass and 2 on Fail to cover a two-hash bill.
-  const curve = { ratio: 900000, round: {
-    pass: { reserve: 1000n, supply: 10000n, burnFraction: 13n },
-    fail: { reserve: 10000n, supply: 10000n, burnFraction: 23n },
-  } };
-  const prior = { passStash: 100n, failStash: 0n, passHashes: 0n, failHashes: 0n };
-  const before = structuredClone(curve);
-  assert.throws(() => feeSale(curve, 10n, 20n), /available stash to cover the fee/);
-  assert.deepEqual(curve, before);
-  const sale = feeSale(curve, 2n, 20n);
-  assert.equal(sale.stash, 19n);
-  assert.equal(sale.failStash, 17n);
-  const net = settleCharge(prior, sale);
-  assert.deepEqual(net, { hashes: 2n, stash: 2n,
-    lock: { passStash: 83n, failStash: 0n, passHashes: 0n, failHashes: 0n } });
-  applyChargeToBooks(curve, sale);
-  assert.equal(curve.round.pass.supply, 9981n);
-  assert.equal(curve.round.pass.reserve, 998n);
-  assert.equal(curve.round.fail.supply, 9998n);
-  assert.equal(curve.round.fail.reserve, 9998n);
-  assert.equal(curve.round.pass.burnFraction, 13n);
-  assert.equal(curve.round.fail.burnFraction, 23n);
-});
-
-test('a fee cannot take unsellable dust or spend a claim before the closing block settles', () => {
-  const curve = { ratio: 900000, round: {
-    pass: { reserve: 100n, supply: 10000n }, fail: { reserve: 10000n, supply: 10000n },
-  } };
-  const prior = { passStash: 2n, failStash: 0n, passHashes: 0n, failHashes: 0n };
-  assert.throws(() => feeSale(curve, 1n, 3n), /cover the fee/);
-  curve.settling = true;
-  curve.spot = { ...curve.round.pass };
-  assert.throws(() => feeSale(curve, 1n, 3n), /cover the fee/);
-  curve.spot = { ...curve.round.fail };
-  assert.deepEqual(settleCharge(prior, chargeQuote(curve, 1n, 3n)), { stash: 1n, hashes: 1n, lock: prior });
-});
 
 test('escrow uses reserves after the pooled deposit and reserve burn, preserving one hash in both books', () => {
   for (const reverseHalfLife of [0, 12]) {
@@ -150,7 +110,14 @@ for (const side of ['sell', 'buy']) {
     assert.ok(side === 'sell' ? passHashes > 0n : passStash > 0n);
     for (let i = 0; i < 8; i++) block();
     assert.deepEqual(balance(trader), { born, nonce, hashes: 0n, stash: 0n, memo: null });
-    const [p] = block();
+    // Even after the outcome becomes known, the winning credits and
+    // payouts cannot pay a fee until the closing block has settled.
+    const clear = { type: 'setmemo', memo: null };
+    const [p] = block(send => {
+      assert.ok(s.curve.settling);
+      assert.throws(() => send(trader, clear), /not enough hashes/);
+      assert.equal(balance(trader).nonce, nonce);
+    });
     assert.equal(p.status, 'approved');
     assert.equal(p.result.outcome, 'pass');
     assert.equal(p.result.paidByInstruction, 2001n);
@@ -159,5 +126,8 @@ for (const side of ['sell', 'buy']) {
     assert.equal(balance(other).hashes, 1n);
     assert.deepEqual(balance(trader), { born, nonce, hashes: 2000n + passHashes, stash: passStash, memo: null });
     assert.equal(s.curve.spot.reserve, p.result.curve.pass.reserve);
+    block(send => send(trader, clear));
+    assert.equal(balance(trader).hashes, 2000n + passHashes - feeOf(clear));
+    assert.equal(balance(trader).stash, passStash);
   });
 }

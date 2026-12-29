@@ -1,10 +1,10 @@
-import { afterSwap, settlement } from './wallet.js';
+import { afterSwap } from './wallet.js';
 
 const amounts = ({ reserve, supply }) => ({ reserve, supply });
 
 // Use the exact quote even when a small order rounds by a whole atom. Both
 // conditional books remain visible when only one of them has a trade.
-export function priceImpact(curve, estimate = null, sale = null) {
+export function priceImpact(curve, estimate = null) {
   if (!curve) return [];
   const next = afterSwap(curve, estimate);
   const names = curve.round ? ['pass', 'fail'] : ['spot'];
@@ -12,15 +12,6 @@ export function priceImpact(curve, estimate = null, sale = null) {
     const before = amounts((curve.round ?? curve)[name]);
     const after = amounts((next.round ?? next)[name]);
     const leg = estimate?.legs.find(item => item.name === name) ?? null;
-    if (sale) {
-      // The wallet's fee sale is net of credits released in both outcomes.
-      // Add the change in this outcome's credits to the common balance change
-      // to recover what its book actually paid out and redeemed.
-      const prior = settlement(estimate?.lock, name);
-      const final = settlement(sale.lock, name);
-      after.reserve -= sale.hashes + final.hashes - prior.hashes;
-      after.supply -= sale.stash + prior.stash - final.stash;
-    }
     return { name, before, after, leg };
   });
 }

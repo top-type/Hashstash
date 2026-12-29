@@ -32,6 +32,10 @@
     .curve #swap .fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); }
     .curve .amount-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: end; }
     .curve .amount-entry select { width: auto; }
+    .curve .max-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: end; }
+    .curve .max-field button { padding: 0 10px; min-height: 42px; color: var(--hash); }
+    .curve .max-field > :first-child { min-width: 0; }
+    .curve #requote { justify-self: start; }
     .curve .backing-floor { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; justify-content: space-between; }
     .curve .backing-floor button { font-size: 14px; background: none; border: 0; color: var(--stash); padding: 6px 0; }
     .curve #proposal-fields { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -338,9 +342,12 @@
             <label>Direction<select id="side"><option value="buy">Buy stash</option><option id="sell" value="sell" disabled>Sell stash</option></select></label>
             <label id="market-field" hidden>Market<select id="market"></select></label>
           </div>
-          <div class="amount-entry">
-            <label><span id="pay-unit">You pay · EH</span><input id="amount" inputmode="decimal" required autocomplete="off" placeholder="0"></label>
-            <!-- test --><select id="swap-unit" aria-label="Payment unit" autocomplete="off"><option value="hashes">hashes</option><option value="eh">EH</option></select><!-- end -->
+          <div class="max-field">
+            <div class="amount-entry">
+              <label><span id="pay-unit">You pay · EH</span><input id="amount" inputmode="decimal" required autocomplete="off" placeholder="0"></label>
+              <!-- test --><select id="swap-unit" aria-label="Payment unit" autocomplete="off"><option value="hashes">hashes</option><option value="eh">EH</option></select><!-- end -->
+            </div>
+            <button type="button" id="swap-max" class="small" hidden>Max</button>
           </div>
           <p class="hint" id="market-hint" hidden></p>
         </div>
@@ -450,7 +457,10 @@
         <p class="hint" id="buyback-hint" hidden>You receive no stash.</p>
         <div id="send-fields">
           <label id="recipient-field">Recipient<input id="recipient" class="mono" placeholder="hash1…" spellcheck="false" required autocomplete="off"></label>
-          <label>Amount<input id="transfer-amount" inputmode="decimal" required autocomplete="off" placeholder="0"></label>
+          <div class="max-field">
+            <label>Amount<input id="transfer-amount" inputmode="decimal" required autocomplete="off" placeholder="0"></label>
+            <button type="button" id="transfer-max" class="small">Max</button>
+          </div>
         </div>
         <details id="send-advanced">
           <summary id="send-options" aria-controls="payment-options profile">Advanced</summary>
@@ -569,6 +579,8 @@
   <div class="stack">
     <div class="field-head"><h2 id="review-title">Review transaction</h2><button class="small" id="cancel">Cancel</button></div>
     <div id="review-body" class="stack tight"></div>
+    <button type="button" class="small" id="requote" hidden>Refresh quote</button>
+    <span id="quote-status" class="hint" role="status" hidden></span>
     <form id="handoff">
       <div class="request-step">
         <details id="request-source">

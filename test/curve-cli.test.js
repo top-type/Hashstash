@@ -39,6 +39,7 @@ test('curve command profile isolates local wallets, listeners, clients and gover
   assert.match(help, /--storage HASHES/);
   assert.doesNotMatch(help, /send ADDRESS STASH|--asset stash|\brent\b|--up\b|--halve\b/);
   assert.match(help, /--tx-fee HASHES/);
+  assert.match(help, /A stash sale can pay its own fee/);
   assert.match(help, /--min-backing PPM/);
   assert.match(help, /--half-life SECONDS/);
   assert.match(help, /--reverse-half-life SECONDS/);
@@ -86,7 +87,7 @@ test('curve command profile isolates local wallets, listeners, clients and gover
 });
 
 
-test('curve CLI signs one-time storage charges for account creation and memo growth, including stash-funded fees', async (t) => {
+test('curve CLI signs one-time storage charges for account creation and memo growth, and sells stash explicitly for hashes', async (t) => {
   const cwd = temp(t);
   const params = getCurveParams();
   const node = await startNode({ params, apiPort: 0, p2pPort: 0, stratumPort: 0 });
@@ -169,24 +170,25 @@ test('curve CLI signs one-time storage charges for account creation and memo gro
     assert.equal(proof.stash, BigInt(balance.stash));
     assert.equal(proof.hashes, BigInt(balance.hashes));
   }
-  // The explicit payment consumes every available hash. Only the fee can
-  // draw on stash. The recipient gets precisely the signed hash amount.
+  // Leave enough hashes for the exact signed fee. The existing stash is
+  // untouched even when the account reaches zero hashes.
   const available = (await get('/account/' + sender)).pending;
   const recipientBefore = (await get('/account/' + recipient)).pending;
   const preFee = { ...chain.pendingState().curve.spot };
-  const result = await cli('send', recipient, exa(available.hashes), '--asset', 'hashes', '--max-storage-fee', '0');
-  assert.match(result, /available stash covers any hash shortfall/);
+  const max = BigInt(available.hashes) - 241n * params.minFee;
+  await assert.rejects(cli('send', recipient, exa(max + 1n)), /not enough hashes.*including fees/);
+  assert.equal(chain.mempool.length, 0);
+  const result = await cli('send', recipient, exa(max), '--asset', 'hashes', '--max-storage-fee', '0');
+  assert.match(result, /for 241 bytes/);
   const [queued] = await get('/mempool');
-  assert.equal(queued.amount, available.hashes);
+  assert.equal(queued.amount, String(max));
   assert.equal(queued.storageFee, undefined);
   assert.equal(queued.size, 241);
   const pending = (await get('/account/' + sender)).pending;
-  const redeemed = BigInt(available.stash) - BigInt(pending.stash);
-  assert.ok(redeemed > 0n);
+  assert.equal(pending.stash, available.stash);
   assert.equal(pending.hashes, '0');
   mine();
-  assert.equal(chain.state.curve.spot.supply, preFee.supply - redeemed);
-  assert.equal(chain.state.curve.spot.reserve, preFee.reserve - BigInt(queued.fee));
+  assert.deepEqual(chain.state.curve.spot, preFee);
   const received = await get('/account/' + recipient);
   assert.equal(received.hashes, String(BigInt(recipientBefore.hashes) + BigInt(queued.amount)));
   assert.equal(received.stash, '0');
@@ -203,17 +205,28 @@ test('curve CLI signs one-time storage charges for account creation and memo gro
   assert.equal(projected.nextBlock.curve.spot.reserve, String(chain.nextState().curve.spot.reserve));
   assert.doesNotMatch(await cli('balance'), /rent|after rent/);
   await assert.rejects(cli('send', recipient, exa(1n)), /hashes/);
+  await assert.rejects(cli('setmemo', '--memo-text', 'é'), /not enough hashes/);
   assert.equal(chain.mempool.length, 0);
+  const sell = BigInt(idle.stash) / 2n;
+  const { spot, ratio } = chain.nextState().curve;
+  const gross = quote(spot, ratio, 'sell', sell);
+  await cli('sell', exa(sell), '--min-out', exa(gross), '--expiry', '100');
+  const [sale] = await get('/mempool');
+  mine();
+  const proceeds = gross - BigInt(sale.fee);
+  assert.equal((await get('/account/' + sender)).hashes, String(proceeds));
+  const afterSale = chain.nextState().curve;
   await cli('setmemo', '--memo-text', 'é', '--fee', exa(300n));
   assert.equal((await get('/mempool'))[0].storageFee, String(2n * params.curveStorage));
   await assert.rejects(cli('setmemo', '--memo-text', 'abc'), /pending update/);
   const afterMemo = (await get('/account/' + sender)).pending;
-  assert.ok(BigInt(afterMemo.stash) < BigInt(idle.pending.stash));
-  assert.deepEqual((await get('/status')).nextBlock.curve, projected.nextBlock.curve);
+  assert.equal(BigInt(afterMemo.stash), BigInt(idle.stash) - sell);
+  assert.equal(BigInt(afterMemo.hashes), proceeds - 300n - 2n * params.curveStorage);
+  assert.deepEqual(chain.nextState().curve, afterSale);
   mine();
   const verified = verifyBalanceProof(await get('/proof/' + sender), params, sender);
   assert.equal(verified.stash, BigInt(afterMemo.stash));
-  assert.equal(verified.hashes, 0n);
+  assert.equal(verified.hashes, BigInt(afterMemo.hashes));
   assert.equal(verified.memo, Buffer.from('é').toString('hex'));
   assert.equal(verified.size, 45);
   assert.equal(verified.curve.storage, params.curveStorage);

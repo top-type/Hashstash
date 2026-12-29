@@ -174,9 +174,9 @@ const observer = typeof ResizeObserver === 'function' && new ResizeObserver(entr
   }
 });
 
-export function showImpact(host, curve, estimate = null, sale = null) {
+export function showImpact(host, curve, estimate = null) {
   const { ratio } = curve;
-  const series = priceImpact(curve, estimate, sale);
+  const series = priceImpact(curve, estimate);
   const opening = !curve.round && !curve.spot.supply;
   const example = opening && !estimate;
   for (const s of series) {
@@ -213,7 +213,6 @@ export function showImpact(host, curve, estimate = null, sale = null) {
       stat('after', 'After', s.after.supply ? short(marginalPrice(s.after, ratio)) : 'Empty', 'key-' + s.name),
       stat('change', 'Change', change ?? '—')));
   }
-  if (sale) host.append(tag('span', 'caption', 'Includes stash sold for fees.'));
   const model = { series, ratio, example };
   models.set(host, model);
   if (observer) observer.observe(host);

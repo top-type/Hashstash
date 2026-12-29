@@ -1,6 +1,6 @@
-# Hashstash v0.4.24 bonding curve
+# Hashstash v0.4.25 bonding curve
 
-Hashstash v0.4.24 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
+Hashstash v0.4.25 supports continuous trading. Send hashes to another address or buy and sell stash on the curve. A proposal specifies the payment and any rule changes. The curve sets the exchange rate. The chain measures how long the Pass price clears a premium over the Fail price.
 
 The CPU test network and [launch rehearsal](LAUNCH.md) both start empty. Each has its own genesis, chain ID, data directory, light wallet and signer. The [public chain](GENESIS.md) starts with its own empty ledger. Public commands use neither test flag.
 
@@ -48,13 +48,15 @@ The CPU node listens on loopback only. It uses HTTP 18442, P2P 18443 and Stratum
 
 ### Review a swap
 
-Choose **Buy stash** or **Sell stash** and enter an amount. Selling requires stash in circulation in the selected market. For **Both markets**, each market must have stash in circulation. For a funded address the spot preview shows the output before fees, any stash sold to cover fees and the net change after fees. The public wallet uses EH for all hash amounts, including sell limits and fees. One EH is 10¹⁸ hashes. The wallet marks rounded values with ≈. The signer shows every digit of the input, minimum and fees.
+Choose **Buy stash** or **Sell stash** and enter an amount. Selling requires stash in circulation in the selected market. For **Both markets**, each market must have stash in circulation. For a funded address the spot preview shows the output before fees and the net change after fees. **Max** uses available funds after fees and includes credits usable in the selected market. The public wallet uses EH for all hash amounts, including sell limits and fees. One EH is 10¹⁸ hashes. The wallet marks rounded values with ≈. The signer shows every digit of the input, minimum and fees.
 
 During a decision, read the proposal above the prices. **If approved** trades on Pass, **If rejected** trades on Fail and **Both markets** trades the same input on each side. The preview shows the estimated balances after fees, including existing market credits. It excludes any payment from the proposal. If the two outcomes leave you with identical balances, the wallet shows one result.
 
 Under **Advanced**, leaving the minimum blank uses the quote at review, or the lower quote for both markets. The default expiry is ten blocks ahead. **Set minimum 0.5% below quote** rounds the allowance down to whole atomic units. Editing the amount recalculates that shortcut. A new block leaves the chosen floor in place. A manually entered minimum stays fixed through amount edits. Switching market or direction clears the minimum.
 
-Select **Review swap** and check the exact terms. Choose **Continue to signing**, take the request to the signer, check it there and sign. Return the signed reply to the light wallet and select **Broadcast**.
+Select **Review swap** and check the exact terms. Copy or save the request, open it in the Signer and check it there before signing. Return the signed reply to the light wallet and select **Broadcast**.
+
+After a new block, **Refresh quote** updates the estimate. Blank fields get a fresh minimum and deadline. A minimum you set, including the 0.5% shortcut, and a deadline you entered stay fixed. If the request changes, sign it again. Both versions use the same nonce. Refreshing a quote does not cancel a previously signed swap.
 
 ### CLI alternative
 
@@ -73,13 +75,13 @@ The example spends 10,000 hashes on the initial curve and proposes a premium of 
 
 ## Sending hashes
 
-Only hashes can be sent directly. In **Wallet → Send**, enter the recipient and amount, then review them in the signer along with the fee and optional memo. On the CLI, `node src/cli.js send ADDRESS 0.1` sends 0.1 EH.
+Only hashes can be sent directly. In **Wallet → Send**, enter the recipient and amount or use **Max** to leave room for network and storage fees. Review the details in the signer along with the fee and optional memo. On the CLI, `node src/cli.js send ADDRESS 0.1` sends 0.1 EH.
 
 **Last valid block** is optional. Leave it blank for no expiry. Enter a future block height to set a deadline. If the current height is 490, entering 500 means the transfer can be included in blocks 491 through 500. Both wallets show the deadline before you sign. On the CLI, add `--expiry 500` to the send command. The same option works with `--launch`.
 
 The signature covers the deadline. Setting one adds eight transaction bytes and no storage charge. At the launch rate that adds 0.00004 EH to the fee. Once block 500 is mined, an unconfirmed transfer with that deadline drops out of the queue. No funds or fees are taken. To send again, review and sign a new transfer. A transfer already included by its deadline stays confirmed unless a reorganization removes it.
 
-Stash stays with the address that bought it until sold or redeemed for charges. If you hold only stash and want to make a payment, sell enough on Spot or Both first. You can reuse a conditional sale’s proceeds in that same market. Only hashes available in both outcomes can be sent.
+Stash stays with the address that bought it until sold. If you hold only stash and want to make a payment, sell enough on Spot or Both first. You can reuse a conditional sale’s proceeds in that same market. Only hashes available in both outcomes can be sent.
 
 ### Storage and transaction fees
 
@@ -98,7 +100,7 @@ At the launch rate of **0.02 EH per new byte**, opening an account adds **0.86 E
 
 The light wallet verifies the recipient and sender at the same tip. The signature fixes both fees in hashes. If another transaction opens the account first or a rate change alters the required charge, review and sign again. The CLI accepts `--max-storage-fee` in EH on `send` and `setmemo`. Use `--max-storage-fee 0` to refuse storage charges.
 
-The chain reserves the payment, backing or swap input first. Available hashes and guaranteed swap proceeds pay fees. If needed, it redeems available stash once for the combined shortfall. During a decision each market prices the redemption independently and any unmatched change stays in that outcome. A fee can use all remaining available stash. If the funds fall short, the whole transaction fails. The swap minimum applies before fees.
+Fees come from the hashes left after a payment, backing or trade. A stash sale can cover its own fee with hashes available immediately. That includes spot proceeds and hashes released in both outcomes during a decision. A credit in only one outcome cannot pay the fee. If there are too few hashes, the whole transaction fails. The swap minimum applies before fees.
 
 After settlement and mining rewards, the chain removes an account and its memo if it has no hashes, stash, conditional claims or refundable backing. A refill within the block preserves the nonce. A later transfer to that address opens a fresh account with a new birth height, so previous signatures cannot be reused.
 

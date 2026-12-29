@@ -1,5 +1,5 @@
 import { decodeAddress, exa, parseAmount, txSize, toHex } from '../lib/hashstash.js';
-import { quote, chargeQuote, settleCharge, tradePosition, effectivePremium, changeReserve } from '../lib/curve.js';
+import { quote, tradePosition, effectivePremium, changeReserve } from '../lib/curve.js';
 import { storageBytes, storageCost } from '../lib/storage.js';
 import { isPolicyAmount, validateSetting, validateTiming } from '../lib/curve-policy.js';
 import { makeRequest, readRequest, policyText, POLICY_UNIT, displayAmount, quantity, transferValidity } from './handoff.js';
@@ -149,23 +149,21 @@ export function settlement(lock, name) {
 }
 
 // Net balance after this swap, excluding all other activity and payouts.
-// A fee sale can release matching credits. Its lock replaces the swap's.
-export function swapBalances(pending, curve, tx, estimate, sale) {
+export function swapBalances(pending, curve, tx, estimate) {
   const spendable = {
-    hashes: pending.hashes - tx.fee + (sale?.hashes ?? 0n),
-    stash: pending.stash - (sale?.stash ?? 0n),
+    hashes: pending.hashes - tx.fee,
+    stash: pending.stash,
   };
   spendable[estimate.input] -= estimate.debit;
   spendable[estimate.output] += estimate.immediate;
   const result = { spendable };
   if (tx.market === 'spot') {
-    // Include automatic fee sales and any surplus hashes from rounding.
     result.net = { hashes: spendable.hashes - pending.hashes, stash: spendable.stash - pending.stash };
     return result;
   }
   let empty = false;
   for (const name of ['pass', 'fail']) {
-    const credit = settlement(sale?.lock ?? estimate.lock, name);
+    const credit = settlement(estimate.lock, name);
     const stash = spendable.stash + credit.stash;
     result[name] = { hashes: spendable.hashes + credit.hashes, stash };
     // The only supply change here is the trader's net change in this outcome.
@@ -176,8 +174,7 @@ export function swapBalances(pending, curve, tx, estimate, sale) {
   return result;
 }
 
-// Quote the automatic sale against the books after the requested swap.
-// The same immutable snapshot also backs the review and the other forms.
+// Only explicit swaps change the books in a trade preview.
 export function afterSwap(curve, estimate) {
   if (!estimate) return curve;
   const next = { ...curve, round: curve.round && { ...curve.round } };
@@ -192,28 +189,21 @@ export function afterSwap(curve, estimate) {
   return next;
 }
 
-// Only the fee can use automatic redemption. The payment, backing or
-// incremental swap input must already be available in the requested asset.
-export function estimateFeeSale(pending, curve, tx, estimate) {
-  let available = pending.hashes, stash = pending.stash;
-  if (tx.type === 'swap') {
-    if (tx.side === 'buy') {
-      available -= estimate.debit;
-      stash += estimate.immediate;
-    } else {
-      stash -= estimate.debit;
-      available += estimate.immediate;
-    }
-  } else if (tx.type === 'propose') available -= tx.backing;
+// Only proceeds available under either outcome can pay a fee.
+export function checkFunds(pending, tx, estimate) {
+  let available = pending.hashes;
+  if (tx.type === 'swap' && tx.side === 'sell') {
+    if (pending.stash < estimate.debit) throw new Error('Insufficient available stash');
+    available += estimate.immediate;
+  } else if (tx.type === 'swap') available -= estimate.debit;
+  else if (tx.type === 'propose') available -= tx.backing;
   else if (tx.type !== 'setmemo') available -= tx.amount;
-  if (stash < 0n) throw new Error('Insufficient available stash');
-  if (available < 0n) throw new Error(`Insufficient hashes for this amount. Available · ${quantity(pending.hashes)}`);
-  const shortfall = tx.fee + (tx.storageFee ?? 0n) - available;
-  if (shortfall <= 0n) return null;
-  const sale = chargeQuote(afterSwap(curve, estimate), shortfall, stash);
-  if (sale.hashes < shortfall) throw new Error('Insufficient hashes and available stash to cover the network fee' +
-    (tx.storageFee ? ' and storage fee' : ''));
-  return curve.round ? settleCharge(estimate?.lock ?? pending.locked?.[0], sale) : sale;
+  if (available < 0n) throw new Error('Insufficient hashes for this amount');
+  const cost = tx.fee + (tx.storageFee ?? 0n);
+  if (available < cost) {
+    const fees = tx.storageFee ? 'network and storage fees' : 'network fee';
+    throw new Error('Need ' + quantity(cost - available) + ' more to cover the ' + fees);
+  }
 }
 
 function storageQuote(tx, { account, status }) {
@@ -286,25 +276,80 @@ export function validate({ from, tx, chain }, context) {
   } else if (tx.type === 'setmemo') {
     if (tx.memo === pending.memo) throw new Error('The account memo is unchanged');
   }
-  const feeSale = estimateFeeSale(pending, curve, tx, estimate);
+  checkFunds(pending, tx, estimate);
   const memoAtRisk = tx.type === 'setmemo' && !!tx.memo &&
-    pending.hashes + (feeSale?.hashes ?? 0n) === tx.fee + storage.fee &&
-    pending.stash === (feeSale?.stash ?? 0n) && !account.backing.length &&
-    !(feeSale?.lock ? Object.values(feeSale.lock).some(Boolean) : pending.locked.length);
-  const balances = estimate && swapBalances(pending, curve, tx, estimate, feeSale);
-  return { estimate, balances, feeSale, storage, memoAtRisk };
+    pending.hashes === tx.fee + storage.fee && !pending.stash &&
+    !account.backing.length && !pending.locked.length;
+  const balances = estimate && swapBalances(pending, curve, tx, estimate);
+  return { estimate, balances, storage, memoAtRisk };
 }
 
-export async function prepare(wallet, address, draft) {
-  if (!address) throw new Error('Watch a public address first');
-  const context = await signingContext(wallet, address, draft);
-  const { account, proposalHex, status } = context;
+// Amounts and charge fields have fixed widths. Include the storage field
+// when needed before sizing the transaction, even for a Max calculation.
+function withFees(draft, context) {
+  const { account, status } = context;
   if (!account.pending.exists) throw new Error('Send hashes to this address first');
   const tx = { ...draft, nonce: account.nextNonce, born: account.pending.born };
   const storage = storageQuote(tx, context);
   if (storage.fee) tx.storageFee = storage.fee;
   tx.fee = status.minimums.feePerByte * BigInt(txSize(tx));
+  return tx;
+}
+
+export function maximumAmount(draft, context) {
+  const tx = withFees(draft, context);
+  const { pending } = context.account;
+  if (txSize(tx) > context.status.nextBlock.maxTxBytes) throw new Error('Transaction exceeds the current block size');
+  const sell = tx.side === 'sell';
+  const asset = sell ? 'stash' : 'hashes';
+  let amount = sell ? pending.stash : pending.hashes - tx.fee - (tx.storageFee ?? 0n);
+  if (amount < 0n) throw new Error('Insufficient hashes for fees');
+  if (tx.type === 'swap' && tx.market !== 'spot') {
+    // A one-sided order can use its own credit. Both needs the same
+    // input in each outcome, so only the smaller credit counts.
+    const credit = name => settlement(pending.locked[0], name)[asset];
+    const pass = credit('pass'), fail = credit('fail');
+    amount += tx.market === 'both' ? (pass < fail ? pass : fail) : credit(tx.market);
+  }
+  if (!amount) throw new Error(sell ? 'No stash available' : 'No hashes available after fees');
+  tx.amount = amount;
+  if (tx.type === 'swap') {
+    const curve = pending.curve ?? context.status.nextBlock.curve;
+    checkFunds(pending, tx, quoteSwap(curve, pending.locked[0], tx));
+  }
+  return amount;
+}
+
+function reviewed(address, draft, context) {
+  const { proposalHex, status } = context;
+  const tx = withFees(draft, context);
   const text = makeRequest(tx, decodeAddress(address), proposalHex);
   const request = readRequest(text);
-  return { text, request, ...validate(request, context), height: status.height };
+  return { text, request, ...validate(request, context), height: status.height, tip: status.tip };
+}
+
+export async function prepare(wallet, address, draft) {
+  if (!address) throw new Error('Watch a public address first');
+  return reviewed(address, draft, await signingContext(wallet, address, draft));
+}
+
+// Refresh only a swap in the same market for the same account and nonce.
+// A manual floor or deadline stays binding until the user edits the form.
+export async function requoteSwap(wallet, previous, { keepMinimum, keepExpiry }) {
+  const { tx, from } = previous;
+  if (tx.type !== 'swap') throw new Error('Expected a swap');
+  const draft = { ...tx };
+  // The old default deadline may have elapsed. Compute its replacement
+  // from the verified height, never from the untrusted server clock.
+  if (!keepExpiry) delete draft.expiry;
+  const context = await signingContext(wallet, from, draft);
+  const { account, status } = context;
+  if (tx.born !== account.pending.born || tx.nonce !== account.nextNonce) {
+    throw new Error('Account changed. Review a new swap.');
+  }
+  const curve = account.pending.curve ?? status.nextBlock.curve;
+  const quote = quoteSwap(curve, account.pending.locked[0], tx);
+  if (!keepMinimum) draft.minOut = quote.minimum;
+  if (!keepExpiry) draft.expiry = status.height + 10;
+  return reviewed(from, draft, context);
 }

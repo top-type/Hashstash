@@ -9,7 +9,7 @@ import { State, processBlock, startBlock, applyTx, audit, digest } from '../src/
 import { curveLeader } from '../src/curve-market.js';
 import { ledgerFromText, ledgerText } from '../src/ledgerfile.js';
 import { signTx, decodeTx } from '../src/tx.js';
-import { quote, decay, currentRatio, abovePremium, effectivePremium, chargeQuote, applyChargeToBooks } from '../web/lib/curve.js';
+import { quote, decay, currentRatio, abovePremium, effectivePremium } from '../web/lib/curve.js';
 import { projectCurve } from '../web/lib/curve-flow.js';
 
 const E = 10n ** 18n;
@@ -523,8 +523,8 @@ test('partial hash burns compound across half-lives without changing total stash
   }
 });
 
-test('a trade or a fee draining the reserve to the last hash clears the previous fractional burn', () => {
-  for (const viaFee of [false, true]) {
+test('a sale draining the reserve to the last hash clears the previous fractional burn', () => {
+  for (const fee of [0n, 2n]) {
     const w = world({ curveReverseHalfLife: 60 });
     w.block(60, [], 0);
     w.block(0, [call(0, spot(5n)), call(0, send(1, w.a(0).hashes - 5n))]);
@@ -532,8 +532,9 @@ test('a trade or a fee draining the reserve to the last hash clears the previous
     assert.equal(w.c.spot.reserve, 3n);
     assert.equal(w.c.spot.burnFraction, UNIT / 2n);
     assert.equal(w.a(0).hashes, 0n);
-    const order = viaFee ? { type: 'setmemo', memo: '01', fee: 2n } : spot(w.a(0).stash - 1n, 'sell');
+    const order = { ...spot(w.a(0).stash - 1n, 'sell'), fee };
     w.block(0, [call(0, order)]);
+    assert.equal(w.a(0).hashes, 2n - fee);
     assert.equal(w.c.spot.reserve, 1n);
     assert.equal(w.c.spot.burnFraction, 0n);
     assert.equal(w.s.burned, 2n);
@@ -634,7 +635,7 @@ test('a fully committed account keeps its identity until the winning claim is re
   assert.equal(w.a(1).nonce, 1);
 });
 
-test('one fee redemption cannot veto a fully escrowed payment with a price majority', () => {
+test('an unfunded fee cannot touch the books before a fully escrowed payment settles', () => {
   const w = world();
   w.open(proposal(101n));
   w.block(0, [
@@ -643,14 +644,14 @@ test('one fee redemption cannot veto a fully escrowed payment with a price major
     call(0, send(3, w.a(0).hashes)),
   ]);
   assert.equal(w.r.pass.reserve, 20101n);
-  w.block(0, [call(0, { type: 'setmemo', memo: 'aa', fee: 1n })]);
-  assert.equal(w.r.pass.reserve, 20100n);
+  w.reject(0, { type: 'setmemo', memo: 'aa', fee: 1n }, /hashes/);
+  assert.equal(w.r.pass.reserve, 20101n);
   const [p] = w.block(600).resolved;
   assert.equal(p.result.curve.ahead, 600);
   assert.equal(p.result.curve.escrow, 101n);
   assert.equal(p.status, 'approved');
   assert.equal(w.a(2).hashes, 101n);
-  assert.equal(w.c.spot.reserve, 19999n);
+  assert.equal(w.c.spot.reserve, 20000n);
 });
 
 test('a net withdrawal in Pass is allowed if the price and full escrow tests pass', () => {
@@ -843,120 +844,115 @@ test('opening and settling a decision preserves pooled fractions and deposits in
   assert.equal(w.c.spot.reserve + w.s.burned, 12011n);
 });
 
-test('fees sell only the uncovered part, never the payment, and preserve account memos', () => {
-  const w = world();
+test('fees for payments, backing and buys cannot consume stash or exceed the hash balance', () => {
+  const w = world({ curveLead: 120 });
   w.block(60, [], 0);
-  w.block(0, [call(0, spot(25000n))]);
-  const original = w.a(0);
-  const send = original.hashes - 75n;
-  const bill = chargeQuote(w.c, 225n, original.stash);
-  w.reject(0, { type: 'transfer', to: id(1), amount: original.hashes + 1n, fee: 1n }, /hashes/);
-  w.block(0, [call(0, { type: 'transfer', to: id(1), amount: send, fee: 300n })]);
-  assert.equal(w.a(1).hashes, send);
+  w.block(60, [], 1);
+  w.block(0, [call(0, spot(25000n)), call(1, proposal())]);
+  const { hashes, stash } = w.a(0);
+  const amount = hashes - 299n;
+  const key = w.s.candidates.get(1).key;
+  for (const tx of [
+    send(1, amount), { type: 'buyback', amount }, proposal(1n, { backing: amount }),
+    { type: 'back', proposal: 1, key, amount }, spot(amount),
+  ]) w.reject(0, { ...tx, fee: 300n }, /hashes/);
+  const recipient = w.a(1).hashes;
+  w.block(0, [call(0, send(1, hashes - 300n, 300n))]);
+  assert.equal(w.a(1).hashes, recipient + hashes - 300n);
   assert.equal(w.a(0).hashes, 0n);
-  assert.equal(w.a(0).stash, original.stash - bill.stash);
-  assert.equal(w.c.spot.reserve, 25000n - 225n);
+  assert.equal(w.a(0).stash, stash);
+  assert.equal(w.c.spot.reserve, 25000n);
   assert.equal(w.s.buyback, 150n);
-  w.reject(0, proposal(), /hashes/);
-  w.reject(0, { type: 'buyback', amount: 1n, fee: 1n }, /hashes/);
-  w.reject(0, spot(1n), /hashes/);
-  w.block(0, [call(0, { type: 'setmemo', memo: 'aa', fee: 300n })]);
-  assert.equal(w.c.spot.reserve, 24475n);
-  assert.equal(w.a(0).memo, 'aa');
-  w.block(0, [call(0, { ...spot(100000n, 'sell'), fee: 300n })]);
-  assert.equal(w.a(0).memo, 'aa');
-  assert.equal(w.a(1).stash, 0n);
-  assert.equal(w.a(1).hashes, send);
+  w.reject(0, { type: 'setmemo', memo: 'aa', fee: 1n }, /hashes/);
 });
 
-test('automatic sales on different books debit once and refund only the surviving difference', () => {
+test('only guaranteed hashes from a Both sale can cover the fee on unequal books', () => {
   for (const market of ['pass', 'fail']) {
     const w = world();
     w.open(proposal(100n));
     w.block(0, [call(0, send(4, 10000n))]);
     w.block(0, [call(4, w.swap('both', 10000n)), call(1, w.swap(market, 15000n))]);
-    const given = w.a(4).stash;
-    const projected = structuredClone(w.c);
-    const bill = chargeQuote(projected, 500n, given);
-    assert.ok(bill[market + 'Stash'] > 0n);
-    assert.equal(bill.hashes, 500n);
-    applyChargeToBooks(projected, bill);
-    w.reject(4, { type: 'setmemo', memo: 'ab', fee: 11000n }, /fee/);
-    w.block(0, [call(4, { type: 'setmemo', memo: 'ab', fee: 500n })]);
-    assert.deepEqual(w.c, projected);
-    assert.equal(w.a(4).stash, given - bill.stash);
-    const lock = w.s.active.locks.get(id(4));
-    assert.equal(lock[market + 'Stash'], bill[market + 'Stash']);
-    assert.equal('stash' in lock, false);
-    assert.equal(w.a(2).stash, 0n);
+    const { stash, hashes } = w.a(4);
+    assert.equal(hashes, 0n);
+    const amount = stash / 3n;
+    const high = quote(w.r[market], w.c.ratio, 'sell', amount);
+    const low = quote(w.r[market === 'pass' ? 'fail' : 'pass'], w.c.ratio, 'sell', amount);
+    assert.ok(high > low && low > 0n);
+    const order = w.swap('both', amount, 'sell', low);
+    w.reject(4, { ...order, fee: low + 1n }, /fee/);
+    w.block(0, [call(4, { ...order, fee: low })]);
+    assert.equal(w.a(4).hashes, 0n);
+    assert.equal(w.a(4).stash, stash - amount);
+    assert.equal(w.s.active.locks.get(id(4))[market + 'Hashes'], high - low);
+    w.reject(4, { type: 'setmemo', memo: 'ab', fee: 1n }, /hashes/);
     const [closed] = w.block(600).resolved;
-    assert.equal(closed.status, market === 'pass' ? 'approved' : 'rejected');
-    assert.equal(w.a(4).stash, given - bill.stash + bill[market + 'Stash']);
-    assert.equal(w.a(4).nonce, 2);
+    assert.equal(closed.result.outcome, market);
+    assert.equal(w.a(4).hashes, high - low);
+    assert.equal(w.a(4).stash, stash - amount);
   }
 });
 
-test('a storage payment sells stash once in signed transaction order and preserves conditional refunds', () => {
+test('network and storage fees require their combined cost in hashes and leave both books intact', () => {
   const w = world({ curveStorage: 100n });
   w.open();
-  const order = [5, 4].sort((a, b) => id(a) > id(b) ? -1 : 1);
-  w.block(0, order.map(n => call(0, { ...send(n, 5000n), storageFee: 4300n })));
-  w.block(0, [
-    call(5, w.swap('both', 5000n)), call(4, w.swap('both', 5000n)), call(1, w.swap('pass', 15000n)),
-  ]);
-  assert.equal(w.a(4).hashes, 0n);
-  const projected = structuredClone(w.c);
-  const expected = new Map();
-  for (const who of order) {
-    const bill = chargeQuote(projected, 500n, w.a(who).stash);
-    expected.set(who, w.a(who).stash - bill.stash);
-    applyChargeToBooks(projected, bill);
-  }
+  w.block(0, [call(0, { ...send(4, 5500n), storageFee: 4300n })]);
+  w.block(0, [call(4, w.swap('both', 5000n)), call(1, w.swap('pass', 15000n))]);
+  const { stash, hashes } = w.a(4);
+  assert.equal(hashes, 500n);
+  const before = structuredClone(w.c);
   const initial = w.s.buyback;
-  w.block(0, order.map(n => call(n, { type: 'setmemo', memo: 'deadbeef', fee: 100n, storageFee: 400n })));
-  assert.equal(w.s.buyback, initial + 900n);
-  assert.deepEqual(w.c, projected);
-  w.block(0);
-  assert.deepEqual(w.c, projected);
-  for (const n of [4, 5]) {
-    assert.equal(w.a(n).stash, expected.get(n));
-    assert.equal(w.a(n).hashes, 0n);
-    assert.ok(w.s.active.locks.get(id(n)).passStash > 0n);
-    assert.equal(w.a(n).memo, 'deadbeef');
-  }
+  const update = { type: 'setmemo', memo: 'deadbeef', storageFee: 400n };
+  w.reject(4, { ...update, fee: 101n }, /hashes/);
+  w.block(0, [call(4, { ...update, fee: 100n })]);
+  assert.equal(w.s.buyback, initial + 450n);
+  assert.deepEqual(w.c, before);
+  assert.equal(w.a(4).stash, stash);
+  assert.equal(w.a(4).hashes, 0n);
+  assert.equal(w.a(4).memo, update.memo);
+  assert.equal(w.s.active.locks.has(id(4)), false);
   assert.equal(w.block(600).resolved[0].status, 'approved');
 });
 
-test('a fee on a conditional sale cannot spend that pending output or the stash committed to the sale', () => {
+test('a one-sided sale can pay from matched credits but cannot spend a conditional output', () => {
   const w = world();
   w.open();
   w.block(0, [call(0, send(4, 10000n))]);
   w.block(0, [call(4, w.swap('both', 10000n))]);
-  const given = w.a(4).stash;
-  w.reject(4, { ...w.swap('pass', given, 'sell'), fee: 5n }, /fee/);
-  const sold = given / 2n;
-  w.block(0, [call(4, { ...w.swap('pass', sold, 'sell'), fee: 300n })]);
+  const given = w.a(4).stash, sold = given / 2n;
+  const output = quote(w.r.pass, w.c.ratio, 'sell', sold);
+  const order = w.swap('pass', sold, 'sell');
+  w.reject(4, { ...order, fee: 1n }, /fee/);
+  w.block(0, [call(4, order)]);
   assert.equal(w.a(4).hashes, 0n);
-  assert.ok(w.a(4).stash < given - sold);
-  assert.ok(w.s.active.locks.get(id(4)).failStash >= sold);
-  assert.ok(w.s.active.locks.get(id(4)).passHashes > 0n);
-  assert.equal(w.r.fail.reserve, 29700n);
-  assert.equal(w.block(600).resolved[0].status, 'rejected');
-  assert.equal(w.a(4).hashes, 0n);
-  assert.ok(w.a(4).stash > sold && w.a(4).stash < given);
+  assert.equal(w.a(4).stash, given - sold);
+  assert.equal(w.s.active.locks.get(id(4)).failStash, sold);
+  assert.equal(w.s.active.locks.get(id(4)).passHashes, output);
+  assert.equal(w.r.fail.reserve, 30000n);
+  // Selling the unused input on Fail unlocks both sides' matching hashes.
+  const match = w.swap('fail', sold, 'sell');
+  w.reject(4, { ...match, fee: output + 1n }, /fee/);
+  w.block(0, [call(4, { ...match, fee: 300n })]);
+  assert.equal(w.a(4).hashes, output - 300n);
+  assert.equal(w.a(4).stash, given - sold);
+  assert.equal(w.s.active.locks.has(id(4)), false);
 });
 
-test('a spot purchase can pay its fee from new units and an invalid combined operation rolls back', () => {
+test('a first purchase leaves the full quoted output and must reserve its fee in hashes', () => {
   const w = world();
   w.block(60, [], 0);
-  const amount = w.a(0).hashes;
+  const balance = w.a(0).hashes;
+  w.reject(0, { ...spot(balance), fee: 1n }, /fee/);
+  const amount = balance - 300n;
   const output = quote(w.c.spot, w.c.ratio, 'buy', amount);
-  w.reject(0, { ...spot(amount), fee: amount + 1n }, /fee/);
   w.block(0, [call(0, { ...spot(amount, 'buy', output), fee: 300n })]);
-  assert.equal(w.c.spot.reserve, amount - 300n);
+  assert.equal(w.c.spot.reserve, amount);
   assert.equal(w.a(0).hashes, 0n);
-  assert.ok(w.a(0).stash < output);
+  assert.equal(w.a(0).stash, output);
   assert.equal(w.a(0).stash, w.c.spot.supply);
+  // A fee just above the signed sale's proceeds cannot trigger a second sale.
+  const sold = output / 10n;
+  const gross = quote(w.c.spot, w.c.ratio, 'sell', sold);
+  w.reject(0, { ...spot(sold, 'sell'), fee: gross + 1n }, /fee/);
 });
 
 test('each outcome can recycle its proceeds, with no cross-spending and no repeated debit', () => {

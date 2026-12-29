@@ -4,7 +4,7 @@
 
 Start with a release key fingerprint you saved from a verified release. On your first download, confirm the full fingerprint with the maintainer through a channel you already trust. A fingerprint copied from the same place as the download cannot establish who signed it.
 
-Download the file you want, `SHA256SUMS` and `SHA256SUMS.sig` from [v0.4.24](https://github.com/top-type/Hashstash/releases/tag/v0.4.24). Put them in a fresh folder. For cold storage, do the checks on the offline computer before opening the signer.
+Download the file you want, `SHA256SUMS` and `SHA256SUMS.sig` from [v0.4.25](https://github.com/top-type/Hashstash/releases/tag/v0.4.25). Put them in a fresh folder. For cold storage, do the checks on the offline computer before opening the signer.
 
 ### 1. Check the signing key
 
@@ -33,7 +33,7 @@ Continue only if OpenSSH reports a good `hashstash-release` signature for `hashs
 
 ### 2. Check your file
 
-Open the verified `SHA256SUMS` as text. Check that the source archive name starts with `Hashstash-v0.4.24-`. This catches an older signed release presented as the current one.
+Open the verified `SHA256SUMS` as text. Check that the source archive name starts with `Hashstash-v0.4.25-`. This catches an older signed release presented as the current one.
 
 Run the command below for your file. Replace `signer.html` with `light.html` or the full node archive name as needed.
 
@@ -45,15 +45,15 @@ Run the command below for your file. Replace `signer.html` with `light.html` or 
 
 Match all 64 hex digits against the line for that filename, ignoring letter case. If any check fails, stop before opening or extracting the file.
 
-With all eight release assets and a previously trusted checkout, you can instead run `node scripts/verify-release.mjs DOWNLOAD_DIR v0.4.24 SHA256:FINGERPRINT`. Substitute your independently confirmed fingerprint. This checks the signature, release version and every signed file.
+With all eight release assets and a previously trusted checkout, you can instead run `node scripts/verify-release.mjs DOWNLOAD_DIR v0.4.25 SHA256:FINGERPRINT`. Substitute your independently confirmed fingerprint. This checks the signature, release version and every signed file.
 
 ## Check the source and reproduce the wallets
 
 Use the named tar in the signed list. GitHub's automatic source archives have different bytes. To verify a Git checkout instead, take the absolute path to the verified `allowed_signers` file above and run the following from the repository.
 
 ```sh
-git -c gpg.ssh.allowedSignersFile=/absolute/path/to/allowed_signers verify-tag v0.4.24
-git cat-file tag v0.4.24
+git -c gpg.ssh.allowedSignersFile=/absolute/path/to/allowed_signers verify-tag v0.4.25
+git cat-file tag v0.4.25
 ```
 
 Check the reported signing fingerprint, the internal tag name, the object ID against the signed tar filename and the manifest digest against the SHA-256 of `SHA256SUMS`. In a clean checkout of that exact commit, run `node scripts/build-curve-wallets.js --public`. Compare both files under `web/` with the signed checksums. The two builders use Node.js built-ins and the files in the repository. CI also compares fresh builds with the committed files on Windows and Linux.
@@ -64,9 +64,9 @@ Run `python scripts/check-desktop.py DOWNLOAD_DIR` from the matching checkout wi
 
 After deployment, run the [Release consistency workflow](https://github.com/top-type/Hashstash/actions/workflows/release-check.yml) on `main` or add `--live` to the command. Both checks compare the public sites and their downloads with the release. GitHub runs the full check daily. At publication it checks the GitHub downloads alone so the sites can update afterward.
 
-## Rehearse v0.4.24 locally
+## Rehearse v0.4.25 locally
 
-On Windows, use the same compiler and pinned Node.js archives described below. Run `python -I -B scripts/build-desktop.py --rehearsal` from the repository. The builder writes the two apps, both standalone wallets, `REHEARSAL.txt` and an unsigned `SHA256SUMS` to `../../outputs/Hashstash-v0.4.24-rehearsal`. For another build, supply `--out-dir` with a new directory outside the checkout.
+On Windows, use the same compiler and pinned Node.js archives described below. Run `python -I -B scripts/build-desktop.py --rehearsal` from the repository. The builder writes the two apps, both standalone wallets, `REHEARSAL.txt` and an unsigned `SHA256SUMS` to `../../outputs/Hashstash-v0.4.25-rehearsal`. For another build, supply `--out-dir` with a new directory outside the checkout.
 
 Only run the following smoke test on a trusted local build. With port 8442 free, run `python -I -B test/rehearsal_smoke.py OUTPUT_DIR` on Windows and `python3 -I -B test/rehearsal_smoke.py OUTPUT_DIR` on Linux. Each run extracts its native app, boots it with a temporary profile, checks both wallets and the node controls, then shuts it down. The Windows compiler can produce different bytes on each build.
 
@@ -85,5 +85,5 @@ ssh-keygen -l -E sha256 -f "$HOME/hashstash-release.pub"
 ```
 
 4. Transfer only `hashstash-release.pub`, `SHA256SUMS.sig` and `TAG.sig` to a fresh `../returned` directory. Confirm the fingerprint directly on the offline screen. On the connected computer run `node scripts/release-tag.mjs assemble ../release ../returned SHA256:FINGERPRINT` from the same clean commit. It rebuilds the payloads, verifies the signatures and Git tag, writes eight public assets and creates a local tag only if that ref is free.
-5. Push that signed tag. Upload all eight assets to a draft release, verify the uploaded bytes, then publish with release immutability enabled. Keep the independently confirmed fingerprint and verified assets under `/opt/hashstash-releases/v0.4.24/` outside the site checkout. Serve the fingerprint as `fingerprint.txt`. Publish the fingerprint independently and keep earlier release keys and records available.
+5. Push that signed tag. Upload all eight assets to a draft release, verify the uploaded bytes, then publish with release immutability enabled. Keep the independently confirmed fingerprint and verified assets under `/opt/hashstash-releases/v0.4.25/` outside the site checkout. Serve the fingerprint as `fingerprint.txt`. Publish the fingerprint independently and keep earlier release keys and records available.
 6. For a new genesis, stage the verified release on both hosts, close mining and peer access, stop both nodes and initialize empty data directories with the new chain ID. Check zero balances and matching state roots before restoring peer access, then verify sync. Leave Stratum disabled until the operator separately authorizes mining. Refresh the monitored chain ID, production height and download hashes. For updates on the same chain, deploy the verified source to one node at a time. Confirm the chain ID, peer connections and tip, and compare both served wallets, both apps and verification files with the signed release. Recheck GitHub's published assets from a fresh download.

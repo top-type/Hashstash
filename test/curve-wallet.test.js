@@ -17,7 +17,7 @@ import { keyFromPassphrase, toBase64Url, fromBase64Url } from '../web/lib/offlin
 import { CURVE_NETWORK, CURVE_ID } from '../web/curve/network.js';
 import { describeRequest, makeRequest, readRequest, signRequest, readAnswer, openFile, policyNumber, policyText, POLICY_LABEL } from '../web/curve/handoff.js';
 import { POLICY_FIELDS } from '../web/lib/curve-policy.js';
-import { prepare, validate, settlement, policyValue, effectivePremiumText, quoteSwap, relaxedMinimum, draftPayment, transferLabel, estimateFeeSale, memoBytes, minimumBacking, signingContext, verifiedCandidates } from '../web/curve/wallet.js';
+import { prepare, validate, settlement, policyValue, effectivePremiumText, canSellStash, quoteSwap, afterSwap, relaxedMinimum, draftPayment, transferLabel, estimateFeeSale, memoBytes, minimumBacking, signingContext, verifiedCandidates } from '../web/curve/wallet.js';
 
 const key = keyFromPassphrase('disposable local wallet test key');
 const other = keyFromPassphrase('other disposable local wallet test key');
@@ -85,6 +85,7 @@ test('market credits precede orders and only Overview contains node controls', (
     assert.match(trade, /id="markets"[\s\S]*id="obligations"[\s\S]*<form id="swap"/);
     assert.doesNotMatch(light, /Buybacks and network settings|id="policy"|\$\('policy'\)/);
     assert.match(trade, /id="trade-limits"/);
+    assert.match(trade, /<option id="sell" value="sell" disabled>Sell stash<\/option>/);
     assert.equal(light.split('id="identity"').length, 2);
     if (build !== buildPublicWallets) {
       assert.doesNotMatch(light, /id="(?:node-settings|network-control|node-form)"/);
@@ -94,6 +95,33 @@ test('market credits precede orders and only Overview contains node controls', (
     for (const id of ['node-settings', 'network-control', 'node-form']) {
       assert.ok(overview.includes('id="' + id + '"'));
       assert.equal(light.split('id="' + id + '"').length, 2);
+    }
+  }
+});
+
+test('Sell stash becomes available on the first purchase and stops after full redemption', () => {
+  const empty = { ratio: 900000, spot: { supply: 0n, reserve: 0n }, round: null };
+  assert.equal(canSellStash(null, 'spot'), false);
+  assert.equal(canSellStash(empty, 'spot'), false);
+  const buy = { market: 'spot', side: 'buy', amount: 10n ** 18n };
+  const open = afterSwap(empty, quoteSwap(empty, null, buy));
+  assert.equal(canSellStash(open, 'spot'), true);
+  const sell = { market: 'spot', side: 'sell', amount: open.spot.supply };
+  const closed = afterSwap(open, quoteSwap(open, null, sell));
+  assert.equal(canSellStash(closed, 'spot'), false);
+  assert.equal(canSellStash(afterSwap(closed, quoteSwap(closed, null, buy)), 'spot'), true);
+});
+
+test('Sell stash requires supply on each selected leg independently of the spot book', () => {
+  for (const pass of [0n, 1n]) {
+    for (const fail of [0n, 1n]) {
+      const round = { pass: { supply: pass }, fail: { supply: fail } };
+      const curve = { round, spot: { supply: 10n } };
+      assert.equal(canSellStash(curve, 'pass'), pass > 0n);
+      assert.equal(canSellStash(curve, 'fail'), fail > 0n);
+      assert.equal(canSellStash(curve, 'both'), pass > 0n && fail > 0n);
+      assert.equal(canSellStash(curve, 'spot'), false);
+      assert.equal(canSellStash({ ...curve, round: null }, 'both'), false);
     }
   }
 });

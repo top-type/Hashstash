@@ -8,7 +8,7 @@ import { ACCOUNT_BYTES, storageBytes } from '../lib/storage.js';
 import { CURVE_NETWORK } from './network.js';
 import { setup } from './profile.js';
 import { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } from './handoff.js';
-import { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } from './wallet.js';
+import { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } from './wallet.js';
 
 const $ = (id) => document.getElementById(id);
 const signerName = document.body.dataset.signer;
@@ -253,8 +253,12 @@ function overview({ status, active }, candidates) {
   }
 }
 
+function tradeCurve() {
+  return account?.pending.curve ?? snapshot?.status.nextBlock.curve;
+}
+
 function marketView(status, active) {
-  const c = account?.pending.curve ?? status.nextBlock.curve;
+  const c = tradeCurve();
   decisionProgress($('trade-progress'), c?.round ? status : {}, duration);
   $('markets').replaceChildren();
   $('ratio').textContent = c ? 'Next block · reserve ratio ' + policyText('ratio', c.ratio) : '';
@@ -385,7 +389,7 @@ function swapQuote() {
   const active = market === 'spot' ? null : snapshot.active;
   const amount = side === 'buy' ? buyAmount() : parseAmount($('amount').value);
   const tx = { type: 'swap', side, amount, market, ...(active && { proposal: active.id, key: active.key }) };
-  const curve = account?.pending.curve ?? snapshot.status.nextBlock.curve;
+  const curve = tradeCurve();
   return { tx, curve, estimate: quoteSwap(curve, account?.pending.locked[0], tx) };
 }
 const sellMinimum = hashUnits($('minimum'), $('minimum-unit'));
@@ -402,6 +406,14 @@ function draftSwap({ tx, estimate } = swapQuote()) {
 }
 function preview(edit = 'refresh') {
   const panel = $('quote'), buy = $('side').value === 'buy';
+  const market = $('market').value;
+  const current = tradeCurve();
+  $('sell').disabled = !canSellStash(current, market);
+  if (!buy && $('sell').disabled) {
+    // Never reinterpret a stale sale amount as a purchase when a market empties.
+    $('side').value = 'buy';
+    return clearDraft($('swap'));
+  }
   const unit = CURVE_NETWORK.publicCurve ? ' · EH' : '';
   $('pay-unit').textContent = buy ? 'You pay' + unit : 'You sell · stash';
   $('out-unit').textContent = buy ? 'Minimum stash out' : 'Minimum output' + unit;
@@ -409,7 +421,6 @@ function preview(edit = 'refresh') {
     $('swap-unit').hidden = !buy;
     $('minimum-unit').hidden = buy;
   }
-  const market = $('market').value;
   $('market-hint').textContent = market === 'both'
     ? 'You pay once to trade the same amount in both markets. Both must meet one minimum. By default it’s the lower quote, so the higher quote can fall to that level.'
     : 'The trade counts only if the proposal is ' + (market === 'pass' ? 'approved' : 'rejected') + '. You pay the fee either way.';
@@ -419,8 +430,7 @@ function preview(edit = 'refresh') {
   $('expiry').placeholder = snapshot ? String(snapshot.tip.height + 10) : '';
   const showCurrent = () => {
     if (!snapshot) return;
-    const c = account?.pending.curve ?? snapshot.status.nextBlock.curve;
-    showImpact($('impact'), c ?? { ratio: CURVE_NETWORK.curveRatio, spot: { reserve: 0n, supply: 0n } });
+    showImpact($('impact'), current ?? { ratio: CURVE_NETWORK.curveRatio, spot: { reserve: 0n, supply: 0n } });
   };
   let draft;
   try {

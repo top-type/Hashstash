@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0f">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-AdZ1kVmEdsC65NzfoDehTJyh6oAnI4ljkbAPXGtANdI='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-k7SvXz0tpP51fT0tu/GoXpUfpYugBFXg3KO8aDD8PZY='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
 
   <title>hashstash</title>
   <meta name="description" content="Hashstash is a proof-of-work blockchain with permissionless governance. Trade stash for hashes and decide on proposals in two markets.">
@@ -915,7 +915,7 @@ dialog.sheet::backdrop {
       <div class="swap-grid">
         <div class="stack tight">
           <div class="fields">
-            <label>Direction<select id="side"><option value="buy">Buy stash</option><option value="sell">Sell stash</option></select></label>
+            <label>Direction<select id="side"><option value="buy">Buy stash</option><option id="sell" value="sell" disabled>Sell stash</option></select></label>
             <label id="market-field" hidden>Market<select id="market"></select></label>
           </div>
           <div class="amount-entry">
@@ -1125,7 +1125,7 @@ dialog.sheet::backdrop {
     <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
     <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
     <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
-    <small>Light wallet v0.4.14</small>
+    <small>Light wallet v0.4.15</small>
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">
@@ -4163,6 +4163,14 @@ function updateSwapLimit(field, edit, estimate, unit = 'hashes') {
   field.value = estimate.output === 'stash' || unit === 'eh' ? exa(floor) : String(floor);
 }
 
+function canSellStash(curve, market) {
+  if (!curve) return false;
+  const { round, spot } = curve;
+  if (!round) return market === 'spot' && spot.supply > 0n;
+  if (market === 'both') return round.pass.supply > 0n && round.fail.supply > 0n;
+  return (market === 'pass' || market === 'fail') && round[market].supply > 0n;
+}
+
 // At execution both legs must independently meet the signed minimum.
 function quoteSwap(curve, locked, { market, side, amount }) {
   if (!curve) throw new Error('Trading starts after the first block');
@@ -4349,7 +4357,7 @@ async function prepare(wallet, address, draft) {
   return { text, request, ...validate(request, context), height: status.height };
 }
 
-return { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, effectivePremiumText, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, settlement, swapBalances, afterSwap, estimateFeeSale, verifiedCandidates, minimumBacking, signingContext, validate, prepare };
+return { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, effectivePremiumText, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, settlement, swapBalances, afterSwap, estimateFeeSale, verifiedCandidates, minimumBacking, signingContext, validate, prepare };
 })();
 const module16 = (() => {
 const { afterSwap, settlement } = module15;
@@ -5611,7 +5619,7 @@ const { ACCOUNT_BYTES, storageBytes } = module8;
 const { CURVE_NETWORK } = module1;
 const { setup } = module21;
 const { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } = module14;
-const { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } = module15;
+const { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } = module15;
 
 const $ = (id) => document.getElementById(id);
 const signerName = document.body.dataset.signer;
@@ -5856,8 +5864,12 @@ function overview({ status, active }, candidates) {
   }
 }
 
+function tradeCurve() {
+  return account?.pending.curve ?? snapshot?.status.nextBlock.curve;
+}
+
 function marketView(status, active) {
-  const c = account?.pending.curve ?? status.nextBlock.curve;
+  const c = tradeCurve();
   decisionProgress($('trade-progress'), c?.round ? status : {}, duration);
   $('markets').replaceChildren();
   $('ratio').textContent = c ? 'Next block · reserve ratio ' + policyText('ratio', c.ratio) : '';
@@ -5988,7 +6000,7 @@ function swapQuote() {
   const active = market === 'spot' ? null : snapshot.active;
   const amount = side === 'buy' ? buyAmount() : parseAmount($('amount').value);
   const tx = { type: 'swap', side, amount, market, ...(active && { proposal: active.id, key: active.key }) };
-  const curve = account?.pending.curve ?? snapshot.status.nextBlock.curve;
+  const curve = tradeCurve();
   return { tx, curve, estimate: quoteSwap(curve, account?.pending.locked[0], tx) };
 }
 const sellMinimum = hashUnits($('minimum'), $('minimum-unit'));
@@ -6005,6 +6017,14 @@ function draftSwap({ tx, estimate } = swapQuote()) {
 }
 function preview(edit = 'refresh') {
   const panel = $('quote'), buy = $('side').value === 'buy';
+  const market = $('market').value;
+  const current = tradeCurve();
+  $('sell').disabled = !canSellStash(current, market);
+  if (!buy && $('sell').disabled) {
+    // Never reinterpret a stale sale amount as a purchase when a market empties.
+    $('side').value = 'buy';
+    return clearDraft($('swap'));
+  }
   const unit = CURVE_NETWORK.publicCurve ? ' · EH' : '';
   $('pay-unit').textContent = buy ? 'You pay' + unit : 'You sell · stash';
   $('out-unit').textContent = buy ? 'Minimum stash out' : 'Minimum output' + unit;
@@ -6012,7 +6032,6 @@ function preview(edit = 'refresh') {
     $('swap-unit').hidden = !buy;
     $('minimum-unit').hidden = buy;
   }
-  const market = $('market').value;
   $('market-hint').textContent = market === 'both'
     ? 'You pay once to trade the same amount in both markets. Both must meet one minimum. By default it’s the lower quote, so the higher quote can fall to that level.'
     : 'The trade counts only if the proposal is ' + (market === 'pass' ? 'approved' : 'rejected') + '. You pay the fee either way.';
@@ -6022,8 +6041,7 @@ function preview(edit = 'refresh') {
   $('expiry').placeholder = snapshot ? String(snapshot.tip.height + 10) : '';
   const showCurrent = () => {
     if (!snapshot) return;
-    const c = account?.pending.curve ?? snapshot.status.nextBlock.curve;
-    showImpact($('impact'), c ?? { ratio: CURVE_NETWORK.curveRatio, spot: { reserve: 0n, supply: 0n } });
+    showImpact($('impact'), current ?? { ratio: CURVE_NETWORK.curveRatio, spot: { reserve: 0n, supply: 0n } });
   };
   let draft;
   try {

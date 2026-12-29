@@ -54,15 +54,15 @@ The light wallet checks block headers, account proofs and the [proposal list](CU
 
 **Swaps** expire after ten blocks by default. A blank minimum uses the quote at review. For **Both markets**, the lower quote sets one minimum for both sides. The higher quote can fall to that level. The 0.5% shortcut also uses the lower quote. Each market must meet the signed minimum before fees. See [trading orders](CURVE.md#trading-orders).
 
-On **Trade**, enter an amount to see the price before your swap, the average price you get and the estimated price afterward. The graph shows EH per stash against total stash outstanding. Before the first purchase it shows the opening rule. Move across the curve to inspect prices at other supplies.
+On **Trade**, enter an amount to see the price before your swap, the average price you get and the estimated price afterward. The graph shows EH per stash against total stash outstanding. Before the first purchase it shows the opening rule. **Sell stash** becomes available once the market has stash in circulation. Move across the curve to inspect prices at other supplies.
 
 During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.14
+### Wallet files for v0.4.15
 
-[Light wallet](https://hashstash.org/releases/v0.4.14/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.14/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.15/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.15/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `d92b8cf58576200aea7a4e1e8cdfefff457deb028f30d1da2ee089f95a0f9e57`.
+**Light wallet SHA-256** is `6fdb2696918715cdcc800c1a86f665e3f7392c6a4bbb4af5be1ce945043b195c`.
 
 [Cold wallet source](cold/). **Its SHA-256** is `9989d57c6bc7028f0b56bda9b9886fedbf1636679c908657d39d3a0f1618b235`.
 
@@ -76,7 +76,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.14 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.14). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.15 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.15). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

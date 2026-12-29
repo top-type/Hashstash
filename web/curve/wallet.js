@@ -115,6 +115,14 @@ export function updateSwapLimit(field, edit, estimate, unit = 'hashes') {
   field.value = estimate.output === 'stash' || unit === 'eh' ? exa(floor) : String(floor);
 }
 
+export function canSellStash(curve, market) {
+  if (!curve) return false;
+  const { round, spot } = curve;
+  if (!round) return market === 'spot' && spot.supply > 0n;
+  if (market === 'both') return round.pass.supply > 0n && round.fail.supply > 0n;
+  return (market === 'pass' || market === 'fail') && round[market].supply > 0n;
+}
+
 // At execution both legs must independently meet the signed minimum.
 export function quoteSwap(curve, locked, { market, side, amount }) {
   if (!curve) throw new Error('Trading starts after the first block');

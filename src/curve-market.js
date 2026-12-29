@@ -146,7 +146,7 @@ export function applyCharge(state, id, sale) {
 // Only the fee shortfall may draw on stash, at execution prices.
 export function feeSale(curve, hashesNeeded, available) {
   const sale = chargeQuote(curve, hashesNeeded, available);
-  if (sale.hashes < hashesNeeded) throw new TxError('not enough hashes or spendable stash to cover the fee');
+  if (sale.hashes < hashesNeeded) throw new TxError('not enough hashes or available stash to cover the fee');
   return sale;
 }
 

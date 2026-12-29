@@ -27,7 +27,7 @@
     <summary>Safety and verification</summary>
     <p>Malware can record your passphrase offline and send it later if you reconnect.</p>
     <ul>
-      <li>Before entering your passphrase, verify the signature on <code>SHA256SUMS</code> with an independently confirmed Hashstash release key. Check this file’s SHA-256 against the entry for <code>signer.html</code>. See <code>hashstash.org/verify.html</code> on a separate device.</li>
+      <li>Before entering your passphrase, verify the signature on <code>SHA256SUMS</code> with an independently confirmed Hashstash release key. Check this file’s SHA-256 against the entry for <code>signer.html</code>.</li>
       <li>The key is SHAKE256 of the passphrase, exactly as typed. Anyone who guesses it can spend your funds. If you lose it, you lose access.</li>
       <li>Before receiving funds, retype the passphrase and compare the full address.</li>
       <li>Prepare transactions in the Watcher and sign them here. Only your public address and signed replies go back to the online computer.</li>

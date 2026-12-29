@@ -30,7 +30,7 @@ test('only the hosted Overview offers the intro and it preserves the signed scri
   assert.doesNotMatch(top, /Verify downloads|Full node/);
   const footer = home.slice(home.indexOf('class="controls download-links"'), home.indexOf('</main>'));
   assert.match(footer, /href="\/light\.html" download="light\.html"/);
-  assert.match(footer, /href="verify\.html"/);
+  assert.match(footer, /href="https:\/\/github\.com\/top-type\/Hashstash\/blob\/v\d+\.\d+\.\d+\/RELEASING\.md#verify-a-download"/);
   assert.match(footer, /href="node\.html"/);
   assert.match(footer, /href="api\/status"/);
   assert.doesNotMatch(home, /<video|intro\.mp4/);
@@ -132,17 +132,16 @@ test('the node serves the site, and the API both at the top and under /api', asy
     const html = await page.text();
     assert.match(html, /<title>hashstash<\/title>/);
     assert.ok(html.includes('rel="canonical" href="https://hashstash.org/"'));
-    assert.ok(html.includes('href="verify.html"'));
+    const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url)));
+    const guideLink = 'href="https://github.com/top-type/Hashstash/blob/v' + version + '/RELEASING.md#verify-a-download"';
+    assert.ok(html.includes(guideLink));
     const guide = await get('/verify.html');
     assert.equal(guide.status, 200);
     assert.match(guide.headers.get('content-security-policy'), /default-src 'self'/);
     const verification = await guide.text();
-    assert.doesNotMatch(verification, /<script/i);
-    assert.match(verification, /ssh-keygen -Y verify -f allowed_signers -I hashstash -n hashstash-release -s SHA256SUMS.sig/);
-    const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url)));
-    for (const file of ['hashstash-release.pub', 'fingerprint.txt', 'SHA256SUMS', 'SHA256SUMS.sig']) {
-      assert.ok(verification.includes('href="https://hashstash.org/releases/v' + version + '/' + file + '"'));
-    }
+    assert.doesNotMatch(verification, /<script|fingerprint\.txt|ssh-keygen|hashstash\.org\/releases/i);
+    assert.ok(verification.includes(guideLink));
+    assert.ok(verification.includes('href="https://github.com/top-type/Hashstash/releases/tag/v' + version + '"'));
     assert.equal((await get('/verify.css')).status, 200);
     const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
     for (const url of ['https://hashstash.org/', 'https://x.com/HashstashOrg', 'https://t.me/HashstashOrg']) {

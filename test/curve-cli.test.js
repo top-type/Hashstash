@@ -175,7 +175,7 @@ test('curve CLI signs one-time storage charges for account creation and memo gro
   const recipientBefore = (await get('/account/' + recipient)).pending;
   const preFee = { ...chain.pendingState().curve.spot };
   const result = await cli('send', recipient, exa(available.hashes), '--asset', 'hashes', '--max-storage-fee', '0');
-  assert.match(result, /spendable stash covers any hash shortfall/);
+  assert.match(result, /available stash covers any hash shortfall/);
   const [queued] = await get('/mempool');
   assert.equal(queued.amount, available.hashes);
   assert.equal(queued.storageFee, undefined);

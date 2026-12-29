@@ -57,7 +57,7 @@ ${network}
                               Omit --expiry for no deadline.
   buyback EH | setmemo --memo-text WORDS | setmemo --clear
   Senders pay once to open an account or grow their public account memo.
-  All storage fees go to the buyback. Fees use hashes first, then spendable
+  All storage fees go to the buyback. Fees use hashes first, then available
   stash. Only hashes can be sent to another account.
   --max-storage-fee EH        cap the charge for send or setmemo (0 to refuse it)
                               Default rate limit is ten times the starting rate.
@@ -465,7 +465,7 @@ function main(params) {
     const raw = signTx(tx, key, chainId);
     const { fee, storageFee } = tx;
     if (fee > 0n) {
-      say(`fee ${fmt(fee)} EH for ${size} bytes (spendable stash covers any hash shortfall)`);
+      say(`fee ${fmt(fee)} EH for ${size} bytes (available stash covers any hash shortfall)`);
     }
     if (storageFee) say(`storage ${fmt(storageFee)} EH for ${bytes} new ${bytes === 1 ? 'byte' : 'bytes'}, all to the buyback. Total fees ${fmt(fee + storageFee)} EH`);
     if (fields.memo && !['buyback', 'propose', 'setmemo'].includes(fields.type)) say(`memo ${shownMemo(fields.memo)}`);

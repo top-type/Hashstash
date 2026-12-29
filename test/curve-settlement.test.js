@@ -10,7 +10,7 @@ import { signTx, decodeTx, txSize } from '../src/tx.js';
 import { toHex } from '../src/util.js';
 import { applyChargeToBooks, chargeQuote, settleCharge } from '../web/lib/curve.js';
 
-test('fee redemption only uses spendable stash and can release newly matched credits', () => {
+test('fee redemption only uses available stash and can release newly matched credits', () => {
   // Each outcome has 20 spendable atoms. The other 100 belong only to
   // Pass. It takes 19 atoms on Pass and 2 on Fail to cover a two-hash bill.
   const curve = { ratio: 900000, round: {
@@ -19,7 +19,7 @@ test('fee redemption only uses spendable stash and can release newly matched cre
   } };
   const prior = { passStash: 100n, failStash: 0n, passHashes: 0n, failHashes: 0n };
   const before = structuredClone(curve);
-  assert.throws(() => feeSale(curve, 10n, 20n), /cover the fee/);
+  assert.throws(() => feeSale(curve, 10n, 20n), /available stash to cover the fee/);
   assert.deepEqual(curve, before);
   const sale = feeSale(curve, 2n, 20n);
   assert.equal(sale.stash, 19n);

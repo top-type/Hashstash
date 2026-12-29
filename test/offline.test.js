@@ -291,5 +291,6 @@ test('the README matches the cold wallet and the signer directs users to verify 
   assert.equal(stated[2], createHash('sha256').update(kept).digest('hex'), 'README.md states another SHA-256 than web/signer.html has');
   // A checkout that changed the file's line endings would change its hash.
   assert.equal(kept.includes(13), false);
-  assert.match(kept.toString('utf8'), /verify the signature on <code>SHA256SUMS<\/code>.*independently confirmed.*hashstash\.org\/verify\.html/);
+  assert.match(kept.toString('utf8'), /verify the signature on <code>SHA256SUMS<\/code>.*independently confirmed.*SHA-256.*<code>signer\.html<\/code>/);
+  assert.doesNotMatch(kept.toString('utf8'), /hashstash\.org\/verify\.html|fingerprint\.txt/);
 });

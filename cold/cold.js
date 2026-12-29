@@ -54,7 +54,7 @@ function review() {
     box.append(el('div', 'error', e.message));
     return;
   }
-  const { does, memo, facts, metadata } = describeRequest(request);
+  const { does, memo, facts, metadata } = describeRequest(request, { signer: true });
   for (const line of does) box.append(el('div', 'does', line));
   if (memo) box.append(el('pre', 'memo', memo)); // the memo, all of it, in a box of its own: nothing in it can pass for a line of the signer's
   function fact([name, value]) {

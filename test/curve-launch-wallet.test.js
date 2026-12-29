@@ -19,6 +19,13 @@ const publicWallet = buildPublicWallets();
 const publicId = displayHash(genesis(getPublicParams()).hash);
 const script = html => html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
+test('test networks without Overview still open on Trade with Wallet second', () => {
+  for (const { light } of [buildCurveWallets(), launch]) {
+    const nav = light.match(/<nav [^>]*>([\s\S]*?)<\/nav>/)[1];
+    assert.deepEqual(Array.from(nav.matchAll(/href="#([^"]+)"/g), m => m[1]), ['trade', 'wallet', 'governance']);
+  }
+});
+
 test('launch rehearsal wallets pin the launch genesis and rates without public fallback peers', () => {
   const { light, cold } = launch;
   assert.notEqual(launchId, CURVE_ID);

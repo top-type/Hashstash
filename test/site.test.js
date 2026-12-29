@@ -36,10 +36,14 @@ test('only the hosted Overview offers the intro and it preserves the signed scri
   assert.doesNotMatch(home, /<video|intro\.mp4/);
 });
 
-test('Overview comes first and setup stays inside Wallet on the website and in both local dashboards', () => {
+test('Wallet follows Overview and contains setup on the website and in both local dashboards', () => {
   for (const html of [hostedHome(), ...['index', 'light'].map(name => fs.readFileSync(new URL('../web/' + name + '.html', import.meta.url), 'utf8'))]) {
     const body = html.slice(html.indexOf('<body'), html.indexOf('<template'));
-    assert.match(body, /<nav [^>]*>\s*<a href="#overview">Overview<\/a>/);
+    const nav = body.match(/<nav [^>]*>([\s\S]*?)<\/nav>/)[1];
+    assert.deepEqual(Array.from(nav.matchAll(/<a href="#([^"]+)"[^>]*>([^<]+)<\/a>/g), ([, id, name]) => [id, name]), [
+      ['overview', 'Overview'], ['wallet', 'Wallet'], ['trade', 'Trade'],
+      ['governance', 'Governance'], ['explorer', 'Explorer'], ['mine', 'Mine'],
+    ]);
     const overview = body.match(/<section id="overview"[\s\S]*?<\/section>/)[0];
     for (const id of ['overview-totals', 'overview-chart', 'overview-proposals']) assert.ok(overview.includes('id="' + id + '"'));
     assert.equal(overview.includes('href="intro.html"'), body.includes('href="intro.html"'));

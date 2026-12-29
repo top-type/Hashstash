@@ -137,7 +137,7 @@ export async function accountPage(view, address, ui) {
     view.api('activity/' + address + '?limit=20').catch(() => null),
   ]);
   const nodes = [line('Address', address)];
-  const rows = [['Available hashes', quantity(account.hashes)], ['Spendable stash', quantity(account.stash, 'stash')]];
+  const rows = [['Available hashes', quantity(account.hashes)], ['Available stash', quantity(account.stash, 'stash')]];
   if (account.exists) {
     rows.push(['Since', link('block/' + account.born, 'Block ' + account.born)], ['Transactions sent', String(account.nonce)]);
   } else {

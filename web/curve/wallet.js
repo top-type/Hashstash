@@ -206,12 +206,12 @@ export function estimateFeeSale(pending, curve, tx, estimate) {
     }
   } else if (tx.type === 'propose') available -= tx.backing;
   else if (tx.type !== 'setmemo') available -= tx.amount;
-  if (stash < 0n) throw new Error('Insufficient spendable stash');
+  if (stash < 0n) throw new Error('Insufficient available stash');
   if (available < 0n) throw new Error(`Insufficient hashes for this amount. Available · ${quantity(pending.hashes)}`);
   const shortfall = tx.fee + (tx.storageFee ?? 0n) - available;
   if (shortfall <= 0n) return null;
   const sale = chargeQuote(afterSwap(curve, estimate), shortfall, stash);
-  if (sale.hashes < shortfall) throw new Error('Insufficient hashes and spendable stash to cover the network fee' +
+  if (sale.hashes < shortfall) throw new Error('Insufficient hashes and available stash to cover the network fee' +
     (tx.storageFee ? ' and storage fee' : ''));
   return curve.round ? settleCharge(estimate?.lock ?? pending.locked?.[0], sale) : sale;
 }

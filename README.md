@@ -45,7 +45,7 @@ If you start a swap, proposal or backing before watching an address, select **Se
 The light wallet checks block headers, account proofs and the [proposal list](CURVE.md#verifying-the-competition). The separate signer keeps the passphrase away from the connected wallet. For cold storage, use a computer that stays offline.
 
 1. [Verify the downloads](RELEASING.md) and transfer the [cold wallet](https://hashstash.org/cold.html) to the offline computer. Choose a long, unique passphrase that nobody else can guess. Keep a backup offline. Reopening the same address requires exactly the same text, including spaces.
-2. In the [online wallet](https://hashstash.org/#/wallet) or [saved light wallet](https://hashstash.org/light.html), choose **Wallet → Watch existing address** and paste your public `hash1…` address. The saved wallet connects to the public nodes by default. Use **Verified network and wallet nodes** to choose your own.
+2. In the [online wallet](https://hashstash.org/#/wallet) or [saved light wallet](https://hashstash.org/light.html), choose **Wallet → Watch existing address** and paste your public `hash1…` address. The saved wallet connects to the public nodes by default. On **Overview**, open **Verified network and wallet nodes** to choose your own.
 3. Prepare a transaction, move the request to the signer and check the recipient, amounts, fees and any limits. Return the signed reply to the light wallet for broadcast. Only the public address, request and signed reply need to move between computers.
 
 **Transfers** have no expiry by default. Under **Wallet → Send**, set **Last valid block** to limit inclusion. A transfer valid through block 500 can be included in block 500. If still unconfirmed after that block, it expires without a charge. The signature covers the optional deadline. It adds eight transaction bytes.
@@ -56,13 +56,13 @@ The light wallet checks block headers, account proofs and the [proposal list](CU
 
 On **Trade**, enter an amount to see the price before your swap, the average price you get and the estimated price afterward. The graph shows EH per stash against total stash outstanding. Before the first purchase it shows the opening rule. Move across the curve to inspect prices at other supplies.
 
-During a decision, **Pass** and **Fail** share the same axes. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
+During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.12
+### Wallet files for v0.4.13
 
-[Light wallet](https://hashstash.org/releases/v0.4.12/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.12/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.13/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.13/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `82f721da19c7acf62acbe7477a2ba01c5ea494e5c956d2d4325550aa394a2169`.
+**Light wallet SHA-256** is `e464f7a4ec23b04fae5bb6d3a15d764f99377bbe6bdc99d5e8af0e1d9414e6e3`.
 
 [Cold wallet source](cold/). **Its SHA-256** is `9989d57c6bc7028f0b56bda9b9886fedbf1636679c908657d39d3a0f1618b235`.
 
@@ -76,7 +76,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.12 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.12). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.13 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.13). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum
@@ -88,7 +88,7 @@ Open [the local wallet](http://127.0.0.1:8442). The node stores data in `data/cu
 
 By default a node searches pending transactions and the latest 1,440 blocks or 4 MiB of block data, whichever fills first. It always includes the newest block. Older blocks remain available by height or hash.
 
-In the full node app, open **Node settings → Enable full history**, then choose **Stop node** and reopen the app. For the command line, add `--full-index` to your usual node command with Node.js 22.13+ or 24 LTS.
+In the full node app, open **Overview → Node settings → Enable full history**, then choose **Stop node** and reopen the app. For the command line, add `--full-index` to your usual node command with Node.js 22.13+ or 24 LTS.
 
 ```sh
 node src/cli.js node --full-index --no-stratum

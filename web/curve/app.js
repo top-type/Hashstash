@@ -8,7 +8,7 @@ import { ACCOUNT_BYTES, storageBytes } from '../lib/storage.js';
 import { CURVE_NETWORK } from './network.js';
 import { setup } from './profile.js';
 import { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } from './handoff.js';
-import { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, effectivePremiumText, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } from './wallet.js';
+import { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, quoteSwap, estimateFeeSale, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } from './wallet.js';
 
 const $ = (id) => document.getElementById(id);
 const signerName = document.body.dataset.signer;
@@ -258,7 +258,6 @@ function marketView(status, active) {
   decisionProgress($('trade-progress'), c?.round ? status : {}, duration);
   $('markets').replaceChildren();
   $('ratio').textContent = c ? 'Next block · reserve ratio ' + policyText('ratio', c.ratio) : '';
-  $('policy').replaceChildren();
   const r = c?.round;
   $('market-field').hidden = $('market-hint').hidden = !r;
   const summary = $('trade-proposal');
@@ -290,7 +289,6 @@ function marketView(status, active) {
     const title = r ? names[k] : 'Spot price';
     $('markets').append(el('div', 'market-price', el('span', 'muted', title),
       el('strong', k === 'fail' ? 'hash' : 'stash', price(b.reserve, b.supply, c.ratio))));
-    $('policy').append(facts([[title + ' · reserve', displayAmount(b.reserve)], ['Stash supply', displayAmount(b.supply, 'stash')]]));
   }
   const keys = Object.keys(POLICY_LABEL);
   const setting = k => k === 'ratio' ? c.target : c[k];
@@ -300,12 +298,6 @@ function marketView(status, active) {
     if (POLICY_UNIT[k] === 'seconds' && n) return duration(n);
     return policyText(k, n);
   };
-  const pool = [displayAmount(status.buyback), buybackPause(status)].filter(Boolean).join(' · ');
-  $('policy').append(label('Revenue enters the buyback pool immediately. Each half-life, up to half the remaining pool enters the reserve. The ongoing burn removes hashes from the reserve when enabled. Both pause when the stash supply is zero.'), facts([
-    ['Buyback pool at block ' + status.height, pool],
-    ['Effective Pass premium next block', effectivePremiumText(c.premium, c.ratio)],
-    ...keys.map((k) => [POLICY_LABEL[k], current(k)]),
-  ]));
   for (const k of keys) {
     $(k + '-current').textContent = 'Current · ' + current(k);
     $(k + '-current').title = policyText(k, setting(k));
@@ -685,7 +677,7 @@ async function refresh() {
     const status = view.status;
     $('tip').textContent = status.height ? 'Verified · block ' + status.height : profile.genesis;
     $('transfer-time').textContent = `Next block is ${status.height + 1}. The transfer expires after the block you enter.`;
-    $('node-settings').hidden = !(location.hostname === '127.0.0.1' && view.peers[0].info.desktop === true);
+    if (CURVE_NETWORK.publicCurve) $('node-settings').hidden = !(location.hostname === '127.0.0.1' && view.peers[0].info.desktop === true);
     $('identity').replaceChildren(facts([['Node', view.peers.map(p => p.origin).join(' · ')], ['Chain', status.chainId], ['Block', status.tip],
       ['State root', status.stateRoot ?? 'Waiting for first block'], ['Hash supply', displayAmount(status.hashes.circulating)]]));
     $('network-error').textContent = '';

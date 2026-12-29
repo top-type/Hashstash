@@ -13,7 +13,7 @@
   <style>
 {{STYLE}}
     .curve main { display: flex; flex-direction: column; min-height: calc(100svh - 67px); }
-    .curve #network-control { margin-top: auto; }
+    .curve .download-links { margin-top: auto; }
     .curve .top { position: static; }
     .curve .brand { gap: 0; }
     .curve .tip { white-space: normal; }
@@ -290,7 +290,6 @@
 <main class="wrap stack">
   <noscript>Enable JavaScript to verify the chain and use this wallet.</noscript>
   <!-- test --><strong class="hash">{{NETWORK}} · test funds only</strong><!-- end -->
-  <a id="node-settings" href="/node" class="desktop-link" hidden>Node settings →</a>
   <p id="network-error" role="alert"></p>
   <div id="receipt" role="status" class="mono"></div>
   <!-- public -->
@@ -308,6 +307,18 @@
       <div class="field-head"><h2 id="overview-head">Proposals</h2><a href="#governance">Governance →</a></div>
       <div id="overview-proposals" class="stack tight"></div>
     </div>
+    <a id="node-settings" href="/node" class="desktop-link" hidden>Node settings →</a>
+    <details class="card" id="network-control"><summary>Verified network and wallet nodes</summary>
+      <div id="identity"></div>
+      <form id="node-form" class="stack tight separated node-form">
+        <label>Wallet nodes<textarea id="node-list" class="mono" rows="3" required autocomplete="off" spellcheck="false"></textarea></label>
+        <p class="hint">One HTTPS address per line. Local nodes can use HTTP. The nodes you query can see your public address.</p>
+        <div class="row"><button type="submit" class="small">Save and reconnect</button>
+          <button id="reset-nodes" type="button" class="small">Restore defaults</button></div>
+        <div id="node-error" role="alert"></div>
+      </form>
+      <p class="hint" id="pinned-node" hidden>This wallet uses only your local full node.</p>
+    </details>
   </section>
   <!-- end -->
   <section id="trade" class="stack" aria-labelledby="trade-title" hidden>
@@ -318,6 +329,7 @@
     <p class="hint" id="closing" hidden></p>
     <div class="card stack tight" id="trade-proposal" hidden></div>
     <div id="markets" class="markets"></div>
+    <div class="card stack tight" id="obligations"></div>
     <form id="swap" class="card">
       <div class="swap-grid">
         <div class="stack tight">
@@ -352,11 +364,6 @@
       <button class="hash">Review swap</button>
       <p role="alert"></p>
     </form>
-    <div class="card stack tight" id="obligations"></div>
-    <details class="card">
-      <summary>Buybacks and network settings</summary>
-      <div id="policy" class="stack tight"></div>
-    </details>
   </section>
   <section id="governance" class="stack" hidden aria-labelledby="gov-title">
     <div class="field-head"><h1 id="gov-title">Governance</h1><a class="wallet-link" href="#wallet" hidden></a></div>
@@ -457,6 +464,7 @@
       </form>
     </div>
     <div id="activity" class="stack tight"></div>
+    <!-- test --><details class="card"><summary>Verified network</summary><div id="identity"></div></details><!-- end -->
   </section>
   <!-- public -->
   <section class="stack" id="explorer" hidden aria-labelledby="explorer-title">
@@ -512,7 +520,7 @@
       <div class="stack tight" id="pools"></div>
       <details><summary>Rewards and running your own node</summary>
       <p class="hint">Mining is solo. A block on the active chain pays its full work reward plus the miner’s share of transaction fees. Shares track your hashrate.</p>
-      <p class="hint">To mine through your own full node, use <a href="node.html" id="mine-settings">the full node app</a> and configure Stratum in Node settings.</p>
+      <p class="hint" id="mine-settings">To mine through your own node, open the <a href="node.html">full node app</a> and configure Stratum under Overview → Node settings.</p>
       </details>
     </div>
     <div class="card stack">
@@ -527,17 +535,6 @@
     </div>
   </section>
   <!-- end -->
-  <details class="card" id="network-control"><summary>Verified network<!-- public --> and wallet nodes<!-- end --></summary>
-    <div id="identity"></div>
-    <!-- public --><form id="node-form" class="stack tight separated node-form">
-      <label>Wallet nodes<textarea id="node-list" class="mono" rows="3" required autocomplete="off" spellcheck="false"></textarea></label>
-      <p class="hint">One HTTPS address per line. Local nodes can use HTTP. The nodes you query can see your public address.</p>
-      <div class="row"><button type="submit" class="small">Save and reconnect</button>
-        <button id="reset-nodes" type="button" class="small">Restore defaults</button></div>
-      <div id="node-error" role="alert"></div>
-    </form>
-    <p class="hint" id="pinned-node" hidden>This wallet uses only your local full node.</p><!-- end -->
-  </details>
   <div class="controls download-links">
     <button id="save-signer" type="button" class="small">Save signer ↓</button>
     <a href="/light.html" download="{{PREFIX}}light.html" id="save-light">Save wallet ↓</a>

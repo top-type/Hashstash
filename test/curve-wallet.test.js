@@ -7,7 +7,7 @@ import { ApiServer } from '../src/api.js';
 import { getCurveParams } from '../src/params.js';
 import { mineBlock } from '../src/mining.js';
 import { displayHash } from '../src/pow.js';
-import { buildCurveWallets } from '../scripts/build-curve-wallets.js';
+import { buildCurveWallets, buildLaunchWallets, buildPublicWallets } from '../scripts/build-curve-wallets.js';
 import { LightWallet } from '../web/lib/light.js';
 import { project, signedTransaction } from '../web/lib/transactions.js';
 import { chargeQuote, settleCharge } from '../web/lib/curve.js';
@@ -49,7 +49,6 @@ test('local wallet pins consensus and builds two separate self-contained pages',
   assert.doesNotMatch(light, /Output stays locked|enough net Pass deposits|Pass net deposits|after rent|rent or fees/);
   assert.match(light, /Storage fee per new byte/);
   assert.doesNotMatch(light, /Raise 50%|id="steps"/);
-  assert.match(light, /Revenue enters the buyback pool immediately/);
   assert.equal(params.curveHalfLife, 21600);
   assert.equal(params.curveLead, 21600);
   assert.equal(params.curveWindow, 86400);
@@ -76,6 +75,26 @@ test('local wallet pins consensus and builds two separate self-contained pages',
     assert.ok(html.includes("script-src 'sha256-" + createHash('sha256').update(source).digest('base64') + "'"));
     assert.doesNotMatch(html, /<script[^>]* src=|<link rel="stylesheet"/);
     new Script(source);
+  }
+});
+
+test('market credits precede orders and only Overview contains node controls', () => {
+  for (const build of [buildCurveWallets, buildLaunchWallets, buildPublicWallets]) {
+    const { light } = build();
+    const trade = light.match(/<section id="trade"[^>]*>([\s\S]*?)<\/section>/)[1];
+    assert.match(trade, /id="markets"[\s\S]*id="obligations"[\s\S]*<form id="swap"/);
+    assert.doesNotMatch(light, /Buybacks and network settings|id="policy"|\$\('policy'\)/);
+    assert.match(trade, /id="trade-limits"/);
+    assert.equal(light.split('id="identity"').length, 2);
+    if (build !== buildPublicWallets) {
+      assert.doesNotMatch(light, /id="(?:node-settings|network-control|node-form)"/);
+      continue;
+    }
+    const overview = light.match(/<section id="overview"[^>]*>([\s\S]*?)<\/section>/)[1];
+    for (const id of ['node-settings', 'network-control', 'node-form']) {
+      assert.ok(overview.includes('id="' + id + '"'));
+      assert.equal(light.split('id="' + id + '"').length, 2);
+    }
   }
 });
 

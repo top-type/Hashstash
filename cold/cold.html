@@ -38,7 +38,9 @@
   <section aria-labelledby="phrase-label">
     <h2 id="phrase-label">Passphrase</h2>
     <div class="row">
-      <input id="phrase" aria-labelledby="phrase-label" aria-describedby="offline air-gap phrase-note" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="New or existing">
+      <input id="phrase" aria-labelledby="phrase-label" aria-describedby="offline air-gap phrase-note" type="password" placeholder="New or existing"
+        autocomplete="one-time-code" inputmode="text" autocorrect="off" autocapitalize="off" spellcheck="false"
+        data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
       <button id="show" aria-controls="phrase" type="button">Show</button>
     </div>
     <p class="note" id="phrase-note">Choose a long, unique passphrase nobody else can guess. Spaces count. Keep a backup offline.</p>

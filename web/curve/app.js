@@ -231,7 +231,6 @@ function useAddress(next) {
   showAddress();
   account = null;
   if (switching) {
-    $('route').value = 'transfer';
     $('side').value = 'buy';
     $('market').selectedIndex = 0;
     for (const form of document.querySelectorAll('#send, #profile, #swap, #propose, #candidates form')) clearDraft(form);
@@ -468,7 +467,7 @@ function resultPanel(est, fee, sale, balances, minimum, expiry) {
       label('Includes credits · excludes payouts and other transactions')));
     if (!balances.pass) panel.append(label('This trade would empty a market and reject the proposal.'));
   }
-  if (minimum !== undefined) {
+  if (minimum !== undefined && (est.legs.length === 2 || $('minimum').value.trim() || $('expiry').value)) {
     const floor = est.legs.length === 2 ? 'Minimum per market ' + displayAmount(minimum, est.output)
       : minimum === est.minimum ? 'Exact quote' : 'Minimum ' + displayAmount(minimum, est.output);
     panel.append(label(floor + ' · valid through block ' + expiry));
@@ -494,7 +493,7 @@ function draftSwap({ tx, estimate } = swapQuote()) {
     const quote = tx.market === 'both' ? 'lower quote' : 'current quote';
     throw new Error('Minimum must be positive and no higher than the ' + quote + '.');
   }
-  if (!Number.isSafeInteger(tx.expiry) || tx.expiry <= snapshot.tip.height) throw new Error('Choose a future block under Minimum and expiry.');
+  if (!Number.isSafeInteger(tx.expiry) || tx.expiry <= snapshot.tip.height) throw new Error('Choose a future block under Advanced.');
   return tx;
 }
 function preview(edit = 'refresh') {
@@ -534,6 +533,7 @@ function preview(edit = 'refresh') {
     return;
   } finally {
     updateSwapLimit($('minimum'), edit, draft?.estimate, $('minimum-unit')?.value ?? 'eh');
+    updateAdvanced('trade-options');
   }
   if (!draft) {
     showCurrent();
@@ -601,9 +601,14 @@ for (const [k, text] of Object.entries(POLICY_LABEL)) {
   if (unit === 'hashes') policyAmounts.set(k, amountField(box, text, { allowZero: true }));
 }
 const readBurn = () => $('burn').value.trim() ? burnAmount() : 0n;
+function updateAdvanced(id) {
+  const summary = $(id);
+  const fields = summary.parentElement.querySelectorAll('input, textarea');
+  const count = [...fields].filter(field => !field.disabled && (field.tagName === 'TEXTAREA' ? field.value : field.value.trim())).length;
+  summary.textContent = count ? `Advanced · ${count} change${count === 1 ? '' : 's'}` : 'Advanced';
+}
 $('propose').oninput = () => {
-  const edited = [...$('propose').querySelectorAll('details input')].filter((e) => e.value.trim());
-  $('advanced').textContent = edited.length ? `Advanced · ${edited.length} change${edited.length === 1 ? '' : 's'}` : 'Advanced';
+  updateAdvanced('advanced');
   try {
     const burn = readBurn();
     let total = burn;
@@ -804,10 +809,10 @@ const pendingReviews = new WeakMap();
 
 // Reset the entire draft, including hidden and disabled fields. Native form
 // reset would also change the visible units without updating their parsers.
-function clearDraft(form) {
+function clearDraft(form, keepRoute = false) {
   pendingReviews.delete(form);
   for (const field of form.querySelectorAll('input, textarea')) field.value = '';
-  for (const details of form.querySelectorAll('details[open]')) details.open = false;
+  if (!keepRoute) for (const details of form.querySelectorAll('details[open]')) details.open = false;
   form.querySelector('[role=alert]').textContent = '';
   if (form.id === 'propose') {
     while ($('payments').childElementCount > 1) $('payments').lastElementChild.remove();
@@ -817,10 +822,14 @@ function clearDraft(form) {
     updateSwapLimit($('minimum'), 'market');
     preview();
   } else if (form.id === 'send') {
+    if (!keepRoute) $('route').value = 'transfer';
     const buyback = $('route').value === 'buyback';
+    $('send-title').textContent = buyback ? 'Contribute to buyback pool' : 'Send hashes';
+    $('send-review').textContent = buyback ? 'Review contribution' : 'Review payment';
     $('buyback-hint').hidden = !buyback;
     $('recipient-field').hidden = $('recipient').disabled = buyback;
     $('transfer-validity').hidden = $('transfer-expiry').disabled = buyback;
+    updateAdvanced('send-options');
   } else if (form.id === 'profile') storagePreview();
 }
 function action(form, draft) {
@@ -863,7 +872,10 @@ function storagePreview() {
     ? 'Storage fee · ' + displayAmount(BigInt(bytes) * rate) : '';
 }
 $('profile-memo').oninput = storagePreview;
-$('route').onchange = () => clearDraft($('send'));
+// A public memo is its own transaction, outside the payment form.
+$('send-advanced').ontoggle = () => { $('profile').hidden = !$('send-advanced').open; };
+$('send').oninput = () => updateAdvanced('send-options');
+$('route').onchange = () => clearDraft($('send'), true);
 clearDraft($('send'));
 action($('swap'), () => draftSwap());
 action($('propose'), draftProposal);

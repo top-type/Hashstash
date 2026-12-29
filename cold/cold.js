@@ -12,14 +12,18 @@ function el(tag, className, text) {
   return node;
 }
 
-/** Works out the key and address for what is typed, a moment after the typing stops. */
-function readPhrase() {
+function clearKey() {
   clearTimeout(pending);
-  // Invalidate the previous address and reply before waiting for typing to stop.
+  key?.seed.fill(0);
   key = null;
   $('address').textContent = '';
   $('address-box').hidden = true;
   clearReply();
+}
+
+/** Works out the key and address for what is typed, a moment after the typing stops. */
+function readPhrase() {
+  clearKey();
   pending = setTimeout(() => {
     const phrase = $('phrase').value;
     key = phrase ? keyFromPassphrase(phrase) : null;
@@ -103,6 +107,16 @@ async function copy(button, text) {
 }
 
 $('phrase').addEventListener('input', readPhrase);
+$('phrase').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) event.preventDefault();
+});
+// Clear the signer too when the browser keeps a page in its history cache.
+window.addEventListener('pagehide', () => {
+  clearKey();
+  $('phrase').value = '';
+  $('phrase').type = 'password';
+  $('show').textContent = 'Show';
+});
 $('request').addEventListener('input', review);
 $('open-request').addEventListener('click', () => $('request-file').click());
 $('request-file').addEventListener('change', async () => {

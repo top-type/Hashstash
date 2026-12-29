@@ -194,10 +194,51 @@ function signer(html) {
   runInNewContext(script(html), {
     TextEncoder, TextDecoder, Uint8Array, atob, btoa, clearTimeout() {}, setTimeout(fn) { fn(); },
     document: { getElementById: get, createElement: element },
-    window: { location: { protocol: 'file:' }, addEventListener() {} }, navigator: { onLine: false },
+    window: { location: { protocol: 'file:' }, addEventListener(event, handle) { get('window')[event] = handle; } },
+    navigator: { onLine: false },
   });
   return get;
 }
+
+test('optional fields are collapsed while recipient and amount stay available', () => {
+  for (const { light } of [buildCurveWallets(), launch, publicWallet]) {
+    const send = light.match(/<form id="send"[^>]*>([\s\S]*?)<\/form>/)[1];
+    const options = send.match(/<details id="send-advanced">([\s\S]*?)<\/details>/)[1];
+    for (const id of ['route', 'transfer-expiry', 'transfer-memo']) assert.ok(options.includes('id="' + id + '"'));
+    for (const id of ['recipient', 'transfer-amount', 'send-review']) {
+      assert.ok(send.replace(options, '').includes('id="' + id + '"'));
+    }
+    for (const [summary, ids] of [['advanced', ['memo', 'burn']], ['trade-options', ['minimum', 'expiry']]]) {
+      const block = light.split('<summary id="' + summary + '">Advanced</summary>')[1].split('</details>')[0];
+      for (const id of ids) assert.ok(block.includes('id="' + id + '"'));
+    }
+  }
+});
+
+test('passphrases stay out of submitted forms and opt out of login handling', () => {
+  for (const { light, cold } of [buildCurveWallets(), launch, publicWallet]) {
+    for (const html of [light, cold]) {
+      const [field] = html.match(/<input[^>]*type="password"[^>]*>/g);
+      assert.doesNotMatch(html, /<form[^>]*>(?:(?!<\/form>)[\s\S])*type="password"/);
+      assert.doesNotMatch(field, /\s(?:form|name|value)=/);
+      // Browsers can ignore autocomplete="off" for password fields.
+      for (const attr of ['autocomplete="one-time-code"', 'inputmode="text"', 'spellcheck="false"',
+        'autocorrect="off"', 'autocapitalize="off"', 'data-1p-ignore', 'data-lpignore="true"', 'data-bwignore', 'data-form-type="other"']) {
+        assert.ok(field.includes(attr), attr);
+      }
+    }
+    const get = signer(cold);
+    get('phrase').value = 'temporary test passphrase';
+    get('phrase').input();
+    assert.equal(get('address-box').hidden, false);
+    get('phrase').type = 'text';
+    get('window').pagehide();
+    assert.equal(get('phrase').value, '');
+    assert.equal(get('phrase').type, 'password');
+    assert.equal(get('address-box').hidden, true);
+    assert.equal(get('sign').disabled, true);
+  }
+});
 
 test('launch signer explicitly reviews the transfer deadline on both ordinary and storage-paid transfers', () => {
   const phrase = 'disposable launch transfer test fixture';

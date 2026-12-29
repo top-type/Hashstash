@@ -24,7 +24,7 @@ A payment can cover a retroactive reward, an investment or payouts from a separa
 
 ### Buybacks
 
-A share of transaction fees, storage fees and the selected proposal’s backing enter the buyback pool. Anyone can add hashes under **Wallet → Send hashes → Contribute to buyback pool**. No recipient address is needed. You receive no stash for a contribution.
+A share of transaction fees, storage fees and the selected proposal’s backing enter the buyback pool. Anyone can add hashes under **Wallet → Send hashes → Advanced → Destination → Contribute to buyback pool**. No recipient address is needed. You receive no stash for a contribution.
 
 The pool feeds the reserve with an initial half-life of six hours. If no stash is in circulation, the pool holds its balance until a purchase creates stash.
 
@@ -52,23 +52,25 @@ Your passphrase determines your address. Use a long, unique passphrase nobody el
 
 The online wallet holds the signing key in memory for this tab. **Lock**, **Switch wallet**, leaving the page or ten minutes of inactivity ends the session. The browser remembers the public address for watching. To reopen, choose **Switch wallet → Online wallet**. To change nodes, open **Overview → Network and nodes**.
 
-**Transfers** have no expiry by default. Under **Wallet → Send**, set **Last valid block** to limit inclusion. A transfer valid through block 500 can be included in block 500. If still unconfirmed after that block, it expires without a charge. The signature covers the optional deadline. It adds eight transaction bytes.
+**Transfers** need a recipient and amount. Open **Advanced** under **Send hashes** to add a payment memo, set a last valid block or edit your public account memo separately. Transfers have no expiry by default. A transfer valid through block 500 can be included in block 500. If still unconfirmed after that block, it expires without a charge. The signature covers the optional deadline. It adds eight transaction bytes.
 
 **Amounts** in the public wallet use EH. One EH is 10¹⁸ hashes. The ≈ symbol marks rounded estimates and balances. Both wallets show the exact amount, fees and limits before signing. **Use minimum** fills the current proposal backing to the last hash. Changing the watched address clears unfinished transactions.
 
-**Swaps** expire after ten blocks by default. A blank minimum uses the quote at review. For **Both markets**, the lower quote sets one minimum for both sides. The higher quote can fall to that level. The 0.5% shortcut also uses the lower quote. Each market must meet the signed minimum before fees. See [trading orders](CURVE.md#trading-orders).
+**Swaps** expire after ten blocks by default. Set a minimum or expiry under **Trade → Advanced**. A blank minimum uses the quote at review. For **Both markets**, the lower quote sets one minimum for both sides. The higher quote can fall to that level. The 0.5% shortcut also uses the lower quote. Each market must meet the signed minimum before fees. See [trading orders](CURVE.md#trading-orders).
+
+**Proposals** can include a memo under **New proposal → Advanced**, alongside the burn and policy settings.
 
 On **Trade**, enter an amount to see the price before your swap, the average price you get and the estimated price afterward. The graph shows EH per stash against total stash outstanding. Before the first purchase it shows the opening rule. **Sell stash** becomes available once the market has stash in circulation. Move across the curve to inspect prices at other supplies.
 
 During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.17
+### Wallet files for v0.4.18
 
-[Light wallet](https://hashstash.org/releases/v0.4.17/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.17/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
+[Light wallet](https://hashstash.org/releases/v0.4.18/light.html) · [Cold wallet](https://hashstash.org/releases/v0.4.18/cold.html) · [Signed checksums](https://hashstash.org/verify.html)
 
-**Light wallet SHA-256** is `65de65a4c617818ad32895293b5bb3bfb21d1b47d5a9c0b37535b166139621e7`.
+**Light wallet SHA-256** is `0927123c217b5a4d89a9df240ae63bf25a247e3e730ad8710b08bd54934584be`.
 
-[Cold wallet source](cold/). **Its SHA-256** is `1cf9c7d0287dc0e7fea6a614fb47b494d35eac2ad782dc59a1fc741dc5288308`.
+[Cold wallet source](cold/). **Its SHA-256** is `131653cb5658e26bbc05f8b34aac691fe78ea653b65adfc8113f5da97d4d9ca4`.
 
 Use the independently trusted [release key](RELEASING.md) to authenticate the checksums. Run `node scripts/build-curve-wallets.js --public` to reproduce both files.
 
@@ -80,7 +82,7 @@ Spendable stash can cover a shortfall in fees. The payment amount itself must be
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.17 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.17). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.18 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.18). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

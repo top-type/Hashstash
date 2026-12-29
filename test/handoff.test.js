@@ -85,7 +85,7 @@ test('cold download matches the signed file and online entry is separate and ina
   assert.match(setup, /id="download-cold"[^>]*>Download offline signer[\s\S]*dedicated computer that stays offline/);
   assert.match(setup, /id="choose-online"[\s\S]*id="online-setup"[^>]*hidden/);
   assert.match(setup, /Never enter your cold wallet passphrase here/);
-  assert.match(setup, /id="online-phrase" type="password"[^>]*autocomplete="off"[^>]*disabled/);
+  assert.match(setup, /id="online-phrase" type="password"[^>]*disabled/);
   assert.match(cold, /Wallet → Watch address[\s\S]*Never paste your passphrase there/);
   assert.doesNotMatch(light, /watch-existing|Watch existing address/);
   assert.doesNotMatch(light, /<a [^>]*href="[^"]*cold\.html"/);

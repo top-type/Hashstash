@@ -59,7 +59,7 @@
     .curve #quote dl { grid-template-columns: minmax(85px, auto) minmax(0, 1fr); gap: 10px; }
     .curve .receive { font: 600 18px/1.35 var(--display); }
     .curve #trade-limits summary { margin: 0; }
-    .curve #swap #trade-limits .fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); }
+    .curve #swap #trade-limits .fields, .curve #payment-options .fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); }
     .curve #trade-limits[open] summary { margin-bottom: 12px; }
     .curve #trade-limits .hint { max-width: 72ch; }
     .curve #trade-proposal h2 { font-size: 17px; }
@@ -123,6 +123,11 @@
     .curve #swap > button, .curve #proposal-fields > button, .curve #wallet-actions button,
     .curve #candidates form button, .curve #older { justify-self: start; }
     .curve #wallet-actions form { align-content: start; }
+    .curve #send-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+    .curve #send-fields:has(#recipient-field[hidden]) { grid-template-columns: minmax(0, 1fr); }
+    @media (max-width: 740px) {
+      .curve #send-fields { grid-template-columns: minmax(0, 1fr); }
+    }
     .curve #proposal-fields { max-width: 900px; }
     .curve #decision dl { grid-template-columns: minmax(105px, 1fr) minmax(0, 2fr); }
     .curve pre { white-space: pre-wrap; padding: 12px; border: 1px solid var(--line); max-height: 170px; overflow: auto; margin: 0; }
@@ -369,7 +374,7 @@
       <div id="impact" class="impact separated"></div>
       <div id="trade-progress" class="progress-view stack tight separated"></div>
       <details id="trade-limits" class="separated">
-        <summary>Minimum and expiry</summary>
+        <summary id="trade-options">Advanced</summary>
         <div class="stack tight">
           <div class="fields">
             <div class="amount-entry">
@@ -408,10 +413,10 @@
           </div>
           <p id="backing-hint" class="hint" hidden></p>
         </div>
-        <label>Proposal memo<textarea id="memo" rows="2" placeholder="Optional" spellcheck="false"></textarea></label>
         <details>
           <summary id="advanced">Advanced</summary>
           <div class="stack">
+            <label>Proposal memo<textarea id="memo" rows="2" spellcheck="false" autocomplete="off"></textarea></label>
             <label>One-time burn<input id="burn" inputmode="decimal" placeholder="0" autocomplete="off" aria-describedby="burn-hint"></label>
             <p class="hint" id="burn-hint">Burns at settlement if approved.</p>
             <h3>Curve and storage settings</h3>
@@ -455,7 +460,9 @@
         <div id="online-setup" class="stack tight" hidden>
           <p id="online-warning" class="hash">Never enter your cold wallet passphrase here.</p>
           <div class="watch">
-            <input id="online-phrase" type="password" aria-label="Online wallet passphrase" aria-describedby="online-warning phrase-hint" placeholder="New or existing passphrase" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" disabled>
+            <input id="online-phrase" type="password" aria-label="Online wallet passphrase" aria-describedby="online-warning phrase-hint" placeholder="New or existing passphrase"
+              autocomplete="one-time-code" inputmode="text" autocorrect="off" autocapitalize="off" spellcheck="false"
+              data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" disabled>
             <button id="online-open" class="hash" type="button" disabled>Open wallet</button>
           </div>
           <p class="hint" id="phrase-hint">Use a long, unique passphrase and back it up offline. Every character counts. Locks after 10 minutes idle.</p>
@@ -474,28 +481,37 @@
       <p role="alert" id="watch-error"></p>
       <div id="balance" class="stack"></div>
     </div>
-    <div id="wallet-actions" class="grid two" hidden>
+    <div id="wallet-actions" class="stack" hidden>
       <form id="send" class="card">
-        <h2>Send hashes</h2>
-        <label>Destination<select id="route" autocomplete="off"><option value="transfer">Another account</option><option value="buyback">Contribute to buyback pool</option></select></label>
-        <p class="hint" id="buyback-hint" hidden>Your hashes go directly to the pool. You receive no stash.</p>
-        <label id="recipient-field">Recipient<input id="recipient" class="mono" placeholder="hash1…" spellcheck="false" required autocomplete="off"></label>
-        <label>Amount<input id="transfer-amount" inputmode="decimal" required autocomplete="off"></label>
-        <label>Memo<textarea rows="2" id="transfer-memo" placeholder="Optional"></textarea></label>
-        <div id="transfer-validity" class="stack tight">
-          <div class="field-head">
-            <label for="transfer-expiry">Last valid block</label>
-            <span id="transfer-time" class="hint"></span>
-          </div>
-          <input id="transfer-expiry" inputmode="numeric" autocomplete="off" placeholder="No expiry" aria-describedby="transfer-time">
+        <h2 id="send-title">Send hashes</h2>
+        <p class="hint" id="buyback-hint" hidden>You receive no stash.</p>
+        <div id="send-fields">
+          <label id="recipient-field">Recipient<input id="recipient" class="mono" placeholder="hash1…" spellcheck="false" required autocomplete="off"></label>
+          <label>Amount<input id="transfer-amount" inputmode="decimal" required autocomplete="off" placeholder="0"></label>
         </div>
-        <button class="hash">Review payment</button>
+        <details id="send-advanced">
+          <summary id="send-options" aria-controls="payment-options profile">Advanced</summary>
+          <div class="stack tight" id="payment-options">
+            <div class="fields">
+              <label>Destination<select id="route" autocomplete="off"><option value="transfer">Another account</option><option value="buyback">Contribute to buyback pool</option></select></label>
+              <div id="transfer-validity" class="stack tight">
+                <div class="field-head">
+                  <label for="transfer-expiry">Last valid block</label>
+                  <span id="transfer-time" class="hint"></span>
+                </div>
+                <input id="transfer-expiry" inputmode="numeric" autocomplete="off" placeholder="No expiry" aria-describedby="transfer-time">
+              </div>
+            </div>
+            <label>Payment memo<textarea rows="2" id="transfer-memo" autocomplete="off"></textarea></label>
+          </div>
+        </details>
+        <button id="send-review" class="hash">Review payment</button>
         <p role="alert"></p>
       </form>
-      <form id="profile" class="card">
+      <form id="profile" class="card" hidden>
         <h2>Public account memo</h2>
         <div class="muted" id="current-memo"></div>
-        <textarea rows="3" id="profile-memo" aria-label="New account memo" placeholder="Write a memo"></textarea>
+        <textarea rows="2" id="profile-memo" aria-label="New account memo" placeholder="Write a memo" autocomplete="off"></textarea>
         <p class="hint" id="memo-cost"></p>
         <button>Review memo</button>
         <p role="alert"></p>

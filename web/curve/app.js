@@ -641,7 +641,13 @@ async function history(view, id) {
   }
   $('activity').replaceChildren();
   if (recent.status === 'fulfilled' && recent.value?.items.length) {
-    $('activity').append(el('h2', '', 'Recent transactions'), label('Inclusion proves the request. Executed amounts and final payouts are not shown.'));
+    const heading = el('div', 'field-head', el('h2', '', 'Recent transactions'));
+    if (CURVE_NETWORK.publicCurve) {
+      const history = el('a', 'hint', 'View history →');
+      history.href = '#/account/' + address;
+      heading.append(history);
+    }
+    $('activity').append(heading, label('Inclusion proves the request. Executed amounts and final payouts are not shown.'));
     for (const item of recent.value.items) {
       const { tx } = item;
       const description = tx.type === 'transfer' ? transferLabel(tx, address)

@@ -3,8 +3,7 @@ import { memoShown } from '../lib/offline.js';
 import { POLICY_LABEL, policyText, quantity } from './handoff.js';
 import { settlement } from './wallet.js';
 
-// Nodes index a limited part of the chain. A receipt proves inclusion, but
-// the range of the index and the absence of a transaction are never proven.
+// A receipt proves inclusion. Index coverage is reported by the node.
 function coverage({ fromHeight, tipHeight, tip }, view) {
   if (tipHeight !== view.tip.height || tip !== view.tip.hash || !Number.isSafeInteger(fromHeight) ||
       fromHeight < 1 || fromHeight > tipHeight) return 'the node’s recent blocks';
@@ -13,6 +12,43 @@ function coverage({ fromHeight, tipHeight, tip }, view) {
 
 function memoPanel(el, title, memo) {
   return el('div', 'stack tight', el('span', 'hint', title), el('pre', '', memoShown(memo).text));
+}
+
+function historyRows(activity, first, address, { el, txRow, retry }) {
+  const rows = page => page.items.map(({ tx, height }) => txRow(tx, height ?? null, address));
+  activity.append(...rows(first));
+  if (!first.items.length) activity.append(el('p', 'muted', first.fullIndex ? 'No transactions found.' : 'No transactions in this window.'));
+  if (!first.fullIndex && (first.more || first.fromHeight > 1)) {
+    const count = first.more ? 'Showing the latest ' + first.items.length + '. ' : '';
+    activity.append(el('p', 'hint', count + 'For older transactions, use a wallet node with full indexing.'));
+  }
+  if (!first.nextPage) return;
+  let next = first.nextPage;
+  const button = el('button', 'small', 'Load more');
+  button.type = 'button';
+  const note = el('span', 'hint');
+  note.setAttribute('role', 'status');
+  const controls = el('div', 'row', button, note);
+  activity.append(controls);
+  button.onclick = async () => {
+    button.disabled = true;
+    note.textContent = 'Checking transactions…';
+    try {
+      const page = await next();
+      if (!controls.isConnected) return;
+      controls.before(...rows(page));
+      next = page.nextPage;
+      if (!next) controls.remove();
+      note.textContent = '';
+    } catch (error) {
+      if (error.status === 409) {
+        note.textContent = 'History changed. Refreshing…';
+        retry();
+      } else note.textContent = 'Could not verify this page. Try again.';
+    } finally {
+      button.disabled = false;
+    }
+  };
 }
 
 export async function accountPage(view, address, { el, link, facts, line, txRow, retry }) {
@@ -41,12 +77,11 @@ export async function accountPage(view, address, { el, link, facts, line, txRow,
     });
     nodes.push(el('div', 'stack tight separated', el('h2', '', 'Market credits · proposal ' + lock.proposal), facts(credits)));
   }
-  const activity = el('div', 'stack tight separated', el('h2', '', 'Recent transactions'));
+  const activity = el('div', 'stack tight separated', el('h2', '', recent?.fullIndex ? 'Transactions' : 'Recent transactions'));
   if (recent) {
-    activity.append(el('p', 'hint', 'Outgoing transactions and direct transfers received · ' + coverage(recent, view) + ' and pending'));
-    for (const { tx, height } of recent.items.slice(0, 20)) activity.append(txRow(tx, height ?? null, address));
-    if (!recent.items.length) activity.append(el('p', 'muted', 'No transactions in this window.'));
-    if (recent.more === true) activity.append(el('p', 'hint', 'Showing the latest 20.'));
+    const scope = recent.fullIndex ? 'Full index' : coverage(recent, view) + ' and pending';
+    activity.append(el('p', 'hint', 'Outgoing transactions and direct transfers received · ' + scope));
+    historyRows(activity, recent, address, { el, txRow, retry });
   } else {
     retry();
     activity.append(el('p', 'hint', 'Recent transactions could not be verified.'));
@@ -58,8 +93,9 @@ export async function transactionPage(view, id, { el, link, facts, line }) {
   const item = await view.api('tx/' + id);
   const nodes = [line('Transaction ID', id)];
   if (item.status === 'unknown') {
+    if (item.fullIndex) return [...nodes, el('p', '', 'This node didn’t find the transaction in its full index or pending queue.')];
     nodes.push(el('p', '', 'The node didn’t find this ID in its queue or in ' + coverage(item, view) + '.'),
-      el('p', 'hint', 'Older transactions can fall outside this search.'));
+      el('p', 'hint', 'For older transactions, use a wallet node with full indexing.'));
     return nodes;
   }
   const { tx } = item;

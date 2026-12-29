@@ -101,6 +101,10 @@ class View {
     this.tip = { ...tip, chainId: params.chainId };
     this.params = params;
     this.peers = tip.peers;
+    this.indexPeers = this.peers.filter(peer => {
+      const index = peer.info.fullIndex;
+      return index?.enabled === true && index.ready === true && index.height === tip.height;
+    });
     this.proofs = proofs;
   }
 
@@ -279,49 +283,85 @@ class View {
     return p;
   }
 
-  async item(item, expected, queues = new Map()) {
+  // Choose a node for an entire lookup, including its receipts. A recent-only
+  // node cannot tell us that an old transaction is missing from a full index.
+  async indexed(path, origin, read) {
+    this.requireCurrent();
+    const full = this.indexPeers.length > 0;
+    const peers = full ? this.indexPeers : this.peers;
+    return fromPeers(origin ? peers.filter(p => p.origin === origin) : peers, async peer => {
+      const data = await peer.request(path);
+      if (data.tip !== this.tip.hash || data.tipHeight !== this.tip.height) {
+        throw new TipChanged('Transaction history changed. Refresh and try again.');
+      }
+      if (full && (data.fullIndex !== true || (this.tip.height && data.fromHeight !== 1))) {
+        throw new Error('Full history is unavailable');
+      }
+      const result = await read(peer, data, full);
+      this.requireCurrent();
+      return result;
+    });
+  }
+
+  async item(peer, item, expected, queues = new Map()) {
     if (item.id !== expected || !/^[0-9a-f]{64}$/.test(expected)) throw new Error('Wrong transaction ID');
-    if (item.status === 'unknown') return { ...item, tx: null };
+    if (item.status === 'unknown') return { id: expected, status: 'unknown', tx: null };
     if (item.status === 'pending') {
       const address = item.tx.from;
       decodeAddress(address);
-      return fromPeers(this.peers, async (peer) => {
-        const name = peer.origin + '/' + address;
-        if (!queues.has(name)) queues.set(name, peer.request('pending/' + address));
-        const queue = await queues.get(name);
-        const raw = queue.transactions.find((hex) => txId(hex) === expected);
-        if (!raw) throw new Error('The transaction left the queue. Refresh to check it again');
-        return { id: expected, status: 'pending', tx: signedTransaction(raw, this.tip.chainId), confirmations: 0 };
-      });
+      if (!queues.has(address)) queues.set(address, peer.request('pending/' + address));
+      const queue = await queues.get(address);
+      const raw = queue.transactions.find((hex) => txId(hex) === expected);
+      if (!raw) throw new Error('The transaction left the queue. Refresh to check it again');
+      return { id: expected, status: 'pending', tx: signedTransaction(raw, this.tip.chainId), confirmations: 0 };
     }
     if (item.status !== 'confirmed') throw new Error('Invalid transaction status');
-    return fromPeers(this.peers, async (peer) => receipt(await peer.request('inclusion/' + expected), expected, this.chain, this.tip));
+    return receipt(await peer.request('inclusion/' + expected), expected, this.chain, this.tip);
   }
 
-  async history(path, address) {
-    const data = await this.read(path);
-    const ids = data.items.map((item) => item.id);
-    if (ids.length > 100 || new Set(ids).size !== ids.length || ids.some((id) => !/^[0-9a-f]{64}$/.test(id))) {
-      throw new Error('Invalid transaction index');
-    }
+  async history(path, address, previous) {
+    const query = new URLSearchParams(path.split('?')[1]);
+    if (query.has('cursor')) throw new Error('Use the preceding history page');
+    const limit = Math.min(100, Math.max(1, Number(query.get('limit') ?? 20)));
+    if (!Number.isSafeInteger(limit)) throw new Error('Invalid transaction page size');
+    const url = previous ? path + (path.includes('?') ? '&' : '?') + 'cursor=' + previous.cursor : path;
+    return this.indexed(url, previous?.origin, async (peer, data, full) => {
+      if (data.address !== address || !Array.isArray(data.items) || data.items.length > limit ||
+          typeof data.more !== 'boolean') throw new Error('Invalid transaction page');
+      const seen = previous?.seen ?? new Set();
+      const ids = data.items.map(item => item.id);
+      if (new Set(ids).size !== ids.length || ids.some(id => typeof id !== 'string' ||
+          !/^[0-9a-f]{64}$/.test(id) || seen.has(id))) throw new Error('Invalid transaction index');
+      if (full && data.more && (!ids.length || typeof data.next !== 'string' ||
+          !/^[a-zA-Z0-9_-]{1,200}$/.test(data.next) || data.next === previous?.cursor)) {
+        throw new Error('Invalid transaction cursor');
+      }
+      const items = await this.historyItems(peer, data, address);
+      for (const id of ids) seen.add(id);
+      // The first read may race peers. Never forward a cursor to another
+      // origin or retain the race's short-lived AbortSignal for the next read.
+      const continuation = { origin: peer.origin, cursor: data.next, seen };
+      const nextPage = full && data.more ? () => this.history(path, address, continuation) : null;
+      return { ...data, fullIndex: full, items, nextPage };
+    });
+  }
+
+  async historyItems(peer, data, address) {
     const found = new Map();
     const confirmed = data.items.filter((item) => item.status === 'confirmed').map((item) => item.id);
     for (let i = 0; i < confirmed.length; i += 20) {
       const batch = confirmed.slice(i, i + 20);
-      const rows = await fromPeers(this.peers, async (peer) => {
-        const { receipts } = await peer.request('inclusions?ids=' + batch.join(','));
-        return batch.map((id) => receipt(receipts[id], id, this.chain, this.tip));
-      });
-      for (const row of rows) found.set(row.id, row);
+      const { receipts } = await peer.request('inclusions?ids=' + batch.join(','));
+      for (const id of batch) found.set(id, receipt(receipts[id], id, this.chain, this.tip));
     }
     const queues = new Map();
     const items = [];
     for (const item of data.items) {
-      const row = found.get(item.id) ?? await this.item(item, item.id, queues);
+      const row = found.get(item.id) ?? await this.item(peer, item, item.id, queues);
       if (!row.tx || (row.tx.from !== address && row.tx.to !== address)) throw new Error('Unrelated transaction in account history');
       items.push(row);
     }
-    return { ...data, address, items };
+    return items;
   }
 
   read(path) {
@@ -334,8 +374,10 @@ class View {
     if (name === 'account') return this.account(id);
     if (name === 'activity') return this.history(path, id);
     if (name === 'tx') {
-      const item = await this.read(path);
-      return { fromHeight: item.fromHeight, tipHeight: this.tip.height, ...await this.item(item, id) };
+      return this.indexed(path, null, async (peer, item, fullIndex) => ({
+        fromHeight: item.fromHeight, tipHeight: item.tipHeight, tip: item.tip, fullIndex,
+        ...await this.item(peer, item, id),
+      }));
     }
     if (name === 'proposal') return this.proposal(Number(id));
     if (name === 'proposals') {

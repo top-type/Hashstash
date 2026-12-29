@@ -4,8 +4,8 @@
 //   GET  /status              chain, supply, the buyback, governance and mining overview
 //   GET  /mining/<address>    local share activity and active-chain block payouts to this address
 //   GET  /account/<address>   balances, next nonce, amounts backing or locked in proposals
-//   GET  /activity/<address>  recent transactions signed by or transferred to this address  ?limit=20
-//   GET  /tx/<id>             pending, confirmed or unknown within the reported recent window
+//   GET  /activity/<address>  transactions signed by or transferred to this address  ?limit=20&cursor=…
+//   GET  /tx/<id>             pending, confirmed or unknown within the reported coverage
 //   GET  /block/<n|latest>    one block (also accepts a block hash), with its transactions and their memos whole
 //   GET  /blocks              summaries of recent blocks, newest first  ?limit=20  ?before=<height>
 //   GET  /proposals           proposals, newest first
@@ -17,7 +17,7 @@
 //   GET  /headers             up to 2,000 raw headers, in order, ?from=1&limit=2000
 //   GET  /stateproof          selected state leaves against the same tip, e.g. ?keys=g,p,c1
 //   GET  /pending/<address>   signed outgoing transactions in queue order
-//   GET  /inclusion/<id>      signed transaction and path to a recent block header
+//   GET  /inclusion/<id>      signed transaction and path to its block header
 //   GET  /inclusions          receipts for up to 20 confirmed transactions, ?ids=<id>,...
 //   GET  /mempool             transactions waiting for a block
 //
@@ -45,6 +45,7 @@ import { parseCoinbase } from './coinbase.js';
 import { transactionPaths } from './merkle.js';
 import { decodeTx } from './tx.js';
 import { accountSize, keyPath, leafOf, smtProve } from './statetree.js';
+import { FullIndex } from './full-index.js';
 import { RecentTransactions } from './activity.js';
 import { curveLeader, decide } from './curve-market.js';
 import { effectivePremium } from '../web/lib/curve.js';
@@ -168,7 +169,7 @@ function loopback(address) {
 
 export class ApiServer {
   /** `webDir` is the folder of the website to serve next to the API; null serves the API alone. */
-  constructor({ chain, stratum = null, publicStratum, desktop, p2p = null, host = '127.0.0.1', port = 0, webDir = WEB_DIR }) {
+  constructor({ chain, fullIndex = false, log, stratum = null, publicStratum, desktop, p2p = null, host = '127.0.0.1', port = 0, webDir = WEB_DIR }) {
     if (desktop && host !== '127.0.0.1') throw new Error('desktop controls require a loopback listener');
     if (!chain.params.publicCurve && !curveHost(chain.params, host)) throw new Error(chain.params.launch
       ? 'the launch rehearsal API requires a loopback or private listener' : 'the local curve API requires a loopback listener');
@@ -185,6 +186,7 @@ export class ApiServer {
     this.waiting = null; // the answer for the waiting transactions, and what it was made from
     this.outgoing = new WeakMap(); // queue -> outgoing transactions by sender
     this.paths = new WeakMap(); // cached only while the activity index keeps the block
+    this.fullIndex = fullIndex ? new FullIndex(chain, log) : null;
     this.recent = new RecentTransactions(chain, (tx) => this.txView(tx, false));
     this.orderTerms = new Map(); // signed proposals by transaction ID, even across forks
     this.termsSize = 0;
@@ -206,7 +208,10 @@ export class ApiServer {
 
   close() {
     return new Promise((resolve) => {
-      this.server.close(() => resolve());
+      this.server.close(() => {
+        this.fullIndex?.close();
+        resolve();
+      });
       this.server.closeAllConnections?.();
     });
   }
@@ -353,15 +358,28 @@ export class ApiServer {
       case 'account':
         return this.account(second);
       case 'activity': {
-        const address = this.address(this.accountId(second));
+        const owner = this.accountId(second);
+        const address = this.address(owner);
         const limit = Math.min(Math.max(numberIn(query, 'limit') ?? 20, 1), MAX_ACTIVITY);
-        return this.recent.activity(address, limit);
+        let cursor;
+        if (query.has('cursor')) {
+          const match = /^(\d{1,10})_(\d{1,10})_([0-9a-f]{64})$/.exec(query.get('cursor'));
+          if (!match || query.getAll('cursor').length !== 1) throw new HttpError(400, 'invalid history cursor');
+          if (!this.fullIndex?.ready || match[3] !== displayHash(this.chain.tip.hash)) {
+            throw new HttpError(409, 'history has changed, refresh the first page');
+          }
+          cursor = { height: Number(match[1]), pos: Number(match[2]) };
+          if (cursor.height > this.chain.tip.height) throw new HttpError(400, 'invalid history height');
+        }
+        return this.fullIndex?.ready ? this.recent.indexedActivity(this.fullIndex, owner, address, limit, cursor)
+          : this.recent.activity(address, limit);
       }
       case 'tx':
       case 'inclusion': {
         if (!/^[0-9a-fA-F]{64}$/.test(second ?? '')) throw new HttpError(400, 'a transaction ID is 64 hexadecimal characters');
         const id = second.toLowerCase();
-        return first === 'inclusion' ? this.inclusion(id) : this.recent.status(id);
+        if (first === 'inclusion') return this.inclusion(id);
+        return this.fullIndex?.ready ? this.recent.indexedStatus(this.fullIndex, id) : this.recent.status(id);
       }
       case 'inclusions': {
         const ids = (query.get('ids') ?? '').split(',');
@@ -459,32 +477,43 @@ export class ApiServer {
     return this.receipts([id])[id];
   }
 
-  /** Look up every receipt in the same activity window before reading any blocks.
-   * Group by block so even interleaved IDs need only one tree per block. */
+  /** Group receipts by block. Full-history requests read only the blocks
+   * containing the requested IDs and never cache an entire historical chain. */
   receipts(ids) {
-    const remaining = new Set(ids);
     const groups = new Map();
-    for (const source of this.recent.sources()) {
-      if (source.height === null) continue; // pending
-      for (const id of remaining) {
-        if (!source.byId.has(id)) continue;
-        if (!groups.has(source)) groups.set(source, []);
-        groups.get(source).push(id);
-        remaining.delete(id);
+    if (this.fullIndex?.ready) {
+      for (const id of ids) {
+        const row = this.fullIndex.locate(id);
+        if (!row) throw new HttpError(404, 'no receipt for that transaction on this chain');
+        const entry = this.chain.index[row.height];
+        if (!groups.has(entry)) groups.set(entry, []);
+        groups.get(entry).push(id);
       }
-      if (!remaining.size) break;
+    } else {
+      const remaining = new Set(ids);
+      for (const source of this.recent.sources()) {
+        if (source.height === null) continue;
+        for (const id of remaining) {
+          if (!source.byId.has(id)) continue;
+          if (!groups.has(source)) groups.set(source, []);
+          groups.get(source).push(id);
+          remaining.delete(id);
+        }
+        if (!remaining.size) break;
+      }
+      if (remaining.size) throw new HttpError(404, 'no receipt for that transaction in the recent blocks');
     }
-    if (remaining.size) throw new HttpError(404, 'no receipt for that transaction in the recent blocks');
     const out = {};
     for (const [source, matches] of groups) {
-      const { height, blockHash } = source;
+      const { height } = source;
+      const blockHash = source.blockHash ?? displayHash(source.hash);
       let cache = this.paths.get(source);
       if (!cache) {
         const block = parseBlock(this.chain.rawBlock(height));
         const hashes = [sha256d(block.coinbase), ...block.txs.map((raw) => sha256d(raw))];
         const indices = new Map(hashes.map((hash, i) => [toHex(hash), i]));
         cache = { block, indices, path: transactionPaths(hashes) };
-        if (block.size <= MAX_KEPT) this.paths.set(source, cache);
+        if (!this.fullIndex?.ready && block.size <= MAX_KEPT) this.paths.set(source, cache);
       }
       for (const id of matches) {
         const index = cache.indices.get(id);
@@ -579,6 +608,7 @@ export class ApiServer {
         leader: leader ? { proposal: leader.id, backing: leader.backed, since: state.lead.since, ledFor: state.clock - state.lead.at } : null,
         total: state.nextProposalId - 1,
       },
+      fullIndex: this.fullIndex?.status() ?? { enabled: false, ready: false, height: 0 },
       mempool: chain.mempool.length,
       peers: this.p2p ? this.p2p.peers().length : 0,
       // A fully checked branch may have more work without clearing the switching margin.

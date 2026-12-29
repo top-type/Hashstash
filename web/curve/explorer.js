@@ -237,8 +237,10 @@ export function createExplorer({ $, el, line, standalone }) {
     }
     const route = location.hash.replace(/^#\/?/, '');
     const root = route === 'explorer';
-    const key = [route, view.tip.hash, view.peers[0].origin, root && start,
-      !root && (route.startsWith('tx/') || route.startsWith('account/')) && view.status.mempool].join('|');
+    const history = route.startsWith('tx/') || route.startsWith('account/');
+    const source = history && view.indexPeers?.length ? view.indexPeers[0] : view.peers[0];
+    const key = [route, view.tip.hash, source.origin, root && start,
+      history && !!view.indexPeers?.length, history && source.info.mempool].join('|');
     home.hidden = !root;
     detail.hidden = root;
     refreshQueue();

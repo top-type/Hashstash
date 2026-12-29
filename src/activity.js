@@ -50,7 +50,7 @@ export class RecentTransactions {
   }
 
   refresh() {
-    const { tip, mempool } = this.chain;
+    const { tip } = this.chain;
     if (tip !== this.tip) {
       // Reuse a block by identity, never by height. Walking back from the new tip
       // drops orphaned results immediately, including after a deep reorganisation.
@@ -72,6 +72,11 @@ export class RecentTransactions {
       this.coverage = { tip: displayHash(tip.hash), tipHeight: tip.height, fromHeight: blocks.size ? tip.height - blocks.size + 1 : null };
     }
 
+    return this.pending();
+  }
+
+  pending() {
+    const { mempool } = this.chain;
     // Chain.addTx only appends. Refreshing after a block replaces the array,
     // including when transactions from the old branch return to waiting.
     let pending = this.waiting.get(mempool);
@@ -86,6 +91,49 @@ export class RecentTransactions {
   *sources() {
     yield this.refresh();
     yield* this.blocks.values();
+  }
+
+  indexedStatus(index, id) {
+    const { tip } = this.chain;
+    const coverage = { tip: displayHash(tip.hash), tipHeight: tip.height, fromHeight: tip.height ? 1 : null, fullIndex: true };
+    const pending = this.pending();
+    const tx = pending.byId.get(id);
+    if (tx) return { ...coverage, ...pending.item(tx, tip.height) };
+    const row = index.find(id);
+    if (!row) return { ...coverage, id, status: 'unknown', tx: null, height: null, blockHash: null, time: null, confirmations: 0 };
+    const block = new Transactions(this.chain.index[row.height]);
+    return { ...coverage, ...block.item(this.preview(row.tx), tip.height) };
+  }
+
+  // Cursor positions are exclusive, newest first. Height zero denotes the
+  // pending list, whose existing positions stay fixed as new orders arrive.
+  indexedActivity(index, owner, address, limit, cursor) {
+    const { tip } = this.chain;
+    const hash = displayHash(tip.hash);
+    const items = [];
+    let next;
+    const add = (item, height, pos) => {
+      items.push(item);
+      if (items.length === limit) next = height + '_' + pos + '_' + hash;
+    };
+    if (!cursor?.height) {
+      const pending = this.pending();
+      const rows = pending.byAddress.get(address) ?? [];
+      for (let i = Math.min(rows.length, cursor?.pos ?? rows.length) - 1; i >= 0 && items.length <= limit; i--) {
+        add(pending.item(rows[i], tip.height), 0, i);
+      }
+    }
+    if (items.length <= limit) {
+      const [height, pos] = cursor?.height ? [cursor.height, cursor.pos] : [tip.height + 1, 0];
+      for (const row of index.page(owner, height, pos, limit + 1 - items.length)) {
+        const source = new Transactions(this.chain.index[row.height]);
+        add(source.item(this.preview(row.tx), tip.height), row.height, row.pos);
+      }
+    }
+    const more = items.length > limit;
+    if (more) items.pop();
+    return { tip: hash, tipHeight: tip.height, fromHeight: tip.height ? 1 : null,
+      fullIndex: true, address, items, more, next: more ? next : null };
   }
 
   status(id) {

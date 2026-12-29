@@ -132,6 +132,7 @@ export async function createDesktop({
   fs.mkdirSync(settingsDir, { recursive: true, mode: 0o700 });
   const file = path.join(settingsDir, 'mining.json');
   const peerFile = path.join(settingsDir, 'peers.json');
+  const indexFile = path.join(settingsDir, 'explorer.json');
   function checkedPeer(input) {
     const endpoint = peerAddress(input);
     if (!params.publicCurve && !curvePeer(params, endpoint)) throw new ControlError(400,
@@ -145,7 +146,43 @@ export async function createDesktop({
   let stopping = false;
   let warning = '';
   let peerWarning = '';
+  let indexWarning = '';
   let config = { mode: 'local' };
+
+  function indexChoice(settings) {
+    if (typeof settings?.fullIndex !== 'boolean' || Object.keys(settings).length !== 1) {
+      throw new ControlError(400, 'Choose whether to index the full history.');
+    }
+    return settings.fullIndex;
+  }
+
+  function loadIndex() {
+    if (offline) return false;
+    try {
+      return indexChoice(JSON.parse(fs.readFileSync(indexFile, 'utf8')));
+    } catch (err) {
+      if (err.code !== 'ENOENT') {
+        indexWarning = 'Could not read the saved history setting. Full indexing is off.';
+        log(indexWarning);
+      }
+      return false;
+    }
+  }
+  // The index is opened and closed with the chain. The saved choice is
+  // separate from the running node's status until the next app launch.
+  let fullIndex = loadIndex();
+
+  function saveSetting(target, value, name) {
+    const temp = target + '.' + randomBytes(8).toString('hex') + '.tmp';
+    try {
+      fs.writeFileSync(temp, JSON.stringify(value) + '\n', { mode: 0o600, flag: 'wx', flush: true });
+      fs.renameSync(temp, target);
+    } catch (error) {
+      log('Could not save ' + name + ': ' + error.message);
+      if (error.code !== 'EEXIST') fs.rmSync(temp, { force: true });
+      throw new ControlError(409, 'Could not save ' + name + '. Check the settings directory.');
+    }
+  }
 
   function loadPeers() {
     if (offline) return [];
@@ -183,15 +220,7 @@ export async function createDesktop({
     }
     // Commit the list before changing any connections. Both steps are
     // synchronous so simultaneous edits from different tabs cannot race.
-    const temp = peerFile + '.' + randomBytes(8).toString('hex') + '.tmp';
-    try {
-      fs.writeFileSync(temp, JSON.stringify([...next]) + '\n', { mode: 0o600, flag: 'wx', flush: true });
-      fs.renameSync(temp, peerFile);
-    } catch (error) {
-      log('Peer settings: ' + error.message);
-      fs.rmSync(temp, { force: true });
-      throw new ControlError(409, 'Could not save peers. Check the settings directory.');
-    }
+    saveSetting(peerFile, [...next], 'peers');
     for (const peer of current) if (!next.has(peer)) node.p2p.disconnect(peer);
     for (const peer of next) if (!current.has(peer)) node.p2p.connect(peer);
     peerWarning = '';
@@ -204,7 +233,7 @@ export async function createDesktop({
     const port = node.stratum.port;
     const host = config.publicAddress || config.lanAddress || LOCAL;
     return {
-      mode: config.mode, interfaces, port, token, warning, workers: workers(),
+      mode: config.mode, interfaces, port, token, warning, workers: workers(), fullIndex, indexWarning,
       lanAddress: config.lanAddress || interfaces[0]?.address || '',
       publicAddress: config.publicAddress || '',
       endpoint: 'stratum+tcp://' + host + ':' + port,
@@ -280,12 +309,13 @@ export async function createDesktop({
       const stop = req.url === '/api/desktop/stop';
       const check = req.url === '/api/desktop/check';
       const managePeers = req.url === '/api/desktop/peers';
+      const manageIndex = req.url === '/api/desktop/index';
       const panel = (params.launch || params.publicCurve) && req.url === '/node';
       const host = LOCAL + ':' + node.api.port;
       const origin = 'http://' + host;
       const headers = req.headers;
       const forwarded = Object.keys(headers).some((k) => /^(forwarded$|via$|x-real-ip$|x-forwarded-)/.test(k));
-      if ((!panel && !stop && !check && !managePeers && req.url !== '/api/desktop') || forwarded || headers.host !== host ||
+      if ((!panel && !stop && !check && !managePeers && !manageIndex && req.url !== '/api/desktop') || forwarded || headers.host !== host ||
           req.socket.localAddress !== LOCAL || req.socket.remoteAddress !== LOCAL ||
           (headers.origin !== undefined && headers.origin !== origin) ||
           (headers['sec-fetch-site'] && headers['sec-fetch-site'] !== 'same-origin' &&
@@ -297,7 +327,7 @@ export async function createDesktop({
         const { showPanel } = await import('./desktop-panel.js');
         return showPanel(req, res, params.publicCurve, version);
       }
-      if (req.method === 'GET' && !stop && !check) return reply(res, 200, managePeers ? peerInfo() : info());
+      if (req.method === 'GET' && !stop && !check && !manageIndex) return reply(res, 200, managePeers ? peerInfo() : info());
       if (req.method !== 'POST') throw new ControlError(405, 'Method not allowed.');
       if (headers.origin !== origin || headers['x-hashstash-token'] !== token) {
         throw new ControlError(403, 'Reload the app and try again.');
@@ -306,6 +336,13 @@ export async function createDesktop({
       if (stopping || pending) throw new ControlError(409, 'Another change is in progress.');
       if (offline && !stop) throw new ControlError(409, 'Desktop changes are disabled in offline mode.');
       if (managePeers) return reply(res, 200, changePeers(body));
+      if (manageIndex) {
+        const next = indexChoice(body);
+        saveSetting(indexFile, { fullIndex: next }, 'the history setting');
+        fullIndex = next;
+        indexWarning = '';
+        return reply(res, 200, { fullIndex });
+      }
       if (check) {
         if (Object.keys(body).length) throw new ControlError(400, 'Unexpected check parameters.');
         if (config.mode !== 'public') throw new ControlError(409, 'Enable public mining before checking the connection.');
@@ -332,7 +369,7 @@ export async function createDesktop({
     }
   }
 
-  node = await startNode({ params, dataDir, apiPort, p2pPort, stratumPort, peers: loadPeers(), log, desktop });
+  node = await startNode({ params, dataDir, apiPort, p2pPort, stratumPort, peers: loadPeers(), fullIndex, log, desktop });
   try {
     if (!offline && fs.existsSync(file)) {
       const saved = JSON.parse(fs.readFileSync(file, 'utf8'));

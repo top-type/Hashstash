@@ -44,7 +44,7 @@ test('local wallet pins consensus and builds two separate self-contained pages',
     for (const [k, v] of Object.entries(CURVE_NETWORK)) if (k !== 'chainId') assert.deepEqual(v, params[k], k);
   } finally { chain.close(); }
   const { light, cold } = buildCurveWallets(18555);
-  assert.match(light, /<h2>Send hashes<\/h2>/);
+  assert.match(light, /<h2 id="send-title">Send hashes<\/h2>/);
   assert.doesNotMatch(light, /id="asset"/);
   assert.doesNotMatch(light, /Output stays locked|enough net Pass deposits|Pass net deposits|after rent|rent or fees/);
   assert.match(light, /Storage fee per new byte/);

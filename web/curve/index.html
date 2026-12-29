@@ -24,7 +24,8 @@
     .curve .wallet-link { font-size: 13px; }
     .curve .wallet-link:has(.muted) { color: var(--text); font-variant-numeric: tabular-nums; }
     .curve #signer-tools { margin-block: 4px; }
-    .curve #signer-tools[open] > summary { color: var(--text); font-size: 17px; font-weight: 600; }
+    .curve #signer-tools[open] > summary, .curve #watcher-title { color: var(--text); font: 600 17px/1.5 var(--sans); letter-spacing: 0; }
+    .curve #signer-tools:not([open]) + #watcher-title { margin-top: 0; padding-top: 0; border: 0; }
     .curve .signer-actions { display: flex; flex-wrap: wrap; gap: 10px; }
     .curve .signer-actions > * { min-height: 44px; }
     .curve #handoff .row { flex-wrap: wrap; }
@@ -431,7 +432,7 @@
       <details id="signer-tools" open>
         <summary>Signer</summary>
         <div class="stack tight">
-          <p>Create an address or sign a transaction.</p>
+          <p>Create an address and sign transactions.</p>
           <div class="signer-actions">
             <button class="hash" id="download-signer" type="button">Download signer ↓</button>
             <a class="button" id="open-signer" href="{{PREFIX}}signer.html" target="_blank" rel="noopener noreferrer">Open in browser ↗</a>
@@ -439,15 +440,17 @@
           <p class="hint">For cold storage, run the download on a dedicated computer that stays offline.</p>
         </div>
       </details>
-      <div id="start">
-        <label class="watch-step" for="address">Public address</label>
+      <h2 class="watch-step" id="watcher-title">Watcher</h2>
+      <div id="start" class="stack tight">
+        <p id="watcher-info">View balances, prepare transactions and broadcast them once signed.</p>
+        <label for="address">Public address</label>
       </div>
       <div class="field-head" id="watching" hidden>
         <div class="address-line"><code id="watching-address" class="muted"></code></div>
         <button id="copy-address" class="small" type="button">Copy address</button>
       </div>
       <form id="watch" class="watch">
-        <input id="address" aria-label="Public address" aria-describedby="watch-error" required autocomplete="off" class="mono" placeholder="hash1…" spellcheck="false">
+        <input id="address" aria-label="Public address" aria-describedby="watcher-info watch-error" required autocomplete="off" class="mono" placeholder="hash1…" spellcheck="false">
         <button>Watch address</button>
       </form>
       <p role="alert" id="watch-error"></p>
@@ -577,7 +580,7 @@
     <div class="field-head"><h2 id="review-title">Review transaction</h2><button class="small" id="cancel">Cancel</button></div>
     <div id="review-body" class="stack tight"></div>
     <form id="handoff">
-      <label>1. Request to sign<textarea class="mono" readonly id="request" rows="1"></textarea></label>
+      <label>1. Open this request in the Signer<textarea class="mono" readonly id="request" rows="1"></textarea></label>
       <div class="row">
         <button type="button" class="small" id="copy">Copy request</button>
         <button type="button" class="small" id="save">Save request</button>
@@ -586,7 +589,7 @@
         <button type="button" class="small" id="review-download">Download signer ↓</button>
         <a id="review-signer" href="{{PREFIX}}signer.html" target="_blank" rel="noopener noreferrer">Open signer ↗</a>
       </div>
-      <label>2. Signed reply<textarea class="mono" id="reply" rows="2" required autocomplete="off" spellcheck="false" placeholder="Paste signed reply"></textarea></label>
+      <label>2. Return the signed reply here<textarea class="mono" id="reply" rows="2" required autocomplete="off" spellcheck="false" placeholder="Paste signed reply"></textarea></label>
       <input type="file" hidden id="file" accept=".txt,text/plain">
       <div class="row">
         <button type="button" id="open" class="small">Open reply</button>

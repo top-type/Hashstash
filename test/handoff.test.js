@@ -74,12 +74,15 @@ test('handoff files reject the wrong kind, unreadable files and oversized files 
   assert.equal(reads, 0);
 });
 
-test('Wallet leads with cold setup and a saved wallet exports the exact same signer', () => {
+test('Wallet offers one signer for offline or browser use and exports its exact bytes', () => {
   const { light, cold } = buildPublicWallets();
   const setup = light.match(/<section id="wallet"[^>]*>([\s\S]*?)<\/section>/)[1];
-  assert.match(setup, /Create an address in the cold wallet.*public address.*Sign transactions in the cold wallet/);
-  assert.match(cold, /Wallet → Watch existing address/);
-  assert.match(setup, /id="download-cold"[\s\S]*id="watch-existing"[\s\S]*id="create-wallet"/);
+  assert.match(setup, /Create or open a wallet[\s\S]*Choose where to run the signer/);
+  assert.match(setup, /id="download-cold"[^>]*>Download for offline use[\s\S]*dedicated computer that stays offline/);
+  assert.match(setup, /id="create-wallet" href="\/cold\.html"[^>]*>Open in browser[\s\S]*separate passphrase/);
+  assert.match(setup, /Never enter your cold wallet passphrase online/);
+  assert.match(cold, /Wallet → Watch an address[\s\S]*Watch address[\s\S]*Never paste your passphrase there/);
+  assert.doesNotMatch(light, /watch-existing|Watch existing address/);
   assert.doesNotMatch(light, /<input[^>]+type="password"/);
   const content = light.match(/<template id="signer">([^<]+)<\/template>/)[1];
   let saved;
@@ -91,6 +94,35 @@ test('Wallet leads with cold setup and a saved wallet exports the exact same sig
   assert.equal(saved.download, 'cold.html');
   assert.ok(saved.href.startsWith('data:text/html;base64,'));
   assert.ok(Buffer.from(saved.href.split(',')[1], 'base64').toString('utf8') === cold);
+});
+
+test('watching a public address needs no setup click and changing it can be cancelled', () => {
+  const controls = new Map();
+  function $(id) {
+    if (!controls.has(id)) controls.set(id, { setAttribute(k, v) { this[k] = v; }, select() { this.selected = true; } });
+    return controls.get(id);
+  }
+  $('wallet-title').textContent = 'Create or open a wallet';
+  const setup = page.slice(page.indexOf('const setupTitle ='), page.indexOf('function navigate()'));
+  const show = new Function('$', 'document', 'let address = ""; ' + setup + '\nreturn next => { address = next; showAddress(); };')(
+    $, { querySelectorAll: () => [] });
+  assert.equal($('watch').hidden, false);
+  assert.equal($('start').hidden, false);
+  assert.equal($('wallet-actions').hidden, true);
+  assert.equal($('create-wallet').onclick, undefined);
+  show(from);
+  assert.equal($('watch').hidden, true);
+  assert.equal($('start').hidden, true);
+  assert.equal($('wallet-actions').hidden, false);
+  $('change-address').onclick();
+  assert.equal($('watch').hidden, false);
+  assert.equal($('change-address')['aria-expanded'], 'true');
+  assert.equal($('address').value, from);
+  $('address').value = 'partial';
+  $('change-address').onclick();
+  assert.equal($('watch').hidden, true);
+  assert.equal($('change-address')['aria-expanded'], 'false');
+  assert.equal($('address').value, from);
 });
 
 // Exercise the real submit handler and snapshot checks. Substitute display

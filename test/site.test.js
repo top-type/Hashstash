@@ -44,10 +44,14 @@ test('Overview comes first and setup stays inside Wallet on the website and in b
     for (const id of ['overview-totals', 'overview-chart', 'overview-proposals']) assert.ok(overview.includes('id="' + id + '"'));
     assert.equal(overview.includes('href="intro.html"'), body.includes('href="intro.html"'));
     const wallet = body.match(/<section id="wallet"[\s\S]*?<\/section>/)[0];
-    for (const id of ['start', 'watch-existing', 'watch', 'balance', 'wallet-actions']) {
+    for (const id of ['start', 'download-cold', 'create-wallet', 'watch', 'address', 'balance', 'wallet-actions']) {
       assert.ok(wallet.includes('id="' + id + '"'));
       assert.ok(!body.replace(wallet, '').includes('id="' + id + '"'));
     }
+    assert.match(wallet, /id="download-cold"[\s\S]*id="create-wallet"[\s\S]*Watch an address[\s\S]*id="watch"/);
+    assert.doesNotMatch(wallet, /<form id="watch"[^>]*hidden|<input id="address"[^>]*hidden|watch-existing/);
+    assert.match(wallet, /<input id="address" aria-label="Public address"/);
+    assert.match(body, /id="save-light">Save light wallet/);
     assert.match(body, /<details id="selection"/);
     assert.match(wallet, /id="wallet-actions"[^>]*hidden/);
   }

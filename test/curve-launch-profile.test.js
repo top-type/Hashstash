@@ -118,7 +118,9 @@ test('launch node serves the staged wallets alone and requires explicit private 
   }
   const second = await startNode({ ...opts, peers: ['127.0.0.1:' + node.p2p.port] });
   t.after(() => second.close());
-  for (let i = 0; i < 200 && !second.p2p.ready().length; i++) await sleep(25);
+  // Each end processes the other's hello on its own socket callback.
+  for (let i = 0; i < 200 && (!second.p2p.ready().length || !node.p2p.ready().length); i++) await sleep(25);
+  assert.equal(second.p2p.ready().length, 1);
   assert.equal(second.p2p.configuredPeers()[0].status, 'connected');
   assert.equal(node.p2p.ready().length, 1);
 });

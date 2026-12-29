@@ -53,13 +53,16 @@ test('Overview comes first and setup stays inside Wallet on the website and in b
   }
 });
 
-test('Explorer presents a single verified block table with UTC timestamps and separate search and reset actions', () => {
+test('Explorer keeps search, compact verified blocks and detail pages in both public builds', () => {
   for (const html of [hostedHome(), fs.readFileSync(new URL('../web/light.html', import.meta.url), 'utf8')]) {
     const explorer = html.match(/<section [^>]*id="explorer"[\s\S]*?<\/section>/)[0];
     assert.match(explorer, /<table [^>]*aria-label="Verified blocks">/);
-    assert.match(explorer, /<th scope="col">Height<\/th>.*Block hash.*Time · UTC/);
+    assert.match(explorer, /<th scope="col">Height<\/th>.*Miner.*Txs.*Reward.*Miner fees.*Difficulty.*Time · UTC/);
     assert.match(explorer, /<tbody id="recent-blocks">/);
-    assert.match(explorer, /<input id="block-height"[^>]+aria-label="Block height"/);
+    assert.match(explorer, /<input id="block-search"[^>]+aria-label="Block height, block hash, transaction ID or address"/);
+    for (const id of ['explorer-detail', 'network-trends', 'explorer-queue', 'explorer-policy']) {
+      assert.ok(explorer.includes('id="' + id + '"'));
+    }
     assert.match(explorer, /<button id="latest" type="button"/);
     assert.match(explorer, /<button id="older"[^>]*hidden/);
   }

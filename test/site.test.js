@@ -23,7 +23,10 @@ test('only the hosted Overview offers the intro and it preserves the signed scri
   assert.doesNotMatch(wallet, /intro\.html/);
   assert.match(wallet, /<small>Light wallet v\d+\.\d+\.\d+<\/small>/);
   assert.doesNotMatch(home, /Light wallet v/);
-  assert.equal(home.slice(0, home.indexOf('<body')), wallet.slice(0, wallet.indexOf('<body')));
+  const layout = fs.readFileSync(new URL('../deploy/site.css', import.meta.url), 'utf8');
+  const head = wallet.slice(0, wallet.indexOf('<body'));
+  assert.equal(home.slice(0, home.indexOf('<body')),
+    head.replace('</head>', '<style id="hosted-layout">\n' + layout + '</style>\n</head>'));
   assert.equal(home.slice(home.indexOf('<script>')), wallet.slice(wallet.indexOf('<script>')));
   const top = home.slice(0, home.indexOf('id="start"'));
   assert.match(top, /href="intro\.html"/);
@@ -34,6 +37,16 @@ test('only the hosted Overview offers the intro and it preserves the signed scri
   assert.match(footer, /href="node\.html"/);
   assert.match(footer, /href="api\/status"/);
   assert.doesNotMatch(home, /<video|intro\.mp4/);
+});
+
+test('the hosted site shares one watched balance across tabs without changing the saved wallet', () => {
+  const body = hostedHome().split('<body')[1].split('<template')[0];
+  const header = body.split('</header>')[0];
+  assert.equal(body.match(/class="wallet-link"/g)?.length, 1);
+  assert.match(header, /<\/nav>\s*<div class="site-status"><a class="wallet-link" href="#wallet" hidden><\/a><span class="tip" id="tip"/);
+  const wallet = fs.readFileSync(new URL('../web/light.html', import.meta.url), 'utf8');
+  assert.equal(wallet.match(/class="wallet-link"/g)?.length, 2);
+  assert.doesNotMatch(wallet, /site-status|wallet-tutorial/);
 });
 
 test('Wallet follows Overview and contains setup on the website and in both local dashboards', () => {
@@ -48,6 +61,8 @@ test('Wallet follows Overview and contains setup on the website and in both loca
     for (const id of ['overview-totals', 'overview-chart', 'overview-proposals']) assert.ok(overview.includes('id="' + id + '"'));
     assert.equal(overview.includes('href="intro.html"'), body.includes('href="intro.html"'));
     const wallet = body.match(/<section id="wallet"[\s\S]*?<\/section>/)[0];
+    assert.equal(wallet.includes('href="wallet-tutorial.html"'), overview.includes('href="intro.html"'));
+    assert.ok(!body.replace(wallet, '').includes('wallet-tutorial.html'));
     for (const id of ['start', 'signer-tools', 'download-signer', 'open-signer', 'watch', 'address', 'balance', 'wallet-actions']) {
       assert.ok(wallet.includes('id="' + id + '"'));
       assert.ok(!body.replace(wallet, '').includes('id="' + id + '"'));
@@ -85,6 +100,19 @@ test('the public intro plays on demand and has optional captions', () => {
   assert.match(fs.readFileSync(new URL('../web/intro.vtt', import.meta.url), 'utf8'), /^WEBVTT/);
   for (const asset of ['intro.jpg', 'intro.mp4']) assert.ok(fs.statSync(new URL('../web/' + asset, import.meta.url)).size > 0);
   assert.ok(fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8').includes('https://hashstash.org/intro.html'));
+});
+
+test('the tutorial opens separately, with captions and no automatic video download', () => {
+  assert.match(hostedHome(), /href="wallet-tutorial\.html" target="_blank" rel="noopener"[^>]*>.*2:16/);
+  const asset = suffix => new URL('../web/wallet-tutorial.' + suffix, import.meta.url);
+  const html = fs.readFileSync(asset('html'), 'utf8');
+  assert.match(html, /href="\.\/#wallet"/);
+  assert.match(html, /<video controls playsinline preload="none" poster="wallet-tutorial\.jpg"/);
+  assert.match(html, /<source src="wallet-tutorial\.mp4" type="video\/mp4">/);
+  assert.match(html, /<track kind="captions" src="wallet-tutorial\.vtt" srclang="en"/);
+  assert.doesNotMatch(html, /autoplay|<script/);
+  for (const suffix of ['mp4', 'jpg']) assert.ok(fs.statSync(asset(suffix)).size > 0);
+  assert.match(fs.readFileSync(asset('vtt'), 'utf8'), /^WEBVTT[\s\S]+small test amounts only[\s\S]+cold Signer for real funds/);
 });
 
 async function withSite(run, { params = PARAMS, height = 5, ...options } = {}) {

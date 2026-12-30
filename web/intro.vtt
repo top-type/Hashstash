@@ -16,10 +16,10 @@ What does that mean?
 00:00:08.040 --> 00:00:10.000
 For example, it can fund something new,
 
-00:00:10.000 --> 00:00:11.560
-pay a side system’s users,
+00:00:10.000 --> 00:00:11.960
+pay withdrawals from a side system,
 
-00:00:11.560 --> 00:00:13.680
+00:00:11.960 --> 00:00:13.950
 or reward work that’s already done.
 
 00:00:14.540 --> 00:00:18.350
@@ -41,8 +41,8 @@ Because the next contributor is watching.
 00:00:26.290 --> 00:00:28.200
 Anyone can propose paying Alex,
 
-00:00:28.200 --> 00:00:30.180
-but there’s no boss to say yes.
+00:00:28.200 --> 00:00:29.850
+but who says yes?
 
 00:00:30.230 --> 00:00:33.570
 The hard part is reaching one decision
@@ -84,7 +84,7 @@ for one stash in two possible futures.
 Here’s how it works.
 
 00:01:02.830 --> 00:01:06.280
-Every stash is backed
+Every stash is partly backed
 by one shared reserve of hashes.
 
 00:01:06.510 --> 00:01:08.980
@@ -141,18 +141,23 @@ their hashes back.
 00:01:48.870 --> 00:01:51.110
 Buyers in Pass keep their stash.
 
-00:01:51.870 --> 00:01:53.910
-The network also collects fees.
+00:01:51.870 --> 00:01:54.360
+And whenever hashes go into the reserve,
 
-00:01:54.030 --> 00:01:57.990
-A share goes into the reserve,
-so every stash has more behind it.
+00:01:54.360 --> 00:01:56.020
+the price of stash goes up.
 
-00:02:00.290 --> 00:02:02.930
-No computer had to understand the film.
+00:01:56.200 --> 00:01:58.040
+They can come from the network’s fees,
+
+00:01:58.040 --> 00:02:00.170
+from its investments, from side systems,
+
+00:02:00.170 --> 00:02:02.860
+or simply from more demand for stash.
 
 00:02:03.100 --> 00:02:04.580
-People judged the work.
+People judged the film.
 
 00:02:04.700 --> 00:02:08.010
 Every node could verify the trades
@@ -183,5 +188,5 @@ and acts together,
 even when powerful outsiders
 try to stop it.
 
-00:02:28.420 --> 00:02:34.000
+00:02:28.420 --> 00:02:34.400
 [Music swells and fades]

@@ -1,6 +1,6 @@
-# Hashstash v0.4.25 launch rehearsal
+# Hashstash v0.5.0 launch rehearsal
 
-Use these profiles for local testing. The rehearsal starts empty and uses test funds. It has no Bitcoin anchor or automatic connection to public peers. Running the CLI without a profile selects the public v0.4.0 chain.
+Use these profiles for local testing. The rehearsal starts empty and uses test funds. It has no Bitcoin anchor or automatic connection to public peers. Running the CLI without a profile selects the public v0.5.0 chain.
 
 | | CPU test | Launch rehearsal |
 |---|---|---|
@@ -52,28 +52,28 @@ The initial work is approximately 50 EH a day at one block per minute. Miners re
 Run `node --test` and `python -I -B test/check_desktop_test.py`. Build on Windows with the compiler and pinned Windows and Linux Node.js archives described in [the release guide](RELEASING.md). Use a new output directory outside the checkout.
 
 ```sh
-python -I -B scripts/build-desktop.py --rehearsal --out-dir ../Hashstash-v0.4.25-rehearsal
+python -I -B scripts/build-desktop.py --rehearsal --out-dir ../Hashstash-v0.5.0-rehearsal
 ```
 
 The builder checks the runtime digests, packages each full node with the same two prebuilt wallets, checks the archive contents and writes `SHA256SUMS`. These checksums are unsigned. From the output folder, `sha256sum -c SHA256SUMS` verifies the files. Extract the complete archive before launching the desktop app. Both app launchers select the rehearsal automatically. The top-level package keeps the currently published version, and `launchVersion` selects the staged version.
 
 ## Operating a public node
 
-The [Bitcoin anchor](GENESIS.md) fixes the public network. The CLI and desktop use a separate `curve-main-v040` directory. Never relabel another ledger with the new chain ID. The node derives its identity locally. Both saved wallets pin the same chain ID.
+The [Bitcoin anchor](GENESIS.md) fixes the public network. The CLI and desktop use a separate `curve-main-v050` directory. Never relabel another ledger with the new chain ID. The node derives its identity locally. Both saved wallets pin the same chain ID.
 
-On a Linux server, deploy the verified source and signed release downloads together. [Release verification](RELEASING.md) covers both archives and both wallets. Keep the old ledger separate. Start the systemd service with a new `/var/lib/hashstash-curve-v040` directory owned by the service account. Only initialize an empty directory.
+On a Linux server, deploy the verified source and signed release downloads together. [Release verification](RELEASING.md) covers both archives and both wallets. Keep the old ledger separate. Start the systemd service with a new `/var/lib/hashstash-curve-v050` directory owned by the service account. Only initialize an empty directory. Check the effective unit with `systemctl cat hashstash`. The startup check, data directory, write permissions and any full-index override must all use the new path. Keep existing signing keys. The CLI continues to use `wallet-v040.json`.
 
 ```sh
 node deploy/monitor.mjs id
-node deploy/monitor.mjs init /var/lib/hashstash-curve-v040
-node deploy/monitor.mjs data /var/lib/hashstash-curve-v040
+node deploy/monitor.mjs init /var/lib/hashstash-curve-v050
+node deploy/monitor.mjs data /var/lib/hashstash-curve-v050
 ```
 
 Use explicit peers in `HASHSTASH_PEERS` in `/etc/default/hashstash` or the built-in defaults. Open TCP 8443 for peers. Keep the API on loopback and serve the site and API over HTTPS using the configuration in `deploy/`.
 
 The full node dashboard uses the signed light wallet unchanged. Both deployment commands generate a hosted home page with an intro link and move the download tools to the footer. Run `node deploy/site.mjs` to reproduce its HTML for monitoring. The hosted page keeps the wallet's embedded script and content security policy. Check the signed wallet checksum against `/light.html`.
 
-The service defaults to `HASHSTASH_MINING=--no-stratum`. Keep port 3333 closed at the firewall. Set `HASHSTASH_WAIT_FOR_FIRST_BLOCK=1`, `HASHSTASH_MIN_HPS=0` and `HASHSTASH_CHECK_STRATUM=paused` while staging. Verify `node deploy/monitor.mjs preflight`, connected peers, the chain ID, zero accounts, height zero, matching state roots and `mining: null` before opening mining. Restart the service after changing its environment.
+The service defaults to `HASHSTASH_MINING=--no-stratum`. Keep port 3333 closed at the firewall. Explicitly set `HASHSTASH_MINING=--no-stratum` in `/etc/default/hashstash` before the first start. Set `HASHSTASH_WAIT_FOR_FIRST_BLOCK=1`, `HASHSTASH_MIN_HPS=0` and `HASHSTASH_CHECK_STRATUM=paused` while staging. Verify `node deploy/monitor.mjs preflight`, connected peers, the chain ID, zero accounts, height zero, matching state roots and `mining: null` before opening mining. Restart the service after changing its environment.
 
 Only when enabling mining, set `HASHSTASH_MINING="--stratum-host 0.0.0.0"`, enable Stratum monitoring and allow incoming TCP 3333 on the mining nodes. Monitor both nodes together. On the pair, set `HASHSTASH_PEER_URL=https://45.76.33.157/` and `HASHSTASH_CHECK_STRATUM=1` to check both sites and listeners. The first mined block creates a chain-specific monitoring marker. After that, a return to genesis or stale tip raises an alert. The Windows desktop monitor recognizes a `stratum.paused` file in its PublicWatch directory. Remove that marker when opening mining.
 

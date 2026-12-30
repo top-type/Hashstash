@@ -33,7 +33,7 @@ test('offline recovery command verifies the public chain at genesis and needs bl
   const chain = new Chain({ params });
   const status = snapshot(chain);
   chain.close();
-  assert.equal(status.chainId, '83f9cab9f07aa6831a648b19fd80c0f3ec2e25296dc01d70f6728260eb2444f8');
+  assert.equal(status.chainId, '14b0494accd70ed8d73b1d6e9ccad8d25af489bdc63902f1990455c19fa9f880');
   assert.equal(status.stateRoot, 'e8ab18904140f8302981ec4cc2943d263fe65a25814ccdf6b762c5cd3998bea9');
   const file = path.join(dir, 'status.json');
   fs.writeFileSync(file, JSON.stringify(status));

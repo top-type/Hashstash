@@ -1,7 +1,7 @@
 {
   "name": "hashstash",
-  "version": "0.4.25",
-  "launchVersion": "0.4.25",
+  "version": "0.5.0",
+  "launchVersion": "0.5.0",
   "description": "Proof-of-work blockchain with permissionless governance through markets in hashes and stash, and Bitcoin-compatible mining",
   "type": "module",
   "private": true,

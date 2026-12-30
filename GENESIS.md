@@ -20,3 +20,13 @@ node scripts/derive-curve-genesis.mjs 982223 "$(bitcoin-cli getblockheader "$anc
 ```
 
 The script checks proof of work and linkage. Verify the heights independently. The public software requires no runtime Bitcoin service.
+
+## Launch record
+
+[The public commitment](https://github.com/top-type/Hashstash/blob/e517ea5ecdacc71a49df4841389d8f5c62795dec/GENESIS.md) fixes the rules and height. The observed Bitcoin tip after publication was 982,222.
+
+- Bitcoin block [982,223](https://mempool.space/block/00000000000000000001984cd13f4dc63cb37bd3c0dba9495d41b2d7762f1fa8) at 2026-12-30 00:01:25 UTC
+- Successor [982,224](https://blockstream.info/block/000000000000000000011d74d5abdb194d13adf15d5959022644a589d275791c)
+- Public Hashstash chain ID `14b0494accd70ed8d73b1d6e9ccad8d25af489bdc63902f1990455c19fa9f880`
+
+The two Bitcoin headers are available in the [reproduction test](test/public-anchor.test.js).

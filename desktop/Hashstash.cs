@@ -21,7 +21,8 @@ internal static class Hashstash
     private const string Product = "Hashstash rehearsal";
 #else
     private const string NodeArgs = "src/desktop-main.js --tray";
-    private const string Instance = @"Local\Hashstash.";
+    // Avoid reopening an older network's tray instance when the new app starts.
+    private const string Instance = @"Local\Hashstash.v050.";
     private const string Product = "Hashstash";
 #endif
     private static volatile bool ready;

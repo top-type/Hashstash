@@ -67,9 +67,9 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.4.25
+### Wallet files for v0.5.0
 
-[Light wallet](https://hashstash.org/releases/v0.4.25/light.html) · [Signer](https://hashstash.org/releases/v0.4.25/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.4.25)
+[Light wallet](https://hashstash.org/releases/v0.5.0/light.html) · [Signer](https://hashstash.org/releases/v0.5.0/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.5.0)
 
 [Verify the download](RELEASING.md#verify-a-download) with a release key fingerprint you confirmed independently.
 
@@ -77,9 +77,9 @@ During a decision, **Pass** and **Fail** share the same axes. If you have a posi
 
 Run `node scripts/build-curve-wallets.js --public` to reproduce both files from this checkout. The hashes below identify this source build. Use the signed checksums above for published downloads.
 
-**Light wallet SHA-256** is `1773e8045d5d990a4ca199720e317d71ab845cc3e871feb6ff07907c26800e09`.
+**Light wallet SHA-256** is `63631353ecae0a9321a1ccb8898ea9ad9a30b0e902665e1c4cb5ed921b51f8df`.
 
-[Signer source](cold/). **Its SHA-256** is `fd962a69651f6e579c9db88db303e7eb02ff984b095ca6b9a00695a6051a27a4`.
+[Signer source](cold/). **Its SHA-256** is `536d9d2b6b1e820c6ebffbf0b035cfc510acfdb57da7c753f77f31edb5ac1d0f`.
 
 ### Fees
 
@@ -89,13 +89,13 @@ Fees are paid in hashes. A stash sale can pay its own fee from immediately avail
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.4.25 source](https://github.com/top-type/Hashstash/releases/tag/v0.4.25). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.5.0 source](https://github.com/top-type/Hashstash/releases/tag/v0.5.0). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum
 ```
 
-Open [the local wallet](http://127.0.0.1:8442). The node stores data in `data/curve-main-v040` by default. It checks the public chain from [genesis](GENESIS.md). Peer connections use port 8443. Set `--peer HOST:PORT` to select a peer, or `--no-peers` to disable outgoing connections. Keep the API on loopback.
+Open [the local wallet](http://127.0.0.1:8442). The node stores data in `data/curve-main-v050` by default. It checks the public chain from [genesis](GENESIS.md). Peer connections use port 8443. Set `--peer HOST:PORT` to select a peer, or `--no-peers` to disable outgoing connections. Keep the API on loopback.
 
 ### Optional full history
 

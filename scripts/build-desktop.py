@@ -78,7 +78,7 @@ def verified_runtime(directory, name):
 def rehearsal_sources():
     # Worktree-only rehearsal. Never package arbitrary untracked files or depend
     # on having a production index, signer, build script or Git on the user's PC.
-    if REHEARSAL != "0.4.25-rehearsal":
+    if REHEARSAL != "0.5.0-rehearsal":
         raise ValueError("Update the rehearsal identity before building another version")
     paths = [*LAUNCHERS, "web/logo-64.png", *CHECKS["NODE_FILES"]]
     files = {name: (ROOT / name).read_bytes() for name in paths}

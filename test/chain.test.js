@@ -296,7 +296,7 @@ test('a block a minute: the network starts at 50 EH per day, and can fall to Bit
   assert.equal(params.initialBits, targetToBits((1n << 256n) / (50n * 10n ** 18n / 1440n) - 1n));
   assert.equal(bitsToTarget(params.easiestBits), DIFF1_TARGET);
   const chain = new Chain({ params });
-  assert.equal(displayHash(chain.chainId), '83f9cab9f07aa6831a648b19fd80c0f3ec2e25296dc01d70f6728260eb2444f8');
+  assert.equal(displayHash(chain.chainId), '14b0494accd70ed8d73b1d6e9ccad8d25af489bdc63902f1990455c19fa9f880');
   assert.equal(chain.nextBits(), params.initialBits);
   assert.equal(chain.next.reward, work(first)); // what block 1 pays: one hash for each it is expected to take
   assert.equal(chain.next.reward, 34_722_261_719_285_059n);

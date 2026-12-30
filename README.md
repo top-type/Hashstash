@@ -8,11 +8,21 @@ Hashstash is a proof-of-work blockchain with permissionless governance. Anyone c
 
 ## How it works
 
-Bitcoin-compatible SHA-256d miners earn hashes equal to the expected work of each block, plus their share of fees. One exahash (EH) is 10¹⁸ hashes. You can send hashes directly. To acquire stash, buy it from the [bonding curve](CURVE.md#the-curve). Your hashes enter the reserve and the curve issues stash to your account. Selling redeems stash against that reserve. Stash stays at the address that acquired it until sold.
+Bitcoin-compatible SHA-256d miners earn hashes equal to the expected work of each block, plus their share of fees. One exahash (EH) is 10¹⁸ hashes. You can send hashes directly.
 
-The chain starts empty. The first purchase establishes the reserve. After that, anyone can submit a proposal and back it with hashes.
+When you buy stash on the [bonding curve](CURVE.md#the-curve), your hashes enter the reserve and the curve issues stash to your account. Stash stays at that address until you sell it back to the curve for hashes.
+
+### A slow, fair launch
+
+Hashstash [launched](GENESIS.md) with no premine, no team allocation and zero stash in circulation. Everyone gets stash the same way. Mine hashes or receive them from someone else, then exchange them for stash on the curve.
+
+The initial reserve ratio is deliberately high at **90%**. At that ratio, buying enough stash to double the reserve raises the price of the next stash by about **7.2%**. The idea is to give people who discover Hashstash weeks or even months later a fair shot at participating.
+
+Governance can gradually lower the reserve ratio as the network matures.
 
 ### The governance cycle
+
+Once the first purchase establishes the reserve, anyone can submit a proposal and back it with hashes.
 
 1. **Nominate.** A proposal specifies recipients and amounts, rule changes or both. Other accounts can add backing. The proposal with the most backing advances after holding the lead for six governance hours. Its backing goes to the buyback pool. The chain refunds the other backers.
 2. **Trade.** The curve splits into **Pass** and **Fail**, each starting with the same price and reserve. Buy or sell on either outcome or both. Proceeds that depend on a particular outcome can be reused on that side. During the decision the Pass reserve sets aside the proposed payment in installments.

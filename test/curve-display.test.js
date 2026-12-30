@@ -4,7 +4,7 @@ import { buildCurveWallets, buildPublicWallets } from '../scripts/build-curve-wa
 import { encodeAddress, signTx, txId } from '../web/lib/hashstash.js';
 import { keyFromPassphrase } from '../web/lib/offline.js';
 import { CURVE_ID } from '../web/curve/network.js';
-import { activityCacheKey, buybackPause, hashUnits } from '../web/curve/wallet.js';
+import { activityCacheKey, buybackPause, hashUnits, headerAmount } from '../web/curve/wallet.js';
 import { instructions, compactNumber, displayAmount, quantity, describeRequest, makeRequest, readRequest } from '../web/curve/handoff.js';
 
 test('watched activity only reuses an empty queue on the same address, tip and sources', () => {
@@ -30,6 +30,18 @@ test('watched activity only reuses an empty queue on the same address, tip and s
 });
 
 const E = 10n ** 18n;
+
+test('the header distinguishes dust, zero and rounded balances without changing full amounts', () => {
+  assert.equal(headerAmount(0n), '0');
+  assert.equal(headerAmount(1n), '<0.0001');
+  assert.equal(headerAmount(10n ** 14n), '0.0001');
+  assert.equal(headerAmount(E / 4n), '0.25');
+  assert.equal(headerAmount(E + 1n), '≈1');
+  assert.equal(headerAmount(12345n * E), '≈12.35K');
+  const largest = (1n << 128n) - 1n;
+  assert.equal(headerAmount(largest), '≈3.40e20');
+  assert.equal(quantity(largest), '340,282,366,920,938,463,463.374607431768211455 EH');
+});
 
 test('public inputs default to EH and convert every digit, including the proposal floor and one hash', () => {
   const input = { value: '', focus() {} }, selector = { value: 'eh' };

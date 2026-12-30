@@ -7,7 +7,7 @@ import { storageBytes } from '../lib/storage.js';
 import { CURVE_NETWORK } from './network.js';
 import { setup } from './profile.js';
 import { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } from './handoff.js';
-import { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, checkFunds, maximumAmount, requoteSwap, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } from './wallet.js';
+import { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, checkFunds, maximumAmount, requoteSwap, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext, headerAmount } from './wallet.js';
 
 const $ = (id) => document.getElementById(id);
 const signerName = document.body.dataset.signer;
@@ -163,7 +163,7 @@ function useAddress(next) {
   $('receipt').textContent = '';
   lastHistory = '';
   $('balance').replaceChildren('Verifying address…');
-  walletLinks();
+  headerBalance();
   $('activity').replaceChildren();
   $('obligations').replaceChildren();
   $('current-memo').replaceChildren();
@@ -179,17 +179,21 @@ function creditRows(lock) {
   });
 }
 
-function walletLinks() {
-  for (const link of document.querySelectorAll('.wallet-link')) {
-    link.hidden = !address;
-    if (!account) link.textContent = address ? 'Checking balance…' : '';
-    else link.replaceChildren(el('span', 'muted', 'Available  '), displayAmount(account.pending.hashes),
-      ' · ', displayAmount(account.pending.stash, 'stash'), el('span', 'muted', ' →'));
-  }
+function headerBalance() {
+  const link = $('wallet-balance');
+  link.hidden = !account;
+  if (!account) return;
+  const { hashes, stash } = account.pending;
+  const label = (account.waiting ? 'Pending transaction' : 'Available') + ' · ' +
+    quantity(hashes) + ' · ' + quantity(stash, 'stash');
+  link.title = label;
+  link.setAttribute('aria-label', 'Open Wallet · ' + label);
+  link.replaceChildren(el('span', 'hash', headerAmount(hashes) + ' EH'),
+    el('span', 'stash', headerAmount(stash) + ' stash'));
 }
 
 function balances() {
-  walletLinks();
+  headerBalance();
   const values = $('balance'), commitments = $('obligations');
   const expanded = !!values.querySelector('details[open]');
   values.replaceChildren();
@@ -696,7 +700,7 @@ async function refresh() {
     account = balance;
     snapshot = view;
     const status = view.status;
-    $('tip').textContent = status.height ? 'Verified · block ' + status.height : profile.genesis;
+    $('tip').title = $('tip').textContent = status.height ? 'Verified · block ' + status.height : profile.genesis;
     $('transfer-time').textContent = 'Next block · ' + (status.height + 1);
     if (CURVE_NETWORK.publicCurve) $('node-settings').hidden = !(location.hostname === '127.0.0.1' && view.peers[0].info.desktop === true);
     $('identity').replaceChildren(facts([['Node', view.peers.map(p => p.origin).join(' · ')], ['Chain', status.chainId], ['Block', status.tip],
@@ -714,7 +718,8 @@ async function refresh() {
     history(view, id).catch(() => {});
   } catch (err) {
     if (generation !== id) return;
-    $('tip').textContent = 'Sync paused';
+    $('wallet-balance').hidden = true;
+    $('tip').title = $('tip').textContent = 'Sync paused';
     $('network-error').textContent = errorText(err) + '. Check ' + profile.origins.join(' or ') + '. Displayed data may be stale.';
   }
 }

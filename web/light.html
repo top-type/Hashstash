@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0f">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-hZVUuOPGysKDAPQeoC2+Q9dH1E0WQOlPQ/arq5JxIYc=' 'sha256-dlmQ7bPSvGKSRt8YUpb+hnyvl2uwaYVa7nkLWclPExw='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1tJue3BGhs6BiNJDGbZJtsEuvWmUgUnQedHtFofVK30=' 'sha256-dlmQ7bPSvGKSRt8YUpb+hnyvl2uwaYVa7nkLWclPExw='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
 
   <title>hashstash</title>
   <meta name="description" content="Hashstash is a proof-of-work blockchain with permissionless governance. Trade stash for hashes and decide on proposals in two markets.">
@@ -602,8 +602,6 @@ dialog.sheet::backdrop {
     .curve :is(div,p,span,code,dd,pre) { overflow-wrap: anywhere; }
     .curve .watch { display: grid; grid-template-columns: minmax(0,1fr) max-content; gap: 10px; }
     .curve .watch :is(input,button) { min-width: 0; min-height: 42px; }
-    .curve .wallet-link { font-size: 13px; }
-    .curve .wallet-link:has(.muted) { color: var(--text); font-variant-numeric: tabular-nums; }
     .curve .hint:empty, .curve #current-memo:empty { display: none; }
     .curve #transfer-validity:not(:focus-within) #transfer-time { visibility: hidden; }
     .curve .markets { gap: 10px 36px; }
@@ -866,7 +864,71 @@ dialog.sheet::backdrop {
 }
 .curve .top nav a { font-weight: 500; color: #96a0b0; }
 .curve .top nav a:is(.here, :hover) { color: #f1f3f6; }
-.curve .tip { color: var(--muted); font-size: 11px; }
+.curve .top :is(.brand, nav) { flex-shrink: 0; }
+.curve .top .wrap { column-gap: clamp(20px, 3vw, 44px); }
+.curve .top nav { gap: clamp(14px, 2vw, 30px); }
+.site-status, .wallet-link {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.site-status { margin-left: auto; gap: 18px; min-height: 38px; }
+.site-status #tip {
+  margin: 0;
+  min-height: 0;
+  white-space: nowrap;
+  font: 12px/1.4 var(--sans);
+  color: var(--muted);
+}
+.wallet-link {
+  min-height: 38px;
+  gap: 15px;
+  font: 550 14px/1.4 var(--sans);
+  letter-spacing: -.015em;
+  font-variant-numeric: tabular-nums;
+}
+.wallet-link:hover { filter: brightness(1.2); }
+.wallet-link .hash { color: var(--hash-light); }
+.wallet-link .stash { color: var(--stash-light); }
+.wallet-link:not([hidden]) + #tip {
+  border-left: 1px solid var(--line-strong);
+  padding-left: 18px;
+}
+.curve:has(#change-address[aria-expanded="true"]) .wallet-link { display: none; }
+@media (min-height: 480px) {
+  .curve .top:has(.wallet-link:not([hidden])) { position: sticky; }
+}
+@media (max-width: 960px) {
+  .curve .top .wrap { flex-wrap: wrap; gap: 0 12px; padding-block: 9px 0; }
+  .curve .top nav { order: 3; width: 100%; justify-content: space-between; gap: 6px; }
+  .curve .top nav a { min-height: 44px; }
+  html:has(.wallet-link:not([hidden])) { scroll-padding-top: 108px; }
+}
+@media (max-width: 650px), (min-width: 961px) and (max-width: 1099px) {
+  .site-status, .wallet-link { gap: 10px; }
+  .wallet-link { font-size: 13px; }
+  .wallet-link:not([hidden]) + #tip {
+    border: 0;
+    padding: 0;
+    width: 6px;
+    height: 6px;
+    overflow: hidden;
+    border-radius: 50%;
+    background: #73c39a;
+    color: transparent;
+  }
+}
+@media (max-width: 400px) {
+  .curve .top .wrap { column-gap: 8px; }
+  .curve .top .brand { font-size: 20px; }
+  .wallet-link { font-size: 12px; }
+  .site-status, .wallet-link { gap: 8px; }
+}
+@media (max-width: 360px) {
+  .curve .top .brand { font-size: 18px; }
+  .site-status, .wallet-link { gap: 5px; }
+  .wallet-link { font-size: 11px; }
+}
 .curve .download-links { padding-block: 15px 0; }
 .curve .download-links :is(a, button, small) { color: #909cad; font-size: 12px; }
 .curve .download-links :is(a, button):hover { color: var(--text); transform: none; }
@@ -878,14 +940,9 @@ dialog.sheet::backdrop {
   --key: #ff9758;
   --eye: #78afff;
   --rule: #262c35;
-  width: min(100%, 640px);
-  margin: clamp(12px, 4vh, 42px) auto 40px;
+  margin: 0 0 40px;
   gap: 24px;
   color: var(--ink);
-}
-#wallet:has(#start:not([hidden])) {
-  width: min(100%, 926px);
-  margin-block: clamp(40px, 16svh, 180px) 64px;
 }
 .wallet-core, .watcher { position: relative; min-width: 0; }
 .wallet-core { display: grid; gap: 32px; }
@@ -1047,6 +1104,11 @@ dialog.sheet::backdrop {
   letter-spacing: -.01em;
 }
 #balance .metric strong { font-size: 22px; font-weight: 550; }
+@media (max-width: 740px) {
+  #balance .curve-balances { grid-template-columns: 1fr; gap: 10px; }
+  #balance .metric { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+  #balance .metric strong { font-size: clamp(14px, 4vw, 18px); white-space: nowrap; }
+}
 #wallet-actions h2, #review h2 { font: 600 18px/1.35 var(--sans); letter-spacing: -.03em; }
 #wallet-actions #send { border: none; padding-top: 0; gap: 16px; }
 #wallet-actions summary {
@@ -1060,7 +1122,6 @@ dialog.sheet::backdrop {
 #wallet-actions #send:has(#send-advanced:not([open])) { grid-template-columns: minmax(0,1fr) auto; align-items: center; }
 #wallet-actions #send > :not(#send-advanced, #send-review) { grid-column: 1 / -1; }
 @media (max-width: 879px) {
-  #wallet:has(#start:not([hidden])) { max-width: 540px; margin-top: clamp(16px, 6vh, 64px); }
   #wallet .watcher:has(#change-address[aria-expanded="true"]) #change-address { top: 28px; }
 }
 @media (max-width: 680px) {
@@ -1068,7 +1129,6 @@ dialog.sheet::backdrop {
   #watching-address { grid-column: 1 / -1; }
 }
 @media (max-width: 640px) {
-  #wallet, #wallet:has(#start:not([hidden])) { margin-top: 10px; }
   #signer-tools > summary, #watcher-title { font-size: 19px; min-height: 44px; }
   .signer-body > p:first-child, #watcher-info { margin-block: 4px 18px; }
   .signer-actions > *, #watch button, #watch #address { min-height: 44px; }
@@ -1140,7 +1200,10 @@ dialog.sheet::backdrop {
       <a href="#explorer">Explorer</a>
       <a href="#mine" data-site>Mine</a>
     </nav>
-    <span class="tip" id="tip" role="status">Checking headers…</span>
+    <div class="site-status">
+      <a class="wallet-link" id="wallet-balance" href="#wallet" hidden></a>
+      <span class="tip" id="tip" role="status">Checking headers…</span>
+    </div>
   </div>
 </header>
 <main class="wrap stack">
@@ -1180,7 +1243,6 @@ dialog.sheet::backdrop {
   <section id="trade" class="stack" aria-labelledby="trade-title" hidden>
     <div class="field-head">
       <div class="row"><h1 id="trade-title">Trade stash</h1><span class="caption" id="ratio"></span></div>
-      <a class="wallet-link" href="#wallet" hidden></a>
     </div>
     <p class="hint" id="closing" hidden></p>
     <div class="card stack tight" id="trade-proposal" hidden></div>
@@ -1225,7 +1287,7 @@ dialog.sheet::backdrop {
     </form>
   </section>
   <section id="governance" class="stack" hidden aria-labelledby="gov-title">
-    <div class="field-head"><h1 id="gov-title">Governance</h1><a class="wallet-link" href="#wallet" hidden></a></div>
+    <div class="field-head"><h1 id="gov-title">Governance</h1></div>
     <details id="selection" hidden><summary>Proposal rules</summary>
       <p id="selection-rule" class="hint"></p>
       <p class="hint">The Pass reserve funds payments at settlement if approved. For a rule change alone, leave payments blank.</p>
@@ -1416,14 +1478,14 @@ dialog.sheet::backdrop {
     <button id="save-signer" type="button" class="small">Download signer ↓</button>
     <a href="/light.html" download="light.html" id="save-light">Save light wallet ↓</a>
     <a href="node.html" id="node-link" data-site>Full node</a>
-    <a href="https://github.com/top-type/Hashstash/blob/v0.5.0/RELEASING.md#verify-a-download" target="_blank" rel="noopener noreferrer" data-site>Verify downloads</a>
+    <a href="https://github.com/top-type/Hashstash/blob/v0.5.1/RELEASING.md#verify-a-download" target="_blank" rel="noopener noreferrer" data-site>Verify downloads</a>
     <span class="community">
       <a href="api/status" data-site>API</a>
       <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
       <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
       <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
     </span>
-    <small>Light wallet v0.5.0</small>
+    <small>Light wallet v0.5.1</small>
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">
@@ -4282,6 +4344,17 @@ const { isPolicyAmount, validateSetting, validateTiming } = module6;
 const { makeRequest, readRequest, policyText, POLICY_UNIT, displayAmount, quantity, transferValidity } = module14;
 const { CURVE_ID } = module1;
 
+// The header is a glance at both assets. Keep the original amounts for
+// transaction inputs, the Wallet view and the link's exact-value tooltip.
+const shortNumber = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 4 });
+function headerAmount(value) {
+  if (value > 0n && value < 10n ** 14n) return '<0.0001';
+  const amount = exa(value);
+  const short = shortNumber.format(amount);
+  if (short.length > 9) return '≈' + Number(amount).toExponential(2).replace('e+', 'e');
+  return short === amount ? amount : '≈' + short;
+}
+
 // A nonempty queue can change without changing its size. Only reuse an
 // activity lookup while the same sources report an empty queue.
 function activityCacheKey(view, address) {
@@ -4631,7 +4704,7 @@ async function requoteSwap(wallet, previous, { keepMinimum, keepExpiry }) {
   return reviewed(from, draft, context);
 }
 
-return { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, effectivePremiumText, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, settlement, swapBalances, afterSwap, checkFunds, verifiedCandidates, minimumBacking, signingContext, validate, maximumAmount, prepare, requoteSwap };
+return { headerAmount, activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, effectivePremiumText, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, settlement, swapBalances, afterSwap, checkFunds, verifiedCandidates, minimumBacking, signingContext, validate, maximumAmount, prepare, requoteSwap };
 })();
 const module16 = (() => {
 const { afterSwap } = module15;
@@ -5882,7 +5955,7 @@ const { storageBytes } = module8;
 const { CURVE_NETWORK } = module1;
 const { setup } = module21;
 const { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } = module14;
-const { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, checkFunds, maximumAmount, requoteSwap, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext } = module15;
+const { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, checkFunds, maximumAmount, requoteSwap, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext, headerAmount } = module15;
 
 const $ = (id) => document.getElementById(id);
 const signerName = document.body.dataset.signer;
@@ -6038,7 +6111,7 @@ function useAddress(next) {
   $('receipt').textContent = '';
   lastHistory = '';
   $('balance').replaceChildren('Verifying address…');
-  walletLinks();
+  headerBalance();
   $('activity').replaceChildren();
   $('obligations').replaceChildren();
   $('current-memo').replaceChildren();
@@ -6054,17 +6127,21 @@ function creditRows(lock) {
   });
 }
 
-function walletLinks() {
-  for (const link of document.querySelectorAll('.wallet-link')) {
-    link.hidden = !address;
-    if (!account) link.textContent = address ? 'Checking balance…' : '';
-    else link.replaceChildren(el('span', 'muted', 'Available  '), displayAmount(account.pending.hashes),
-      ' · ', displayAmount(account.pending.stash, 'stash'), el('span', 'muted', ' →'));
-  }
+function headerBalance() {
+  const link = $('wallet-balance');
+  link.hidden = !account;
+  if (!account) return;
+  const { hashes, stash } = account.pending;
+  const label = (account.waiting ? 'Pending transaction' : 'Available') + ' · ' +
+    quantity(hashes) + ' · ' + quantity(stash, 'stash');
+  link.title = label;
+  link.setAttribute('aria-label', 'Open Wallet · ' + label);
+  link.replaceChildren(el('span', 'hash', headerAmount(hashes) + ' EH'),
+    el('span', 'stash', headerAmount(stash) + ' stash'));
 }
 
 function balances() {
-  walletLinks();
+  headerBalance();
   const values = $('balance'), commitments = $('obligations');
   const expanded = !!values.querySelector('details[open]');
   values.replaceChildren();
@@ -6571,7 +6648,7 @@ async function refresh() {
     account = balance;
     snapshot = view;
     const status = view.status;
-    $('tip').textContent = status.height ? 'Verified · block ' + status.height : profile.genesis;
+    $('tip').title = $('tip').textContent = status.height ? 'Verified · block ' + status.height : profile.genesis;
     $('transfer-time').textContent = 'Next block · ' + (status.height + 1);
     if (CURVE_NETWORK.publicCurve) $('node-settings').hidden = !(location.hostname === '127.0.0.1' && view.peers[0].info.desktop === true);
     $('identity').replaceChildren(facts([['Node', view.peers.map(p => p.origin).join(' · ')], ['Chain', status.chainId], ['Block', status.tip],
@@ -6589,7 +6666,8 @@ async function refresh() {
     history(view, id).catch(() => {});
   } catch (err) {
     if (generation !== id) return;
-    $('tip').textContent = 'Sync paused';
+    $('wallet-balance').hidden = true;
+    $('tip').title = $('tip').textContent = 'Sync paused';
     $('network-error').textContent = errorText(err) + '. Check ' + profile.origins.join(' or ') + '. Displayed data may be stale.';
   }
 }

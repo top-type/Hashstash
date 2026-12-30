@@ -39,14 +39,15 @@ test('only the hosted Overview offers the intro and it preserves the signed scri
   assert.doesNotMatch(home, /<video|intro\.mp4/);
 });
 
-test('the hosted site shares one watched balance across tabs without changing the saved wallet', () => {
-  const body = hostedHome().split('<body')[1].split('<template')[0];
-  const header = body.split('</header>')[0];
-  assert.equal(body.match(/class="wallet-link"/g)?.length, 1);
-  assert.match(header, /<\/nav>\s*<div class="site-status"><a class="wallet-link" href="#wallet" hidden><\/a><span class="tip" id="tip"/);
-  const wallet = fs.readFileSync(new URL('../web/light.html', import.meta.url), 'utf8');
-  assert.equal(wallet.match(/class="wallet-link"/g)?.length, 2);
-  assert.doesNotMatch(wallet, /site-status|wallet-tutorial/);
+test('the site, saved wallet and full node share one watched balance in the header', () => {
+  const saved = ['light', 'index'].map(name => fs.readFileSync(new URL('../web/' + name + '.html', import.meta.url), 'utf8'));
+  for (const wallet of saved) assert.doesNotMatch(wallet, /wallet-tutorial/);
+  for (const html of [hostedHome(), ...saved]) {
+    const body = html.split('<body')[1].split('<template')[0];
+    assert.equal(body.match(/class="wallet-link"/g)?.length, 1);
+    const header = body.split('</header>')[0];
+    assert.match(header, /<\/nav>\s*<div class="site-status">\s*<a class="wallet-link" id="wallet-balance" href="#wallet" hidden><\/a>\s*<span class="tip" id="tip"/);
+  }
 });
 
 test('Wallet follows Overview and contains setup on the website and in both local dashboards', () => {

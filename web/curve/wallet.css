@@ -10,7 +10,71 @@
 }
 .curve .top nav a { font-weight: 500; color: #96a0b0; }
 .curve .top nav a:is(.here, :hover) { color: #f1f3f6; }
-.curve .tip { color: var(--muted); font-size: 11px; }
+.curve .top :is(.brand, nav) { flex-shrink: 0; }
+.curve .top .wrap { column-gap: clamp(20px, 3vw, 44px); }
+.curve .top nav { gap: clamp(14px, 2vw, 30px); }
+.site-status, .wallet-link {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.site-status { margin-left: auto; gap: 18px; min-height: 38px; }
+.site-status #tip {
+  margin: 0;
+  min-height: 0;
+  white-space: nowrap;
+  font: 12px/1.4 var(--sans);
+  color: var(--muted);
+}
+.wallet-link {
+  min-height: 38px;
+  gap: 15px;
+  font: 550 14px/1.4 var(--sans);
+  letter-spacing: -.015em;
+  font-variant-numeric: tabular-nums;
+}
+.wallet-link:hover { filter: brightness(1.2); }
+.wallet-link .hash { color: var(--hash-light); }
+.wallet-link .stash { color: var(--stash-light); }
+.wallet-link:not([hidden]) + #tip {
+  border-left: 1px solid var(--line-strong);
+  padding-left: 18px;
+}
+.curve:has(#change-address[aria-expanded="true"]) .wallet-link { display: none; }
+@media (min-height: 480px) {
+  .curve .top:has(.wallet-link:not([hidden])) { position: sticky; }
+}
+@media (max-width: 960px) {
+  .curve .top .wrap { flex-wrap: wrap; gap: 0 12px; padding-block: 9px 0; }
+  .curve .top nav { order: 3; width: 100%; justify-content: space-between; gap: 6px; }
+  .curve .top nav a { min-height: 44px; }
+  html:has(.wallet-link:not([hidden])) { scroll-padding-top: 108px; }
+}
+@media (max-width: 650px), (min-width: 961px) and (max-width: 1099px) {
+  .site-status, .wallet-link { gap: 10px; }
+  .wallet-link { font-size: 13px; }
+  .wallet-link:not([hidden]) + #tip {
+    border: 0;
+    padding: 0;
+    width: 6px;
+    height: 6px;
+    overflow: hidden;
+    border-radius: 50%;
+    background: #73c39a;
+    color: transparent;
+  }
+}
+@media (max-width: 400px) {
+  .curve .top .wrap { column-gap: 8px; }
+  .curve .top .brand { font-size: 20px; }
+  .wallet-link { font-size: 12px; }
+  .site-status, .wallet-link { gap: 8px; }
+}
+@media (max-width: 360px) {
+  .curve .top .brand { font-size: 18px; }
+  .site-status, .wallet-link { gap: 5px; }
+  .wallet-link { font-size: 11px; }
+}
 .curve .download-links { padding-block: 15px 0; }
 .curve .download-links :is(a, button, small) { color: #909cad; font-size: 12px; }
 .curve .download-links :is(a, button):hover { color: var(--text); transform: none; }
@@ -22,14 +86,9 @@
   --key: #ff9758;
   --eye: #78afff;
   --rule: #262c35;
-  width: min(100%, 640px);
-  margin: clamp(12px, 4vh, 42px) auto 40px;
+  margin: 0 0 40px;
   gap: 24px;
   color: var(--ink);
-}
-#wallet:has(#start:not([hidden])) {
-  width: min(100%, 926px);
-  margin-block: clamp(40px, 16svh, 180px) 64px;
 }
 .wallet-core, .watcher { position: relative; min-width: 0; }
 .wallet-core { display: grid; gap: 32px; }
@@ -190,7 +249,12 @@
   text-transform: none;
   letter-spacing: -.01em;
 }
-#balance .metric strong { font-size: 22px; font-weight: 550; }
+#balance .metric strong { font-size: min(22px, 2.4vw); font-weight: 550; white-space: nowrap; }
+@media (max-width: 740px) {
+  #balance .curve-balances { grid-template-columns: 1fr; gap: 10px; }
+  #balance .metric { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+  #balance .metric strong { font-size: clamp(14px, 4vw, 18px); }
+}
 #wallet-actions h2, #review h2 { font: 600 18px/1.35 var(--sans); letter-spacing: -.03em; }
 #wallet-actions #send { border: none; padding-top: 0; gap: 16px; }
 #wallet-actions summary {
@@ -204,15 +268,13 @@
 #wallet-actions #send:has(#send-advanced:not([open])) { grid-template-columns: minmax(0,1fr) auto; align-items: center; }
 #wallet-actions #send > :not(#send-advanced, #send-review) { grid-column: 1 / -1; }
 @media (max-width: 879px) {
-  #wallet:has(#start:not([hidden])) { max-width: 540px; margin-top: clamp(16px, 6vh, 64px); }
   #wallet .watcher:has(#change-address[aria-expanded="true"]) #change-address { top: 28px; }
 }
 @media (max-width: 680px) {
   .address-actions { grid-template-columns: auto 1fr; justify-items: start; }
-  #watching-address { grid-column: 1 / -1; }
+  #watching-address { grid-column: 1 / -1; font-size: clamp(11px, 3.5vw, 13px); }
 }
 @media (max-width: 640px) {
-  #wallet, #wallet:has(#start:not([hidden])) { margin-top: 10px; }
   #signer-tools > summary, #watcher-title { font-size: 19px; min-height: 44px; }
   .signer-body > p:first-child, #watcher-info { margin-block: 4px 18px; }
   .signer-actions > *, #watch button, #watch #address { min-height: 44px; }

@@ -67,9 +67,9 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.5.0
+### Wallet files for v0.5.1
 
-[Light wallet](https://hashstash.org/releases/v0.5.0/light.html) · [Signer](https://hashstash.org/releases/v0.5.0/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.5.0)
+[Light wallet](https://hashstash.org/releases/v0.5.1/light.html) · [Signer](https://hashstash.org/releases/v0.5.1/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.5.1)
 
 [Verify the download](RELEASING.md#verify-a-download) with a release key fingerprint you confirmed independently.
 
@@ -77,7 +77,7 @@ During a decision, **Pass** and **Fail** share the same axes. If you have a posi
 
 Run `node scripts/build-curve-wallets.js --public` to reproduce both files from this checkout. The hashes below identify this source build. Use the signed checksums above for published downloads.
 
-**Light wallet SHA-256** is `63631353ecae0a9321a1ccb8898ea9ad9a30b0e902665e1c4cb5ed921b51f8df`.
+**Light wallet SHA-256** is `19d9892cf04fa2a977c3a66d48bc534e99600064fab69b92dc2bcd5c1eae5ea0`.
 
 [Signer source](cold/). **Its SHA-256** is `536d9d2b6b1e820c6ebffbf0b035cfc510acfdb57da7c753f77f31edb5ac1d0f`.
 
@@ -89,7 +89,7 @@ Fees are paid in hashes. A stash sale can pay its own fee from immediately avail
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.5.0 source](https://github.com/top-type/Hashstash/releases/tag/v0.5.0). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.5.1 source](https://github.com/top-type/Hashstash/releases/tag/v0.5.1). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

@@ -21,8 +21,6 @@
     .curve :is(div,p,span,code,dd,pre) { overflow-wrap: anywhere; }
     .curve .watch { display: grid; grid-template-columns: minmax(0,1fr) max-content; gap: 10px; }
     .curve .watch :is(input,button) { min-width: 0; min-height: 42px; }
-    .curve .wallet-link { font-size: 13px; }
-    .curve .wallet-link:has(.muted) { color: var(--text); font-variant-numeric: tabular-nums; }
     .curve .hint:empty, .curve #current-memo:empty { display: none; }
     .curve #transfer-validity:not(:focus-within) #transfer-time { visibility: hidden; }
     .curve .markets { gap: 10px 36px; }
@@ -289,7 +287,10 @@
       <!-- public --><a href="#explorer">Explorer</a>
       <a href="#mine" data-site>Mine</a><!-- end -->
     </nav>
-    <span class="tip" id="tip" role="status">Checking headers…</span>
+    <div class="site-status">
+      <a class="wallet-link" id="wallet-balance" href="#wallet" hidden></a>
+      <span class="tip" id="tip" role="status">Checking headers…</span>
+    </div>
   </div>
 </header>
 <main class="wrap stack">
@@ -329,7 +330,6 @@
   <section id="trade" class="stack" aria-labelledby="trade-title" hidden>
     <div class="field-head">
       <div class="row"><h1 id="trade-title">Trade stash</h1><span class="caption" id="ratio"></span></div>
-      <a class="wallet-link" href="#wallet" hidden></a>
     </div>
     <p class="hint" id="closing" hidden></p>
     <div class="card stack tight" id="trade-proposal" hidden></div>
@@ -374,7 +374,7 @@
     </form>
   </section>
   <section id="governance" class="stack" hidden aria-labelledby="gov-title">
-    <div class="field-head"><h1 id="gov-title">Governance</h1><a class="wallet-link" href="#wallet" hidden></a></div>
+    <div class="field-head"><h1 id="gov-title">Governance</h1></div>
     <details id="selection" hidden><summary>Proposal rules</summary>
       <p id="selection-rule" class="hint"></p>
       <p class="hint">The Pass reserve funds payments at settlement if approved. For a rule change alone, leave payments blank.</p>

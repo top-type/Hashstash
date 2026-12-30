@@ -18,7 +18,7 @@ const requestFor = amount => makeRequest({ ...fields, amount }, key.id);
 const page = fs.readFileSync(new URL('../web/curve/app.js', import.meta.url), 'utf8');
 
 test('first watch returns to the draft without preparing a transaction or bypassing later validation', async () => {
-  const handlers = ['reviewAction', 'action', 'useAddress'].map(name =>
+  const handlers = ['reviewAction', 'action', 'useAddress', 'headerBalance'].map(name =>
     page.match(new RegExp('^function ' + name + '\\([\\s\\S]*?^}', 'm'))[0]).join('\n');
   const watch = /^\$\('watch'\)\.onsubmit = [\s\S]+?^};/m.exec(page)[0];
   for (const [id, target] of [['swap', 'trade'], ['propose', 'governance'], ['', 'governance']]) {
@@ -33,7 +33,7 @@ test('first watch returns to the draft without preparing a transaction or bypass
       let address = '', setupReturn, account, lastHistory, receiptId;
       const showAddress = () => reviewAction(button);
       const noop = () => {};
-      const refresh = noop, preview = noop, walletLinks = noop, errorText = String;
+      const refresh = noop, preview = noop, errorText = String;
       const localStorage = { setItem: noop }, storageKey = 'watch';
       ${handlers}
       ${watch}
@@ -52,6 +52,7 @@ test('first watch returns to the draft without preparing a transaction or bypass
     $('address').value = from;
     $('watch').onsubmit(submit);
     assert.equal(location.hash, '#' + target);
+    assert.equal($('wallet-balance').hidden, true);
     assert.equal(button.textContent, 'Review');
     assert.equal(button.formNoValidate, false);
     assert.equal(calls, 0);

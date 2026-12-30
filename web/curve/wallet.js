@@ -5,6 +5,17 @@ import { isPolicyAmount, validateSetting, validateTiming } from '../lib/curve-po
 import { makeRequest, readRequest, policyText, POLICY_UNIT, displayAmount, quantity, transferValidity } from './handoff.js';
 import { CURVE_ID } from './network.js';
 
+// The header is a glance at both assets. Keep the original amounts for
+// transaction inputs, the Wallet view and the link's exact-value tooltip.
+const shortNumber = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 4 });
+export function headerAmount(value) {
+  if (value > 0n && value < 10n ** 14n) return '<0.0001';
+  const amount = exa(value);
+  const short = shortNumber.format(amount);
+  if (short.length > 9) return '≈' + Number(amount).toExponential(2).replace('e+', 'e');
+  return short === amount ? amount : '≈' + short;
+}
+
 // A nonempty queue can change without changing its size. Only reuse an
 // activity lookup while the same sources report an empty queue.
 export function activityCacheKey(view, address) {

@@ -1,0 +1,149 @@
+// Run with Node and Chrome. See .github/workflows/layout-check.yml for the
+// isolated Playwright install. No wallet, credentials or running node required.
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { hostedHome } from '../deploy/site.mjs';
+import { quantity } from '../web/curve/handoff.js';
+import { PUBLIC_NODES } from '../web/lib/light.js';
+import { fixture } from './fixture.mjs';
+
+const { chromium } = createRequire(import.meta.url)('playwright-core');
+const widths = [320, 390, 740, 741, 960, 961, 1099, 1100, 1440];
+
+// Check text inside the boxes too. Wrapped or clipped words can still fit the viewport.
+async function checkLayout() {
+  await document.fonts.ready;
+  const one = selector => document.querySelector(selector);
+  const box = element => element.getBoundingClientRect();
+  const center = r => (r.top + r.bottom) / 2;
+  const check = (ok, issue) => {
+    if (!ok) throw new Error(innerWidth + 'px ' + location.hash + ' ' + issue);
+  };
+  const line = element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const text = range.getBoundingClientRect();
+    const bounds = box(element);
+    check(text.width && text.height < parseFloat(getComputedStyle(element).fontSize) * 1.8,
+      'wrapped or empty: ' + element.textContent);
+    check(text.left >= bounds.left - 1 && text.right <= bounds.right + 1,
+      'clipped: ' + element.textContent);
+    return text;
+  };
+  check(document.documentElement.scrollWidth <= innerWidth, 'horizontal overflow');
+  const brand = line(one('.brand'));
+  const nav = [...document.querySelectorAll('nav a:not([hidden])')].map(line);
+  const balance = one('#wallet-balance');
+  const hashes = line(balance.querySelector('.hash'));
+  const stash = line(balance.querySelector('.stash'));
+  const tip = one('#tip');
+  check(getComputedStyle(one('.top')).position === 'sticky', 'watched header must remain visible');
+  check(Math.abs(center(hashes) - center(stash)) < 2, 'unaligned balances');
+  check(Math.abs(center(brand) - center(hashes)) < 4, 'misplaced balance group');
+  check(hashes.right < stash.left && stash.right < box(tip).left, 'balances overlap');
+  check(tip.title === tip.textContent && tip.title, 'missing sync status');
+  if (innerWidth > 960) {
+    check(nav.every(r => Math.abs(center(r) - center(hashes)) < 3), 'misaligned navigation');
+    check(brand.right < nav[0].left && nav.at(-1).right < hashes.left, 'navigation overlap');
+  } else {
+    check(nav.every(r => r.top > brand.bottom && Math.abs(center(r) - center(nav[0])) < 2) &&
+      brand.right < hashes.left, 'mobile header overlap');
+  }
+  if (!one('#wallet').hidden) {
+    check(Math.abs(box(one('.wallet-core')).left - box(one('main')).left) < 1, 'wallet left edge');
+    line(one('#watching-address'));
+    for (const value of document.querySelectorAll('#balance .metric strong')) line(value);
+  }
+}
+
+async function exercise(browser, network, mode, home) {
+  const desktop = mode === 'desktop', saved = mode === 'saved';
+  const ctx = await browser.newContext({
+    offline: true, serviceWorkers: 'block', viewport: { width: 1100, height: 860 },
+  });
+  ctx.setDefaultTimeout(8000);
+  const errors = [];
+  try {
+    await ctx.route('**/*', async route => {
+      const request = route.request(), url = new URL(request.url());
+      const local = url.origin === home.origin;
+      if (desktop && local && request.method() === 'HEAD' && url.pathname === '/node') {
+        return route.fulfill({ contentType: 'text/html', body: '' });
+      }
+      if (request.method() === 'GET') {
+        if (url.href.split('#')[0] === home.href) {
+          if (saved) return route.continue(); // Just the temporary HTML file.
+          const html = desktop ? readFileSync(new URL('../web/index.html', import.meta.url), 'utf8') : hostedHome();
+          return route.fulfill({ contentType: 'text/html', body: network.pin(html) });
+        }
+        if ((saved ? PUBLIC_NODES.includes(url.origin) : local) && url.pathname.startsWith('/api/')) {
+          return route.fulfill(await network.get(url, desktop));
+        }
+      }
+      errors.push('Unexpected request ' + url.href);
+      return route.abort();
+    });
+    const page = await ctx.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    const find = selector => page.locator(selector);
+    const link = find('#wallet-balance'), change = find('#change-address');
+    await page.goto(home.href + '#wallet');
+    assert.equal(await find('.wallet-link').count(), 1);
+    assert.equal(await link.isVisible(), false);
+    assert.equal(await find('.wallet-tutorial').isVisible(), mode === 'hosted');
+    for (const { address, hashes, stash } of network.balances) {
+      if (await change.isVisible()) await change.click();
+      assert.equal(await link.isVisible(), false);
+      await find('#address').fill(address);
+      await find('#watch button').click();
+      await link.waitFor();
+      assert.equal(await find('#watching-address').innerText(), address);
+      assert.equal(await link.getAttribute('title'), 'Available · ' + quantity(hashes) + ' · ' + quantity(stash, 'stash'));
+      if (address === network.balances[0].address) assert.equal(await find('#balance .metric').count(), 3);
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 860 });
+        await page.evaluate(checkLayout);
+      }
+    }
+    await change.click();
+    await change.click(); // Cancel without losing the previously verified balance.
+    assert.equal(await link.isVisible(), true);
+    for (const width of [320, 1100]) {
+      await page.setViewportSize({ width, height: 860 });
+      for (const tab of await find('nav a:visible').all()) {
+        const panel = await tab.getAttribute('href');
+        await tab.click();
+        await find(panel).waitFor();
+        await page.evaluate(checkLayout);
+      }
+    }
+    await link.press('Enter');
+    await find('#wallet').waitFor();
+    await page.reload();
+    await link.waitFor();
+    assert.equal(await find('#watching-address').innerText(), network.balances.at(-1).address);
+    assert.deepEqual(errors, []);
+    console.log(mode + ' passed at ' + widths.join(', ') + 'px');
+  } finally {
+    await ctx.close();
+  }
+}
+
+const browser = await chromium.launch({ channel: 'chrome', args: ['--disable-background-networking'] });
+const network = fixture();
+const dir = mkdtempSync(join(tmpdir(), 'hashstash-layout-'));
+const saved = join(dir, 'light.html');
+try {
+  writeFileSync(saved, network.pin(readFileSync(new URL('../web/light.html', import.meta.url), 'utf8')));
+  await exercise(browser, network, 'hosted', new URL('https://wallet.invalid/'));
+  await exercise(browser, network, 'saved', pathToFileURL(saved));
+  await exercise(browser, network, 'desktop', new URL('http://127.0.0.1:8442/'));
+} finally {
+  await browser.close();
+  network.close();
+  rmSync(dir, { recursive: true });
+}

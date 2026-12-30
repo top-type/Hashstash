@@ -67,9 +67,9 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.5.1
+### Wallet files for v0.5.2
 
-[Light wallet](https://hashstash.org/releases/v0.5.1/light.html) · [Signer](https://hashstash.org/releases/v0.5.1/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.5.1)
+[Light wallet](https://hashstash.org/releases/v0.5.2/light.html) · [Signer](https://hashstash.org/releases/v0.5.2/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.5.2)
 
 [Verify the download](RELEASING.md#verify-a-download) with a release key fingerprint you confirmed independently.
 
@@ -77,7 +77,7 @@ During a decision, **Pass** and **Fail** share the same axes. If you have a posi
 
 Run `node scripts/build-curve-wallets.js --public` to reproduce both files from this checkout. The hashes below identify this source build. Use the signed checksums above for published downloads.
 
-**Light wallet SHA-256** is `19d9892cf04fa2a977c3a66d48bc534e99600064fab69b92dc2bcd5c1eae5ea0`.
+**Light wallet SHA-256** is `1bde849cb602946342adddb87352b3ac595e4e34b05c253adf3d5535d2e70088`.
 
 [Signer source](cold/). **Its SHA-256** is `536d9d2b6b1e820c6ebffbf0b035cfc510acfdb57da7c753f77f31edb5ac1d0f`.
 
@@ -89,7 +89,7 @@ Fees are paid in hashes. A stash sale can pay its own fee from immediately avail
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.5.1 source](https://github.com/top-type/Hashstash/releases/tag/v0.5.1). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.5.2 source](https://github.com/top-type/Hashstash/releases/tag/v0.5.2). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum
@@ -145,6 +145,10 @@ Read the current [status](https://hashstash.org/api/status) and [recent blocks](
 `GET /api/tx/<id>` and `/api/inclusion/<id>` use the full active chain when `fullIndex.ready` is true. For address history start with `/api/activity/<address>?limit=20`. If `next` is present, pass its value as `cursor` to the same node for the next page. Restart at the first page if the chain tip changes. A recent-only lookup returning `unknown` does not establish that a transaction failed.
 
 ## Development
+
+Run `npm run preview` and open [the local wallet](http://127.0.0.1:18442). Preview uses the CPU test chain with outbound peers and the mining listener disabled.
+
+GitHub Actions checks the wallet layout in Chrome on every pull request. To repeat the checks locally, follow the [layout workflow](.github/workflows/layout-check.yml).
 
 Run `node --test` and `python -I -B test/check_desktop_test.py`. Use [the local CPU network](CURVE.md#run-a-node-and-wallet) for interactive tests and [the isolated rehearsal](LAUNCH.md) for production-rate tests. Each has its own signing identity and ledger. Use separate test keys.
 

@@ -1,0 +1,33 @@
+/* Keep the watched balance beside the verified height, outside tab routing. */
+.curve .top :is(.brand, nav) { flex-shrink: 0; }
+.site-status {
+  margin-left: auto;
+  min-width: 0;
+  display: grid;
+  justify-items: end;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.site-status #tip { min-height: 0; order: 2; }
+.site-status .wallet-link { line-height: 1.7; text-wrap: balance; }
+.site-status .wallet-link:hover { color: var(--accent); }
+.curve:has(#network-error:not(:empty), #change-address[aria-expanded="true"]) .site-status .wallet-link {
+  display: none;
+}
+@media (min-height: 480px) {
+  .curve .top:has(.wallet-link:not([hidden])) { position: sticky; }
+  html:has(.site-status .wallet-link:not([hidden])) { scroll-padding-top: 130px; }
+}
+@media (max-width: 960px) {
+  .site-status { flex: 1; }
+}
+@media (max-width: 520px) {
+  .site-status .wallet-link { font-size: 12px; }
+  .site-status .wallet-link .muted { display: none; }
+}
+.curve #wallet .wallet-tutorial {
+  font-size: 16px;
+  gap: 10px;
+  padding-bottom: 14px;
+}
+.curve #wallet .wallet-tutorial span { width: 27px; height: 27px; font-size: 11px; }

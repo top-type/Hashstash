@@ -38,6 +38,7 @@ const SERVER_FILES = [
 ].map((name) => `deploy/${name}`);
 const PUBLIC_WEB = ['light.html', 'signer.html', 'node.html', 'verify.html', 'style.css',
   'intro.html', 'intro.mp4', 'intro.jpg', 'intro.vtt',
+  'wallet-tutorial.html', 'wallet-tutorial.mp4', 'wallet-tutorial.jpg', 'wallet-tutorial.vtt',
   'verify.css', 'logo-64.png', 'fonts', 'lib/curve.js', 'lib/curve-state.js', 'lib/curve-policy.js',
   'lib/curve-flow.js', 'lib/storage.js'].map(name => 'web/' + name);
 const UPLOAD = ['src', ...PUBLIC_WEB, 'scripts/watch-site.mjs', ...SERVER_FILES, 'package.json', 'README.md'];

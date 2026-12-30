@@ -1,0 +1,144 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.060
+Online Signer for small test amounts only.
+A compromised site can steal your passphrase.
+
+00:00:04.100 --> 00:00:07.960
+Use the cold Signer for real funds.
+Skip to 1:00 for the offline setup.
+
+00:00:08.000 --> 00:00:11.960
+Use a separate wallet for testing.
+In Wallet, choose Open in browser.
+
+00:00:12.000 --> 00:00:14.560
+Choose a long, unique test passphrase.
+
+00:00:14.600 --> 00:00:17.960
+Never enter your cold passphrase here.
+A compromised page could steal it.
+
+00:00:18.000 --> 00:00:21.960
+Copy your public address from the Signer.
+
+00:00:22.000 --> 00:00:25.960
+Paste it in the Watcher tab.
+Click Watch address.
+
+00:00:26.000 --> 00:00:28.960
+This demo account has 1 EH.
+Enter the recipient and 0.25 EH.
+
+00:00:29.000 --> 00:00:30.960
+Click Review payment.
+
+00:00:31.000 --> 00:00:34.960
+Choose Copy request.
+Keep the review window open.
+
+00:00:35.000 --> 00:00:38.960
+In the Signer tab, paste the request
+under Review request.
+
+00:00:39.000 --> 00:00:41.960
+Compare the full address with the one
+the recipient gave you.
+
+00:00:42.000 --> 00:00:44.960
+Check the amount and fee,
+then click Sign transaction.
+
+00:00:45.000 --> 00:00:48.960
+Under Signed reply, click Copy.
+
+00:00:49.000 --> 00:00:52.960
+Back in the Watcher, paste
+the signed reply in the open review.
+
+00:00:53.000 --> 00:00:55.960
+Click Broadcast to submit the payment.
+
+00:00:56.000 --> 00:00:59.960
+Pending means it’s waiting for a block.
+Check the receipt for a block number.
+
+00:01:00.000 --> 00:01:03.960
+For real funds, choose Download signer.
+Sign on a PC that never goes online.
+
+00:01:04.000 --> 00:01:08.460
+Verify signer.html against the signed
+release. Carry it over on a USB stick.
+
+00:01:08.500 --> 00:01:10.960
+Open signer.html on the offline computer.
+
+00:01:11.000 --> 00:01:13.960
+Choose a new, long, unique passphrase.
+Keep a backup offline.
+
+00:01:14.000 --> 00:01:17.960
+Retype it from your backup.
+Check the full address matches.
+
+00:01:18.000 --> 00:01:21.960
+Paste just the public address into a
+new file on the USB stick, address.txt.
+
+00:01:22.000 --> 00:01:25.960
+Take address.txt to the online computer.
+Keep the cold passphrase offline.
+
+00:01:26.000 --> 00:01:29.960
+Paste the address into the Watcher.
+Click Watch address.
+
+00:01:30.000 --> 00:01:33.960
+With funds available, enter the payment
+details and click Review payment.
+
+00:01:34.000 --> 00:01:37.960
+Click Save request. Put the file on
+the USB stick. Keep the Watcher open.
+
+00:01:38.000 --> 00:01:41.960
+Take hashstash-curve-request.txt
+to the offline computer.
+
+00:01:42.000 --> 00:01:45.960
+In the Signer, choose Open file
+and select the request on the USB stick.
+
+00:01:46.000 --> 00:01:48.960
+Verify the full recipient address,
+amount and fee on the offline computer.
+
+00:01:49.000 --> 00:01:50.960
+Click Sign transaction.
+
+00:01:51.000 --> 00:01:54.960
+Under Signed reply, choose Save.
+Put the file on the USB stick.
+
+00:01:55.000 --> 00:01:58.960
+Bring hashstash-curve-signed.txt
+to the online computer.
+
+00:01:59.000 --> 00:02:02.960
+In the Watcher, choose Open reply
+and select hashstash-curve-signed.txt.
+
+00:02:03.000 --> 00:02:05.360
+Click Broadcast.
+
+00:02:05.400 --> 00:02:07.960
+Check the receipt for a block number.
+
+00:02:08.000 --> 00:02:11.960
+A request goes to the Signer.
+A signed reply returns to the Watcher.
+
+00:02:12.000 --> 00:02:15.560
+Use the cold Signer for funds
+you can’t afford to lose.

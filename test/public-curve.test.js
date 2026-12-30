@@ -77,9 +77,9 @@ test('public CLI never chooses a test wallet, test data directory, or rehearsal 
   }
 });
 
-async function server(cwd, stratumPort, peers) {
+async function server(cwd, stratumPort, flags, folder = NETWORK_DIR) {
   const child = spawn(process.execPath, [cli, 'node', '--api-port', '0', '--p2p-port', '0',
-    '--stratum-port', String(stratumPort), '--no-stratum', ...peers], {
+    '--stratum-port', String(stratumPort), '--no-stratum', ...flags], {
     cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, HASHSTASH_PUBLIC_STRATUM: 'invalid endpoint ignored while disabled' },
   });
@@ -95,19 +95,38 @@ async function server(cwd, stratumPort, peers) {
     for (let i = 0; i < 400 && child.exitCode === null; i++) {
       if (output.includes('Node running.')) {
         assert.match(output, /Stratum +disabled/);
-        assert.ok(output.includes(path.join(cwd, 'data', NETWORK_DIR)));
+        assert.ok(output.includes(path.join(cwd, 'data', folder)));
         const api = output.match(/API +(http:\/\/127\.0\.0\.1:\d+)/)[1];
         const p2p = output.match(/listening on (127\.0\.0\.1:\d+)/)[1];
         return { api, p2p, stop, status: async () => (await fetch(api + '/api/status')).json() };
       }
       await sleep(25);
     }
-    assert.fail('Public CLI failed to start: ' + output);
+    assert.fail('CLI failed to start: ' + output);
   } catch (error) {
     await stop();
     throw error;
   }
 }
+
+test('local preview serves the CPU test wallet without mining or outbound peers', async t => {
+  const node = await server(temps(t), 0, ['--curve', '--no-peers'], CURVE_DIR);
+  try {
+    const status = await node.status();
+    assert.equal(status.chainId, id(getCurveParams()));
+    assert.equal(status.height, 0);
+    assert.equal(status.peers, 0);
+    assert.equal(status.mining, null);
+    assert.equal(status.fullIndex.enabled, false);
+    const response = await fetch(node.api + '/');
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.ok(html.includes(status.chainId));
+    assert.ok(!html.includes(id(params)));
+  } finally {
+    await node.stop();
+  }
+});
 
 test('two default nodes agree at genesis with P2P and HTTP active and no Stratum binding', async t => {
   const first = temps(t), second = temps(t);
@@ -160,6 +179,8 @@ test('two default nodes agree at genesis with P2P and HTTP active and no Stratum
       assert.equal(fs.readFileSync(path.join(previous, name), 'utf8'), 'old network');
     }
     assert.match(await run(first, 'status', '--api', b.api), /Stratum disabled/);
+    await assert.rejects(run(first, 'buy', '1', '--api', b.api, '--min-out', '1', '--expiry', '10'),
+      /trading starts after the first block/);
     await assert.rejects(run(first, '--launch', 'status', '--api', b.api), /another chain/);
   } finally {
     await Promise.all([a?.stop(), b?.stop()]);

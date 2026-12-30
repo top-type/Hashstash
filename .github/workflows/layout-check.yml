@@ -1,0 +1,30 @@
+name: Wallet layout
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install the driver for the runner's Chrome
+        working-directory: ${{ runner.temp }}
+        run: npm install --prefix "$RUNNER_TEMP/layout" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+      - name: Check hosted, saved and desktop wallets offline
+        env:
+          NODE_PATH: ${{ runner.temp }}/layout/node_modules
+        run: node browser-tests/layout.mjs

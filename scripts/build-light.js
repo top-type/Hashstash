@@ -1,19 +1,12 @@
-// Package the shared wallet views, fonts and signer into one file. Omit
-// website-only sections before computing the inline script's CSP digest.
+// Package the shared wallet views, fonts and signer into one file.
 import fs from 'node:fs';
 import path from 'node:path';
 
 const read = (name) => fs.readFileSync(name, 'utf8').replaceAll('\r\n', '\n');
 
-function walletSource(file) {
-  const source = read(file).replace(/^[ \t]*\/\* site-only \*\/\n[\s\S]*?^[ \t]*\/\* end site-only \*\/\n/gm, '');
-  if (source.includes('site-only */')) throw new Error('Unmatched site-only marker in ' + file);
-  return source;
-}
-
 // Only named, relative imports and direct exports are needed by the web app.
 // Keep each module scoped. An unfamiliar declaration fails the build.
-export function bundle(entry, sourceOf = walletSource) {
+export function bundle(entry, sourceOf = read) {
   const included = new Map();
   const parts = ["'use strict';"];
   function add(file) {
@@ -39,6 +32,6 @@ export function bundle(entry, sourceOf = walletSource) {
 export function walletStyle(webDir) {
   const file = (name) => path.join(webDir, name);
   const licenses = ['inter', 'space-grotesk'].map((name) => '/*\n' + read(file('fonts/' + name + '-LICENSE.txt')) + '\n*/\n').join('');
-  return licenses + walletSource(file('style.css'))
+  return licenses + read(file('style.css'))
     .replace(/url\('(fonts\/[\w-]+\.woff2)'\)/g, (_, font) => 'url(data:font/woff2;base64,' + fs.readFileSync(file(font)).toString('base64') + ')');
 }

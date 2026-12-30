@@ -30,6 +30,11 @@ test('curve command profile isolates local wallets, listeners, clients and gover
   const local = (...args) => run(cwd, '--curve', ...args);
   const help = await local('help');
   assert.match(help, /18442/);
+  assert.match(help, /--no-peers/);
+  assert.match(help, /--no-stratum/);
+  assert.doesNotMatch(help, /--full-index/);
+  await assert.rejects(local('node', '--full-index'), /no option --full-index/);
+  await assert.rejects(local('node', '--no-peers', '--peer', '127.0.0.1:18443'), /choose --no-peers/);
   assert.match(help, /send ADDRESS EH \[--expiry HEIGHT\]/);
   assert.match(await run(cwd, '--launch', 'help'), /send ADDRESS EH \[--expiry HEIGHT\]/);
   assert.match(await run(cwd, 'help'), /send ADDRESS EH \[--expiry HEIGHT\]/);
@@ -472,7 +477,7 @@ test('local CLI and HTTP exercise spot, proposal, conditional swaps, proofs and 
   assert.match(genesis, /waiting for the first block/);
   assert.match(genesis, /0 EH in the pool, half-life 6 hours/);
   assert.match(genesis, /reverse +off/);
-  await assert.rejects(cli('buy', '1', '--min-out', '1', '--expiry', '100'), /first local curve block/);
+  await assert.rejects(cli('buy', '1', '--min-out', '1', '--expiry', '100'), /trading starts after the first block/);
   const page = await fetch(url + '/');
   assert.equal(page.status, 200);
   assert.equal(page.headers.get('x-frame-options'), 'DENY');

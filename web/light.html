@@ -364,15 +364,6 @@ main { padding: 24px 0 40px; min-height: 76vh; }
   align-items: center;
 }
 
-.grid {
-  display: grid;
-  gap: 16px;
-}
-
-.grid.two {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-}
-
 .card {
   min-width: 0;
   border-top: 1px solid var(--line);
@@ -535,8 +526,6 @@ dialog.sheet::backdrop {
 .small:not(button, .button) {
   font-size: 14px;
 }
-
-.sheet h2[tabindex="-1"]:focus-visible { outline: none; }
 
 .sheet .stack { align-content: start; }
 
@@ -1125,8 +1114,13 @@ dialog.sheet::backdrop {
   #wallet .watcher:has(#change-address[aria-expanded="true"]) #change-address { top: 28px; }
 }
 @media (max-width: 680px) {
-  .address-actions { grid-template-columns: auto 1fr; justify-items: start; }
-  #watching-address { grid-column: 1 / -1; font-size: clamp(11px, 3.5vw, 13px); }
+  .address-actions { grid-template-columns: auto 1fr; justify-items: start; container-type: inline-size; }
+  #watching-address {
+    grid-column: 1 / -1;
+    font-size: clamp(11px, 3.5vw, 13px);
+    /* Only tighten wider system fonts when the 43-character address needs it. */
+    letter-spacing: clamp(-.05em, 100cqw / 44 - 1ch, 0px);
+  }
 }
 @media (max-width: 640px) {
   #signer-tools > summary, #watcher-title { font-size: 19px; min-height: 44px; }
@@ -1478,14 +1472,14 @@ dialog.sheet::backdrop {
     <button id="save-signer" type="button" class="small">Download signer ↓</button>
     <a href="/light.html" download="light.html" id="save-light">Save light wallet ↓</a>
     <a href="node.html" id="node-link" data-site>Full node</a>
-    <a href="https://github.com/top-type/Hashstash/blob/v0.5.1/RELEASING.md#verify-a-download" target="_blank" rel="noopener noreferrer" data-site>Verify downloads</a>
+    <a href="https://github.com/top-type/Hashstash/blob/v0.5.2/RELEASING.md#verify-a-download" target="_blank" rel="noopener noreferrer" data-site>Verify downloads</a>
     <span class="community">
       <a href="api/status" data-site>API</a>
       <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
       <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
       <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
     </span>
-    <small>Light wallet v0.5.1</small>
+    <small>Light wallet v0.5.2</small>
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">

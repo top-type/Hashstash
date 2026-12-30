@@ -41,7 +41,9 @@ function curveHelp(params) {
   --p2p-port N | --stratum-port N | --api-port N
   HASHSTASH_PUBLIC_STRATUM    advertised public IP:PORT for miners`
     : params.launch ? '  --peer IP:PORT              connect to a private rehearsal peer (repeatable)\n  Mining uses ASIC difficulty. No public peers or DNS discovery.'
-      : '  mine                        CPU miner paying the local wallet';
+      : `  --no-peers                  start without outbound peers
+  --no-stratum                do not start a mining listener
+  mine                        CPU miner paying the local wallet`;
   return `hashstash${profile} - ${title}
 
 Usage: node src/cli.js${profile} <command> [options]
@@ -138,7 +140,8 @@ const COMMANDS = {
   sell: [1, SWAP_OPTIONS],
   swap: [2, SWAP_OPTIONS],
 };
-const PUBLIC_COMMANDS = { ...COMMANDS, node: [0, [...COMMANDS.node[1], 'no-peers', 'no-stratum', 'full-index']] };
+const LOCAL_COMMANDS = { ...COMMANDS, node: [0, [...COMMANDS.node[1], 'no-peers', 'no-stratum']] };
+const PUBLIC_COMMANDS = { ...COMMANDS, node: [0, [...LOCAL_COMMANDS.node[1], 'full-index']] };
 
 function parseArgs(argv) {
   const positional = [];
@@ -309,7 +312,7 @@ function main(params) {
     return undefined;
   }
   const cli = 'node src/cli.js' + profileOption(params);
-  const available = params.publicCurve ? PUBLIC_COMMANDS : COMMANDS;
+  const available = params.publicCurve ? PUBLIC_COMMANDS : params.launch ? COMMANDS : LOCAL_COMMANDS;
   if (!Object.hasOwn(available, command)) throw new Error(`unknown command "${command}". Run "${cli} help" for the list.`);
   const [mostWords, options] = available[command];
   if (rest.length > mostWords) {
@@ -538,7 +541,7 @@ function main(params) {
   }
 
   function checkSwapMarket(status, { market, expiry, proposal }) {
-    if (!status.curve) throw new Error('mine the first local curve block before trading');
+    if (!status.curve) throw new Error('trading starts after the first block');
     if (expiry <= status.height) throw new Error('the swap has already expired');
     const next = status.nextBlock.curve;
     if (!next) throw new Error('this node does not report the next block’s trading market');

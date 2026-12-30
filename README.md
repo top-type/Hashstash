@@ -77,7 +77,7 @@ During a decision, **Pass** and **Fail** share the same axes. If you have a posi
 
 Run `node scripts/build-curve-wallets.js --public` to reproduce both files from this checkout. The hashes below identify this source build. Use the signed checksums above for published downloads.
 
-**Light wallet SHA-256** is `1bde849cb602946342adddb87352b3ac595e4e34b05c253adf3d5535d2e70088`.
+**Light wallet SHA-256** is `61e47808e83b47d7ebb879a32a36359a6653d97ecf08fc4d692bb7b4166285b2`.
 
 [Signer source](cold/). **Its SHA-256** is `536d9d2b6b1e820c6ebffbf0b035cfc510acfdb57da7c753f77f31edb5ac1d0f`.
 

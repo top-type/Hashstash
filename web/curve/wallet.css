@@ -271,8 +271,13 @@
   #wallet .watcher:has(#change-address[aria-expanded="true"]) #change-address { top: 28px; }
 }
 @media (max-width: 680px) {
-  .address-actions { grid-template-columns: auto 1fr; justify-items: start; }
-  #watching-address { grid-column: 1 / -1; font-size: clamp(11px, 3.5vw, 13px); }
+  .address-actions { grid-template-columns: auto 1fr; justify-items: start; container-type: inline-size; }
+  #watching-address {
+    grid-column: 1 / -1;
+    font-size: clamp(11px, 3.5vw, 13px);
+    /* Only tighten wider system fonts when the 43-character address needs it. */
+    letter-spacing: clamp(-.05em, 100cqw / 44 - 1ch, 0px);
+  }
 }
 @media (max-width: 640px) {
   #signer-tools > summary, #watcher-title { font-size: 19px; min-height: 44px; }

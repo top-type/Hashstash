@@ -9,7 +9,8 @@ import { bitsToTarget, BLOCK_TIME_MASK, MAX_BLOCK_TIME } from './pow.js';
 import { MIN_CURVE_BLOCK_BYTES, MAX_BLOCK_BYTES } from './block.js';
 
 // Isolate chain data and desktop mining settings from previous launches.
-export const NETWORK_DIR = 'curve-main-v040';
+export const NETWORK_DIR = 'curve-main-v050';
+// The CLI key is independent of the chain. Keep existing addresses accessible.
 export const PUBLIC_WALLET = 'wallet-v040.json';
 export const PUBLIC_PEERS = Object.freeze(['hashstash.org:8443', '45.76.33.157:8443']);
 // Staging builds and both test networks only connect to explicit peers.

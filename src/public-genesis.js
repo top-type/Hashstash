@@ -1,7 +1,7 @@
-// See GENESIS.md for the precommitted derivation at Bitcoin block 981979.
+// See GENESIS.md for the precommitted derivation at Bitcoin block 982223.
 export const PUBLIC_FINAL = true;
 export const PUBLIC_GENESIS = Object.freeze({
-  genesisTime: 1798449120,
-  genesisMessage: 'Hashstash v0.4.0 / curve / Bitcoin block 981979 / 00000000000000000000c6bfad3cc38d0f0d4b3a0fcfc4325a949861b2dc6084',
+  genesisTime: 1798588885,
+  genesisMessage: 'Hashstash v0.5.0 / curve / Bitcoin block 982223 / 00000000000000000001984cd13f4dc63cb37bd3c0dba9495d41b2d7762f1fa8',
 });
-export const PUBLIC_CHAIN_ID = '83f9cab9f07aa6831a648b19fd80c0f3ec2e25296dc01d70f6728260eb2444f8';
+export const PUBLIC_CHAIN_ID = '14b0494accd70ed8d73b1d6e9ccad8d25af489bdc63902f1990455c19fa9f880';

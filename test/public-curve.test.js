@@ -37,7 +37,7 @@ test('public rules match rehearsal economics with distinct identity, data, keys 
   const other = [getCurveParams(), getLaunchParams()];
   assert.equal(new Set([params, ...other].map(id)).size, 3);
   assert.equal(new Set([NETWORK_DIR, CURVE_DIR, LAUNCH_DIR]).size, 3);
-  assert.equal(NETWORK_DIR, 'curve-main-v040');
+  assert.equal(NETWORK_DIR, 'curve-main-v050');
   assert.equal(PUBLIC_WALLET, 'wallet-v040.json');
   const expected = getLaunchParams(PUBLIC_GENESIS);
   assert.deepEqual(params, { ...expected, launch: false, publicCurve: true });
@@ -57,7 +57,7 @@ test('public CLI never chooses a test wallet, test data directory, or rehearsal 
   assert.deepEqual(fs.readdirSync(cwd), [PUBLIC_WALLET]);
   const address = (await run(cwd, 'address')).trim();
   assert.match(address, /^hash1/);
-  for (const folder of [CURVE_DIR, LAUNCH_DIR]) {
+  for (const folder of ['curve-main-v040', CURVE_DIR, LAUNCH_DIR]) {
     await assert.rejects(run(cwd, 'node', '--no-peers', '--no-stratum', '--data', 'data/' + folder), /separate curve data/);
   }
   for (const bad of ['--no-peers=false', '--no-stratum=true']) {
@@ -111,6 +111,11 @@ async function server(cwd, stratumPort, peers) {
 
 test('two default nodes agree at genesis with P2P and HTTP active and no Stratum binding', async t => {
   const first = temps(t), second = temps(t);
+  const previous = path.join(first, 'data', 'curve-main-v040');
+  fs.mkdirSync(previous, { recursive: true });
+  for (const name of ['blocks.dat', 'full-index.sqlite', 'mining.json']) {
+    fs.writeFileSync(path.join(previous, name), 'old network');
+  }
   // Occupy the configured mining port to prove neither process tries to bind it.
   const guard = net.createServer(socket => socket.destroy());
   guard.listen(0, '127.0.0.1');
@@ -118,7 +123,7 @@ test('two default nodes agree at genesis with P2P and HTTP active and no Stratum
   const port = guard.address().port;
   let a, b;
   try {
-    a = await server(first, port, ['--no-peers']);
+    a = await server(first, port, ['--no-peers', '--full-index']);
     b = await server(second, port, ['--peer', a.p2p]);
     for (let i = 0; i < 200 && (!(await a.status()).peers || !(await b.status()).peers); i++) await sleep(25);
     for (const node of [a, b]) {
@@ -129,6 +134,7 @@ test('two default nodes agree at genesis with P2P and HTTP active and no Stratum
       assert.equal(status.desktop, false);
       assert.equal(status.peers, 1);
       assert.equal(status.mining, null);
+      assert.deepEqual(status.fullIndex, { enabled: node === a, ready: node === a, height: 0 });
       assert.equal(status.accounts, 0);
       assert.equal(status.height, 0);
       assert.equal(status.curve, null);
@@ -148,6 +154,10 @@ test('two default nodes agree at genesis with P2P and HTTP active and no Stratum
         assert.ok(html.includes('script-src \'sha256-'), route + ' must authenticate its own script');
         assert.ok(html === fs.readFileSync(new URL('../web/' + file, import.meta.url), 'utf8'), route + ' differs from download');
       }
+    }
+    assert.ok(fs.existsSync(path.join(first, 'data', NETWORK_DIR, 'full-index.sqlite')));
+    for (const name of ['blocks.dat', 'full-index.sqlite', 'mining.json']) {
+      assert.equal(fs.readFileSync(path.join(previous, name), 'utf8'), 'old network');
     }
     assert.match(await run(first, 'status', '--api', b.api), /Stratum disabled/);
     await assert.rejects(run(first, '--launch', 'status', '--api', b.api), /another chain/);

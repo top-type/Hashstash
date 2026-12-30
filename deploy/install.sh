@@ -4,7 +4,7 @@
 #
 # What it leaves behind:
 #   - Node.js from nodejs.org in /usr/local
-#   - the node as the service "hashstash", with launch data in /var/lib/hashstash-curve-v040
+#   - the node as the service "hashstash", with launch data in /var/lib/hashstash-curve-v050
 #   - a local health check every minute, configured in /etc/default/hashstash
 #   - nginx serving the site and passing /api/ to the node: over plain http on port 80, or
 #     over https once https.sh has got the server a certificate
@@ -13,7 +13,9 @@
 set -euo pipefail
 
 APP=/opt/hashstash
-DATA=/var/lib/hashstash-curve-v040
+DATA=/var/lib/hashstash-curve-v050
+DEFAULTS=/etc/default/hashstash
+INDEX=/etc/systemd/system/hashstash.service.d/full-index.conf
 MONITOR="$APP/deploy/monitor.mjs"
 test -f "$APP/scripts/watch-site.mjs" || { echo "missing scripts/watch-site.mjs" >&2; exit 1; }
 NODE=/usr/local/bin/node
@@ -22,9 +24,9 @@ NODE_MAJOR=24
 # Everything under $APP is made readable by every user of this server. A wallet or a file
 # of API keys does not belong there. deploy.mjs never uploads one; a folder copied by hand
 # might carry one along.
-for secret in wallet.json mining.txt vultr.txt venice.txt; do
-  if [ -e "$APP/$secret" ]; then
-    echo "$APP/$secret holds a key and must not be on the server. Remove it and run this again." >&2
+for secret in "$APP"/wallet*.json "$APP"/{mining,vultr,venice}.txt; do
+  if [ -e "$secret" ]; then
+    echo "$secret holds a key and must not be on the server. Remove it and run this again." >&2
     exit 1
   fi
 done
@@ -57,11 +59,39 @@ if [ -n "${1:-}" ] && [ "$1" != "$id_expected" ]; then
   echo "the server and operator releases disagree on chain ID" >&2
   exit 1
 fi
+# The optional index drop-in duplicates ExecStart, including its data path.
+# Upgrade only the stock drop-in. Never silently replace local customizations.
+index_unit() {
+  printf '[Service]\nExecStart=\n'
+  sed -n '/^ExecStart=/s/$/ --full-index/p' "$APP/deploy/hashstash.service"
+}
+if [ -e "$INDEX" ] && ! cmp -s "$INDEX" <(index_unit) &&
+    ! cmp -s "$INDEX" <(index_unit | sed "s|$DATA|/var/lib/hashstash-curve-v040|g"); then
+  echo "custom $INDEX must match the new ExecStart and data directory" >&2
+  exit 1
+fi
 if [ ! -f "$DATA/chain-id" ]; then
+  if [ -d "$DATA" ] && [ -n "$(ls -A "$DATA")" ]; then
+    echo "unmarked launch data at $DATA" >&2
+    exit 1
+  fi
   rules=$(ufw show added)
   if grep -Eq 'allow.*(3333|8443)' <<<"$rules"; then
     echo "old mining or peer rules still open. Run node deploy/deploy.mjs close before the first launch install." >&2
     exit 1
+  fi
+  # A new chain starts paused even on a previously active server. Keep peer
+  # settings and back up the old file. Updates of this ledger skip this step.
+  if [ -f "$DEFAULTS" ]; then
+    cp -a --backup=numbered "$DEFAULTS" "$DEFAULTS.before-v050"
+    sed -i -E '/^[[:space:]]*HASHSTASH_(MINING|CHECK_STRATUM|PUBLIC_STRATUM|REQUIRE_BLOCKS|WAIT_FOR_FIRST_BLOCK|MIN_HPS)[[:space:]]*=/d' "$DEFAULTS"
+    cat >>"$DEFAULTS" <<'EOF'
+
+HASHSTASH_MINING=--no-stratum
+HASHSTASH_CHECK_STRATUM=paused
+HASHSTASH_WAIT_FOR_FIRST_BLOCK=1
+HASHSTASH_MIN_HPS=0
+EOF
   fi
 fi
 mkdir -p "$DATA"
@@ -72,8 +102,8 @@ id hashstash >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr
 chown hashstash:hashstash "$DATA"
 chmod 750 "$DATA"
 chmod 644 "$DATA/chain-id"
-if [ ! -e /etc/default/hashstash ]; then
-  cat >/etc/default/hashstash <<'EOF'
+if [ ! -e "$DEFAULTS" ]; then
+  cat >"$DEFAULTS" <<'EOF'
 # systemctl restart hashstash after changing peers. The monitor reads this
 # file on each run. Set an individual minimum or time limit to 0 to disable it.
 # HASHSTASH_PEERS="--peer node1.example:8443 --seed seed.example"
@@ -86,7 +116,8 @@ HASHSTASH_WAIT_FOR_FIRST_BLOCK=1
 HASHSTASH_TLS_HOURS=24
 # To also check the project's public pair of nodes and both mining servers:
 # HASHSTASH_PEER_URL=https://45.76.33.157/
-# HASHSTASH_CHECK_STRATUM=1
+# Set HASHSTASH_CHECK_STRATUM=1 only after enabling both endpoints.
+HASHSTASH_CHECK_STRATUM=paused
 # On the two launch servers, set HASHSTASH_MIN_HPS above to 0. The pair
 # check watches the combined rate so either server can be idle.
 # Only on a separate relay that directs miners elsewhere:
@@ -128,6 +159,10 @@ ufw allow 443/tcp >/dev/null
 ufw --force enable >/dev/null
 
 install -m 644 "$APP/deploy/hashstash.service" "$APP/deploy/hashstash-monitor.service" "$APP/deploy/hashstash-monitor.timer" /etc/systemd/system/
+if [ -e "$INDEX" ] && ! cmp -s "$INDEX" <(index_unit); then
+  index_unit > "$INDEX.new"
+  mv "$INDEX.new" "$INDEX"
+fi
 install -D -m 644 "$APP/deploy/nginx-site.conf" /etc/nginx/snippets/hashstash-site.conf
 install -m 644 "$APP/deploy/nginx.conf" /etc/nginx/sites-available/hashstash
 install -m 644 "$APP/deploy/nginx-https.conf" /etc/nginx/sites-available/hashstash-https
@@ -138,6 +173,10 @@ rm -f /etc/nginx/sites-enabled/default
 nginx -t
 
 systemctl daemon-reload
+if [[ "$(systemctl show hashstash -p ExecStart --value)" != *"--data $DATA "* ]]; then
+  echo "unexpected hashstash.service data path. Check local systemd overrides." >&2
+  exit 1
+fi
 systemctl enable hashstash >/dev/null 2>&1
 systemctl restart hashstash
 systemctl enable nginx >/dev/null 2>&1

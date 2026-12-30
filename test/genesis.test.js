@@ -14,7 +14,7 @@ test('curve genesis rehearsal uses the exact anchor and checks the immediate suc
   // Reuse historical headers as fixtures only.
   const record = JSON.parse(run('981486', bitcoin, successor));
   assert.equal(record.genesisTime, parseHeader(Buffer.from(bitcoin, 'hex')).time);
-  assert.equal(record.genesisMessage, 'Hashstash v0.4.0 / curve / Bitcoin block 981486 / 0000000000000000000031107e00bf53a88a58dca1cd3ed73ca01655b30b0920');
+  assert.equal(record.genesisMessage, 'Hashstash v0.5.0 / curve / Bitcoin block 981486 / 0000000000000000000031107e00bf53a88a58dca1cd3ed73ca01655b30b0920');
   assert.equal(record.successor, displayHash(hashHeader(Buffer.from(successor, 'hex'))));
   assert.notEqual(record.chainId, MAINNET.chainId);
   assert.throws(() => run('981486', bitcoin, bitcoin), /immediate successor/);

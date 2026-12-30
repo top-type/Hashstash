@@ -594,7 +594,7 @@ function main(params) {
       const { leadSeconds, windowSeconds } = await import('./consensus.js');
       const folder = profileFolder(params);
       const dataDir = path.resolve(opt('data', path.join('data', folder)));
-      if ([NETWORK_DIR, 'launch-981486', CURVE_DIR, LAUNCH_DIR].some(other =>
+      if ([NETWORK_DIR, 'curve-main-v040', 'launch-981486', CURVE_DIR, LAUNCH_DIR].some(other =>
         folder !== other && path.relative(path.resolve('data', other), dataDir) === '')) throw new Error('choose a separate curve data directory');
       const stamp = () => new Date().toISOString().slice(11, 19);
       const peers = opts('peer').map(String);

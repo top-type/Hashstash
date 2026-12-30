@@ -176,7 +176,7 @@ const commands = {
     await waitForSsh(ip);
     // Do this before replacing even the code of a previous installation.
     const guard = `set -e
-      dir=/var/lib/hashstash-curve-v040
+      dir=/var/lib/hashstash-curve-v050
       if [ -f "$dir/chain-id" ]; then
         test "$(cat "$dir/chain-id")" = "${id}" || { echo "different launch chain on server" >&2; exit 1; }
       else

@@ -23,7 +23,7 @@ if (process.argv.length !== 5 || !/^[1-9]\d{0,9}$/.test(height)) {
 const anchor = checkedHeader(first), successor = checkedHeader(second);
 if (!successor.prevHash.equals(anchor.hash)) throw new Error('Expected the immediate successor of the anchor');
 const bitcoinHash = displayHash(anchor.hash);
-const genesisMessage = `Hashstash v0.4.0 / curve / Bitcoin block ${height} / ${bitcoinHash}`;
+const genesisMessage = `Hashstash v0.5.0 / curve / Bitcoin block ${height} / ${bitcoinHash}`;
 const params = getLaunchParams({ genesisTime: anchor.time, genesisMessage });
 console.log(JSON.stringify({
   bitcoinHeight: Number(height), bitcoinHash, successor: displayHash(successor.hash),

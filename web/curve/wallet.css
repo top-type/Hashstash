@@ -249,11 +249,11 @@
   text-transform: none;
   letter-spacing: -.01em;
 }
-#balance .metric strong { font-size: 22px; font-weight: 550; }
+#balance .metric strong { font-size: min(22px, 2.4vw); font-weight: 550; white-space: nowrap; }
 @media (max-width: 740px) {
   #balance .curve-balances { grid-template-columns: 1fr; gap: 10px; }
   #balance .metric { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
-  #balance .metric strong { font-size: clamp(14px, 4vw, 18px); white-space: nowrap; }
+  #balance .metric strong { font-size: clamp(14px, 4vw, 18px); }
 }
 #wallet-actions h2, #review h2 { font: 600 18px/1.35 var(--sans); letter-spacing: -.03em; }
 #wallet-actions #send { border: none; padding-top: 0; gap: 16px; }
@@ -272,7 +272,7 @@
 }
 @media (max-width: 680px) {
   .address-actions { grid-template-columns: auto 1fr; justify-items: start; }
-  #watching-address { grid-column: 1 / -1; }
+  #watching-address { grid-column: 1 / -1; font-size: clamp(11px, 3.5vw, 13px); }
 }
 @media (max-width: 640px) {
   #signer-tools > summary, #watcher-title { font-size: 19px; min-height: 44px; }

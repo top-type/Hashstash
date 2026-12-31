@@ -21,7 +21,7 @@ RELEASE_KEY = "SHA256:4IO9EJf1IXh2OdySjyrK/y5hRz7q2ITdmrXoOzXOmiM"
 # the UI modules. Only the consensus modules below are also needed by Node.
 NODE_MODULES = """activity api bech32 block chain cli coinbase commands consensus curve-market
     desktop-main desktop-panel desktop discovery full-index keys ledgerfile merkle miner mining node
-    p2p params places port-check pow proof public-genesis statetree stratum tx-error tx util""".split()
+    p2p params places port-check pow price-history proof public-genesis statetree stratum tx-error tx util""".split()
 NODE_FILES = tuple("src/" + name + ".js" for name in NODE_MODULES) + tuple(
     "web/lib/" + name + ".js" for name in ("curve", "curve-flow", "curve-state", "curve-policy", "storage"))
 WEB_FILES = tuple("web/" + name for name in (

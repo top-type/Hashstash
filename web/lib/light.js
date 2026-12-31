@@ -58,7 +58,7 @@ async function withinGrace(pending) {
 // Prefer one server for reads, especially those that disclose an address.
 // If it stalls, let the next matching server try. Only a verified result
 // can win. Writes never use this helper.
-async function fromPeers(peers, read, discoveries = []) {
+export async function fromPeers(peers, read, discoveries = []) {
   if (peers.length === 1 && !discoveries.length) return read(peers[0]);
   if (!peers.length) throw new Error('No node has the verified tip');
   const controller = new AbortController();

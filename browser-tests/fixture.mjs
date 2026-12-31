@@ -15,7 +15,7 @@ import { scaled } from '../test-support/scaled.js';
 import { CURVE_NETWORK } from '../web/curve/network.js';
 
 export function fixture() {
-  const params = scaled({ initialBits: 0x2000ffff, minFee: 0n, curveLead: 21600 });
+  const params = scaled({ initialBits: 0x2000ffff, minFee: 0n, curveLead: 250, curveWindow: 300 });
   const chain = new Chain({ params });
   const api = new ApiServer({ chain, webDir: null });
   const block = () => chain.addBlock(mineBlock(chain, {
@@ -72,5 +72,18 @@ export function fixture() {
     const { hashes, stash } = chain.state.account(toHex(key.id));
     return { address, hashes, stash };
   });
-  return { balances, get, pin, close: () => chain.close() };
+  function advanceToDecision() {
+    // Cross the 60-block range boundary and exercise both conditional books.
+    while (chain.tip.height < 72) {
+      const h = chain.tip.height;
+      if (h % 4 === 0) {
+        const p = chain.state.active;
+        const order = p ? { market: h % 12 ? 'pass' : 'fail', proposal: p.id, key: p.key } : { market: 'spot' };
+        submit(accounts[2].key, { type: 'swap', side: 'buy', amount: 200_000_000_000_000_000n, minOut: 1n, expiry: h + 5, ...order });
+      }
+      block();
+    }
+    assert.ok(chain.state.curve.round);
+  }
+  return { balances, get, pin, advanceToDecision, close: () => chain.close() };
 }

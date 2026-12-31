@@ -7,7 +7,7 @@ import { effectivePremiumText } from './wallet.js';
 const colors = { spot: 'var(--stash-light)', pass: 'var(--stash-light)', fail: 'var(--hash-light)' };
 const names = { spot: 'Spot', pass: 'Pass', fail: 'Fail' };
 const whole = n => Number(n) / 1e18;
-const short = (n, digits = 6) => {
+export const short = (n, digits = 6) => {
   if (n === null) return '—';
   if (!n) return '0';
   const rounded = Number(n.toPrecision(digits));
@@ -20,7 +20,7 @@ function tag(type, cls, ...content) {
   node.append(...content);
   return node;
 }
-function add(parent, name, attrs, text) {
+export function add(parent, name, attrs, text) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', name);
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
   if (text !== undefined) node.textContent = text;
@@ -68,16 +68,16 @@ export function ticks(min, max, count) {
   return values.map(value => ({ value, label: String(value) }));
 }
 
-function draw(host, { series, ratio, example }) {
+// Both Overview charts use the same price axis, margins and label spacing.
+export function plotAxes(host, { left, right, bottom, top }, blocks = false) {
   const plot = host.querySelector('.curve-plot'), svg = plot.querySelector('svg');
   const width = svg.clientWidth, height = svg.clientHeight;
   if (!width || !height) return; // A hidden tab will resize on navigation.
-  const { left, right, bottom, top } = plotDomain(series, ratio);
   const narrow = width < 475;
   const dx = right - left, dy = top - bottom;
   const yTicks = ticks(bottom, top, 5);
   const l = Math.max(...yTicks.map(tick => tick.label.length)) * 7.6 + 11, r = width - 10, t = 15, b = height - 48;
-  const x = supply => l + (supply - left) / dx * (r - l);
+  const x = value => l + (value - left) / dx * (r - l);
   const y = p => b - (p - bottom) / dy * (b - t);
   const text = (x, y, value, align = 'middle') =>
     add(svg, 'text', { x, y, 'text-anchor': align }, value);
@@ -89,7 +89,11 @@ function draw(host, { series, ratio, example }) {
     add(svg, 'line', { x1: l, x2: r, y1: py, y2: py, class: 'guide' });
     text(l - 9, py + 4, label, 'end');
   });
-  const xTicks = ticks(left, right, narrow ? 3 : 6);
+  const count = Math.min(dx, narrow ? 2 : 4);
+  const xTicks = blocks ? Array.from({ length: count + 1 }, (_, i) => {
+    const value = Math.round(left + i * dx / count);
+    return { value, label: String(value) };
+  }) : ticks(left, right, narrow ? 3 : 6);
   let lastEnd = 0;
   for (const { value, label } of xTicks) {
     const half = label.length * 3.9;
@@ -98,7 +102,17 @@ function draw(host, { series, ratio, example }) {
     text(position, b + 19, label);
     lastEnd = position + half + 8;
   }
-  text((l + r) / 2, height - 3, 'Stash supply').classList.add('axis-title');
+  text((l + r) / 2, height - 3, blocks ? 'Block height' : 'Stash supply').classList.add('axis-title');
+  return { svg, width, tip, l, r, b, t, x, y };
+}
+
+function draw(host, { series, ratio, example }) {
+  const domain = plotDomain(series, ratio);
+  const frame = plotAxes(host, domain);
+  if (!frame) return;
+  const { left, right, bottom, top } = domain;
+  const dx = right - left;
+  const { svg, width, tip, l, r, b, t, x, y } = frame;
   for (const { name, anchor, before, after, leg } of series) {
     // Higher sampling density at the origin where the slope can be infinite.
     const path = (from, to) => {

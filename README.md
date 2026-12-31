@@ -42,7 +42,7 @@ Under **Governance → Advanced**, a **one-time burn** destroys a fixed amount a
 
 ## The wallet
 
-**Overview** shows network totals, stash price history, the bonding curve and active proposals. Price history opens on **All**, from block 1 to the latest block. Choose **1D**, **1W**, **1M** or **1Y** for the last 1, 7, 30 or 365 days. Long ranges show samples. Drag across the chart or press **+** to zoom down to individual blocks. Hover, tap or use the arrow keys to see the price in EH per stash. During a decision, both charts show Pass and Fail separately. You can browse the network and preview trades without setting up a wallet.
+**Overview** shows network totals, stash price history, the bonding curve and active proposals. Price history opens on **All**, from block 1 to the latest block. The chart samples long ranges and keeps the first recorded stash price. **1D** shows the last day. **1W**, **1M** and **1Y** appear when the last 7, 30 or 365 days cover less than the full history. Drag across the chart or press **+** to zoom down to individual blocks. Hover, tap or use the arrow keys to see the price in EH per stash. During a decision, both charts show Pass and Fail separately. You can browse the network and preview trades without setting up a wallet.
 
 In [Explorer](https://hashstash.org/#explorer), search by block height, block hash, transaction ID or address. Select a height to see the block, a miner to see its account, or expand a row to see the full hash and exact amounts. Times are in UTC.
 
@@ -77,9 +77,9 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.5.5
+### Wallet files for v0.5.6
 
-[Light wallet](https://hashstash.org/releases/v0.5.5/light.html) · [Signer](https://hashstash.org/releases/v0.5.5/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.5.5)
+[Light wallet](https://hashstash.org/releases/v0.5.6/light.html) · [Signer](https://hashstash.org/releases/v0.5.6/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.5.6)
 
 [Verify the download](RELEASING.md#verify-a-download) with a release key fingerprint you confirmed independently.
 
@@ -87,7 +87,7 @@ During a decision, **Pass** and **Fail** share the same axes. If you have a posi
 
 Run `node scripts/build-curve-wallets.js --public` to reproduce both files from this checkout. The hashes below identify this source build. Use the signed checksums above for published downloads.
 
-**Light wallet SHA-256** is `a96079b7f3209d495427c42b740cdbd7a7cb0d0b4f7a5288e4c0bf18ed6efac3`.
+**Light wallet SHA-256** is `1e76061be39710095b746aa413daea6997df3fc5a6baba4787bad8b834648940`.
 
 [Signer source](cold/). **Its SHA-256** is `536d9d2b6b1e820c6ebffbf0b035cfc510acfdb57da7c753f77f31edb5ac1d0f`.
 
@@ -99,7 +99,7 @@ Fees are paid in hashes. A stash sale can pay its own fee from immediately avail
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.5.5 source](https://github.com/top-type/Hashstash/releases/tag/v0.5.5). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.5.6 source](https://github.com/top-type/Hashstash/releases/tag/v0.5.6). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

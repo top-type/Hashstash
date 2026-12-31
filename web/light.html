@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0f">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-pSYl7sIoGRICm+zkUN4Y67j+JouxKPdHMWABtleWOm0=' 'sha256-dlmQ7bPSvGKSRt8YUpb+hnyvl2uwaYVa7nkLWclPExw='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-cxm/xlRo5/K1uDq/XFU6eIsqGolkIwxv/XmSLRSOBA0=' 'sha256-dlmQ7bPSvGKSRt8YUpb+hnyvl2uwaYVa7nkLWclPExw='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
 
   <title>hashstash</title>
   <meta name="description" content="Hashstash is a proof-of-work blockchain with permissionless governance. Trade stash for hashes and decide on proposals in two markets.">
@@ -1504,14 +1504,14 @@ dialog.sheet::backdrop {
     <button id="save-signer" type="button" class="small">Download signer ↓</button>
     <a href="/light.html" download="light.html" id="save-light">Save light wallet ↓</a>
     <a href="node.html" id="node-link" data-site>Full node</a>
-    <a href="https://github.com/top-type/Hashstash/blob/v0.5.5/RELEASING.md#verify-a-download" target="_blank" rel="noopener noreferrer" data-site>Verify downloads</a>
+    <a href="https://github.com/top-type/Hashstash/blob/v0.5.6/RELEASING.md#verify-a-download" target="_blank" rel="noopener noreferrer" data-site>Verify downloads</a>
     <span class="community">
       <a href="api/status" data-site>API</a>
       <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
       <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
       <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
     </span>
-    <small>Light wallet v0.5.5</small>
+    <small>Light wallet v0.5.6</small>
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">
@@ -5874,11 +5874,15 @@ function sample(height, time, { ratio, spot, round }) {
   });
 }
 
+function priced(point) {
+  return point.spot !== null || point.pass !== null || point.fail !== null;
+}
+
 function createPriceSampler() {
   // Key by the verified block hash so a reorg never reuses the other
   // branch's price. Keep only compact chart points, never proofs.
   const cache = new Map();
-  return async (view, first, last) => {
+  async function read(view, first, last) {
     view.requireCurrent();
     const { chain, tip, status } = view;
     if (!tip.height) return [];
@@ -5920,6 +5924,39 @@ function createPriceSampler() {
     }
     while (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value);
     return result;
+  }
+
+  // A complete redemption can leave a later block without a price. Check
+  // the opening blocks in order, rather than binary-searching supply or
+  // assuming the first nonempty sample is the first price. A verified
+  // block hash pins the entire prefix, even after the point cache rotates.
+  let opening;
+  return async (view, first, last) => {
+    const points = await read(view, first, last);
+    view.requireCurrent();
+    if (!points.length) return points;
+    const { chain } = view;
+    if (opening && chain.hashAt(opening.height) !== opening.hash) opening = null;
+    if (first === 1 && !opening?.price) {
+      const end = points.find(priced)?.height ?? last;
+      let start = (opening?.height ?? 0) + 1;
+      while (start <= end) {
+        const stop = Math.min(end, start + MAX_PROOFS - 1);
+        const page = points.length === last ? points : await read(view, start, stop);
+        view.requireCurrent();
+        const price = page.find(priced);
+        const height = price?.height ?? stop;
+        opening = { height, hash: chain.hashAt(height), price };
+        if (price) break;
+        start = stop + 1;
+      }
+    }
+    const price = opening?.price;
+    if (price && first < price.height && price.height < last) {
+      const at = points.findIndex(p => p.height >= price.height);
+      if (points[at].height !== price.height) points.splice(at, 0, price);
+    }
+    return points;
   };
 }
 
@@ -5931,6 +5968,19 @@ const { add, plotAxes, short } = module17;
 
 const books = ['spot', 'pass', 'fail'];
 const labels = { spot: 'Spot', pass: 'Pass', fail: 'Fail' };
+
+// Keep the daily shortcut at launch. Longer ranges appear only once
+// they cut off part of the chain, and can disappear again on a reorg.
+function pricePresets(view, selected) {
+  const all = priceRange(view, 'all');
+  const ranges = { '1d': priceRange(view, '1d') };
+  for (const span of ['1w', '1m', '1y']) {
+    const bounds = priceRange(view, span);
+    if (bounds.first > all.first) ranges[span] = bounds;
+  }
+  ranges.all = all;
+  return { ranges, span: Object.hasOwn(ranges, selected) ? selected : 'all' };
+}
 
 // Block height is monotonic even if two miners' clocks disagree. Keep
 // missing prices as holes, including the frozen spot book during a round.
@@ -6076,25 +6126,34 @@ function createPriceHistory(host) {
   const buttons = host.querySelectorAll('#price-span button');
   const plot = host.querySelector('.curve-plot');
   const empty = host.querySelector('p');
-  let current, request, shown, samples, domain, range, span = 'all';
+  let current, request, shown, samples, domain, range = null, span = 'all';
   function zoom(bounds) {
     range = bounds;
-    for (const button of buttons) button.setAttribute('aria-pressed', !range && button.value === span);
     update(current);
   }
   const redraw = () => { if (!host.hidden && domain) draw(host, samples, domain, zoom); };
   if (typeof ResizeObserver === 'function') new ResizeObserver(redraw).observe(host);
-  for (const button of buttons) button.onclick = () => { span = button.value; zoom(null); };
+  for (const button of buttons) button.onclick = () => {
+    if (button.hidden || !current) return;
+    span = button.value;
+    zoom(null);
+  };
   async function update(view) {
     current = view;
     const height = view.tip.height;
-    if (range?.last > height) return zoom(null);
+    if (range?.last > height) range = null;
     if (request?.hash === view.tip.hash && request.span === span && request.range === range) return;
-    const pending = { hash: view.tip.hash, span, range };
+    const pending = { hash: view.tip.hash, range };
     request = pending;
     // A reorg can replace the whole displayed range at the same height.
     try {
-      const { first, last } = range ?? priceRange(view, span);
+      const presets = pricePresets(view, span);
+      span = pending.span = presets.span;
+      for (const button of buttons) {
+        button.hidden = !Object.hasOwn(presets.ranges, button.value);
+        button.setAttribute('aria-pressed', !range && button.value === span);
+      }
+      const { first, last } = range ?? presets.ranges[span];
       if (shown && (shown.height > height || view.chain.hashAt(shown.height) !== shown.hash)) host.hidden = true;
       else if (shown?.first === first && shown.last === last) return;
       let result;
@@ -6127,7 +6186,7 @@ function createPriceHistory(host) {
   return update;
 }
 
-return { priceDomain, pricePath, createPriceHistory };
+return { pricePresets, priceDomain, pricePath, createPriceHistory };
 })();
 const module23 = (() => {
 // Public site and saved wallet share one signed file. Only the hosted page

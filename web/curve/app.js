@@ -7,7 +7,7 @@ import { storageBytes } from '../lib/storage.js';
 import { CURVE_NETWORK } from './network.js';
 import { setup } from './profile.js';
 import { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } from './handoff.js';
-import { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, checkFunds, maximumAmount, requoteSwap, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext, headerAmount } from './wallet.js';
+import { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, swapTerms, exactMinimum, canSellStash, quoteSwap, checkFunds, maximumAmount, requoteSwap, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext, headerAmount } from './wallet.js';
 
 const $ = (id) => document.getElementById(id);
 const signerName = document.body.dataset.signer;
@@ -383,10 +383,10 @@ function resultPanel(est, fee, balances, minimum, expiry) {
       label('Includes credits · excludes payouts and other transactions')));
     if (!balances.pass) panel.append(label('This trade would empty a market and reject the proposal.'));
   }
-  if (minimum !== undefined && (est.legs.length === 2 || $('minimum').value.trim() || $('expiry').value)) {
-    const floor = est.legs.length === 2 ? 'Minimum per market ' + displayAmount(minimum, est.output)
-      : minimum === est.minimum ? 'Exact quote' : 'Minimum ' + displayAmount(minimum, est.output);
-    panel.append(label(floor + ' · valid through block ' + expiry));
+  if (minimum !== undefined) {
+    const floor = est.legs.length === 2 ? 'Minimum per market ' : est.output === 'hashes' ? 'Minimum before fees ' : 'Minimum ';
+    const until = $('expiry').value ? ' · through block ' + expiry : '';
+    panel.append(label(floor + displayAmount(minimum, est.output) + until));
   }
   return panel;
 }
@@ -405,18 +405,24 @@ function swapQuote() {
 const sellMinimum = hashUnits($('minimum'), $('minimum-unit'));
 function draftSwap({ tx, estimate } = swapQuote()) {
   const min = $('minimum').value.trim();
-  tx.minOut = min ? (tx.side === 'buy' ? parseAmount(min) : sellMinimum()) : estimate.minimum;
-  tx.expiry = Number(hashes($('expiry').value || String(snapshot.tip.height + 10)));
-  if (!tx.minOut || tx.minOut > estimate.minimum) {
-    const quote = tx.market === 'both' ? 'lower quote' : 'current quote';
-    throw new Error('Minimum must be positive and no higher than the ' + quote + '.');
+  if (min) {
+    tx.minOut = tx.side === 'buy' ? parseAmount(min) : sellMinimum();
+    if (!tx.minOut || tx.minOut > estimate.minimum) {
+      const quote = tx.market === 'both' ? 'lower quote' : 'current quote';
+      throw new Error('Minimum must be positive and no higher than the ' + quote + '.');
+    }
   }
-  if (!Number.isSafeInteger(tx.expiry) || tx.expiry <= snapshot.tip.height) throw new Error('Choose a future block under Advanced.');
+  const expiry = $('expiry').value.trim();
+  if (expiry) {
+    tx.expiry = Number(hashes(expiry));
+    if (!Number.isSafeInteger(tx.expiry) || tx.expiry <= snapshot.tip.height) throw new Error('Choose a future block under Advanced.');
+  }
   return tx;
 }
 function preview(edit = 'refresh') {
   const panel = $('quote'), buy = $('side').value === 'buy';
   const market = $('market').value;
+  if (edit === 'side' || edit === 'market') $('minimum').value = '';
   const current = tradeCurve();
   $('sell').disabled = !canSellStash(current, market);
   if (!buy && $('sell').disabled) {
@@ -434,9 +440,9 @@ function preview(edit = 'refresh') {
   $('market-hint').textContent = market === 'both'
     ? 'Pay once. Both markets share the same minimum.'
     : 'Fee applies either way.';
-  $('minimum').placeholder = market === 'both' ? 'Lower quote' : 'Exact quote';
-  $('allow').textContent = market === 'both' ? 'Set minimum 0.5% below lower quote' : 'Set minimum 0.5% below quote';
-  $('allow').disabled = true;
+  $('minimum').placeholder = market === 'both' ? 'Lower quote − 0.5%' : 'Quote − 0.5%';
+  $('exact').textContent = market === 'both' ? 'Use lower quote' : 'Use exact quote';
+  $('exact').disabled = true;
   $('expiry').placeholder = snapshot ? String(snapshot.tip.height + 10) : '';
   const showCurrent = () => {
     if (!snapshot) return;
@@ -450,7 +456,6 @@ function preview(edit = 'refresh') {
     panel.textContent = errorText(err);
     return;
   } finally {
-    updateSwapLimit($('minimum'), edit, draft?.estimate, $('minimum-unit')?.value ?? 'eh');
     updateAdvanced('trade-options');
   }
   if (!draft) {
@@ -459,9 +464,9 @@ function preview(edit = 'refresh') {
     return;
   }
   const { curve, estimate } = draft;
-  $('allow').disabled = relaxedMinimum(estimate.minimum) === estimate.minimum;
+  $('exact').disabled = false;
   try {
-    const tx = draftSwap(draft);
+    const tx = swapTerms(draftSwap(draft), estimate, snapshot.tip.height);
     tx.fee = snapshot.status.minimums.feePerByte * BigInt(txSize(tx));
     let balances, warning;
     if (account?.pending.exists) {
@@ -479,7 +484,11 @@ function preview(edit = 'refresh') {
     panel.textContent = errorText(err);
   }
 }
-$('allow').onclick = () => preview('allow');
+$('exact').onclick = () => {
+  const field = $('minimum');
+  field.value = exactMinimum(swapQuote().estimate, $('minimum-unit')?.value);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+};
 $('swap').oninput = (event) => {
   if (event.target === $('side')) $('amount').value = '';
   preview(event.target.id);
@@ -739,7 +748,6 @@ function clearDraft(form, keepRoute = false) {
     $('requested').textContent = '';
     $('advanced').textContent = 'Advanced';
   } else if (form.id === 'swap') {
-    updateSwapLimit($('minimum'), 'market');
     preview();
   } else if (form.id === 'send') {
     if (!keepRoute) $('route').value = 'transfer';
@@ -776,10 +784,11 @@ function action(form, draft) {
     const current = () => sender === address && pendingReviews.get(form) === current && form.isConnected;
     pendingReviews.set(form, current);
     try {
-      const next = await prepare(wallet, sender, draft());
+      const fields = draft();
+      const next = await prepare(wallet, sender, fields);
       if (current() && !review) {
         const limits = next.estimate && {
-          keepMinimum: !!$('minimum').value.trim(), keepExpiry: !!$('expiry').value.trim(),
+          keepMinimum: fields.minOut !== undefined, keepExpiry: fields.expiry !== undefined,
         };
         showReview({ ...next, limits, clear: () => { if (current()) clearDraft(form); } });
       }
@@ -943,7 +952,7 @@ $('handoff').onsubmit = async (event) => {
     const { request, text } = sending;
     const signed = readAnswer($('reply').value, text);
     const context = await signingContext(wallet, address, request.tx);
-    validate(request, context);
+    validate(request, context, sending.limits);
     if (!dialog.open || sending !== review || request.from !== address) throw new Error('Review cancelled');
     const { id } = await context.snapshot.broadcast(signed);
     if (request.from !== address) return;

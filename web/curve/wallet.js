@@ -108,22 +108,25 @@ export function transferLabel(tx, address) {
   return value + ' ' + direction + ' · ' + transferValidity(tx);
 }
 
-// Earlier trades can still move the next-block quote.
-// Round the 0.5% allowance toward the user, keeping the minimum positive.
+// Buybacks alone can move the curve while the user is signing. Round the
+// default 0.5% allowance down so even one atom of output stays protected.
 export function relaxedMinimum(quote) {
   return quote - quote / 200n;
 }
 
-// An explicit edit may reprice a shortcut, a new block never may. A manually
-// typed floor belongs to the user until they change the market or direction.
-export function updateSwapLimit(field, edit, estimate, unit = 'hashes') {
-  if (edit === 'market' || edit === 'side') field.value = '';
-  if (edit === 'minimum' || edit === 'market' || edit === 'side') delete field.dataset.auto;
-  if (edit === 'allow') field.dataset.auto = '1';
-  if (!field.dataset.auto || (edit !== 'allow' && edit !== 'amount')) return;
-  if (!estimate) { field.value = ''; return; }
-  const floor = relaxedMinimum(estimate.minimum);
-  field.value = estimate.output === 'stash' || unit === 'eh' ? exa(floor) : String(floor);
+// Only unsigned drafts may omit limits. Reuse this in preview and review,
+// never in validation of an existing request or in the broadcast path.
+export function swapTerms(draft, estimate, height) {
+  return {
+    ...draft,
+    minOut: draft.minOut ?? relaxedMinimum(estimate.minimum),
+    expiry: draft.expiry ?? height + 10,
+  };
+}
+
+export function exactMinimum(estimate, unit) {
+  return estimate.output === 'hashes' && unit === 'hashes'
+    ? String(estimate.minimum) : exa(estimate.minimum);
 }
 
 export function canSellStash(curve, market) {
@@ -258,7 +261,7 @@ export async function signingContext(wallet, address, tx) {
   return context;
 }
 
-export function validate({ from, tx, chain }, context) {
+export function validate({ from, tx, chain }, context, limits) {
   const { account, status } = context;
   if (chain !== CURVE_ID || status.chainId !== chain || account.address !== from) throw new Error('Network or watched address changed');
   if (tx.type === 'transfer' && tx.expiry !== undefined) {
@@ -277,7 +280,9 @@ export function validate({ from, tx, chain }, context) {
   if (tx.type === 'swap') {
     if (tx.expiry <= status.height) throw new Error('Choose an expiry after the current block');
     estimate = quoteSwap(curve, pending.locked[0], tx);
-    if (estimate.minimum < tx.minOut) throw new Error('The quote is below your minimum output');
+    if (estimate.minimum < tx.minOut) throw new Error(limits?.keepMinimum === false
+      ? 'Price moved. Refresh the quote and sign again.'
+      : 'Quote below your minimum. Check the minimum in Advanced.');
   } else if (tx.type === 'propose') {
     if (!curve?.spot.supply) throw new Error('Buy some stash to open the reserve before proposing');
     validateTiming(tx.policy, curve);
@@ -332,7 +337,12 @@ export function maximumAmount(draft, context) {
 }
 
 function reviewed(address, draft, context) {
-  const { proposalHex, status } = context;
+  const { proposalHex, status, account } = context;
+  if (draft.type === 'swap') {
+    const { pending } = account;
+    const estimate = quoteSwap(pending.curve ?? status.nextBlock.curve, pending.locked[0], draft);
+    draft = swapTerms(draft, estimate, status.height);
+  }
   const tx = withFees(draft, context);
   const text = makeRequest(tx, decodeAddress(address), proposalHex);
   const request = readRequest(text);
@@ -350,17 +360,13 @@ export async function requoteSwap(wallet, previous, { keepMinimum, keepExpiry })
   const { tx, from } = previous;
   if (tx.type !== 'swap') throw new Error('Expected a swap');
   const draft = { ...tx };
-  // The old default deadline may have elapsed. Compute its replacement
-  // from the verified height, never from the untrusted server clock.
+  // Recompute defaults at review from the new verified snapshot.
+  if (!keepMinimum) delete draft.minOut;
   if (!keepExpiry) delete draft.expiry;
   const context = await signingContext(wallet, from, draft);
-  const { account, status } = context;
+  const { account } = context;
   if (tx.born !== account.pending.born || tx.nonce !== account.nextNonce) {
     throw new Error('Account changed. Review a new swap.');
   }
-  const curve = account.pending.curve ?? status.nextBlock.curve;
-  const quote = quoteSwap(curve, account.pending.locked[0], tx);
-  if (!keepMinimum) draft.minOut = quote.minimum;
-  if (!keepExpiry) draft.expiry = status.height + 10;
   return reviewed(from, draft, context);
 }

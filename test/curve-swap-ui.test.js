@@ -1,36 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseAmount, txSize } from '../web/lib/hashstash.js';
-import { quoteSwap, relaxedMinimum, updateSwapLimit, swapBalances, checkFunds, maximumAmount } from '../web/curve/wallet.js';
+import { quoteSwap, relaxedMinimum, swapTerms, exactMinimum, swapBalances, checkFunds, maximumAmount } from '../web/curve/wallet.js';
 
-test('the 0.5% minimum follows edited amounts but a refresh cannot silently lower it', () => {
-  const field = { value: '', dataset: {} };
-  const curve = { ratio: 900000, spot: { reserve: 0n, supply: 0n } };
-  const buy = amount => quoteSwap(curve, null, { market: 'spot', side: 'buy', amount });
-  const small = buy(1800n), large = buy(18000n);
-  updateSwapLimit(field, 'allow', small);
-  assert.equal(parseAmount(field.value), 5340333n);
-  updateSwapLimit(field, 'amount', large);
-  assert.equal(parseAmount(field.value), 42419773n);
-  updateSwapLimit(field, 'refresh', small);
-  assert.equal(parseAmount(field.value), relaxedMinimum(large.minimum));
-  updateSwapLimit(field, 'amount', null);
-  assert.equal(field.value, '');
-  updateSwapLimit(field, 'amount', small);
-  assert.equal(parseAmount(field.value), relaxedMinimum(small.minimum));
-  field.value = '0.000000000002';
-  updateSwapLimit(field, 'minimum', small);
-  updateSwapLimit(field, 'amount', large);
-  assert.equal(field.value, '0.000000000002');
-  updateSwapLimit(field, 'market', null);
-  assert.equal(field.value, '');
-  updateSwapLimit(field, 'amount', large);
-  assert.equal(field.value, '');
-  updateSwapLimit(field, 'allow', { output: 'hashes', minimum: 5000n });
-  updateSwapLimit(field, 'amount', { output: 'hashes', minimum: 500n });
-  assert.equal(field.value, '498');
-  updateSwapLimit(field, 'side', null);
-  assert.equal(field.value, '');
+test('blank limits allow 0.5% before fees and ten blocks while explicit values stay fixed', () => {
+  const draft = { type: 'swap', market: 'spot', side: 'buy', amount: 10n ** 18n };
+  const terms = swapTerms(draft, { minimum: 500n }, 100);
+  assert.equal(terms.minOut, 498n);
+  assert.equal(terms.expiry, 110);
+  assert.deepEqual(swapTerms(terms, { minimum: 300n }, 101), terms);
+  assert.equal(swapTerms(draft, { minimum: 1n }, 1).minOut, 1n);
+  assert.equal(swapTerms({ ...draft, minOut: 0n }, { minimum: 500n }, 100).minOut, 0n);
+  assert.equal(draft.minOut, undefined);
+  assert.equal(draft.expiry, undefined);
 });
 
 const book = { supply: 100000n, reserve: 100000n };
@@ -86,7 +68,7 @@ test('Max uses credits only in their own market and never implicitly sells stash
   assert.equal(maximumAmount(spot, empty), 2000n - BigInt(txSize(spot)));
 });
 
-test('Both uses one lower quote for either direction, including the 0.5% shortcut in EH or hashes', () => {
+test('Both uses the lower quote for defaults and exact limits, including sales in EH or hashes', () => {
   const E = 10n ** 18n;
   const pass = { supply: 1000n * E, reserve: 1000n * E };
   const fail = { ...pass, reserve: 1200n * E };
@@ -96,12 +78,14 @@ test('Both uses one lower quote for either direction, including the 0.5% shortcu
     const [lower, higher] = side === 'buy' ? [est.legs[1], est.legs[0]] : est.legs;
     assert.ok(higher.result > lower.result);
     assert.equal(est.minimum, lower.result);
-    const minimum = relaxedMinimum(lower.result);
-    const field = { value: '', dataset: {} };
-    updateSwapLimit(field, 'allow', est, 'eh');
-    assert.equal(parseAmount(field.value), minimum);
-    updateSwapLimit(field, 'amount', est, 'hashes');
-    assert.equal(side === 'sell' ? BigInt(field.value) : parseAmount(field.value), minimum);
+    assert.equal(swapTerms({}, est, 1).minOut, relaxedMinimum(lower.result));
+    assert.equal(parseAmount(exactMinimum(est, 'eh')), lower.result);
+    const exact = exactMinimum(est, 'hashes');
+    assert.equal(side === 'sell' ? BigInt(exact) : parseAmount(exact), lower.result);
+    for (const market of ['pass', 'fail']) {
+      const leg = quoteSwap(markets, null, { side, market, amount: E });
+      assert.equal(swapTerms({}, leg, 1).minOut, relaxedMinimum(leg.legs[0].result));
+    }
   }
 });
 

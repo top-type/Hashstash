@@ -8,7 +8,10 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hostedHome } from '../deploy/site.mjs';
 import { quantity } from '../web/curve/handoff.js';
+import { quote } from '../web/lib/curve.js';
+import { exa } from '../web/lib/hashstash.js';
 import { PUBLIC_NODES } from '../web/lib/light.js';
+import { fromBase64Url } from '../web/lib/offline.js';
 import { fixture } from './fixture.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
@@ -58,6 +61,35 @@ async function checkLayout() {
     line(one('#watching-address'));
     for (const value of document.querySelectorAll('#balance .metric strong')) line(value);
   }
+}
+
+// Inspect the actual request that would go to the Signer, never a rounded label.
+async function checkSwap(find, network) {
+  const status = await network.get(new URL('https://wallet.invalid/api/status'));
+  const { spot, ratio } = JSON.parse(status.body).nextBlock.curve;
+  const book = { reserve: BigInt(spot.reserve), supply: BigInt(spot.supply) };
+  const amount = 10n ** 18n;
+  const exact = quote(book, ratio, 'buy', amount);
+  async function checkMinimum(expected) {
+    await find('#swap > button').click();
+    await find('#review').waitFor();
+    const request = await find('#request').inputValue();
+    const { tx } = JSON.parse(fromBase64Url(request.slice('hashstash:curve:'.length)));
+    assert.equal(tx.amount, String(amount));
+    assert.equal(tx.minOut, String(expected));
+    await find('#cancel').click();
+  }
+  await find('nav a[href="#trade"]').click();
+  await find('#amount').fill('1');
+  await checkMinimum(exact - exact / 200n);
+  await find('#trade-options').click();
+  await find('#exact').click();
+  await checkMinimum(exact);
+  const manual = exact - 1n;
+  await find('#minimum').fill(exa(manual));
+  await checkMinimum(manual);
+  await find('#minimum').fill('');
+  await checkMinimum(exact - exact / 200n);
 }
 
 async function exercise(browser, network, mode, home) {
@@ -121,6 +153,7 @@ async function exercise(browser, network, mode, home) {
         await page.evaluate(checkLayout);
       }
     }
+    await checkSwap(find, network);
     await link.press('Enter');
     await find('#wallet').waitFor();
     await page.reload();

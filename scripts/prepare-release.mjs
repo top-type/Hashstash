@@ -15,7 +15,8 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 function runGit(...args) {
   return execFileSync('git', args, {
-    cwd: root, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+    // The source tar includes the bundled videos and already exceeds 64 MiB.
+    cwd: root, maxBuffer: args[0] === 'archive' ? Infinity : 64 * 1024 * 1024, windowsHide: true,
     env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
   });
 }

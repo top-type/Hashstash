@@ -58,11 +58,15 @@ function sample(height, time, { ratio, spot, round }) {
   });
 }
 
+function priced(point) {
+  return point.spot !== null || point.pass !== null || point.fail !== null;
+}
+
 export function createPriceSampler() {
   // Key by the verified block hash so a reorg never reuses the other
   // branch's price. Keep only compact chart points, never proofs.
   const cache = new Map();
-  return async (view, first, last) => {
+  async function read(view, first, last) {
     view.requireCurrent();
     const { chain, tip, status } = view;
     if (!tip.height) return [];
@@ -104,5 +108,38 @@ export function createPriceSampler() {
     }
     while (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value);
     return result;
+  }
+
+  // A complete redemption can leave a later block without a price. Check
+  // the opening blocks in order, rather than binary-searching supply or
+  // assuming the first nonempty sample is the first price. A verified
+  // block hash pins the entire prefix, even after the point cache rotates.
+  let opening;
+  return async (view, first, last) => {
+    const points = await read(view, first, last);
+    view.requireCurrent();
+    if (!points.length) return points;
+    const { chain } = view;
+    if (opening && chain.hashAt(opening.height) !== opening.hash) opening = null;
+    if (first === 1 && !opening?.price) {
+      const end = points.find(priced)?.height ?? last;
+      let start = (opening?.height ?? 0) + 1;
+      while (start <= end) {
+        const stop = Math.min(end, start + MAX_PROOFS - 1);
+        const page = points.length === last ? points : await read(view, start, stop);
+        view.requireCurrent();
+        const price = page.find(priced);
+        const height = price?.height ?? stop;
+        opening = { height, hash: chain.hashAt(height), price };
+        if (price) break;
+        start = stop + 1;
+      }
+    }
+    const price = opening?.price;
+    if (price && first < price.height && price.height < last) {
+      const at = points.findIndex(p => p.height >= price.height);
+      if (points[at].height !== price.height) points.splice(at, 0, price);
+    }
+    return points;
   };
 }

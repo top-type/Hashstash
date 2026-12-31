@@ -2,11 +2,44 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { decisionProgress, plotDomain, ticks } from '../web/curve/plot.js';
 import { marginalPrice } from '../web/curve/impact.js';
-import { priceDomain, pricePath } from '../web/curve/price-history.js';
+import { priceDomain, pricePath, pricePresets } from '../web/curve/price-history.js';
 
 const E = 10n ** 18n;
 const empty = { reserve: 0n, supply: 0n };
 const book = { reserve: E, supply: 100n * E };
+
+test('longer price presets appear only once they differ from All and reset on rollback', () => {
+  // One header per hour. The first block exactly at a cutoff still belongs
+  // to the range, so the option appears one block later.
+  const time = h => 1_800_000_000 + (h - 1) * 3600;
+  function view(height) {
+    return { tip: { height, time: time(height) }, requireCurrent() {}, chain: {
+      headerAt(h) {
+        const header = Buffer.alloc(80);
+        header.writeUInt32LE(time(h), 68);
+        return header;
+      },
+    } };
+  }
+  const visible = ['1d'];
+  const short = pricePresets(view(3), '1d');
+  assert.equal(short.span, '1d');
+  assert.deepEqual(short.ranges['1d'], short.ranges.all);
+  assert.deepEqual(Object.keys(short.ranges), ['1d', 'all']);
+  for (const [span, days] of [['1w', 7], ['1m', 30], ['1y', 365]]) {
+    const boundary = days * 24 + 1;
+    const previous = [...visible, 'all'];
+    const longer = pricePresets(view(boundary + 1), span);
+    visible.push(span);
+    assert.deepEqual(Object.keys(longer.ranges), [...visible, 'all']);
+    assert.equal(longer.span, span);
+    assert.deepEqual(longer.ranges[span], { first: 2, last: boundary + 1 });
+    const rollback = pricePresets(view(boundary), longer.span);
+    assert.deepEqual(Object.keys(rollback.ranges), previous);
+    assert.equal(rollback.span, 'all');
+    assert.equal(pricePresets(view(boundary + 1), rollback.span).span, 'all');
+  }
+});
 
 test('price history leaves gaps between spot and conditional books and handles a flat price', () => {
   const point = (height, spot, pass = null, fail = null) => ({ height, spot, pass, fail });

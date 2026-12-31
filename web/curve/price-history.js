@@ -4,6 +4,19 @@ import { add, plotAxes, short } from './plot.js';
 const books = ['spot', 'pass', 'fail'];
 const labels = { spot: 'Spot', pass: 'Pass', fail: 'Fail' };
 
+// Keep the daily shortcut at launch. Longer ranges appear only once
+// they cut off part of the chain, and can disappear again on a reorg.
+export function pricePresets(view, selected) {
+  const all = priceRange(view, 'all');
+  const ranges = { '1d': priceRange(view, '1d') };
+  for (const span of ['1w', '1m', '1y']) {
+    const bounds = priceRange(view, span);
+    if (bounds.first > all.first) ranges[span] = bounds;
+  }
+  ranges.all = all;
+  return { ranges, span: Object.hasOwn(ranges, selected) ? selected : 'all' };
+}
+
 // Block height is monotonic even if two miners' clocks disagree. Keep
 // missing prices as holes, including the frozen spot book during a round.
 export function priceDomain(samples) {
@@ -148,25 +161,34 @@ export function createPriceHistory(host) {
   const buttons = host.querySelectorAll('#price-span button');
   const plot = host.querySelector('.curve-plot');
   const empty = host.querySelector('p');
-  let current, request, shown, samples, domain, range, span = 'all';
+  let current, request, shown, samples, domain, range = null, span = 'all';
   function zoom(bounds) {
     range = bounds;
-    for (const button of buttons) button.setAttribute('aria-pressed', !range && button.value === span);
     update(current);
   }
   const redraw = () => { if (!host.hidden && domain) draw(host, samples, domain, zoom); };
   if (typeof ResizeObserver === 'function') new ResizeObserver(redraw).observe(host);
-  for (const button of buttons) button.onclick = () => { span = button.value; zoom(null); };
+  for (const button of buttons) button.onclick = () => {
+    if (button.hidden || !current) return;
+    span = button.value;
+    zoom(null);
+  };
   async function update(view) {
     current = view;
     const height = view.tip.height;
-    if (range?.last > height) return zoom(null);
+    if (range?.last > height) range = null;
     if (request?.hash === view.tip.hash && request.span === span && request.range === range) return;
-    const pending = { hash: view.tip.hash, span, range };
+    const pending = { hash: view.tip.hash, range };
     request = pending;
     // A reorg can replace the whole displayed range at the same height.
     try {
-      const { first, last } = range ?? priceRange(view, span);
+      const presets = pricePresets(view, span);
+      span = pending.span = presets.span;
+      for (const button of buttons) {
+        button.hidden = !Object.hasOwn(presets.ranges, button.value);
+        button.setAttribute('aria-pressed', !range && button.value === span);
+      }
+      const { first, last } = range ?? presets.ranges[span];
       if (shown && (shown.height > height || view.chain.hashAt(shown.height) !== shown.hash)) host.hidden = true;
       else if (shown?.first === first && shown.last === last) return;
       let result;

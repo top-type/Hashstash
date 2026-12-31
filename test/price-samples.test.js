@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { setImmediate as tick } from 'node:timers/promises';
 import { ApiServer } from '../src/api.js';
 import { Chain } from '../src/chain.js';
 import { keyFromSeed } from '../src/keys.js';
@@ -18,8 +19,8 @@ function fixture(t) {
   const params = scaled({ initialBits: 0x2000ffff, curveLead: 10, minFee: 0n });
   const miner = keyFromSeed(Buffer.alloc(57, 9));
   const chain = new Chain({ params });
-  t.after(() => chain.close());
   const api = new ApiServer({ chain });
+  t.after(async () => { await api.close(); chain.close(); });
   const requests = [];
   const wallet = new LightWallet({
     params: { ...params, chainId: displayHash(chain.chainId) }, origins: ['local'], cache: false,
@@ -42,7 +43,11 @@ function fixture(t) {
     }
     chain.addBlock(mineBlock(chain, { minerId: miner.id, time: chain.tip.time + params.targetSpacing }));
   }
-  return { chain, wallet, block, requests };
+  async function ready() {
+    api.prices.start();
+    while (api.prices.task) await tick();
+  }
+  return { chain, wallet, block, requests, ready };
 }
 
 const buy = { type: 'swap', side: 'buy', market: 'spot', amount: 100n, minOut: 1n, expiry: 50 };
@@ -140,7 +145,61 @@ test('reject a view that becomes stale during a read and never reuse prices by h
   assert.equal((await read(await b.wallet.sync(), 1, 3))[1].spot, null);
 });
 
-test('wide ranges fetch at most 120 historical proofs, preserving exact endpoints and aligned interiors', async () => {
+test('All includes the exact first price between samples, reuses it and follows a replacement branch', async t => {
+  const read = createPriceSampler();
+  for (const open of [57, 59]) {
+    const { wallet, block, requests, ready } = fixture(t);
+    for (let h = 1; h <= 200; h++) block(h === open ? { ...buy, expiry: 210 } : null);
+    await ready();
+    const view = await wallet.sync();
+    const points = await read(view, 1, 200);
+    assert.equal(points[0].height, 1);
+    assert.equal(points.at(-1).height, 200);
+    const price = points.find(p => p.spot);
+    assert.equal(price.height, open);
+    assert.deepEqual(points.filter(p => p.height === open), [price]);
+    assert.deepEqual(await read(view, open, open), [price]);
+    assert.equal(requests.length, 2);
+    assert.ok(requests[1].every(h => h <= open && h % 2));
+    block();
+    assert.equal((await read(await wallet.sync(), 1, 201)).find(p => p.spot).height, open);
+    assert.equal(requests.length, 2);
+  }
+});
+
+test('a single priced block between empty samples survives full redemption, even beyond the first proof page', async t => {
+  const { wallet, block, requests, ready, chain } = fixture(t);
+  for (let h = 1; h < 153; h++) block();
+  block({ ...buy, expiry: 160 });
+  block({ ...buy, side: 'sell', amount: chain.state.curve.spot.supply, expiry: 160 });
+  while (chain.tip.height < 200) block();
+  await ready();
+  const read = createPriceSampler(), view = await wallet.sync();
+  const points = await read(view, 1, 200);
+  assert.deepEqual(points.filter(p => p.spot).map(p => p.height), [153]);
+  assert.equal(requests.length, 3);
+  assert.ok(requests.every(h => h.length <= 120));
+  assert.deepEqual((await read(view, 25, 199)).filter(p => p.spot).map(p => p.height), [153]);
+  assert.ok((await read(view, 1, 150)).every(p => p.spot === null));
+});
+
+test('an unverified opening price cannot be added to an otherwise valid chart', async t => {
+  const { wallet, block, ready } = fixture(t);
+  for (let h = 1; h <= 140; h++) block(h === 3 ? buy : null);
+  await ready();
+  const read = createPriceSampler(), view = await wallet.sync(), good = view.peers[0];
+  view.peers = [{ request(path) {
+    const data = good.request(path);
+    const first = data.proofs.find(p => p.asOfBlock === 3);
+    if (first) first.leaves.g.value += '01';
+    return data;
+  } }];
+  await assert.rejects(read(view, 1, 140), /Invalid state proof/);
+  view.peers = [good];
+  assert.equal((await read(view, 1, 140)).find(p => p.spot).height, 3);
+});
+
+test('wide ranges request at most 120 historical proofs per page, preserving exact endpoints and aligned interiors', async () => {
   const read = createPriceSampler();
   const calls = [];
   const top = 1_000_003;

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0f">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1tJue3BGhs6BiNJDGbZJtsEuvWmUgUnQedHtFofVK30=' 'sha256-dlmQ7bPSvGKSRt8YUpb+hnyvl2uwaYVa7nkLWclPExw='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0sbYq+S3oesoGY6ITzQCa7IH2PlezCYf5o7D4Jolz0Q=' 'sha256-dlmQ7bPSvGKSRt8YUpb+hnyvl2uwaYVa7nkLWclPExw='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
 
   <title>hashstash</title>
   <meta name="description" content="Hashstash is a proof-of-work blockchain with permissionless governance. Trade stash for hashes and decide on proposals in two markets.">
@@ -1272,8 +1272,8 @@ dialog.sheet::backdrop {
             </div>
             <label>Last valid block<input id="expiry" inputmode="numeric" autocomplete="off"></label>
           </div>
-          <div class="row"><button id="allow" type="button" class="small" disabled>Set minimum 0.5% below quote</button></div>
-          <p id="minimum-hint" class="hint">Minimum before fees. Editing the amount updates the 0.5% limit. Default expiry · 10 blocks.</p>
+          <div class="row"><button id="exact" type="button" class="small" disabled>Use exact quote</button></div>
+          <p id="minimum-hint" class="hint">Leave blank to allow up to 0.5% below the quote before fees. Default expiry · 10 blocks.</p>
         </div>
       </details>
       <button class="hash">Review swap</button>
@@ -1472,14 +1472,14 @@ dialog.sheet::backdrop {
     <button id="save-signer" type="button" class="small">Download signer ↓</button>
     <a href="/light.html" download="light.html" id="save-light">Save light wallet ↓</a>
     <a href="node.html" id="node-link" data-site>Full node</a>
-    <a href="https://github.com/top-type/Hashstash/blob/v0.5.2/RELEASING.md#verify-a-download" target="_blank" rel="noopener noreferrer" data-site>Verify downloads</a>
+    <a href="https://github.com/top-type/Hashstash/blob/v0.5.3/RELEASING.md#verify-a-download" target="_blank" rel="noopener noreferrer" data-site>Verify downloads</a>
     <span class="community">
       <a href="api/status" data-site>API</a>
       <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
       <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
       <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
     </span>
-    <small>Light wallet v0.5.2</small>
+    <small>Light wallet v0.5.3</small>
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">
@@ -4441,22 +4441,25 @@ function transferLabel(tx, address) {
   return value + ' ' + direction + ' · ' + transferValidity(tx);
 }
 
-// Earlier trades can still move the next-block quote.
-// Round the 0.5% allowance toward the user, keeping the minimum positive.
+// Buybacks alone can move the curve while the user is signing. Round the
+// default 0.5% allowance down so even one atom of output stays protected.
 function relaxedMinimum(quote) {
   return quote - quote / 200n;
 }
 
-// An explicit edit may reprice a shortcut, a new block never may. A manually
-// typed floor belongs to the user until they change the market or direction.
-function updateSwapLimit(field, edit, estimate, unit = 'hashes') {
-  if (edit === 'market' || edit === 'side') field.value = '';
-  if (edit === 'minimum' || edit === 'market' || edit === 'side') delete field.dataset.auto;
-  if (edit === 'allow') field.dataset.auto = '1';
-  if (!field.dataset.auto || (edit !== 'allow' && edit !== 'amount')) return;
-  if (!estimate) { field.value = ''; return; }
-  const floor = relaxedMinimum(estimate.minimum);
-  field.value = estimate.output === 'stash' || unit === 'eh' ? exa(floor) : String(floor);
+// Only unsigned drafts may omit limits. Reuse this in preview and review,
+// never in validation of an existing request or in the broadcast path.
+function swapTerms(draft, estimate, height) {
+  return {
+    ...draft,
+    minOut: draft.minOut ?? relaxedMinimum(estimate.minimum),
+    expiry: draft.expiry ?? height + 10,
+  };
+}
+
+function exactMinimum(estimate, unit) {
+  return estimate.output === 'hashes' && unit === 'hashes'
+    ? String(estimate.minimum) : exa(estimate.minimum);
 }
 
 function canSellStash(curve, market) {
@@ -4591,7 +4594,7 @@ async function signingContext(wallet, address, tx) {
   return context;
 }
 
-function validate({ from, tx, chain }, context) {
+function validate({ from, tx, chain }, context, limits) {
   const { account, status } = context;
   if (chain !== CURVE_ID || status.chainId !== chain || account.address !== from) throw new Error('Network or watched address changed');
   if (tx.type === 'transfer' && tx.expiry !== undefined) {
@@ -4610,7 +4613,9 @@ function validate({ from, tx, chain }, context) {
   if (tx.type === 'swap') {
     if (tx.expiry <= status.height) throw new Error('Choose an expiry after the current block');
     estimate = quoteSwap(curve, pending.locked[0], tx);
-    if (estimate.minimum < tx.minOut) throw new Error('The quote is below your minimum output');
+    if (estimate.minimum < tx.minOut) throw new Error(limits?.keepMinimum === false
+      ? 'Price moved. Refresh the quote and sign again.'
+      : 'Quote below your minimum. Check the minimum in Advanced.');
   } else if (tx.type === 'propose') {
     if (!curve?.spot.supply) throw new Error('Buy some stash to open the reserve before proposing');
     validateTiming(tx.policy, curve);
@@ -4665,7 +4670,12 @@ function maximumAmount(draft, context) {
 }
 
 function reviewed(address, draft, context) {
-  const { proposalHex, status } = context;
+  const { proposalHex, status, account } = context;
+  if (draft.type === 'swap') {
+    const { pending } = account;
+    const estimate = quoteSwap(pending.curve ?? status.nextBlock.curve, pending.locked[0], draft);
+    draft = swapTerms(draft, estimate, status.height);
+  }
   const tx = withFees(draft, context);
   const text = makeRequest(tx, decodeAddress(address), proposalHex);
   const request = readRequest(text);
@@ -4683,22 +4693,18 @@ async function requoteSwap(wallet, previous, { keepMinimum, keepExpiry }) {
   const { tx, from } = previous;
   if (tx.type !== 'swap') throw new Error('Expected a swap');
   const draft = { ...tx };
-  // The old default deadline may have elapsed. Compute its replacement
-  // from the verified height, never from the untrusted server clock.
+  // Recompute defaults at review from the new verified snapshot.
+  if (!keepMinimum) delete draft.minOut;
   if (!keepExpiry) delete draft.expiry;
   const context = await signingContext(wallet, from, draft);
-  const { account, status } = context;
+  const { account } = context;
   if (tx.born !== account.pending.born || tx.nonce !== account.nextNonce) {
     throw new Error('Account changed. Review a new swap.');
   }
-  const curve = account.pending.curve ?? status.nextBlock.curve;
-  const quote = quoteSwap(curve, account.pending.locked[0], tx);
-  if (!keepMinimum) draft.minOut = quote.minimum;
-  if (!keepExpiry) draft.expiry = status.height + 10;
   return reviewed(from, draft, context);
 }
 
-return { headerAmount, activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, effectivePremiumText, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, settlement, swapBalances, afterSwap, checkFunds, verifiedCandidates, minimumBacking, signingContext, validate, maximumAmount, prepare, requoteSwap };
+return { headerAmount, activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, effectivePremiumText, draftPayment, transferLabel, relaxedMinimum, swapTerms, exactMinimum, canSellStash, quoteSwap, settlement, swapBalances, afterSwap, checkFunds, verifiedCandidates, minimumBacking, signingContext, validate, maximumAmount, prepare, requoteSwap };
 })();
 const module16 = (() => {
 const { afterSwap } = module15;
@@ -5949,7 +5955,7 @@ const { storageBytes } = module8;
 const { CURVE_NETWORK } = module1;
 const { setup } = module21;
 const { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } = module14;
-const { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, relaxedMinimum, updateSwapLimit, canSellStash, quoteSwap, checkFunds, maximumAmount, requoteSwap, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext, headerAmount } = module15;
+const { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, swapTerms, exactMinimum, canSellStash, quoteSwap, checkFunds, maximumAmount, requoteSwap, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext, headerAmount } = module15;
 
 const $ = (id) => document.getElementById(id);
 const signerName = document.body.dataset.signer;
@@ -6325,10 +6331,10 @@ function resultPanel(est, fee, balances, minimum, expiry) {
       label('Includes credits · excludes payouts and other transactions')));
     if (!balances.pass) panel.append(label('This trade would empty a market and reject the proposal.'));
   }
-  if (minimum !== undefined && (est.legs.length === 2 || $('minimum').value.trim() || $('expiry').value)) {
-    const floor = est.legs.length === 2 ? 'Minimum per market ' + displayAmount(minimum, est.output)
-      : minimum === est.minimum ? 'Exact quote' : 'Minimum ' + displayAmount(minimum, est.output);
-    panel.append(label(floor + ' · valid through block ' + expiry));
+  if (minimum !== undefined) {
+    const floor = est.legs.length === 2 ? 'Minimum per market ' : est.output === 'hashes' ? 'Minimum before fees ' : 'Minimum ';
+    const until = $('expiry').value ? ' · through block ' + expiry : '';
+    panel.append(label(floor + displayAmount(minimum, est.output) + until));
   }
   return panel;
 }
@@ -6347,18 +6353,24 @@ function swapQuote() {
 const sellMinimum = hashUnits($('minimum'), $('minimum-unit'));
 function draftSwap({ tx, estimate } = swapQuote()) {
   const min = $('minimum').value.trim();
-  tx.minOut = min ? (tx.side === 'buy' ? parseAmount(min) : sellMinimum()) : estimate.minimum;
-  tx.expiry = Number(hashes($('expiry').value || String(snapshot.tip.height + 10)));
-  if (!tx.minOut || tx.minOut > estimate.minimum) {
-    const quote = tx.market === 'both' ? 'lower quote' : 'current quote';
-    throw new Error('Minimum must be positive and no higher than the ' + quote + '.');
+  if (min) {
+    tx.minOut = tx.side === 'buy' ? parseAmount(min) : sellMinimum();
+    if (!tx.minOut || tx.minOut > estimate.minimum) {
+      const quote = tx.market === 'both' ? 'lower quote' : 'current quote';
+      throw new Error('Minimum must be positive and no higher than the ' + quote + '.');
+    }
   }
-  if (!Number.isSafeInteger(tx.expiry) || tx.expiry <= snapshot.tip.height) throw new Error('Choose a future block under Advanced.');
+  const expiry = $('expiry').value.trim();
+  if (expiry) {
+    tx.expiry = Number(hashes(expiry));
+    if (!Number.isSafeInteger(tx.expiry) || tx.expiry <= snapshot.tip.height) throw new Error('Choose a future block under Advanced.');
+  }
   return tx;
 }
 function preview(edit = 'refresh') {
   const panel = $('quote'), buy = $('side').value === 'buy';
   const market = $('market').value;
+  if (edit === 'side' || edit === 'market') $('minimum').value = '';
   const current = tradeCurve();
   $('sell').disabled = !canSellStash(current, market);
   if (!buy && $('sell').disabled) {
@@ -6376,9 +6388,9 @@ function preview(edit = 'refresh') {
   $('market-hint').textContent = market === 'both'
     ? 'Pay once. Both markets share the same minimum.'
     : 'Fee applies either way.';
-  $('minimum').placeholder = market === 'both' ? 'Lower quote' : 'Exact quote';
-  $('allow').textContent = market === 'both' ? 'Set minimum 0.5% below lower quote' : 'Set minimum 0.5% below quote';
-  $('allow').disabled = true;
+  $('minimum').placeholder = market === 'both' ? 'Lower quote − 0.5%' : 'Quote − 0.5%';
+  $('exact').textContent = market === 'both' ? 'Use lower quote' : 'Use exact quote';
+  $('exact').disabled = true;
   $('expiry').placeholder = snapshot ? String(snapshot.tip.height + 10) : '';
   const showCurrent = () => {
     if (!snapshot) return;
@@ -6392,7 +6404,6 @@ function preview(edit = 'refresh') {
     panel.textContent = errorText(err);
     return;
   } finally {
-    updateSwapLimit($('minimum'), edit, draft?.estimate, $('minimum-unit')?.value ?? 'eh');
     updateAdvanced('trade-options');
   }
   if (!draft) {
@@ -6401,9 +6412,9 @@ function preview(edit = 'refresh') {
     return;
   }
   const { curve, estimate } = draft;
-  $('allow').disabled = relaxedMinimum(estimate.minimum) === estimate.minimum;
+  $('exact').disabled = false;
   try {
-    const tx = draftSwap(draft);
+    const tx = swapTerms(draftSwap(draft), estimate, snapshot.tip.height);
     tx.fee = snapshot.status.minimums.feePerByte * BigInt(txSize(tx));
     let balances, warning;
     if (account?.pending.exists) {
@@ -6421,7 +6432,11 @@ function preview(edit = 'refresh') {
     panel.textContent = errorText(err);
   }
 }
-$('allow').onclick = () => preview('allow');
+$('exact').onclick = () => {
+  const field = $('minimum');
+  field.value = exactMinimum(swapQuote().estimate, $('minimum-unit')?.value);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+};
 $('swap').oninput = (event) => {
   if (event.target === $('side')) $('amount').value = '';
   preview(event.target.id);
@@ -6681,7 +6696,6 @@ function clearDraft(form, keepRoute = false) {
     $('requested').textContent = '';
     $('advanced').textContent = 'Advanced';
   } else if (form.id === 'swap') {
-    updateSwapLimit($('minimum'), 'market');
     preview();
   } else if (form.id === 'send') {
     if (!keepRoute) $('route').value = 'transfer';
@@ -6718,10 +6732,11 @@ function action(form, draft) {
     const current = () => sender === address && pendingReviews.get(form) === current && form.isConnected;
     pendingReviews.set(form, current);
     try {
-      const next = await prepare(wallet, sender, draft());
+      const fields = draft();
+      const next = await prepare(wallet, sender, fields);
       if (current() && !review) {
         const limits = next.estimate && {
-          keepMinimum: !!$('minimum').value.trim(), keepExpiry: !!$('expiry').value.trim(),
+          keepMinimum: fields.minOut !== undefined, keepExpiry: fields.expiry !== undefined,
         };
         showReview({ ...next, limits, clear: () => { if (current()) clearDraft(form); } });
       }
@@ -6885,7 +6900,7 @@ $('handoff').onsubmit = async (event) => {
     const { request, text } = sending;
     const signed = readAnswer($('reply').value, text);
     const context = await signingContext(wallet, address, request.tx);
-    validate(request, context);
+    validate(request, context, sending.limits);
     if (!dialog.open || sending !== review || request.from !== address) throw new Error('Review cancelled');
     const { id } = await context.snapshot.broadcast(signed);
     if (request.from !== address) return;

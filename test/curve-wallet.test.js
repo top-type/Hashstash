@@ -16,6 +16,7 @@ import { keyFromPassphrase, toBase64Url, fromBase64Url } from '../web/lib/offlin
 import { CURVE_NETWORK, CURVE_ID } from '../web/curve/network.js';
 import { describeRequest, makeRequest, readRequest, signRequest, readAnswer, openFile, policyNumber, policyText, POLICY_LABEL } from '../web/curve/handoff.js';
 import { POLICY_FIELDS } from '../web/lib/curve-policy.js';
+import { projectCurve } from '../web/lib/curve-flow.js';
 import { prepare, validate, settlement, policyValue, effectivePremiumText, canSellStash, quoteSwap, afterSwap, relaxedMinimum, draftPayment, transferLabel, checkFunds, maximumAmount, requoteSwap, memoBytes, minimumBacking, signingContext, verifiedCandidates } from '../web/curve/wallet.js';
 
 const key = keyFromPassphrase('disposable local wallet test key');
@@ -232,7 +233,7 @@ test('curve signer pins its chain, validates the signed proposal and binds each 
   }
 });
 
-test('the optional slippage allowance is at most half a percent on the smaller output', () => {
+test('the default slippage allowance is at most half a percent on the smaller output', () => {
   for (const amount of [1n, 199n, 200n, 201n, 123456789012345678901234567890123456789n]) {
     const floor = relaxedMinimum(amount);
     assert.ok(floor > 0n && floor <= amount);
@@ -813,6 +814,38 @@ test('no principal or fees can draw on stash implicitly', () => {
   assert.throws(() => checkFunds(pending, { type: 'setmemo', fee: 5n, storageFee: 16n }), /storage fees/);
 });
 
+test('a buy survives buyback movement while signing, but a larger move still needs a new signature', async () => {
+  // Reproduce the reserve and supply at public block 1680. No other trades.
+  const curve = {
+    ratio: 900000, target: 900000, origin: 900000, halfLife: 21600, reverseHalfLife: 0,
+    buybackFraction: 147804461771948396963209646155976518471n,
+    storage: 20000000000000000n, round: null,
+    spot: { reserve: 2470287462991561020n, supply: 225031384382116754762n, burnFraction: 0n, destroyed: 0n },
+  };
+  const totals = { curve, clock: 0, buyback: 854126763280079438n, burned: 0n };
+  function context(elapsed, height) {
+    const next = projectCurve(totals, null, elapsed, 3600);
+    const pending = { exists: true, born: 1, hashes: 2n * 10n ** 18n, stash: 0n, locked: [], memo: null, curve: next };
+    return { account: { address, pending, nextNonce: 2, waiting: 0 }, status: { chainId: CURVE_ID,
+      curve, height, nextBlock: { curve: next, maxTxBytes: 15981 }, minimums: { feePerByte: 5000000000000n }, governance: {} } };
+  }
+  const wallet = { signing: async () => context(30, 1680) };
+  const draft = { type: 'swap', side: 'buy', market: 'spot', amount: 10n ** 18n };
+  const review = await prepare(wallet, address, draft);
+  const { request, text, estimate } = review;
+  const reply = signRequest(text, key);
+  assert.equal(request.tx.expiry, 1690);
+  assert.equal(request.tx.minOut, relaxedMinimum(estimate.minimum));
+  const later = context(90, 1681);
+  const actual = validate(request, later).estimate.minimum;
+  assert.ok(actual < estimate.minimum && actual > request.tx.minOut);
+  const exact = await prepare(wallet, address, { ...draft, minOut: estimate.minimum });
+  assert.throws(() => validate(exact.request, later), /below your minimum/);
+  assert.throws(() => validate(request, context(630, 1688), { keepMinimum: false }), /Refresh the quote and sign again/);
+  assert.equal(request.tx.minOut, readRequest(text).tx.minOut);
+  assert.ok(readAnswer(reply, text));
+});
+
 test('a fresh quote keeps the same market, respects explicit limits and requires a new signature', async t => {
   const params = getCurveParams();
   const chain = new Chain({ params });
@@ -837,7 +870,7 @@ test('a fresh quote keeps the same market, respects explicit limits and requires
   const options = { keepMinimum: false, keepExpiry: false };
   const fresh = await requoteSwap(wallet, exact.request, options);
   assert.equal(fresh.request.tx.expiry, snapshot.tip.height + 11);
-  assert.equal(fresh.request.tx.minOut, fresh.estimate.minimum);
+  assert.equal(fresh.request.tx.minOut, relaxedMinimum(fresh.estimate.minimum));
   assert.ok(fresh.estimate.minimum < exact.request.tx.minOut);
   assert.throws(() => readAnswer(reply, fresh.text));
   await assert.rejects(requoteSwap(wallet, exact.request, { ...options, keepMinimum: true }), /below your minimum/);

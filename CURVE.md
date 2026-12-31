@@ -52,11 +52,13 @@ Choose **Buy stash** or **Sell stash** and enter an amount. Selling requires sta
 
 During a decision, read the proposal above the prices. **If approved** trades on Pass, **If rejected** trades on Fail and **Both markets** trades the same input on each side. The preview shows the estimated balances after fees, including existing market credits. It excludes any payment from the proposal. If the two outcomes leave you with identical balances, the wallet shows one result.
 
-Under **Advanced**, leaving the minimum blank uses the quote at review, or the lower quote for both markets. The default expiry is ten blocks ahead. **Set minimum 0.5% below quote** rounds the allowance down to whole atomic units. Editing the amount recalculates that shortcut. A new block leaves the chosen floor in place. A manually entered minimum stays fixed through amount edits. Switching market or direction clears the minimum.
+Buybacks can move the price while you sign, even if nobody else trades. By default the wallet allows up to 0.5% less output than the quote at review, rounding the allowance down to whole atomic units. For **Both markets**, the wallet applies that allowance to the lower quote. The higher quote can fall as far as the shared minimum. The default expiry is ten blocks ahead.
+
+Under **Advanced**, enter your own minimum or select **Use exact quote** (**Use lower quote** for both markets). This pins the amount even if you edit the input. Clear the field to restore the default. Switching market or direction also clears the minimum.
 
 Select **Review swap** and check the exact terms. Copy or save the request, open it in the Signer and check it there before signing. Return the signed reply to the light wallet and select **Broadcast**.
 
-After a new block, **Refresh quote** updates the estimate. Blank fields get a fresh minimum and deadline. A minimum you set, including the 0.5% shortcut, and a deadline you entered stay fixed. If the request changes, sign it again. Both versions use the same nonce. Refreshing a quote does not cancel a previously signed swap.
+After a new block, **Refresh quote** updates the estimate. Blank fields get a fresh minimum and deadline. Any limits you set stay fixed. If the request changes, sign it again. Both versions use the same nonce. Refreshing a quote does not cancel a previously signed swap.
 
 ### CLI alternative
 

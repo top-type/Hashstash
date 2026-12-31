@@ -69,7 +69,7 @@ To change nodes, open **Overview → Network and nodes**.
 
 **Amounts** in the public wallet use EH. One EH is 10¹⁸ hashes. The ≈ symbol marks rounded estimates and balances. Both wallets show the exact amount, fees and limits before signing. **Use minimum** fills the current proposal backing to the last hash. Changing the watched address clears unfinished transactions.
 
-**Swaps** expire after ten blocks by default. Set a minimum or expiry under **Trade → Advanced**. A blank minimum uses the quote at review. For **Both markets**, the lower quote sets one minimum for both sides. The higher quote can fall to that level. The 0.5% shortcut also uses the lower quote. Each market must meet the signed minimum before fees. **Refresh quote** updates the estimate and keeps any minimum or expiry you set. Sign again if the request changes. See [trading orders](CURVE.md#trading-orders).
+**Swaps** allow up to 0.5% less output than the quote at review and expire after ten blocks by default. For **Both markets**, the lower quote sets one minimum for both sides. Each market must meet that minimum before fees. Set a different minimum or expiry under **Trade → Advanced**. **Refresh quote** keeps any limits you set. Sign again if the request changes. See [trading orders](CURVE.md#trading-orders).
 
 **Proposals** can include a memo under **New proposal → Advanced**, alongside the burn and policy settings.
 
@@ -77,9 +77,9 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.5.2
+### Wallet files for v0.5.3
 
-[Light wallet](https://hashstash.org/releases/v0.5.2/light.html) · [Signer](https://hashstash.org/releases/v0.5.2/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.5.2)
+[Light wallet](https://hashstash.org/releases/v0.5.3/light.html) · [Signer](https://hashstash.org/releases/v0.5.3/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.5.3)
 
 [Verify the download](RELEASING.md#verify-a-download) with a release key fingerprint you confirmed independently.
 
@@ -87,7 +87,7 @@ During a decision, **Pass** and **Fail** share the same axes. If you have a posi
 
 Run `node scripts/build-curve-wallets.js --public` to reproduce both files from this checkout. The hashes below identify this source build. Use the signed checksums above for published downloads.
 
-**Light wallet SHA-256** is `61e47808e83b47d7ebb879a32a36359a6653d97ecf08fc4d692bb7b4166285b2`.
+**Light wallet SHA-256** is `27fe9e40f19d26837ad762f1e0ce7ffb0cb692771d725ccfb1390c8e7e36081b`.
 
 [Signer source](cold/). **Its SHA-256** is `536d9d2b6b1e820c6ebffbf0b035cfc510acfdb57da7c753f77f31edb5ac1d0f`.
 
@@ -99,7 +99,7 @@ Fees are paid in hashes. A stash sale can pay its own fee from immediately avail
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.5.2 source](https://github.com/top-type/Hashstash/releases/tag/v0.5.2). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.5.3 source](https://github.com/top-type/Hashstash/releases/tag/v0.5.3). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum

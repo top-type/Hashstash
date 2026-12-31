@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0f">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-990x0LM+JAwOR8Or3WrWOlLqag/9a6f+jkhYwCx1JgA=' 'sha256-dlmQ7bPSvGKSRt8YUpb+hnyvl2uwaYVa7nkLWclPExw='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-pSYl7sIoGRICm+zkUN4Y67j+JouxKPdHMWABtleWOm0=' 'sha256-dlmQ7bPSvGKSRt8YUpb+hnyvl2uwaYVa7nkLWclPExw='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
 
   <title>hashstash</title>
   <meta name="description" content="Hashstash is a proof-of-work blockchain with permissionless governance. Trade stash for hashes and decide on proposals in two markets.">
@@ -706,9 +706,12 @@ dialog.sheet::backdrop {
     .curve #overview-market .row { gap: 4px 14px; }
     .curve .overview-plots { display: grid; grid-template-columns: minmax(0,1fr); gap: 20px 36px; align-items: start; }
     .curve .overview-plots .field-head { min-height: 30px; gap: 6px 10px; }
-    .curve #price-span { width: auto; min-height: 30px; color: var(--muted); background-color: transparent;
-      font-size: 13px; padding: 4px 20px 4px 4px; border-color: transparent; background-position: right 2px center; }
-    .curve #price-span:hover { color: var(--text); }
+    .curve #price-span { display: flex; margin-left: auto; }
+    .curve #price-span button { min-width: 32px; width: auto; min-height: 30px; color: var(--muted); background: none;
+      font: 500 12px var(--sans); padding: 4px 6px; border: 0; border-radius: 5px; transform: none; }
+    .curve #price-span button:hover { color: var(--text); }
+    .curve #price-span button[aria-pressed=true] { color: var(--stash-light); background: color-mix(in srgb,var(--stash) 13%,transparent); }
+    .curve #overview-history .curve-plot { user-select: none; }
     .curve #overview-history .curve-plot:focus-visible { outline: 1px solid var(--accent); }
     @media (min-width: 741px) {
       .curve .overview-plots:has(#overview-history:not([hidden])) { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -1227,14 +1230,17 @@ dialog.sheet::backdrop {
         <div id="overview-history" class="impact" hidden>
           <div class="field-head">
             <h3>Price history</h3>
-            <select id="price-span" aria-label="Stash price history length">
-              <option value="60">60 blocks</option>
-              <option value="360">360 blocks</option>
-              <option value="1440" selected>1,440 blocks</option>
-            </select>
+            <div id="price-span" role="group" aria-label="Stash price history range">
+              <button type="button" value="1d" aria-pressed="false">1D</button>
+              <button type="button" value="1w" aria-pressed="false">1W</button>
+              <button type="button" value="1m" aria-pressed="false">1M</button>
+              <button type="button" value="1y" aria-pressed="false">1Y</button>
+              <button type="button" value="all" aria-pressed="true">All</button>
+            </div>
           </div>
           <p class="caption" hidden>No price in this range.</p>
-          <div class="curve-plot" role="slider" tabindex="0" aria-label="Historical price in EH per stash by block">
+          <div class="curve-plot" role="slider" tabindex="0" aria-label="Historical price in EH per stash by block"
+            title="Drag across blocks or press + to zoom. Choose All to reset.">
             <svg aria-hidden="true"></svg>
             <div class="readout" aria-hidden="true" hidden></div>
           </div>
@@ -1498,14 +1504,14 @@ dialog.sheet::backdrop {
     <button id="save-signer" type="button" class="small">Download signer ↓</button>
     <a href="/light.html" download="light.html" id="save-light">Save light wallet ↓</a>
     <a href="node.html" id="node-link" data-site>Full node</a>
-    <a href="https://github.com/top-type/Hashstash/blob/v0.5.4/RELEASING.md#verify-a-download" target="_blank" rel="noopener noreferrer" data-site>Verify downloads</a>
+    <a href="https://github.com/top-type/Hashstash/blob/v0.5.5/RELEASING.md#verify-a-download" target="_blank" rel="noopener noreferrer" data-site>Verify downloads</a>
     <span class="community">
       <a href="api/status" data-site>API</a>
       <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
       <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
       <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
     </span>
-    <small>Light wallet v0.5.4</small>
+    <small>Light wallet v0.5.5</small>
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">
@@ -4866,9 +4872,9 @@ function plotAxes(host, { left, right, bottom, top }, blocks = false) {
   if (!width || !height) return; // A hidden tab will resize on navigation.
   const narrow = width < 475;
   const dx = right - left, dy = top - bottom;
-  const yTicks = ticks(bottom, top, 5);
-  const l = Math.max(...yTicks.map(tick => tick.label.length)) * 7.6 + 11, r = width - 10, t = 15, b = height - 48;
-  const x = value => l + (value - left) / dx * (r - l);
+  const yTicks = top === null ? [] : ticks(bottom, top, 5);
+  const l = Math.max(0, ...yTicks.map(tick => tick.label.length)) * 7.6 + 11, r = width - 10, t = 15, b = height - 48;
+  const x = value => dx ? l + (value - left) / dx * (r - l) : (l + r) / 2;
   const y = p => b - (p - bottom) / dy * (b - t);
   const text = (x, y, value, align = 'middle') =>
     add(svg, 'text', { x, y, 'text-anchor': align }, value);
@@ -4882,7 +4888,7 @@ function plotAxes(host, { left, right, bottom, top }, blocks = false) {
   });
   const count = Math.min(dx, narrow ? 2 : 4);
   const xTicks = blocks ? Array.from({ length: count + 1 }, (_, i) => {
-    const value = Math.round(left + i * dx / count);
+    const value = count ? Math.round(left + i * dx / count) : left;
     return { value, label: String(value) };
   }) : ticks(left, right, narrow ? 3 : 6);
   let lastEnd = 0;
@@ -5812,10 +5818,51 @@ const { toHex } = module0;
 const { fromPeers } = module12;
 const { verifyLeaves } = module10;
 const { marginalPrice } = module16;
-const { headerSample } = module18;
 
-const WINDOW = 1440;
 const MAX_PROOFS = 120;
+const MAX_CACHED = 12 * MAX_PROOFS;
+const DAYS = { '1d': 1, '1w': 7, '1m': 30, '1y': 365 };
+
+function timestamp(header) {
+  return new DataView(header.buffer, header.byteOffset, 80).getUint32(68, true);
+}
+
+// A span is the contiguous suffix of confirmed blocks dated at or after
+// the cutoff. The last verified header, not the browser clock, anchors it.
+function priceRange(view, span) {
+  view.requireCurrent();
+  const { tip, chain } = view;
+  const last = tip.height;
+  if (span === 'all') return { first: last ? 1 : 0, last };
+  if (!Object.hasOwn(DAYS, span)) throw new Error('Invalid history span');
+  const cutoff = tip.time - DAYS[span] * 86400;
+
+  // Individual timestamps can go backwards. The median of eleven cannot:
+  // each new timestamp must exceed the previous median. Binary search the
+  // full windows, then check the handful of blocks at the boundary directly.
+  let low = 11, first = last;
+  const timeAt = height => timestamp(chain.headerAt(height));
+  while (low < first) {
+    const mid = low + Math.floor((first - low) / 2);
+    const times = Array.from({ length: 11 }, (_, i) => timeAt(mid - i));
+    if (times.sort((a, b) => a - b)[5] < cutoff) low = mid + 1;
+    else first = mid;
+  }
+  while (first > 1 && timeAt(first - 1) >= cutoff) first--;
+  return { first, last };
+}
+
+// Reserve both endpoints. The tip, if requested, needs no proof. Align
+// interior points to absolute heights so a moving window reuses the cache.
+function sampleHeights(first, last, top) {
+  if (first === last) return [first];
+  const slots = MAX_PROOFS - (last === top ? 1 : 2);
+  const step = Math.max(1, Math.ceil((last - first - 1) / slots));
+  const heights = [first];
+  for (let h = (Math.floor(first / step) + 1) * step; h < last; h += step) heights.push(h);
+  heights.push(last);
+  return heights;
+}
 
 function sample(height, time, { ratio, spot, round }) {
   // The frozen spot book isn't tradable while the decision is open.
@@ -5831,16 +5878,15 @@ function createPriceSampler() {
   // Key by the verified block hash so a reorg never reuses the other
   // branch's price. Keep only compact chart points, never proofs.
   const cache = new Map();
-  return async (view, length) => {
-    if (!Number.isSafeInteger(length) || length < 1 || length > WINDOW) throw new Error('Invalid history length');
+  return async (view, first, last) => {
     view.requireCurrent();
     const { chain, tip, status } = view;
     if (!tip.height) return [];
-    // Align samples to block heights so a new tip doesn't move every point.
-    const first = Math.max(1, tip.height - length + 1);
-    const step = Math.ceil(Math.min(length, tip.height) / MAX_PROOFS);
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) ||
+        first < 1 || first > last || last > tip.height) throw new Error('Invalid history range');
     const result = [], missing = [];
-    for (let height = Math.ceil(first / step) * step; height < tip.height; height += step) {
+    for (const height of sampleHeights(first, last, tip.height)) {
+      if (height === tip.height) break;
       const hash = chain.hashAt(height);
       if (!cache.has(hash)) missing.push({ height, hash, index: result.length });
       result.push(cache.get(hash));
@@ -5857,7 +5903,7 @@ function createPriceSampler() {
           const bytes = chain.headerAt(height);
           const block = { height, hash, header: toHex(bytes) };
           const totals = verifyLeaves(data.proofs[i], block, ['g']).get('g');
-          return sample(height, headerSample(bytes).time, totals.curve);
+          return sample(height, timestamp(bytes), totals.curve);
         });
       });
       view.requireCurrent();
@@ -5867,18 +5913,20 @@ function createPriceSampler() {
       });
     }
     // The snapshot has already verified the tip's globals.
-    const latest = sample(tip.height, tip.time, status.curve);
-    result.push(latest);
-    cache.set(tip.hash, latest);
-    while (cache.size > WINDOW) cache.delete(cache.keys().next().value);
+    if (last === tip.height) {
+      const latest = sample(tip.height, tip.time, status.curve);
+      result.push(latest);
+      cache.set(tip.hash, latest);
+    }
+    while (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value);
     return result;
   };
 }
 
-return { createPriceSampler };
+return { priceRange, createPriceSampler };
 })();
 const module22 = (() => {
-const { createPriceSampler } = module21;
+const { createPriceSampler, priceRange } = module21;
 const { add, plotAxes, short } = module17;
 
 const books = ['spot', 'pass', 'fail'];
@@ -5888,7 +5936,12 @@ const labels = { spot: 'Spot', pass: 'Pass', fail: 'Fail' };
 // missing prices as holes, including the frozen spot book during a round.
 function priceDomain(samples) {
   const prices = samples.flatMap(point => books.map(book => point[book])).filter(Number.isFinite);
-  if (!prices.length || samples.length < 2) return null;
+  if (!prices.length) {
+    // A short-lived price may fall between samples. Leave the block axis
+    // available for zoom until every height in the interval was checked.
+    if (!samples.length || samples.at(-1).height - samples[0].height < samples.length) return null;
+    return { left: samples[0].height, right: samples.at(-1).height, bottom: null, top: null };
+  }
   const low = Math.min(...prices), high = Math.max(...prices);
   const pad = Math.max((high - low) * 0.1, high * (high === low ? 0.01 : 1e-6));
   return { left: samples[0].height, right: samples.at(-1).height, bottom: Math.max(0, low - pad), top: high + pad };
@@ -5906,12 +5959,15 @@ function pricePath(samples, book, x, y) {
   return line;
 }
 
-function draw(host, samples, domain) {
+function draw(host, samples, domain, zoom) {
   const frame = plotAxes(host, domain, true);
   if (!frame) return;
-  const { svg, tip, width, t, b, x, y } = frame;
+  const { svg, tip, width, t, b, l, r, x, y } = frame;
   const plot = svg.parentElement;
   const last = samples.at(-1);
+  if (domain.top === null) {
+    add(svg, 'text', { x: (l + r) / 2, y: (t + b) / 2, 'text-anchor': 'middle' }, 'No sampled price · Zoom in');
+  }
   for (const book of books) {
     const d = pricePath(samples, book, x, y);
     if (!d) continue;
@@ -5924,6 +5980,12 @@ function draw(host, samples, domain) {
   plot.setAttribute('aria-valuemin', domain.left);
   plot.setAttribute('aria-valuemax', domain.right);
   let index = samples.length - 1;
+  if (document.activeElement === plot && plot.hasAttribute('aria-valuenow')) {
+    const focus = Number(plot.getAttribute('aria-valuenow'));
+    for (let i = 0; i < samples.length; i++) {
+      if (Math.abs(samples[i].height - focus) < Math.abs(samples[index].height - focus)) index = i;
+    }
+  }
   function select(i, visible = true) {
     index = Math.min(samples.length - 1, Math.max(0, i));
     const point = samples[index];
@@ -5932,7 +5994,7 @@ function draw(host, samples, domain) {
     cursor.setAttribute('x1', px);
     cursor.setAttribute('x2', px);
     cursor.setAttribute('visibility', visible ? 'visible' : 'hidden');
-    tip.replaceChildren('#' + point.height + ' · ' + date.slice(5, 10) + ' ' + date.slice(11, 16) + ' UTC');
+    tip.replaceChildren('#' + point.height + ' · ' + date.slice(0, 10) + ' ' + date.slice(11, 16) + ' UTC');
     for (const book of books) {
       if (point[book] === null) continue;
       const row = document.createElement('span');
@@ -5946,8 +6008,22 @@ function draw(host, samples, domain) {
     tip.hidden = !visible;
     if (visible) tip.style.left = Math.max(0, px + tip.offsetWidth + 10 < width ? px + 10 : px - tip.offsetWidth - 10) + 'px';
   }
-  plot.onpointermove = plot.onpointerdown = event => {
-    const px = event.clientX - svg.getBoundingClientRect().left;
+  // Resolve the selected interval against the axis, including heights
+  // between samples. The narrower view fetches its own verified points.
+  const band = add(svg, 'rect', { y: t, height: b - t, fill: 'var(--stash-light)', opacity: 0.18, width: 0 });
+  const position = event => Math.min(r, Math.max(l, event.clientX - svg.getBoundingClientRect().left));
+  const depth = domain.right - domain.left;
+  const heightAt = px => domain.left + (px - l) / (r - l) * depth;
+  let drag;
+  plot.onpointermove = event => {
+    const px = position(event);
+    if (drag && drag.id === event.pointerId && Math.abs(px - drag.start) >= 8) {
+      band.setAttribute('x', Math.min(px, drag.start));
+      band.setAttribute('width', Math.abs(px - drag.start));
+      tip.hidden = true;
+      return;
+    }
+    band.setAttribute('width', 0);
     // The distance to the tip can be shorter than the sampling interval.
     let best = 0;
     for (let i = 1; i < samples.length; i++) {
@@ -5955,64 +6031,95 @@ function draw(host, samples, domain) {
     }
     select(best);
   };
+  plot.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    drag = { start: position(event), id: event.pointerId };
+    plot.setPointerCapture(event.pointerId);
+    plot.onpointermove(event);
+  };
+  plot.onpointerup = event => {
+    if (drag?.id !== event.pointerId) return;
+    const start = drag.start, end = position(event);
+    drag = null;
+    band.setAttribute('width', 0);
+    if (depth > 1 && Math.abs(start - end) >= 8) {
+      zoom({ first: Math.floor(heightAt(Math.min(start, end))), last: Math.ceil(heightAt(Math.max(start, end))) });
+    }
+  };
   plot.onfocus = () => select(index);
   plot.onkeydown = event => {
     const keys = { ArrowLeft: index - 1, ArrowRight: index + 1, ArrowUp: index + 1,
       ArrowDown: index - 1, Home: 0, End: samples.length - 1 };
-    if (event.key === 'Escape') plot.blur();
+    if (event.key === 'Escape') { plot.blur(); zoom(null); }
+    if (event.key === '-' || event.key === '_') zoom(null);
+    if (depth > 1 && ['+', '=', 'Enter'].includes(event.key)) {
+      event.preventDefault();
+      const size = Math.ceil(depth / 4);
+      const first = Math.max(domain.left, Math.min(domain.right - size, samples[index].height - Math.floor(size / 2)));
+      zoom({ first, last: first + size });
+    }
     if (!Object.hasOwn(keys, event.key)) return;
     event.preventDefault();
     select(keys[event.key]);
   };
-  plot.onblur = plot.onpointercancel = () => select(samples.length - 1, false);
-  plot.onpointerleave = event => { if (event.pointerType === 'mouse') select(samples.length - 1, false); };
+  plot.onblur = plot.onpointercancel = () => {
+    drag = null;
+    band.setAttribute('width', 0);
+    select(samples.length - 1, false);
+  };
+  plot.onpointerleave = event => { if (!drag && event.pointerType === 'mouse') select(samples.length - 1, false); };
   select(index, document.activeElement === plot);
 }
 
 function createPriceHistory(host) {
   const sample = createPriceSampler();
-  const span = host.querySelector('select');
+  const buttons = host.querySelectorAll('#price-span button');
   const plot = host.querySelector('.curve-plot');
   const empty = host.querySelector('p');
-  let current, request, shown, samples, domain;
-  const redraw = () => { if (!host.hidden && domain) draw(host, samples, domain); };
+  let current, request, shown, samples, domain, range, span = 'all';
+  function zoom(bounds) {
+    range = bounds;
+    for (const button of buttons) button.setAttribute('aria-pressed', !range && button.value === span);
+    update(current);
+  }
+  const redraw = () => { if (!host.hidden && domain) draw(host, samples, domain, zoom); };
   if (typeof ResizeObserver === 'function') new ResizeObserver(redraw).observe(host);
-  span.onchange = () => update(current);
+  for (const button of buttons) button.onclick = () => { span = button.value; zoom(null); };
   async function update(view) {
     current = view;
     const height = view.tip.height;
-    const length = Number(span.value);
-    if (request?.hash === view.tip.hash && request?.length === length) return;
-    const pending = { hash: view.tip.hash, length };
+    if (range?.last > height) return zoom(null);
+    if (request?.hash === view.tip.hash && request.span === span && request.range === range) return;
+    const pending = { hash: view.tip.hash, span, range };
     request = pending;
     // A reorg can replace the whole displayed range at the same height.
     try {
+      const { first, last } = range ?? priceRange(view, span);
       if (shown && (shown.height > height || view.chain.hashAt(shown.height) !== shown.hash)) host.hidden = true;
+      else if (shown?.first === first && shown.last === last) return;
       let result;
-      try { result = await sample(view, length); }
+      try { result = await sample(view, first, last); }
       catch (error) {
-        // A node may still be constructing its recent proofs on first use.
+        // A node may still be indexing earlier blocks on first use.
         if (error.status !== 503) throw error;
         await new Promise(resolve => setTimeout(resolve, 600));
         if (request !== pending) return;
-        result = await sample(view, length);
+        result = await sample(view, first, last);
       }
       if (request !== pending) return;
       view.requireCurrent();
-      shown = { height, hash: view.tip.hash };
+      shown = { height, hash: view.tip.hash, first, last };
       samples = result;
       domain = priceDomain(samples);
-      host.hidden = !domain && (length === 1440 || length >= height);
+      host.hidden = !domain && !range && span === 'all';
       plot.hidden = !domain;
       empty.hidden = !!domain;
-      span.hidden = height <= 60;
-      span.options[1].hidden = height <= 360 && length !== 360;
-      span.options[2].text = height < 1440 ? 'Since launch' : '1,440 blocks';
       redraw();
     } catch (error) {
       // Older nodes may lack this optional endpoint. No unverified fallback,
       // and a missing chart must never interrupt the wallet's own refresh.
       if (request !== pending) return;
+      shown = null;
       host.hidden = true;
       if (error.status !== 404) request = null;
     }

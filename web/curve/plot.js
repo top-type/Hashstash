@@ -75,9 +75,9 @@ export function plotAxes(host, { left, right, bottom, top }, blocks = false) {
   if (!width || !height) return; // A hidden tab will resize on navigation.
   const narrow = width < 475;
   const dx = right - left, dy = top - bottom;
-  const yTicks = ticks(bottom, top, 5);
-  const l = Math.max(...yTicks.map(tick => tick.label.length)) * 7.6 + 11, r = width - 10, t = 15, b = height - 48;
-  const x = value => l + (value - left) / dx * (r - l);
+  const yTicks = top === null ? [] : ticks(bottom, top, 5);
+  const l = Math.max(0, ...yTicks.map(tick => tick.label.length)) * 7.6 + 11, r = width - 10, t = 15, b = height - 48;
+  const x = value => dx ? l + (value - left) / dx * (r - l) : (l + r) / 2;
   const y = p => b - (p - bottom) / dy * (b - t);
   const text = (x, y, value, align = 'middle') =>
     add(svg, 'text', { x, y, 'text-anchor': align }, value);
@@ -91,7 +91,7 @@ export function plotAxes(host, { left, right, bottom, top }, blocks = false) {
   });
   const count = Math.min(dx, narrow ? 2 : 4);
   const xTicks = blocks ? Array.from({ length: count + 1 }, (_, i) => {
-    const value = Math.round(left + i * dx / count);
+    const value = count ? Math.round(left + i * dx / count) : left;
     return { value, label: String(value) };
   }) : ticks(left, right, narrow ? 3 : 6);
   let lastEnd = 0;

@@ -42,7 +42,7 @@ Under **Governance → Advanced**, a **one-time burn** destroys a fixed amount a
 
 ## The wallet
 
-**Overview** shows the network totals, stash price history, bonding curve and active proposals. Choose the last 60, 360 or 1,440 blocks. Hover, tap or use the arrow keys to inspect a sampled price in EH per stash. During a decision, both charts show Pass and Fail separately. You can browse the network and preview trades without setting up a wallet.
+**Overview** shows network totals, stash price history, the bonding curve and active proposals. Price history opens on **All**, from block 1 to the latest block. Choose **1D**, **1W**, **1M** or **1Y** for the last 1, 7, 30 or 365 days. Long ranges show samples. Drag across the chart or press **+** to zoom down to individual blocks. Hover, tap or use the arrow keys to see the price in EH per stash. During a decision, both charts show Pass and Fail separately. You can browse the network and preview trades without setting up a wallet.
 
 In [Explorer](https://hashstash.org/#explorer), search by block height, block hash, transaction ID or address. Select a height to see the block, a miner to see its account, or expand a row to see the full hash and exact amounts. Times are in UTC.
 
@@ -77,9 +77,9 @@ On **Trade**, enter an amount to see the price before your swap, the average pri
 
 During a decision, **Pass** and **Fail** share the same axes. If you have a position, **Your market credits** appears above the order form and shows what you can use in each market. **Trade** previews the next block. **Governance** shows the last verified block. The time bar counts only confirmed time above the threshold, with the halfway point marked. Editing a quote never adds time.
 
-### Wallet files for v0.5.4
+### Wallet files for v0.5.5
 
-[Light wallet](https://hashstash.org/releases/v0.5.4/light.html) · [Signer](https://hashstash.org/releases/v0.5.4/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.5.4)
+[Light wallet](https://hashstash.org/releases/v0.5.5/light.html) · [Signer](https://hashstash.org/releases/v0.5.5/signer.html) · [Signed checksums](https://github.com/top-type/Hashstash/releases/tag/v0.5.5)
 
 [Verify the download](RELEASING.md#verify-a-download) with a release key fingerprint you confirmed independently.
 
@@ -87,7 +87,7 @@ During a decision, **Pass** and **Fail** share the same axes. If you have a posi
 
 Run `node scripts/build-curve-wallets.js --public` to reproduce both files from this checkout. The hashes below identify this source build. Use the signed checksums above for published downloads.
 
-**Light wallet SHA-256** is `7e5d571c43a54f2cece99b8d8487216b5e721ac7ea01bf856e18ebdd7faeda51`.
+**Light wallet SHA-256** is `a96079b7f3209d495427c42b740cdbd7a7cb0d0b4f7a5288e4c0bf18ed6efac3`.
 
 [Signer source](cold/). **Its SHA-256** is `536d9d2b6b1e820c6ebffbf0b035cfc510acfdb57da7c753f77f31edb5ac1d0f`.
 
@@ -99,7 +99,7 @@ Fees are paid in hashes. A stash sale can pay its own fee from immediately avail
 
 ## Run it
 
-Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.5.4 source](https://github.com/top-type/Hashstash/releases/tag/v0.5.4). The node uses built-in modules.
+Download the [Windows or Linux full node](https://hashstash.org/node.html), or use Node.js 22 or later with the [verified v0.5.5 source](https://github.com/top-type/Hashstash/releases/tag/v0.5.5). The node uses built-in modules.
 
 ```sh
 node src/cli.js node --no-stratum
@@ -107,7 +107,7 @@ node src/cli.js node --no-stratum
 
 Open [the local wallet](http://127.0.0.1:8442). The node stores data in `data/curve-main-v050` by default. It checks the public chain from [genesis](GENESIS.md). Peer connections use port 8443. Set `--peer HOST:PORT` to select a peer, or `--no-peers` to disable outgoing connections. Keep the API on loopback.
 
-### Optional full history
+### Optional transaction and address history
 
 By default a node searches pending transactions and the latest 1,440 blocks or 4 MiB of block data, whichever fills first. It always includes the newest block. Older blocks remain available by height or hash.
 
@@ -152,7 +152,7 @@ For your own node, use the desktop mining controls or start the CLI without `--n
 
 Read the current [status](https://hashstash.org/api/status) and [recent blocks](https://hashstash.org/api/blocks). The public API uses `/api/`. The local API also accepts paths without that prefix. See [src/api.js](src/api.js) for the routes and response fields. Amounts use integer strings in atomic units. A block commits to both the transactions it includes and the resulting ledger state.
 
-`GET /api/pricehistory?heights=101,102,103` returns global state proofs in request order for up to 120 distinct heights in the last 1,440 blocks. The chart uses these proofs to calculate marginal prices. It works without full indexing.
+`GET /api/pricehistory?heights=101,102,103` returns global state proofs in request order for up to 120 distinct heights anywhere from block 1 through the active tip. The wallet checks the proofs against its verified headers before calculating marginal prices. Each node builds `price-history.dat` from the chain independently of transaction indexing. While a requested block is still being indexed, the endpoint returns HTTP 503. To rebuild the price index, stop the node, move that file out of the data directory and restart.
 
 `GET /api/tx/<id>` and `/api/inclusion/<id>` use the full active chain when `fullIndex.ready` is true. For address history start with `/api/activity/<address>?limit=20`. If `next` is present, pass its value as `cursor` to the same node for the next page. Restart at the first page if the chain tip changes. A recent-only lookup returning `unknown` does not establish that a transaction failed.
 

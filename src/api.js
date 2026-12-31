@@ -16,7 +16,7 @@
 //   GET  /proof/<address>     the account's balances (or absence) with a proof against the tip block
 //   GET  /headers             up to 2,000 raw headers, in order, ?from=1&limit=2000
 //   GET  /stateproof          selected state leaves against the same tip, e.g. ?keys=g,p,c1
-//   GET  /pricehistory        proven curve totals for recent blocks, ?heights=1,2,3
+//   GET  /pricehistory        proven curve totals at up to 120 heights, ?heights=1,2,3
 //   GET  /pending/<address>   signed outgoing transactions in queue order
 //   GET  /inclusion/<id>      signed transaction and path to its block header
 //   GET  /inclusions          receipts for up to 20 confirmed transactions, ?ids=<id>,...
@@ -48,7 +48,7 @@ import { decodeTx } from './tx.js';
 import { accountSize, keyPath, leafOf, smtProve } from './statetree.js';
 import { FullIndex } from './full-index.js';
 import { RecentTransactions } from './activity.js';
-import { PriceHistory, PRICE_WINDOW } from './price-history.js';
+import { PriceHistory } from './price-history.js';
 import { curveLeader, decide } from './curve-market.js';
 import { effectivePremium } from '../web/lib/curve.js';
 
@@ -205,6 +205,7 @@ export class ApiServer {
       this.server.listen(this.port, this.host, () => {
         this.server.off('error', reject);
         this.port = this.server.address().port;
+        this.prices.start();
         resolve(this.port);
       });
     });
@@ -729,8 +730,8 @@ export class ApiServer {
     const values = (query.get('heights') ?? '').split(',');
     const top = this.chain.tip.height;
     if (query.getAll('heights').length !== 1 || values.length > MAX_PRICES || new Set(values).size !== values.length ||
-        !values.every(s => /^[1-9]\d{0,14}$/.test(s) && Number(s) <= top && Number(s) > top - PRICE_WINDOW)) {
-      throw new HttpError(400, `heights must name 1 to ${MAX_PRICES} distinct blocks in the last ${PRICE_WINDOW} blocks`);
+        !values.every(s => /^[1-9]\d{0,14}$/.test(s) && Number(s) <= top)) {
+      throw new HttpError(400, `heights must name 1 to ${MAX_PRICES} distinct confirmed blocks`);
     }
     const proofs = this.prices.read(values.map(Number));
     if (!proofs) throw new HttpError(503, 'price history unavailable, try again shortly');

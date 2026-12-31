@@ -73,7 +73,7 @@ export function fixture() {
     return { address, hashes, stash };
   });
   function advanceToDecision() {
-    // Cross the 60-block range boundary and exercise both conditional books.
+    // Provide enough history to zoom between spot and both conditional books.
     while (chain.tip.height < 72) {
       const h = chain.tip.height;
       if (h % 4 === 0) {

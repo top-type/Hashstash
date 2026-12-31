@@ -136,9 +136,12 @@
     .curve #overview-market .row { gap: 4px 14px; }
     .curve .overview-plots { display: grid; grid-template-columns: minmax(0,1fr); gap: 20px 36px; align-items: start; }
     .curve .overview-plots .field-head { min-height: 30px; gap: 6px 10px; }
-    .curve #price-span { width: auto; min-height: 30px; color: var(--muted); background-color: transparent;
-      font-size: 13px; padding: 4px 20px 4px 4px; border-color: transparent; background-position: right 2px center; }
-    .curve #price-span:hover { color: var(--text); }
+    .curve #price-span { display: flex; margin-left: auto; }
+    .curve #price-span button { min-width: 32px; width: auto; min-height: 30px; color: var(--muted); background: none;
+      font: 500 12px var(--sans); padding: 4px 6px; border: 0; border-radius: 5px; transform: none; }
+    .curve #price-span button:hover { color: var(--text); }
+    .curve #price-span button[aria-pressed=true] { color: var(--stash-light); background: color-mix(in srgb,var(--stash) 13%,transparent); }
+    .curve #overview-history .curve-plot { user-select: none; }
     .curve #overview-history .curve-plot:focus-visible { outline: 1px solid var(--accent); }
     @media (min-width: 741px) {
       .curve .overview-plots:has(#overview-history:not([hidden])) { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -320,14 +323,17 @@
         <div id="overview-history" class="impact" hidden>
           <div class="field-head">
             <h3>Price history</h3>
-            <select id="price-span" aria-label="Stash price history length">
-              <option value="60">60 blocks</option>
-              <option value="360">360 blocks</option>
-              <option value="1440" selected>1,440 blocks</option>
-            </select>
+            <div id="price-span" role="group" aria-label="Stash price history range">
+              <button type="button" value="1d" aria-pressed="false">1D</button>
+              <button type="button" value="1w" aria-pressed="false">1W</button>
+              <button type="button" value="1m" aria-pressed="false">1M</button>
+              <button type="button" value="1y" aria-pressed="false">1Y</button>
+              <button type="button" value="all" aria-pressed="true">All</button>
+            </div>
           </div>
           <p class="caption" hidden>No price in this range.</p>
-          <div class="curve-plot" role="slider" tabindex="0" aria-label="Historical price in EH per stash by block">
+          <div class="curve-plot" role="slider" tabindex="0" aria-label="Historical price in EH per stash by block"
+            title="Drag across blocks or press + to zoom. Choose All to reset.">
             <svg aria-hidden="true"></svg>
             <div class="readout" aria-hidden="true" hidden></div>
           </div>

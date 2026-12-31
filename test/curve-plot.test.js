@@ -12,6 +12,10 @@ test('price history leaves gaps between spot and conditional books and handles a
   const point = (height, spot, pass = null, fail = null) => ({ height, spot, pass, fail });
   const empty = [point(1, null), point(2, null)];
   assert.equal(priceDomain(empty), null);
+  assert.deepEqual(priceDomain([point(1, null), point(41, null)]), { left: 1, right: 41, bottom: null, top: null });
+  const single = priceDomain([point(9, 0.01)]);
+  assert.equal(single.left, single.right);
+  assert.ok(single.bottom < 0.01 && single.top > 0.01);
   const flat = priceDomain([point(2, 0.01), point(14, 0.01)]);
   assert.ok(flat.bottom < 0.01 && flat.top > 0.01);
   const data = [point(3, 1), point(6, 1), point(9, null, 2, 0.5), point(11, 2)];

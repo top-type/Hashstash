@@ -41,6 +41,7 @@ async function checkLayout() {
   if (!one('#overview').hidden) {
     const history = box(one('#overview-history svg')), curve = box(one('#overview-chart svg'));
     check(history.width > 0 && curve.width > 0, 'missing market plot');
+    check(box(one('#overview-history h3')).right <= box(one('#price-span')).left, 'wrapped price ranges');
     if (innerWidth > 740) check(history.right < curve.left && Math.abs(history.top - curve.top) < 1, 'misaligned charts');
     else check(history.bottom < curve.top, 'stack the charts on mobile');
   }
@@ -159,6 +160,7 @@ async function exercise(browser, network, mode, home) {
         if (panel === '#overview') {
           const chart = find('#overview-history .curve-plot');
           await chart.locator('path[data-book="spot"]').waitFor({ state: 'attached' });
+          assert.equal(await find('#price-span [aria-pressed=true]').innerText(), 'All');
           await chart.press('ArrowLeft');
           assert.match(await chart.getAttribute('aria-valuetext'), /#2 .*Spot .* EH/);
           await chart.press('Home');
@@ -182,10 +184,29 @@ async function exercise(browser, network, mode, home) {
       await find('#overview-history path[data-book="fail"]').waitFor({ state: 'attached' });
       const chart = find('#overview-history .curve-plot');
       assert.match(await chart.getAttribute('aria-valuetext'), /#72 .*Pass .*Fail /);
-      await find('#price-span').selectOption('60');
-      await find('#overview-history [aria-valuemin="13"]').waitFor();
+      assert.equal(await chart.getAttribute('aria-valuemin'), '1');
+      for (const label of ['1D', '1W', '1M', '1Y', 'All']) {
+        await find('#price-span button').getByText(label, { exact: true }).click();
+        assert.equal(await find('#price-span [aria-pressed=true]').innerText(), label);
+      }
       await chart.press('Home');
-      assert.match(await chart.getAttribute('aria-valuetext'), /#13 .*Spot/);
+      await chart.press('+');
+      await find('#overview-history [aria-valuemax="19"]').waitFor();
+      assert.equal(await chart.getAttribute('aria-valuenow'), '1');
+      await chart.press('End');
+      assert.match(await chart.getAttribute('aria-valuetext'), /#19 .*Spot/);
+      await chart.press('Escape');
+      await find('#overview-history [aria-valuemax="72"]').waitFor();
+      const rect = await chart.boundingBox();
+      await page.mouse.move(rect.x + rect.width * 0.65, rect.y + 50);
+      await page.mouse.down();
+      await page.mouse.move(rect.x + rect.width * 0.4, rect.y + 55, { steps: 5 });
+      await page.mouse.up();
+      await find('#overview-history [role=slider]:not([aria-valuemax="72"])').waitFor();
+      assert.ok(Number(await chart.getAttribute('aria-valuemin')) > 1);
+      assert.equal(await find('#price-span [aria-pressed=true]').count(), 0);
+      await find('#price-span [value=all]').click();
+      await find('#overview-history [aria-valuemin="1"][aria-valuemax="72"]').waitFor();
       await chart.press('End');
       assert.match(await chart.getAttribute('aria-valuetext'), /#72 .*Pass .*Fail /);
       await chart.press('Escape');

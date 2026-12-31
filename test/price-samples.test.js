@@ -8,7 +8,7 @@ import { displayHash } from '../src/pow.js';
 import { signTx } from '../src/tx.js';
 import { toHex } from '../src/util.js';
 import { scaled } from '../test-support/scaled.js';
-import { createPriceSampler } from '../web/curve/price-samples.js';
+import { createPriceSampler, priceRange } from '../web/curve/price-samples.js';
 import { LightWallet } from '../web/lib/light.js';
 import { TipChanged } from '../web/lib/stateproof.js';
 
@@ -50,7 +50,10 @@ const buy = { type: 'swap', side: 'buy', market: 'spot', amount: 100n, minOut: 1
 test('verified price history skips genesis, keeps empty blocks and distinguishes conditional prices', async t => {
   const { wallet, chain, block, requests } = fixture(t);
   const read = createPriceSampler();
-  assert.deepEqual(await read(await wallet.sync(), 60), []);
+  const genesis = await wallet.sync();
+  assert.deepEqual(priceRange(genesis, 'all'), { first: 0, last: 0 });
+  assert.deepEqual(priceRange(genesis, '1d'), { first: 0, last: 0 });
+  assert.deepEqual(await read(genesis, 0, 0), []);
   block();
   block(buy);
   const { reserve, supply } = chain.state.curve.spot;
@@ -59,7 +62,7 @@ test('verified price history skips genesis, keeps empty blocks and distinguishes
   for (let i = 0; !chain.state.curve.round?.escrow && i < 10; i++) block();
   block();
   const view = await wallet.sync();
-  const series = await read(view, 60);
+  const series = await read(view, 1, view.tip.height);
   assert.equal(series.length, view.tip.height);
   assert.deepEqual(series[0], { height: 1, time: chain.params.genesisTime + chain.params.targetSpacing,
     spot: null, pass: null, fail: null });
@@ -71,10 +74,33 @@ test('verified price history skips genesis, keeps empty blocks and distinguishes
     assert.ok(point.pass > 0 && point.pass < point.fail);
   }
   assert.equal(series.at(-1).time, view.tip.time);
-  assert.deepEqual(await read(view, 1440), series);
+  assert.deepEqual(await read(view, 1, view.tip.height), series);
   block();
-  assert.deepEqual((await read(await wallet.sync(), 60)).slice(0, -1), series);
+  const next = await wallet.sync();
+  assert.deepEqual((await read(next, 1, next.tip.height)).slice(0, -1), series);
   assert.deepEqual(requests, [series.slice(0, -1).map(p => p.height)]);
+});
+
+test('individual heights and historical subranges include both endpoints, never an unrelated tip', async t => {
+  const { wallet, block, requests } = fixture(t);
+  block();
+  block(buy);
+  block();
+  block();
+  const read = createPriceSampler(), view = await wallet.sync();
+  assert.deepEqual(priceRange(view, '1w'), { first: 1, last: 4 });
+  assert.deepEqual((await read(view, 4, 4)).map(p => p.height), [4]);
+  assert.deepEqual(requests, []);
+  const historical = await read(view, 2, 2);
+  assert.deepEqual(historical.map(p => p.height), [2]);
+  assert.ok(historical[0].spot > 0);
+  const range = await read(view, 1, 3);
+  assert.deepEqual(range.map(p => p.height), [1, 2, 3]);
+  assert.deepEqual(range[1], historical[0]);
+  assert.deepEqual(requests, [[2], [1, 3]]);
+  for (const args of [[0, 1], [1.5, 3], [3, 2], [1, 5], [1, '3'], [1]]) {
+    await assert.rejects(read(view, ...args), /Invalid history range/);
+  }
 });
 
 test('wrong, incomplete or altered proofs cannot enter the cache or win over a valid peer', async t => {
@@ -89,10 +115,10 @@ test('wrong, incomplete or altered proofs cannot enter the cache or win over a v
       corrupt(data.proofs);
       return data;
     } }];
-    await assert.rejects(read(view, 60), /Invalid price history|different block|Invalid state proof/);
+    await assert.rejects(read(view, 1, 3), /Invalid price history|different block|Invalid state proof/);
   }
   view.peers.push(good);
-  assert.ok((await read(view, 60))[1].spot > 0);
+  assert.ok((await read(view, 1, 3))[1].spot > 0);
   assert.deepEqual(requests, Array.from({ length: 5 }, () => [1, 2]));
 });
 
@@ -103,27 +129,79 @@ test('reject a view that becomes stale during a read and never reuse prices by h
   const peer = view.peers[0];
   const gate = Promise.withResolvers();
   view.peers = [{ request: async path => { await gate.promise; return peer.request(path); } }];
-  const pending = read(view, 60);
+  const pending = read(view, 1, 3);
   a.block();
   const next = await a.wallet.sync();
   gate.resolve();
   await assert.rejects(pending, TipChanged);
-  await assert.rejects(read(view, 60), TipChanged);
-  assert.ok((await read(next, 60))[1].spot > 0);
-  assert.equal((await read(await b.wallet.sync(), 60))[1].spot, null);
+  await assert.rejects(read(view, 1, 3), TipChanged);
+  assert.throws(() => priceRange(view, 'all'), TipChanged);
+  assert.ok((await read(next, 1, 4))[1].spot > 0);
+  assert.equal((await read(await b.wallet.sync(), 1, 3))[1].spot, null);
 });
 
-test('wide ranges sample at most 120 earlier blocks aligned to absolute heights', async () => {
+test('wide ranges fetch at most 120 historical proofs, preserving exact endpoints and aligned interiors', async () => {
   const read = createPriceSampler();
   const calls = [];
+  const top = 1_000_003;
   const view = {
-    tip: { height: 1501 }, requireCurrent() {}, chain: { hashAt: h => String(h) },
+    tip: { height: top }, requireCurrent() {}, chain: { hashAt: h => String(h) },
     peers: [{ request(path) { calls.push(path); throw new Error('No archive'); } }],
   };
-  for (const length of [360, 1440]) {
-    await assert.rejects(read(view, length), /No archive/);
-    const heights = calls.pop().split('=')[1].split(',').map(Number);
-    assert.deepEqual(heights, Array.from({ length: 120 }, (_, i) => 1500 - (119 - i) * length / 120));
+  async function requested(first, last) {
+    await assert.rejects(read(view, first, last), /No archive/);
+    assert.equal(calls.length, 1);
+    return calls.pop().split('=')[1].split(',').map(Number);
   }
-  for (const length of [0, 1.5, 1441]) await assert.rejects(read(view, length), /Invalid history length/);
+  for (const [first, last] of [[1, top], [100, 78321], [100, 219], [1, 1501], [top - 120, top]]) {
+    const heights = await requested(first, last);
+    assert.ok(heights.length <= 120 && heights.length >= 60);
+    assert.equal(heights[0], first);
+    if (last === top) assert.ok(heights.at(-1) < top);
+    else assert.equal(heights.at(-1), last);
+    assert.deepEqual(heights, [...new Set(heights)].sort((a, b) => a - b));
+    const stride = heights[2] - heights[1];
+    assert.ok(heights.slice(1, -1).every(h => h % stride === 0));
+  }
+  const before = await requested(1, 2000);
+  const after = await requested(2, 2001);
+  assert.deepEqual(before.slice(1, -1), after.slice(1, -1));
+});
+
+function headers(height, time) {
+  return {
+    tip: { height, time: time(height) }, requireCurrent() {},
+    chain: { headerAt(h) {
+      assert.ok(h > 0 && h <= height);
+      const raw = Buffer.alloc(80);
+      raw.writeUInt32LE(time(h), 68);
+      return raw;
+    } },
+  };
+}
+
+test('time spans use actual tip time and a logarithmic number of local header lookups', () => {
+  const last = 1_000_000;
+  for (const [span, days] of [['all', 0], ['1d', 1], ['1w', 7], ['1m', 30], ['1y', 365]]) {
+    let reads = 0;
+    const view = headers(last, h => { reads++; return 1_800_000_000 + h * 60; });
+    assert.deepEqual(priceRange(view, span), { first: days ? last - days * 1440 : 1, last });
+    assert.ok(reads <= (days ? 240 : 1));
+  }
+  assert.throws(() => priceRange(headers(1, h => h), 'today'), /Invalid history span/);
+});
+
+test('a span includes its exact cutoff, skips a premature timestamp spike and tolerates a backwards clock', () => {
+  const time = h => 1_800_000_000 + h * 60;
+  const last = 2000, boundary = last - 1440;
+  const view = headers(last, h => {
+    if (h === boundary - 3) return time(boundary + 1);
+    if (h === boundary + 2) return time(boundary - 1);
+    return time(h);
+  });
+  assert.deepEqual(priceRange(view, '1d'), { first: boundary + 3, last });
+  const gap = headers(22, h => time(h) + (h === 22 ? 86400 : 0));
+  assert.deepEqual(priceRange(gap, '1d'), { first: 22, last: 22 });
+  const short = headers(4, h => time(h) + (h > 1 ? 86400 : 0));
+  assert.deepEqual(priceRange(short, '1d'), { first: 2, last: 4 });
 });

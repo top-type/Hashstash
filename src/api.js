@@ -16,6 +16,7 @@
 //   GET  /proof/<address>     the account's balances (or absence) with a proof against the tip block
 //   GET  /headers             up to 2,000 raw headers, in order, ?from=1&limit=2000
 //   GET  /stateproof          selected state leaves against the same tip, e.g. ?keys=g,p,c1
+//   GET  /pricehistory        proven curve totals for recent blocks, ?heights=1,2,3
 //   GET  /pending/<address>   signed outgoing transactions in queue order
 //   GET  /inclusion/<id>      signed transaction and path to its block header
 //   GET  /inclusions          receipts for up to 20 confirmed transactions, ?ids=<id>,...
@@ -47,6 +48,7 @@ import { decodeTx } from './tx.js';
 import { accountSize, keyPath, leafOf, smtProve } from './statetree.js';
 import { FullIndex } from './full-index.js';
 import { RecentTransactions } from './activity.js';
+import { PriceHistory, PRICE_WINDOW } from './price-history.js';
 import { curveLeader, decide } from './curve-market.js';
 import { effectivePremium } from '../web/lib/curve.js';
 
@@ -63,6 +65,7 @@ const MAX_BLOCKS = 100; // most block summaries returned by one request
 const MAX_HEADERS = 2000; // as for one headers message over the peer network
 const MAX_LEAVES = 50; // page larger requests by leaf name
 const MAX_RECEIPTS = 20; // one activity page, also fits a conventional HTTP request line
+const MAX_PRICES = 120;
 const MAX_KEPT = 16 * 1024 * 1024; // characters of ready-made answers kept
 const MAX_ACTIVITY = 100;
 const TAKES_ARGUMENT = new Set(['account', 'activity', 'mining', 'tx', 'block', 'proposal', 'proof', 'pending', 'inclusion']);
@@ -136,7 +139,7 @@ class Ready {
   }
 }
 
-const PUBLIC = new Set(['status', 'blocks', 'proposals', 'mempool', 'headers', 'stateproof', 'inclusions', ...TAKES_ARGUMENT]);
+const PUBLIC = new Set(['status', 'blocks', 'proposals', 'mempool', 'headers', 'stateproof', 'pricehistory', 'inclusions', ...TAKES_ARGUMENT]);
 const ROUTES = new Set([...PUBLIC, 'miners', 'peers']);
 const WEB_DIR = fileURLToPath(new URL('../web', import.meta.url));
 const WEB_TYPES = {
@@ -188,6 +191,7 @@ export class ApiServer {
     this.paths = new WeakMap(); // cached only while the activity index keeps the block
     this.fullIndex = fullIndex ? new FullIndex(chain, log) : null;
     this.recent = new RecentTransactions(chain, (tx) => this.txView(tx, false));
+    this.prices = new PriceHistory(chain, (entry, state, commitment) => this.proofPage(['g'], entry, state, commitment));
     this.orderTerms = new Map(); // signed proposals by transaction ID, even across forks
     this.termsSize = 0;
     this.server = http.createServer((req, res) => {
@@ -207,6 +211,7 @@ export class ApiServer {
   }
 
   close() {
+    this.prices.close();
     return new Promise((resolve) => {
       this.server.close(() => {
         this.fullIndex?.close();
@@ -395,6 +400,8 @@ export class ApiServer {
         return this.headers(query);
       case 'stateproof':
         return this.stateProof(query);
+      case 'pricehistory':
+        return this.priceHistory(query);
       case 'block':
         return this.block(second ?? 'latest');
       case 'blocks':
@@ -718,6 +725,18 @@ export class ApiServer {
     };
   }
 
+  priceHistory(query) {
+    const values = (query.get('heights') ?? '').split(',');
+    const top = this.chain.tip.height;
+    if (query.getAll('heights').length !== 1 || values.length > MAX_PRICES || new Set(values).size !== values.length ||
+        !values.every(s => /^[1-9]\d{0,14}$/.test(s) && Number(s) <= top && Number(s) > top - PRICE_WINDOW)) {
+      throw new HttpError(400, `heights must name 1 to ${MAX_PRICES} distinct blocks in the last ${PRICE_WINDOW} blocks`);
+    }
+    const proofs = this.prices.read(values.map(Number));
+    if (!proofs) throw new HttpError(503, 'price history unavailable, try again shortly');
+    return { proofs };
+  }
+
   /** A page of proofs against one tip. Curve totals commit to the full list
    * of candidate IDs. */
   stateProof(query) {
@@ -728,6 +747,10 @@ export class ApiServer {
     const { chain } = this;
     const { state, tip } = chain;
     if (!tip.height) throw new HttpError(404, 'no proof yet: no block has been mined');
+    return this.proofPage(names, tip, state, chain.tipCommitment());
+  }
+
+  proofPage(names, tip, state, commitment) {
     const stateRoot = toHex(state.root());
     const leaves = {};
     for (const name of names) {
@@ -744,7 +767,7 @@ export class ApiServer {
       blockHash: displayHash(tip.hash),
       asOfBlock: tip.height,
       stateRoot,
-      commitment: commitmentView(chain.tipCommitment()),
+      commitment: commitmentView(commitment),
       leaves,
     };
   }

@@ -38,6 +38,12 @@ async function checkLayout() {
     return text;
   };
   check(document.documentElement.scrollWidth <= innerWidth, 'horizontal overflow');
+  if (!one('#overview').hidden) {
+    const history = box(one('#overview-history svg')), curve = box(one('#overview-chart svg'));
+    check(history.width > 0 && curve.width > 0, 'missing market plot');
+    if (innerWidth > 740) check(history.right < curve.left && Math.abs(history.top - curve.top) < 1, 'misaligned charts');
+    else check(history.bottom < curve.top, 'stack the charts on mobile');
+  }
   const brand = line(one('.brand'));
   const nav = [...document.querySelectorAll('nav a:not([hidden])')].map(line);
   const balance = one('#wallet-balance');
@@ -150,6 +156,16 @@ async function exercise(browser, network, mode, home) {
         const panel = await tab.getAttribute('href');
         await tab.click();
         await find(panel).waitFor();
+        if (panel === '#overview') {
+          const chart = find('#overview-history .curve-plot');
+          await chart.locator('path[data-book="spot"]').waitFor({ state: 'attached' });
+          await chart.press('ArrowLeft');
+          assert.match(await chart.getAttribute('aria-valuetext'), /#2 .*Spot .* EH/);
+          await chart.press('Home');
+          assert.match(await chart.getAttribute('aria-valuetext'), /#1 .*No price/);
+          await chart.press('Escape');
+          assert.equal(await chart.locator('.readout').isVisible(), false);
+        }
         await page.evaluate(checkLayout);
       }
     }
@@ -159,6 +175,25 @@ async function exercise(browser, network, mode, home) {
     await page.reload();
     await link.waitFor();
     assert.equal(await find('#watching-address').innerText(), network.balances.at(-1).address);
+    if (desktop) {
+      network.advanceToDecision();
+      await page.goto(home.href + '#overview');
+      await page.reload();
+      await find('#overview-history path[data-book="fail"]').waitFor({ state: 'attached' });
+      const chart = find('#overview-history .curve-plot');
+      assert.match(await chart.getAttribute('aria-valuetext'), /#72 .*Pass .*Fail /);
+      await find('#price-span').selectOption('60');
+      await find('#overview-history [aria-valuemin="13"]').waitFor();
+      await chart.press('Home');
+      assert.match(await chart.getAttribute('aria-valuetext'), /#13 .*Spot/);
+      await chart.press('End');
+      assert.match(await chart.getAttribute('aria-valuetext'), /#72 .*Pass .*Fail /);
+      await chart.press('Escape');
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 860 });
+        await page.evaluate(checkLayout);
+      }
+    }
     assert.deepEqual(errors, []);
     console.log(mode + ' passed at ' + widths.join(', ') + 'px');
   } finally {

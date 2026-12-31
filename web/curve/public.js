@@ -4,6 +4,7 @@ import { PUBLIC_NODES, nodeOrigins } from '../lib/light.js';
 import { decodeAddress, encodeAddress } from '../lib/hashstash.js';
 import { displayAmount } from './handoff.js';
 import { createExplorer } from './explorer.js';
+import { createPriceHistory } from './price-history.js';
 import { CURVE_NETWORK } from './network.js';
 
 const primary = [PUBLIC_NODES[0], 'https://www.hashstash.org', 'https://144.202.10.107'];
@@ -114,6 +115,7 @@ export function setup({ $, el, facts, refresh }) {
 
   let payout = '', lookupId = 0, shown = '';
   const explorer = createExplorer({ $, el, line, standalone });
+  const history = createPriceHistory($('overview-history'));
 
   function line(label, value) {
     const code = el('code', '', value);
@@ -144,6 +146,7 @@ export function setup({ $, el, facts, refresh }) {
   function render(view, address) {
     explorer(view);
     if (!view) return;
+    if (!$('overview').hidden) history(view);
     const request = ++lookupId;
     if (standalone || $('mine').hidden) return;
     const who = payout || address;

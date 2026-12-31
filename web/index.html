@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0f">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0sbYq+S3oesoGY6ITzQCa7IH2PlezCYf5o7D4Jolz0Q=' 'sha256-dlmQ7bPSvGKSRt8YUpb+hnyvl2uwaYVa7nkLWclPExw='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-990x0LM+JAwOR8Or3WrWOlLqag/9a6f+jkhYwCx1JgA=' 'sha256-dlmQ7bPSvGKSRt8YUpb+hnyvl2uwaYVa7nkLWclPExw='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*">
 
   <title>hashstash</title>
   <meta name="description" content="Hashstash is a proof-of-work blockchain with permissionless governance. Trade stash for hashes and decide on proposals in two markets.">
@@ -704,6 +704,15 @@ dialog.sheet::backdrop {
     .curve #overview-market { border-top: 1px solid var(--line); padding-top: 16px; }
     .curve #overview-market > .field-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
     .curve #overview-market .row { gap: 4px 14px; }
+    .curve .overview-plots { display: grid; grid-template-columns: minmax(0,1fr); gap: 20px 36px; align-items: start; }
+    .curve .overview-plots .field-head { min-height: 30px; gap: 6px 10px; }
+    .curve #price-span { width: auto; min-height: 30px; color: var(--muted); background-color: transparent;
+      font-size: 13px; padding: 4px 20px 4px 4px; border-color: transparent; background-position: right 2px center; }
+    .curve #price-span:hover { color: var(--text); }
+    .curve #overview-history .curve-plot:focus-visible { outline: 1px solid var(--accent); }
+    @media (min-width: 741px) {
+      .curve .overview-plots:has(#overview-history:not([hidden])) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    }
     .curve #overview-price { display: flex; flex-wrap: wrap; gap: 4px 18px; font: 600 18px/1.3 var(--display); letter-spacing: -.02em; }
     .curve #overview-head.quiet { font: 400 14px var(--sans); letter-spacing: 0; color: var(--muted); }
     .curve #overview-proposals > div { flex-wrap: wrap; gap: 4px 16px; }
@@ -1214,7 +1223,24 @@ dialog.sheet::backdrop {
         <div class="row"><span id="overview-price"></span><span id="overview-ratio" class="caption"></span></div>
         <a href="#trade">Trade →</a>
       </div>
-      <div id="overview-chart" class="impact"></div>
+      <div class="overview-plots">
+        <div id="overview-history" class="impact" hidden>
+          <div class="field-head">
+            <h3>Price history</h3>
+            <select id="price-span" aria-label="Stash price history length">
+              <option value="60">60 blocks</option>
+              <option value="360">360 blocks</option>
+              <option value="1440" selected>1,440 blocks</option>
+            </select>
+          </div>
+          <p class="caption" hidden>No price in this range.</p>
+          <div class="curve-plot" role="slider" tabindex="0" aria-label="Historical price in EH per stash by block">
+            <svg aria-hidden="true"></svg>
+            <div class="readout" aria-hidden="true" hidden></div>
+          </div>
+        </div>
+        <div id="overview-chart" class="impact"></div>
+      </div>
     </div>
     <div class="stack tight separated">
       <div class="field-head"><h2 id="overview-head">Proposals</h2><a href="#governance">Governance →</a></div>
@@ -1472,14 +1498,14 @@ dialog.sheet::backdrop {
     <button id="save-signer" type="button" class="small">Download signer ↓</button>
     <a href="/light.html" download="light.html" id="save-light">Save light wallet ↓</a>
     <a href="node.html" id="node-link" data-site>Full node</a>
-    <a href="https://github.com/top-type/Hashstash/blob/v0.5.3/RELEASING.md#verify-a-download" target="_blank" rel="noopener noreferrer" data-site>Verify downloads</a>
+    <a href="https://github.com/top-type/Hashstash/blob/v0.5.4/RELEASING.md#verify-a-download" target="_blank" rel="noopener noreferrer" data-site>Verify downloads</a>
     <span class="community">
       <a href="api/status" data-site>API</a>
       <a href="https://github.com/top-type/Hashstash" target="_blank" rel="noopener noreferrer" data-site>GitHub</a>
       <a href="https://x.com/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>X</a>
       <a href="https://t.me/HashstashOrg" target="_blank" rel="me noopener noreferrer" data-site>Telegram</a>
     </span>
-    <small>Light wallet v0.5.3</small>
+    <small>Light wallet v0.5.4</small>
   </div>
 </main>
 <dialog id="review" class="sheet" aria-labelledby="review-title">
@@ -3945,7 +3971,7 @@ class LightWallet {
   }
 }
 
-return { PUBLIC_NODES, nodeOrigins, LightWallet };
+return { PUBLIC_NODES, nodeOrigins, fromPeers, LightWallet };
 })();
 const module13 = (() => {
 // Shared passphrase, memo display and file helpers for the two wallets.
@@ -4833,16 +4859,16 @@ function ticks(min, max, count) {
   return values.map(value => ({ value, label: String(value) }));
 }
 
-function draw(host, { series, ratio, example }) {
+// Both Overview charts use the same price axis, margins and label spacing.
+function plotAxes(host, { left, right, bottom, top }, blocks = false) {
   const plot = host.querySelector('.curve-plot'), svg = plot.querySelector('svg');
   const width = svg.clientWidth, height = svg.clientHeight;
   if (!width || !height) return; // A hidden tab will resize on navigation.
-  const { left, right, bottom, top } = plotDomain(series, ratio);
   const narrow = width < 475;
   const dx = right - left, dy = top - bottom;
   const yTicks = ticks(bottom, top, 5);
   const l = Math.max(...yTicks.map(tick => tick.label.length)) * 7.6 + 11, r = width - 10, t = 15, b = height - 48;
-  const x = supply => l + (supply - left) / dx * (r - l);
+  const x = value => l + (value - left) / dx * (r - l);
   const y = p => b - (p - bottom) / dy * (b - t);
   const text = (x, y, value, align = 'middle') =>
     add(svg, 'text', { x, y, 'text-anchor': align }, value);
@@ -4854,7 +4880,11 @@ function draw(host, { series, ratio, example }) {
     add(svg, 'line', { x1: l, x2: r, y1: py, y2: py, class: 'guide' });
     text(l - 9, py + 4, label, 'end');
   });
-  const xTicks = ticks(left, right, narrow ? 3 : 6);
+  const count = Math.min(dx, narrow ? 2 : 4);
+  const xTicks = blocks ? Array.from({ length: count + 1 }, (_, i) => {
+    const value = Math.round(left + i * dx / count);
+    return { value, label: String(value) };
+  }) : ticks(left, right, narrow ? 3 : 6);
   let lastEnd = 0;
   for (const { value, label } of xTicks) {
     const half = label.length * 3.9;
@@ -4863,7 +4893,17 @@ function draw(host, { series, ratio, example }) {
     text(position, b + 19, label);
     lastEnd = position + half + 8;
   }
-  text((l + r) / 2, height - 3, 'Stash supply').classList.add('axis-title');
+  text((l + r) / 2, height - 3, blocks ? 'Block height' : 'Stash supply').classList.add('axis-title');
+  return { svg, width, tip, l, r, b, t, x, y };
+}
+
+function draw(host, { series, ratio, example }) {
+  const domain = plotDomain(series, ratio);
+  const frame = plotAxes(host, domain);
+  if (!frame) return;
+  const { left, right, bottom, top } = domain;
+  const dx = right - left;
+  const { svg, width, tip, l, r, b, t, x, y } = frame;
   for (const { name, anchor, before, after, leg } of series) {
     // Higher sampling density at the origin where the slope can be infinite.
     const path = (from, to) => {
@@ -5005,7 +5045,7 @@ function decisionProgress(host, status, duration) {
     bar, tag('div', 'field-head caption', tag('span', '', 'Requires over half the window'), tag('span', '', condition)));
 }
 
-return { plotDomain, ticks, showImpact, decisionProgress };
+return { short, add, plotDomain, ticks, plotAxes, showImpact, decisionProgress };
 })();
 const module18 = (() => {
 // Only read the local, verified header chain. The tip's cached difficulty
@@ -5768,12 +5808,228 @@ function createExplorer({ $, el, line, standalone }) {
 return { explorerQuery, explorerBlock, createExplorer };
 })();
 const module21 = (() => {
+const { toHex } = module0;
+const { fromPeers } = module12;
+const { verifyLeaves } = module10;
+const { marginalPrice } = module16;
+const { headerSample } = module18;
+
+const WINDOW = 1440;
+const MAX_PROOFS = 120;
+
+function sample(height, time, { ratio, spot, round }) {
+  // The frozen spot book isn't tradable while the decision is open.
+  return Object.freeze({
+    height, time,
+    spot: round ? null : marginalPrice(spot, ratio),
+    pass: round ? marginalPrice(round.pass, ratio) : null,
+    fail: round ? marginalPrice(round.fail, ratio) : null,
+  });
+}
+
+function createPriceSampler() {
+  // Key by the verified block hash so a reorg never reuses the other
+  // branch's price. Keep only compact chart points, never proofs.
+  const cache = new Map();
+  return async (view, length) => {
+    if (!Number.isSafeInteger(length) || length < 1 || length > WINDOW) throw new Error('Invalid history length');
+    view.requireCurrent();
+    const { chain, tip, status } = view;
+    if (!tip.height) return [];
+    // Align samples to block heights so a new tip doesn't move every point.
+    const first = Math.max(1, tip.height - length + 1);
+    const step = Math.ceil(Math.min(length, tip.height) / MAX_PROOFS);
+    const result = [], missing = [];
+    for (let height = Math.ceil(first / step) * step; height < tip.height; height += step) {
+      const hash = chain.hashAt(height);
+      if (!cache.has(hash)) missing.push({ height, hash, index: result.length });
+      result.push(cache.get(hash));
+    }
+    if (missing.length) {
+      const path = 'pricehistory?heights=' + missing.map(b => b.height).join(',');
+      const verified = await fromPeers(view.peers, async peer => {
+        const data = await peer.request(path);
+        view.requireCurrent();
+        if (!Array.isArray(data?.proofs) || data.proofs.length !== missing.length) {
+          throw new Error('Invalid price history');
+        }
+        return missing.map(({ height, hash }, i) => {
+          const bytes = chain.headerAt(height);
+          const block = { height, hash, header: toHex(bytes) };
+          const totals = verifyLeaves(data.proofs[i], block, ['g']).get('g');
+          return sample(height, headerSample(bytes).time, totals.curve);
+        });
+      });
+      view.requireCurrent();
+      missing.forEach(({ hash, index }, i) => {
+        result[index] = verified[i];
+        cache.set(hash, verified[i]);
+      });
+    }
+    // The snapshot has already verified the tip's globals.
+    const latest = sample(tip.height, tip.time, status.curve);
+    result.push(latest);
+    cache.set(tip.hash, latest);
+    while (cache.size > WINDOW) cache.delete(cache.keys().next().value);
+    return result;
+  };
+}
+
+return { createPriceSampler };
+})();
+const module22 = (() => {
+const { createPriceSampler } = module21;
+const { add, plotAxes, short } = module17;
+
+const books = ['spot', 'pass', 'fail'];
+const labels = { spot: 'Spot', pass: 'Pass', fail: 'Fail' };
+
+// Block height is monotonic even if two miners' clocks disagree. Keep
+// missing prices as holes, including the frozen spot book during a round.
+function priceDomain(samples) {
+  const prices = samples.flatMap(point => books.map(book => point[book])).filter(Number.isFinite);
+  if (!prices.length || samples.length < 2) return null;
+  const low = Math.min(...prices), high = Math.max(...prices);
+  const pad = Math.max((high - low) * 0.1, high * (high === low ? 0.01 : 1e-6));
+  return { left: samples[0].height, right: samples.at(-1).height, bottom: Math.max(0, low - pad), top: high + pad };
+}
+
+function pricePath(samples, book, x, y) {
+  let line = '', move = true;
+  samples.forEach((point, i) => {
+    if (point[book] === null) { move = true; return; }
+    line += (move ? 'M' : 'L') + x(point.height).toFixed(2) + ' ' + y(point[book]).toFixed(2);
+    // A round with only one observation should still be visible.
+    if (move && samples[i + 1]?.[book] == null) line += 'h0.01';
+    move = false;
+  });
+  return line;
+}
+
+function draw(host, samples, domain) {
+  const frame = plotAxes(host, domain, true);
+  if (!frame) return;
+  const { svg, tip, width, t, b, x, y } = frame;
+  const plot = svg.parentElement;
+  const last = samples.at(-1);
+  for (const book of books) {
+    const d = pricePath(samples, book, x, y);
+    if (!d) continue;
+    const color = book === 'fail' ? 'var(--hash-light)' : 'var(--stash-light)';
+    add(svg, 'path', { d, 'data-book': book, fill: 'none', stroke: color, 'stroke-width': 2,
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'stroke-dasharray': book === 'fail' ? '6 5' : 'none' });
+    if (last[book] !== null) add(svg, 'circle', { cx: x(last.height), cy: y(last[book]), r: 3.5, fill: color });
+  }
+  const cursor = add(svg, 'line', { y1: t, y2: b, stroke: 'var(--muted)' });
+  plot.setAttribute('aria-valuemin', domain.left);
+  plot.setAttribute('aria-valuemax', domain.right);
+  let index = samples.length - 1;
+  function select(i, visible = true) {
+    index = Math.min(samples.length - 1, Math.max(0, i));
+    const point = samples[index];
+    const date = new Date(point.time * 1000).toISOString();
+    const px = x(point.height);
+    cursor.setAttribute('x1', px);
+    cursor.setAttribute('x2', px);
+    cursor.setAttribute('visibility', visible ? 'visible' : 'hidden');
+    tip.replaceChildren('#' + point.height + ' · ' + date.slice(5, 10) + ' ' + date.slice(11, 16) + ' UTC');
+    for (const book of books) {
+      if (point[book] === null) continue;
+      const row = document.createElement('span');
+      row.className = 'key-' + book;
+      row.textContent = labels[book] + ' · ' + short(point[book], 8) + ' EH';
+      tip.append(row);
+    }
+    if (!tip.childElementCount) tip.append(' · No price');
+    plot.setAttribute('aria-valuenow', point.height);
+    plot.setAttribute('aria-valuetext', [...tip.childNodes].map(n => n.textContent).join(', '));
+    tip.hidden = !visible;
+    if (visible) tip.style.left = Math.max(0, px + tip.offsetWidth + 10 < width ? px + 10 : px - tip.offsetWidth - 10) + 'px';
+  }
+  plot.onpointermove = plot.onpointerdown = event => {
+    const px = event.clientX - svg.getBoundingClientRect().left;
+    // The distance to the tip can be shorter than the sampling interval.
+    let best = 0;
+    for (let i = 1; i < samples.length; i++) {
+      if (Math.abs(x(samples[i].height) - px) < Math.abs(x(samples[best].height) - px)) best = i;
+    }
+    select(best);
+  };
+  plot.onfocus = () => select(index);
+  plot.onkeydown = event => {
+    const keys = { ArrowLeft: index - 1, ArrowRight: index + 1, ArrowUp: index + 1,
+      ArrowDown: index - 1, Home: 0, End: samples.length - 1 };
+    if (event.key === 'Escape') plot.blur();
+    if (!Object.hasOwn(keys, event.key)) return;
+    event.preventDefault();
+    select(keys[event.key]);
+  };
+  plot.onblur = plot.onpointercancel = () => select(samples.length - 1, false);
+  plot.onpointerleave = event => { if (event.pointerType === 'mouse') select(samples.length - 1, false); };
+  select(index, document.activeElement === plot);
+}
+
+function createPriceHistory(host) {
+  const sample = createPriceSampler();
+  const span = host.querySelector('select');
+  const plot = host.querySelector('.curve-plot');
+  const empty = host.querySelector('p');
+  let current, request, shown, samples, domain;
+  const redraw = () => { if (!host.hidden && domain) draw(host, samples, domain); };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(redraw).observe(host);
+  span.onchange = () => update(current);
+  async function update(view) {
+    current = view;
+    const height = view.tip.height;
+    const length = Number(span.value);
+    if (request?.hash === view.tip.hash && request?.length === length) return;
+    const pending = { hash: view.tip.hash, length };
+    request = pending;
+    // A reorg can replace the whole displayed range at the same height.
+    try {
+      if (shown && (shown.height > height || view.chain.hashAt(shown.height) !== shown.hash)) host.hidden = true;
+      let result;
+      try { result = await sample(view, length); }
+      catch (error) {
+        // A node may still be constructing its recent proofs on first use.
+        if (error.status !== 503) throw error;
+        await new Promise(resolve => setTimeout(resolve, 600));
+        if (request !== pending) return;
+        result = await sample(view, length);
+      }
+      if (request !== pending) return;
+      view.requireCurrent();
+      shown = { height, hash: view.tip.hash };
+      samples = result;
+      domain = priceDomain(samples);
+      host.hidden = !domain && (length === 1440 || length >= height);
+      plot.hidden = !domain;
+      empty.hidden = !!domain;
+      span.hidden = height <= 60;
+      span.options[1].hidden = height <= 360 && length !== 360;
+      span.options[2].text = height < 1440 ? 'Since launch' : '1,440 blocks';
+      redraw();
+    } catch (error) {
+      // Older nodes may lack this optional endpoint. No unverified fallback,
+      // and a missing chart must never interrupt the wallet's own refresh.
+      if (request !== pending) return;
+      host.hidden = true;
+      if (error.status !== 404) request = null;
+    }
+  }
+  return update;
+}
+
+return { priceDomain, pricePath, createPriceHistory };
+})();
+const module23 = (() => {
 // Public site and saved wallet share one signed file. Only the hosted page
 // offers mining setup and outbound links. A local dashboard stays on its node.
 const { PUBLIC_NODES, nodeOrigins } = module12;
 const { decodeAddress, encodeAddress } = module0;
 const { displayAmount } = module14;
 const { createExplorer } = module20;
+const { createPriceHistory } = module22;
 const { CURVE_NETWORK } = module1;
 
 const primary = [PUBLIC_NODES[0], 'https://www.hashstash.org', 'https://144.202.10.107'];
@@ -5884,6 +6140,7 @@ function setup({ $, el, facts, refresh }) {
 
   let payout = '', lookupId = 0, shown = '';
   const explorer = createExplorer({ $, el, line, standalone });
+  const history = createPriceHistory($('overview-history'));
 
   function line(label, value) {
     const code = el('code', '', value);
@@ -5914,6 +6171,7 @@ function setup({ $, el, facts, refresh }) {
   function render(view, address) {
     explorer(view);
     if (!view) return;
+    if (!$('overview').hidden) history(view);
     const request = ++lookupId;
     if (standalone || $('mine').hidden) return;
     const who = payout || address;
@@ -5945,7 +6203,7 @@ function setup({ $, el, facts, refresh }) {
 
 return { walletNodes, setupNodeControls, setup };
 })();
-const module22 = (() => {
+const module24 = (() => {
 // Only the separate signer handles passphrases. Verify its reply before broadcast.
 const { LightWallet } = module12;
 const { decodeAddress, encodeAddress, parseAmount, exa, txSize } = module0;
@@ -5953,7 +6211,7 @@ const { memoShown } = module13;
 const { showImpact, decisionProgress } = module17;
 const { storageBytes } = module8;
 const { CURVE_NETWORK } = module1;
-const { setup } = module21;
+const { setup } = module23;
 const { POLICY_LABEL, POLICY_UNIT, policyText, quantity, displayAmount, compactNumber, instructions, describeRequest, readAnswer, openFile, saveFile } = module14;
 const { activityCacheKey, buybackPause, hashes, hashUnits, policyValue, memoBytes, draftPayment, transferLabel, swapTerms, exactMinimum, canSellStash, quoteSwap, checkFunds, maximumAmount, requoteSwap, swapBalances, settlement, validate, prepare, minimumBacking, verifiedCandidates, signingContext, headerAmount } = module15;
 

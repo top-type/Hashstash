@@ -2,10 +2,26 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { decisionProgress, plotDomain, ticks } from '../web/curve/plot.js';
 import { marginalPrice } from '../web/curve/impact.js';
+import { priceDomain, pricePath } from '../web/curve/price-history.js';
 
 const E = 10n ** 18n;
 const empty = { reserve: 0n, supply: 0n };
 const book = { reserve: E, supply: 100n * E };
+
+test('price history leaves gaps between spot and conditional books and handles a flat price', () => {
+  const point = (height, spot, pass = null, fail = null) => ({ height, spot, pass, fail });
+  const empty = [point(1, null), point(2, null)];
+  assert.equal(priceDomain(empty), null);
+  const flat = priceDomain([point(2, 0.01), point(14, 0.01)]);
+  assert.ok(flat.bottom < 0.01 && flat.top > 0.01);
+  const data = [point(3, 1), point(6, 1), point(9, null, 2, 0.5), point(11, 2)];
+  const range = priceDomain(data);
+  assert.ok(range.bottom < 0.5 && range.top > 2 && range.left === 3 && range.right === 11);
+  const path = key => pricePath(data, key, Number, Number);
+  assert.equal(path('spot'), 'M3.00 1.00L6.00 1.00M11.00 2.00h0.01');
+  assert.equal(path('pass'), 'M9.00 2.00h0.01');
+  assert.equal(path('fail'), 'M9.00 0.50h0.01');
+});
 
 test('opening, redemption and overlaid books keep both markers inside one finite scale', () => {
   const other = { reserve: 2n * E, supply: 103n * E };

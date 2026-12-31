@@ -134,6 +134,15 @@
     .curve #overview-market { border-top: 1px solid var(--line); padding-top: 16px; }
     .curve #overview-market > .field-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
     .curve #overview-market .row { gap: 4px 14px; }
+    .curve .overview-plots { display: grid; grid-template-columns: minmax(0,1fr); gap: 20px 36px; align-items: start; }
+    .curve .overview-plots .field-head { min-height: 30px; gap: 6px 10px; }
+    .curve #price-span { width: auto; min-height: 30px; color: var(--muted); background-color: transparent;
+      font-size: 13px; padding: 4px 20px 4px 4px; border-color: transparent; background-position: right 2px center; }
+    .curve #price-span:hover { color: var(--text); }
+    .curve #overview-history .curve-plot:focus-visible { outline: 1px solid var(--accent); }
+    @media (min-width: 741px) {
+      .curve .overview-plots:has(#overview-history:not([hidden])) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    }
     .curve #overview-price { display: flex; flex-wrap: wrap; gap: 4px 18px; font: 600 18px/1.3 var(--display); letter-spacing: -.02em; }
     .curve #overview-head.quiet { font: 400 14px var(--sans); letter-spacing: 0; color: var(--muted); }
     .curve #overview-proposals > div { flex-wrap: wrap; gap: 4px 16px; }
@@ -307,7 +316,24 @@
         <div class="row"><span id="overview-price"></span><span id="overview-ratio" class="caption"></span></div>
         <a href="#trade">Trade →</a>
       </div>
-      <div id="overview-chart" class="impact"></div>
+      <div class="overview-plots">
+        <div id="overview-history" class="impact" hidden>
+          <div class="field-head">
+            <h3>Price history</h3>
+            <select id="price-span" aria-label="Stash price history length">
+              <option value="60">60 blocks</option>
+              <option value="360">360 blocks</option>
+              <option value="1440" selected>1,440 blocks</option>
+            </select>
+          </div>
+          <p class="caption" hidden>No price in this range.</p>
+          <div class="curve-plot" role="slider" tabindex="0" aria-label="Historical price in EH per stash by block">
+            <svg aria-hidden="true"></svg>
+            <div class="readout" aria-hidden="true" hidden></div>
+          </div>
+        </div>
+        <div id="overview-chart" class="impact"></div>
+      </div>
     </div>
     <div class="stack tight separated">
       <div class="field-head"><h2 id="overview-head">Proposals</h2><a href="#governance">Governance →</a></div>

@@ -59,7 +59,7 @@ test('Wallet follows Overview and contains setup on the website and in both loca
       ['governance', 'Governance'], ['explorer', 'Explorer'], ['mine', 'Mine'],
     ]);
     const overview = body.match(/<section id="overview"[\s\S]*?<\/section>/)[0];
-    for (const id of ['overview-totals', 'overview-chart', 'overview-proposals']) assert.ok(overview.includes('id="' + id + '"'));
+    for (const id of ['overview-totals', 'overview-history', 'overview-chart', 'overview-proposals']) assert.ok(overview.includes('id="' + id + '"'));
     assert.equal(overview.includes('href="intro.html"'), body.includes('href="intro.html"'));
     const wallet = body.match(/<section id="wallet"[\s\S]*?<\/section>/)[0];
     assert.equal(wallet.includes('href="wallet-tutorial.html"'), overview.includes('href="intro.html"'));
